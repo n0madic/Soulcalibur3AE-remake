@@ -1,0 +1,180 @@
+extends SceneTree
+## StageShade (remake/engine/stage_shade.gd): the stage's VU1 vertex lighting from op 0xb's states and channel 0's block.
+
+var failed := 0
+
+const DECK := {"program": 1, "mode": 4, "flags": 0x83, "ambient": [0.0, 0.0, 0.0, 1.0], "diffuse": [1.0, 1.0, 1.0, 1.0], "spec": null}
+const SEA := {"program": 0, "mode": 6, "flags": 0x81, "ambient": [1.0, 1.0, 1.0, 1.0], "diffuse": null, "spec": null}
+
+
+func _init() -> void:
+	_colours()
+	_rows()
+	_bind()
+	_real()
+	print("OK" if failed == 0 else "FAILED (%d)" % failed)
+	quit(1 if failed else 0)
+
+
+func check(cond: bool, what: String) -> void:
+	if not cond:
+		failed += 1
+		print("FAIL: " + what)
+
+
+## Channel 0's block on 0102 in a bout (PINE, stage-geometry.md 4.2; equal to StageLights.evaluate(0)).
+static func block_0102() -> Dictionary:
+	return {ambient = Color(0.18, 0.18, 0.3),
+			cols = [Color(0, 0, 0), Color(0.932, 0.85, 1.0), Color(0.428, 0.508, 0.659), Color(0.33, 0.24, 0.35), Color(0.349, 0.262, 0.349)],
+			dirs = [Vector3.ZERO, Vector3(0.164, 0.437, 0.884), Vector3(0.366, -0.451, -0.814), Vector3(0.382, 0.017, 0.924),
+					Vector3(-0.726, 0.358, -0.588)]}
+
+
+func _colours() -> void:
+	var sh := StageShade.new({"states": [DECK, SEA]})
+	# the deck facing up: colour 0 + the ambient, colour 1 x the diffuse lights; the game's deck is x (0.72, 0.65, 0.87) of
+	# the vertex colours (EE patch of its op 0xb: (0.5, 0.46, 0.6) measured for (0.47, 0.44, 0.55) predicted [C capture])
+	var up := sh.vertex_colour(1, Vector3.UP, Vector3.ONE, block_0102())
+	check(up.is_equal_approx(Vector3(0.7178, 0.6493, 0.8679)) or up.distance_to(Vector3(0.7178, 0.6493, 0.8679)) < 2e-3,
+			"0102 deck facing up (%s)" % up)
+	check(sh.vertex_colour(2, Vector3.UP, Vector3(0.5, 0.6, 0.7), block_0102()).is_equal_approx(Vector3(0.5, 0.6, 0.7)),
+			"0102 sea (mode 6, colour 1, no ambient): the vertex colour")
+	check(sh.vertex_colour(StageShade.PLAIN, Vector3.UP, Vector3(1.5, 1, 1), block_0102()) == Vector3(1.5, 1, 1), "row 0: vc alone")
+	var down := sh.vertex_colour(1, Vector3.DOWN, Vector3(2, 2, 2), block_0102())
+	check(down.distance_to(Vector3(0.18 + 0.428 * 0.451, 0.18 + 0.508 * 0.451, 0.3 + 0.659 * 0.451) * 2.0) < 2e-3,
+			"facing down: the second light only (%s)" % down)
+
+
+func _rows() -> void:
+	var sh := StageShade.new({"states": [DECK, SEA]})
+	check(sh.image.get_size() == Vector2i(StageShade.COLUMNS, 4), "rows: plain, two states, directions")
+	check(sh.image.get_pixel(0, 1) == Color(1, 1, 1, 0), "vc alone before the first update")
+	sh.update(block_0102())
+	var a := sh.image.get_pixel(0, 1)
+	check(Vector3(a.r, a.g, a.b).is_equal_approx(Vector3(0.18, 0.18, 0.3)) and a.a == 1.0, "deck row: A and the lit path (%s)" % a)
+	var c := sh.image.get_pixel(1, 1)
+	check(Vector3(c.r, c.g, c.b).is_equal_approx(Vector3(0.932, 0.85, 1.0)), "deck row: C_0 = colour 1 x diffuse 1")
+	var s := sh.image.get_pixel(0, 2)
+	check(Vector3(s.r, s.g, s.b).is_equal_approx(Vector3.ONE) and s.a == 0.0, "sea row: A = colour 1, unlit path")
+	var d := sh.image.get_pixel(0, 3)
+	check(Vector3(d.r, d.g, d.b).is_equal_approx(Vector3(0.164, 0.437, 0.884)), "direction row")
+
+
+func _bind() -> void:
+	var sh := StageShade.new({"states": [DECK]})
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+	var mesh := ArrayMesh.new()
+	var mats: Array[StandardMaterial3D] = []
+	for i in 4:
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		mats.append(StandardMaterial3D.new())
+		mesh.surface_set_material(i, mats[i])
+	mats[1].blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mats[1].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mats[2].blend_mode = BaseMaterial3D.BLEND_MODE_MUL
+	mats[3].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	var env := ShaderMaterial.new()
+	var root := Node3D.new()
+	root.add_child(mi)
+	var mi2 := MeshInstance3D.new()
+	mi2.mesh = mesh
+	root.add_child(mi2)
+	mi2.set_surface_override_material(0, env)            # an env pass (StageTex) keeps its material
+	check(StageShade.new({}).bind(root) == 0 and mi.get_surface_override_material(0) == null,
+			"no states (--light=off): the materials stay")    # the shader would read rows that are not there: black
+	check(sh.bind(root) == 4, "one shader material per source material")
+	var sm0 := mi.get_surface_override_material(0) as ShaderMaterial
+	check(sm0 != null and mi2.get_surface_override_material(1) == mi.get_surface_override_material(1), "shared per source material")
+	# docs/05 3.5 "The frame buffer's values": regression, Cd x As kept Godot's material, which multiplied the frame by the
+	# decoded (linear) vertex colour x texel; the GS multiplies the frame's values by the texel's alpha x the vertex alpha
+	var mul := (mi.get_surface_override_material(2) as ShaderMaterial).shader.code
+	check(mul.contains("blend_mul") and mul.contains(StageShade.MUL_COLOUR) and not mul.contains("srgb"),
+			"Cd x As: the frame's values x the texel's alpha x the vertex alpha")
+	check(mi2.get_surface_override_material(0) == env, "an overridden surface is left alone")
+	var add := (mi.get_surface_override_material(1) as ShaderMaterial).shader.code
+	check(add.contains("blend_add") and add.contains("ALPHA *="), "additive, blended by its alpha")
+	check((mi.get_surface_override_material(3) as ShaderMaterial).shader.code.contains("ALPHA_SCISSOR_THRESHOLD"), "alpha scissor")
+	check(not sm0.shader.code.contains("ALPHA"), "opaque")
+	# docs/05 3 "Shadows": the stage's blended section is drawn before End, which darkens it on the opaque scene's mask;
+	# regression: its transparent surfaces were drawn after the shadow pass and never darkened
+	var glsl := ShadowPass.mask_glsl()
+	check(add.contains(glsl) and add.contains(FighterLight.SHADED[FighterLight.ADD]) and add.contains("sdw_masked(SCREEN_UV"),
+			"additive: adds 1 - A of its colour under the mask")
+	check(not sm0.shader.code.contains("sdw_") and not (mi.get_surface_override_material(3) as ShaderMaterial).shader.code.contains("sdw_"),
+			"opaque and alpha-tested: shaded by the pass with the opaque scene")
+	var masked := sh.mats.filter(func(m: Dictionary) -> bool:
+		return (m.sm as ShaderMaterial).shader.code.contains("sdw_masked(SCREEN_UV"))
+	check(masked.size() == 1 and masked[0].sm == mi.get_surface_override_material(1), "the transparent materials alone test the mask")
+	var kinds := []
+	for m in [[BaseMaterial3D.BLEND_MODE_MIX, BaseMaterial3D.TRANSPARENCY_ALPHA], [BaseMaterial3D.BLEND_MODE_MIX,
+			BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS], [BaseMaterial3D.BLEND_MODE_SUB, BaseMaterial3D.TRANSPARENCY_ALPHA],
+			[BaseMaterial3D.BLEND_MODE_MIX, BaseMaterial3D.TRANSPARENCY_DISABLED], [BaseMaterial3D.BLEND_MODE_MIX,
+			BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR]]:
+		var sm := StandardMaterial3D.new()
+		sm.blend_mode = m[0]
+		sm.transparency = m[1]
+		kinds.append(StageShade.shade_kind(sm))
+	check(kinds == [FighterLight.BLEND, FighterLight.BLEND, FighterLight.SUB, -1, -1], "shade kinds %s" % [kinds])
+	var blend := StandardMaterial3D.new()
+	blend.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	check(sh.shader_for(blend).code.contains(FighterLight.SHADED[FighterLight.BLEND]), "a blend mixes its shaded colour")
+	# model.md 2.2 "Texture filter": regression, every stage texture took Godot's mipmaps, where most descriptors set TEX1 0x61
+	# (no mip levels), and the mip-mapped ones took Godot's levels at Godot's LOD; the texel is read at the GS's level (StageMips),
+	# the base level for a material without the game's levels
+	check(sm0.shader.code.contains("textureLod(tex, UV, gs_lod(-VERTEX.z, mip))") and sm0.shader.code.contains(StageMips.GLSL),
+			"the texel at the GS's LOD")
+	check(sm0.get_shader_parameter("mip") == StageMips.NONE, "a material without levels: the base level")
+	var mipped := StandardMaterial3D.new()
+	mipped.set_meta(StageMips.META, Vector4(-1.5625, 2, 1, 1))
+	var mipped_sm := sh._material(mipped)
+	check(mipped_sm.get_shader_parameter("mip") == Vector4(-1.5625, 2, 1, 1) and mipped_sm.shader == sh.shader_for(StandardMaterial3D.new()),
+			"a mip-mapped one: its TEX1 fields, the same shader")
+	# model.md 2.2 "Back-face culling": regression, the stage drew the draws of the culled micro-programs on both sides; their
+	# vertices carry TEXCOORD_1.y = 1 and every kind discards their back faces (the others keep both)
+	for i in [0, 1, 3]:
+		var code := (mi.get_surface_override_material(i) as ShaderMaterial).shader.code
+		check(code.contains("if (UV2.y > 0.5 && !FRONT_FACING)") and code.contains("cull_disabled"),
+				"surface %d: both sides drawn, the culled draws' back faces discarded" % i)
+	# StageTex moves the source materials' UVs and swaps their textures: sync() follows
+	var tex := ImageTexture.create_from_image(Image.create_empty(2, 2, false, Image.FORMAT_RGBA8))
+	mats[0].uv1_offset = Vector3(0.25, 0.5, 0)
+	mats[0].albedo_texture = tex
+	sh.sync()
+	check(sm0.get_shader_parameter("uv_offset") == Vector3(0.25, 0.5, 0) and sm0.get_shader_parameter("tex") == tex, "sync")
+	root.free()
+
+
+func _real() -> void:
+	var path := "res://assets/stage_0102.glb"
+	if not ResourceLoader.exists(path):
+		return
+	var scene := (load(path) as PackedScene).instantiate()
+	var root: Node = scene if scene.name == "stage" else scene.find_child("stage", true, false)
+	var ex: Dictionary = root.get_meta("extras", {})
+	var tex := StageTex.new(ex.get("sc3_stage_tex", {}))
+	tex.bind(root)
+	var sh := StageShade.new(ex.get("sc3_light", {}))
+	check(sh.states.size() == 8, "stage_0102.glb: eight light states (%d)" % sh.states.size())
+	var deck := -1
+	for i in sh.states.size():
+		var s: Dictionary = sh.states[i]
+		if int(s.program) == 1 and int(s.mode) == 4 and s.ambient[0] == 0.0 and s.diffuse[0] == 1.0:
+			deck = i + 1
+	check(deck > 0, "the deck's state")
+	check(sh.bind(root) > 0, "stage_0102.glb: lit materials")
+	var env_kept := 0
+	for e in tex.env:
+		if e.shader:
+			env_kept += 1
+	var env_shaders := 0
+	for mi in root.find_children("*", "MeshInstance3D", true, false):
+		for s in (mi as MeshInstance3D).mesh.get_surface_count():
+			var o := (mi as MeshInstance3D).get_surface_override_material(s) as ShaderMaterial
+			if o and o.shader.code.contains("env_tex"):
+				env_shaders += 1
+	check(env_kept > 0 and env_shaders > 0, "the env passes keep StageTex's shader")
+	scene.free()

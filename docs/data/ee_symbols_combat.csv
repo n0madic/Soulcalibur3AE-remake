@@ -1,0 +1,84 @@
+address,name,confidence,notes
+0x001a9110,sc3_battle_phase_dispatch,C,calls PTR_LAB_00422f90[DAT_00419d28]() each frame; loops while handler returns 1
+0x001a8d60,sc3_battle_set_phase,C,"(phase,arg,flag): DAT_00419d28=phase, phase timer=-1"
+0x001aa8d0,sc3_phase1_round_intro,C,phase 1: round intro; duration DAT_00419d30=0x78 (0x9b special)
+0x001aae10,sc3_phase2_fight,C,phase 2: fight; clock tick + round end check
+0x001abb68,sc3_phase3_round_end,L,phase 3 KO/round-end sequence
+0x001ac340,sc3_phase4_handler,L,phase 4 (6.7KB)
+0x001ade30,sc3_phase5_handler,L,
+0x001a9748,sc3_phase6_handler,L,sets DAT_00419d30=0x168
+0x001a9cf0,sc3_phase7_handler,L,sets DAT_00419d30=0x1e0
+0x001af948,sc3_round_end_decide,C,decides KO/ring-out/time-up/double KO -> DAT_00419d4a
+0x001a8f18,sc3_battle_hud_audio_fade,L,per-frame audio/hud scale in fight phase
+0x001b0c80,sc3_timer_reset,C,"(seconds,delta,flag): loads round clock DAT_00419d94"
+0x001ea790,sc3_clock_add,C,clock struct add ticks
+0x001ea810,sc3_clock_sub,C,clock struct subtract ticks; returns 1 when expired
+0x001aee10,sc3_fighter_init_round,C,per-round fighter setup; start pos 140.0/500.0
+0x001aedb0,sc3_fighters_init_round_all,C,
+0x001a1f00,sc3_life_reset,C,life start = min(240 240*scale)
+0x001a7b18,sc3_life_ko_threshold_init,C,+0x3a14 = scale*0
+0x001d6280,sc3_fighter_spawn,C,"(slot,fighterId,costume,prioBase,weapon): creates tasks %dP_1ST / %dP_2ND"
+0x001d72b0,sc3_fighter_task_1st,C,per-frame fighter update (pad/AI/motion/physics)
+0x001dacc0,sc3_fighter_task_2nd_hitreact,C,hit reaction/damage pass
+0x001d8080,sc3_fighter_read_pad,C,copies slot pad into fighter+0x22d8; decodes direction/buttons
+0x001d8040,sc3_fighter_clear_pad,L,
+0x001d84d0,sc3_fighter_pad_aux,L,
+0x001d7ff8,sc3_pad_to_buttons,C,pad word -> A=1 B=2 K=4 G=8 start=0x10
+0x001fda98,sc3_pad_remap_buttons,L,per-player button remap via 0x42f518/0x42f548/0x55bd30
+0x00251758,sc3_set_fighter_pad,C,"(history,fighter,padword): hold/press/release edges"
+0x00251840,sc3_fighter_query,C,"(brain,fighter,idx): 47-way AI sensor jump table 0x4d1d60"
+0x00242910,sc3_ai_event_query,C,"(cmdbuf,fighter,id 1..0x83): AI situation recognisers 0x23f9e8-0x242d00"
+0x00236068,sc3_ai_vm_step,C,CPU command-record bytecode interpreter
+0x00235d60,sc3_ai_step,C,AI VM stepper (per frame)
+0x00235bc8,sc3_ai_apply_pad,C,applies brain+0x10d0 pad word and decrements INPUT counter
+0x00235a78,sc3_ai_clear_sensors,C,
+0x00235b00,sc3_ai_refresh_sensors,C,
+0x00235a68,sc3_ai_set_input,C,"(frames,brain,padword)"
+0x002354c0,sc3_ai_comload,C,"COMLOAD task creation (command table load, string 0x4d0220)"
+0x00235640,sc3_ai_tecload,C,TECLOAD (technique table load)
+0x0022e1c8,sc3_ai_think,L,AI mood/tactic selection (5KB)
+0x0022f890,sc3_ai_think2,L,
+0x0022ce50,sc3_ai_set_tactic,L,
+0x0022c728,sc3_ai_rand,L,
+0x001b3870,sc3_set_flag,C,"(fighter,idx,val,mode): fighter.u8[0x2370+idx]"
+0x001b39d0,sc3_set_opp_flag,C,
+0x001b3cd8,sc3_set_value,C,"(fighter,idx,val,mode): fighter.u16[0x2574+2*idx]"
+0x001b3d68,sc3_set_blend_channel,C,
+0x001b3da0,sc3_apply_blend_channels,C,
+0x001b4710,sc3_motion_start,C,"(speed,fighter,channel,motionId,...)"
+0x001b41e0,sc3_motion_step,C,per-frame channel update
+0x001b4078,sc3_motion_pending_transition,C,applies queued NEXT_MOTION
+0x001b4518,sc3_motion_commit_script,C,
+0x001b5798,sc3_motion_script_ptr,C,"(fighter,motionId) -> script address"
+0x001b57e8,sc3_time_expr,C,resolves >=0x6000 time expressions
+0x001b71e8,sc3_mscript_run,C,motion script byte-code VM
+0x001b7ac8,sc3_mscript_start,C,
+0x001b6f20,sc3_mscript_push,C,
+0x001b6f50,sc3_mscript_pop,C,
+0x001b7108,sc3_mscript_reset,C,clears registers at round start
+0x001b6e68,sc3_mscript_reg_get,C,
+0x0018d130,sc3_mscript_query,C,native 0/1 query function
+0x00174e18,sc3_cmd_exec,C,native 2/3 command executor (shared with event scripts)
+0x001b3730,sc3_native_schedule,C,native 4/25
+0x001b3680,sc3_event_queue_run,C,runs due events of channel queue
+0x001b2de8,sc3_native_next_motion,C,natives 5-8
+0x001b31c0,sc3_native_commit_transition,C,native 22
+0x001b3df8,sc3_native_set_blend,C,native 12
+0x001b3080,sc3_native_call_script,C,native 13
+0x001b6df0,sc3_native_random,C,native 35
+0x001a5c20,sc3_container_chunk,C,chunk accessor of u32 count+offset container
+0x001e5590,sc3_life_update,C,
+0x001e59c8,sc3_apply_damage_pool,C,life -= min(pool pct*total) * scale
+0x001e5be0,sc3_life_add,C,
+0x001e5cb0,sc3_set_round_result,C,
+0x001e5d48,sc3_add_round_win,C,
+0x001e8c08,sc3_stun_damage_factor,L,
+0x001d9838,sc3_guard_decide,L,guard stance vs attack flags
+0x001daac0,sc3_hit_class,L,
+0x001da030,sc3_hit_resolve_contacts,L,
+0x001d60c8,sc3_fighter_ready,L,
+0x001e28c0,sc3_patch_byte,C,
+0x001e28e8,sc3_fighter_load_state_machine,C,loading state machine + balance patches
+0x001bab80,sc3_stage_ground_query,C,
+0x001bb018,sc3_plane_height,L,
+0x001cb1e8,sc3_collision_pass,L,fills contact lists fighter+0x3df0

@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Ground-truth capture of the bout camera (docs/05-rendering-audio-ui.md 3) from a running PCSX2x6 via PINE (tools/pine_dump.py).
+
+The camera views object 0x445820 (A10; +0x10 = the camera root) blends up to 8 sub-cameras (root +0xf8 + 4 k, weight +0x8c each,
+FUN_00135598 / FUN_00135d60); the GameCamera (vtable 0x4b3dc8, update FUN_002291d8 + FUN_00132b20) follows the fighters.  Per
+frame (a new P1 counter): the views object, the root, every sub-camera (0x400 bytes), the director's mode DAT_00445808 and its
+slot table 0x443a70, both fighters' blocks the GameCamera reads, the globals it reads and the render context head (camera position
++0x30, view direction +0x40) with its camera matrix.  The counter is read again after the blocks: a frame whose counter moved during
+the reads is marked `ok = false`.  Blocks are stored as hex.
+
+    python3 -I tools/camera_capture.py capture --frames 900 --out work/captures/camera_attract1.json [--build B03] [--only-game | --director]
+        (--only-game: only the frames where the GameCamera has weight, the bouts; the other sub-cameras keep 0x140 bytes;
+         --director: only the frames where another sub-camera has weight, with the whole slot table 0x443a70 (8 slots x 0x340
+         + the pointers +0x1d70), every sub-camera whole, each slot's record pointer +0x18 (0x40 bytes) and each fighter's object +0xb94 (0x200);
+         --throw: as --director, only the frames where the throw camera (slot 3, type 12) is on)
+"""
+import argparse
+import json
+import os
+import struct
+import sys
+import time
+from typing import Any
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from pine_dump import Pine  # noqa: E402
+from swing_capture import Batch, F_COUNTER  # noqa: E402
+
+A10_SHIFT = {'A10': 0, 'B03': -0x600}         # data addresses: B03 = A10 - 0x600 (0x398a08 -> 0x398408)
+FIGHTERS = (0x3dd980, 0x3fbb00)                # A10
+VIEWS, DIRECTOR, SLOTS, CTX_PTR = 0x445820, 0x445808, 0x443a70, 0x398a08
+CTX_OFF, CTX_HEAD = 0xd90, 0x80
+SUBCAMS, SUB_BYTES, ROOT_BYTES = 8, 0x400, 0x200
+F_BLOCKS = {'f0': (0x0, 0x20), 'f400': (0x400, 0x420), 'f1540': (0x1540, 0x1550), 'f2300': (0x2300, 0x2600),
+            'f3b30': (0x3b30, 0x3b40), 'f3d60': (0x3d60, 0x3de0), 'f4370': (0x4370, 0x44a0), 'fb90': (0xb90, 0xb94),
+            'f22c0': (0x22c0, 0x22d0)}
+ARRAYS, ARRAY_STRIDE, ARRAY_BYTES = 0x54d0, 0x4000, 0x40 * 24   # the current matrix array (+0xb90), slots -1 .. 22
+G_BLOCKS = {'g3995': (0x399500, 0x3995c0), 'g419d': (0x419d00, 0x419e40), 'g41a6': (0x41a640, 0x41a680),
+            'g425d': (0x425d80, 0x425dc0), 'g4659': (0x465fd0, 0x4662a0), 'g5239': (0x5239f0, 0x5239f8),
+            'g5237': (0x5237b0, 0x5237c0), 'g41b3': (0x41b310, 0x41b318),
+            'slots': (SLOTS, SLOTS + 0x400)}
+STEP_DELAY = 0.003
+GAME_VTABLE, OTHER_BYTES = 0x4b3dc8, 0x140          # A10 GameCamera vtable; the other sub-cameras keep their head only
+SLOT_TABLE, SLOT_STRIDE, SLOT_OBJ, SLOT_REC = 0x1d94, 0x340, 0x30, 0x18   # director slots: object +0x30, its record pointer +0x18
+THROW_SLOT, THROW_TYPE = 3, 12                      # --throw: the director's throw camera (slot 3 of type 12) is on
+F_OBJ, F_OBJ_BYTES = 0xb94, 0x200                   # the showcase reads (P1 / P2 +0xb94) +0x74 / +0x174
+
+
+def u32(b, o=0):
+    return struct.unpack_from('<I', b, o)[0]
+
+
+def capture(pine, build, frames, timeout, only_game=False, director=False, throw=False, hook=None, keep_all=False):
+    """The frames of the capture; `hook(rec)` (optional) sees each kept record once it is stored, `keep_all` keeps the frames of a
+    director capture where no other sub-camera has weight yet (tools/ending_capture.py)."""
+    sh = A10_SHIFT[build]
+    p1, p2 = (f + sh for f in FIGHTERS)
+    out, last, t0 = [], None, time.time()
+    while len(out) < frames and time.time() - t0 < timeout:
+        b = Batch()
+        b.add('c', p1 + F_COUNTER, 4)
+        b.add('views', VIEWS + sh, 0x80)
+        b.add('ctxp', CTX_PTR + sh, 4)
+        r = b.run(pine)
+        c = u32(r['c'])
+        if c == last:
+            continue
+        last = c
+        time.sleep(STEP_DELAY)
+        root = u32(r['views'], 0x10)
+        ctx = u32(r['ctxp']) + CTX_OFF
+        if not (0x100000 <= root < 0x2000000 and 0x100000 <= ctx < 0x2000000):
+            continue
+        b = Batch()
+        b.add('root', root, ROOT_BYTES)
+        b.add('ctx', ctx, CTX_HEAD)
+        b.add('dir', DIRECTOR + sh, 4)
+        for key, (lo, hi) in G_BLOCKS.items():
+            b.add(key, lo + sh, (SLOT_TABLE if director and key == 'slots' else hi - lo))
+        for k, f in enumerate((p1, p2)):
+            for key, (lo, hi) in F_BLOCKS.items():
+                b.add((k, key), f + lo, hi - lo)
+        r2 = b.run(pine)
+        b = Batch()
+        subs = [u32(r2['root'], 0xf8 + 4 * k) for k in range(SUBCAMS)]
+        for k, s in enumerate(subs):
+            if 0x100000 <= s < 0x2000000:
+                b.add(('sub', k), s, SUB_BYTES)
+        for k, f in enumerate((p1, p2)):
+            idx = struct.unpack('<i', r2[(k, 'fb90')])[0]
+            if 0 <= idx < 3:
+                b.add((k, 'arr'), f + ARRAYS + ARRAY_STRIDE * idx, ARRAY_BYTES)
+        cm = u32(r2['ctx'], 8)
+        if 0x100000 <= cm < 0x2000000:
+            b.add('cam', cm, 0x40)
+        if director:
+            for k in range(8):
+                o = k * SLOT_STRIDE + SLOT_OBJ + SLOT_REC
+                rec_at = u32(r2['slots'], o) if o + 4 <= len(r2['slots']) else 0
+                if 0x100000 <= rec_at < 0x2000000:
+                    b.add(('rec', k), rec_at, 0x40)
+            for k, f in enumerate((p1, p2)):
+                b.add(('fo', k), f + F_OBJ, 4)
+        b.add('c2', p1 + F_COUNTER, 4)
+        r3 = b.run(pine)
+        r4 = {}
+        if director:
+            b2 = Batch()
+            for k in range(2):
+                obj = u32(r3[('fo', k)])
+                if 0x100000 <= obj < 0x2000000:
+                    b2.add(k, obj, F_OBJ_BYTES)
+            r4 = b2.run(pine)
+        rec: dict[str, Any] = {'c': c, 'ok': u32(r3['c2']) == c, 'root_at': root, 'subs': subs}
+        for key in ('views', 'ctxp'):
+            rec[key] = r[key].hex()
+        for key in ('root', 'ctx', 'dir', *G_BLOCKS):
+            rec[key] = r2[key].hex()
+        rec['f'] = [{key: r2[(k, key)].hex() for key in F_BLOCKS} for k in range(2)]
+        for k in range(2):
+            if (k, 'arr') in r3:
+                rec['f'][k]['arr'] = r3[(k, 'arr')].hex()
+        game = [k for k in range(SUBCAMS) if ('sub', k) in r3 and u32(r3[('sub', k)]) == GAME_VTABLE + sh]
+        if only_game and not any(struct.unpack_from('<f', r3[('sub', k)], 0x8c)[0] > 0.0 for k in game):
+            continue
+        if director and not throw and not keep_all and not any(struct.unpack_from('<f', r3[('sub', k)], 0x8c)[0] > 0.0
+                                                               for k in range(SUBCAMS) if ('sub', k) in r3 and k not in game):
+            continue
+        if throw and not (struct.unpack_from('<i', r2['slots'], 4 * THROW_SLOT)[0] == THROW_TYPE
+                          and u32(r2['slots'], THROW_SLOT * SLOT_STRIDE + SLOT_OBJ + 0x10) != 0):
+            continue
+        rec['sub'] = {str(k): (r3[('sub', k)] if k in game or director else r3[('sub', k)][:OTHER_BYTES]).hex()
+                      for k in range(SUBCAMS) if ('sub', k) in r3}
+        if director:
+            rec['recs'] = {str(k): r3[('rec', k)].hex() for k in range(8) if ('rec', k) in r3}
+            for k in range(2):
+                rec['f'][k]['obj_at'] = u32(r3[('fo', k)])
+                if k in r4:
+                    rec['f'][k]['obj'] = r4[k].hex()
+        if 'cam' in r3:
+            rec['cam'] = r3['cam'].hex()
+        out.append(rec)
+        if hook:
+            hook(rec)
+    return out
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest='cmd', required=True)
+    c = sub.add_parser('capture')
+    c.add_argument('--frames', type=int, default=900)
+    c.add_argument('--timeout', type=float, default=600.0)
+    c.add_argument('--build', default='B03', choices=sorted(A10_SHIFT))
+    c.add_argument('--out', required=True)
+    c.add_argument('--only-game', action='store_true', help='keep only the frames where the GameCamera has weight')
+    c.add_argument('--director', action='store_true', help='keep only the frames where another sub-camera has weight, whole slots')
+    c.add_argument('--throw', action='store_true', help='with --director: only the frames where the throw camera (slot 3, type 12) is on')
+    a = ap.parse_args(argv[1:])
+    frames = capture(Pine(), a.build, a.frames, a.timeout, a.only_game, a.director or a.throw, a.throw)
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+    with open(a.out, 'w') as f:
+        json.dump(frames, f)
+    print('%d frames, %d ok -> %s' % (len(frames), sum(o['ok'] for o in frames), a.out), file=sys.stderr)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

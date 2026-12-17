@@ -1,0 +1,35 @@
+address,type,value,meaning,context
+0x00399570,f32,1.0 (60Hz) / 1.1988 (50Hz),frame-time multiplier,0x12d1d8
+0x00399574,f32,1.0 / 0.8341675,inverse frame multiplier,0x12d1d8
+0x0039957c,f32,0.1634968 / 0.196,gravity step 9.8*dt,0x12d1d8
+0x0039956c,f32,0.01668335 / 0.02,frame period seconds,0x12d1d8
+0x00399578,f32,59.94 / 50.0,refresh rate,0x12d1d8
+0x0039955f,u8,60 / 50,ticks per second for the round clock,0x12d1d8
+0x00419d94,i32,runtime,round clock seconds (clock struct 0x419d88+0xc),0x1ea810
+fighter+0x3a0c,f32,240.0,max life (0x43700000),0x1e5590
+fighter+0x3a14,f32,0.0,KO threshold,0x1a7b18
+0x00419d30,i32,0x78 / 0x9b / 0x168 / 0x1e0,phase duration ticks (intro / special intro / phase6 / phase7),0x1aa8d0 0x1a9748 0x1a9cf0
+fighter+0x2350,f32,140.0 (P1) / 500.0 (P2),start X position,0x1aee10
+fighter+0x2354,f32,16.0,start param,0x1aee10
+0x004c4a70,f32[9],"0 1 1 1 1 1.15 1.2 1.2 1.4",damage ratio by hit strength class,0x1dacc0
+0x004c4a98,f32[4],"1 1.05 1.05 1.1",damage ratio by side/stance class (no juggle),0x1dacc0
+0x004c4aa8,f32[4],"1 1.03 1.03 1.05",damage ratio by side class (juggle),0x1dacc0
+0x004c4ab8,f32[9],"1 1 1.03 1.03 1.03 1.03 1.24 1.24 1.2",strength-class ratio (classes 3 and 8) by last move class,0x1dacc0
+0x004c4ae0,f32[9],"1 1 1.05 1.05 1.05 1.05 1.26 1.26 1.2",strength-class ratio (class 4),0x1dacc0
+0x004c4b08,f32[...],"1 1 0.7 0.49 0.34 0.24 0.24...",combo damage decay by hit count (fighter+0x25c6),0x1dacc0
+0x001dacc0,f32,0.6,damage factor when flag 0x23b1,0x1dacc0
+0x001dacc0,f32,1.05 / 0.95,flag 0x2372 / flag 0x239a damage factors,0x1dacc0
+0x001dacc0,f32,"0.5 0.55 0.7 0.75",flag 0x2373 damage factors,0x1dacc0
+0x001dacc0,f32,0.5,flag 0x23c0 damage factor,0x1dacc0
+0x001dacc0,f32,0.07,max knock-back speed clamp (0.06999999),0x1dacc0
+0x001dacc0,f32,4.0,pool bonus when KO blow (+4.0 to +0x3a20),0x1dacc0
+0x001e8c08,f32,"0.4 / 0.8",stun damage factor 1/(1+0.4x) and 1/(1+0.8x),0x1e8c08
+0x001af948,f32,239.5,perfect-KO life threshold,0x1af948
+0x001e5590,f32,"2.4 7.2 10.0 5.0 1.0",life-bar catch-up speeds per tick,0x1e5590
+0x004270f0,u8[6x32],bearing buckets -> side class (0 front 1 right 2 left 3 back); row = character info +0x24 / +0x26,hit side rows,0x1d92c0
+0x004c4a58,u16[16],"0 0x4006 0x4004 0x4005 0x4002 0 0x4001 0x400a 0x4008 0x4009 0 0 0 0 0 0x3f80",direction nibble -> 16-bit direction codes,0x1d8080
+0x004c4a38,u8[16],"0 6 4 0 2 3 1 0 8 9 7",direction nibble -> numpad,0x1d8080
+0x00399562,u8,0/1,slow(50Hz?) flag tested by AI cond 0x6000f,0x236068
+0x004d1d60,ptr[47],case labels 0x251880..0x251f4c,AI sensor jump table,0x251840
+0x004239a8,ptr[38],native function table for motion scripts,0x1b71e8
+0x00423a40,u16[256 x 2],per-player motion script registers,0x1b71e8

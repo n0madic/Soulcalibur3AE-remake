@@ -1,0 +1,5 @@
+{
+  "include": ["tools"],
+  "exclude": ["**/__pycache__", "work", "remake", "pcsx2x6", "docs"],
+  "extraPaths": ["tools"]
+}

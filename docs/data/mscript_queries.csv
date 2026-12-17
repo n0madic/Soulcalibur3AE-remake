@@ -1,0 +1,121 @@
+id,hex,category,name,args,meaning,confidence,argc_seen,uses,packages,example_args
+0,0x0,input,TAP_COUNT_RAW_DIR,"pattern, taps, [window=10]","screen-relative direction (fighter+0x22f0, history +0x2a9c) matches `pattern` now and again `taps-1` times after neutral gaps within `window` frames (double-tap = 2)",C,1,126,9,8194 ; 8200 ; 16392
+1,0x1,input,RAW_NIBBLE_ANY,mask,"(fighter+0x22f8 & mask) != 0: raw direction nibble held (bit0 fwd, bit1 back, bit2 down, bit3 up)",C,1,62,9,16388 ; 16392
+2,0x2,input,TAP_COUNT_3D_DIR,"pattern, taps, [window=10]","same as 0 on the facing-relative 3D direction (+0x2304, history +0x2a98)",C,1,1231,27,4098 ; 4096 ; 4104
+3,0x3,input,DIR16_ANY,mask,(fighter+0x230c & mask) != 0,C,1,491,21,12290 ; 12289 ; 12296
+5,0x5,input,TAP_COUNT_BUTTONS,"pattern, taps, [window=10]","buttons held (+0x22e8, history +0x2a94) match `pattern` (0x8000 none, 0x8001 any, 0x8002 always, bits: (p>>8)&0xf all, p&0xf any) taps times",C,1/3,17573,29,8 ; 1 ; 2
+6,0x6,input,BUTTONS_PRESSED_WITHIN,"pattern, frames","OR of the pressed-edge bits (+0x22ec, history +0x2a96) over the last `frames` entries tested against `pattern`",C,1/3,20708,29,2 ; 1 ; 8
+8,0x8,time,FRAME_AT / FRAME_IN,"t | t0, t1","motion frame equals time-expression t (argc 2) or lies in [t0, t1] (argc 3, 0x7fff = open); tolerant of frames skipped by speed > 1 (0x1b6c10). Native 37 is the shorthand",C,1/2,470771,53,? ; 0 ; 1
+9,0x9,anim,CLIP_ENDED,-,channel word +0x24 (1 once the clip passed its end),L,0,62513,54,
+11,0xb,flags,FLAG_SET,index,self.flag[index] (fighter+0x2370+index),C,1,17915,51,10 ; 41 ; 68
+12,0xc,flags,FLAG_CLEAR,index,!self.flag[index],C,1,17010,27,50 ; 14 ; 49
+13,0xd,scene,SCENE_IS,id,DAT_0041ad08 == id (event-scene / mode id),C,1,8,2,11
+14,0xe,anim,CLIP_IS,clip id,current clip id (channel +2) == id,L,1,10686,27,0 ; 79 ; 78
+16,0x10,anim,MOTION_STARTING,-,channel +0x26: 1 while the motion's start script runs (sc3_motion_start; the scripts run every frame),C,0,62569,54,
+17,0x11,state,FIGHTER_ID_IS,id,"fighter id (fighter+0x2320, the id given to the spawn function) == id",C,1,5867,29,37 ; 38 ; 39
+18,0x12,anim,OTHER_CHANNEL_ACTIVE,-,the other motion channel is playing a motion,C,0,14604,28,
+19,0x13,geometry,OPP_BEARING_IN_ARC,"from_deg, to_deg","bearing to the opponent (+0x3b34, turns) lies in the arc [from, to] with wrap-around",C,2,7762,27,"-90,90 ; 90,-90 ; 90,180"
+20,0x14,geometry,DISTANCE_IN,"min_mm, max_mm","distance to the opponent (+0x3b30) within [min, max]/1000 (0x7fff = open)",C,2,2929,27,"32767,2000 ; 32767,1400 ; 1401,32767"
+21,0x15,scene,BATTLE_PHASE_IS,phase,DAT_00419d28 == phase,C,1,1996,27,2 ; 3 ; 5
+22,0x16,scene,IS_FOCUS_PLAYER,-,player slot (+0x22c0) == DAT_00419d1a,L,0,27,27,
+23,0x17,state,SUBSTATE_IS,v,"(fighter+0x232e & 7) == v (v = 8 / 16 / 24 never match, see 04 2.2.1)",C,1,1504,31,0 ; 8 ; 16
+24,0x18,state,SLOT_IS,slot,player slot (+0x22c0) == slot,C,1,49,10,1 ; 0
+25,0x19,round,ROUND_DECIDED,-,a round result is set / the fighter is KO by life*scale < 0,L,0,298,27,
+26,0x1a,combat,STUN_WINDOW,"[a, [b]]","stun clock test: 0 args stun > 0; 1 arg a in [stun, previous stun) or a == 0x7fff; 2 args a <= stun <= b",C,1/2,2268,27,"0 ; 1 ; 32767,0"
+27,0x1b,misc,LANGUAGE_SET,-,"the language word (A10 0x419d7c, B03 0x41977c, an s16) != 0; sc3_main_pre_init (A10 0x192360) stores 0 and nothing else writes it, so the arcade answers 0; a3: 18 calls in 10 scenes, each before a scene's fade-in (4007 over 60 / 120 frames): != 0 adds a 1-frame fade-in from the other colour and runs the scene's own 2 frames later, 0 runs it at once; ported (`MotionQuery.LANGUAGE`)",C,,0,0,
+28,0x1c,flags,OPP_FLAG_SET,index,opp.flag[index],C,1,4843,27,45 ; 27 ; 33
+29,0x1d,flags,OPP_FLAG_CLEAR,index,!opp.flag[index],C,1,1630,27,32 ; 4 ; 3
+30,0x1e,geometry,GROUND_DISTANCE_BELOW,"bone, [margin/1000]",false while rising (inertia Y + script Y > 0); true when the bone is below ground by more than margin (0x1b6858),L,2,5973,27,"1,-1000 ; 1,-100 ; 1,-500"
+31,0x1f,anim,MOTION_RESTARTED,-,channel +0x1e: the motion was started again while it ran,C,0,701,51,
+32,0x20,input,BUTTONS_HELD_FOR,"pattern, frames",buttons held (+0x22e8) match `pattern` for `frames` consecutive frames,C,2,214,18,"2,15 ; 2,18 ; 1,15"
+34,0x22,flags,VALUE_IS,"index, v",self.value[index] (u16 at +0x2574+2*index) == v,C,2,16805,29,"32,1 ; 32,2 ; 32,3"
+35,0x23,flags,OPP_VALUE_IS,"index, v",opp.value[index] == v,C,2,2356,27,"15,1 ; 15,2 ; 2,1"
+36,0x24,input,PATTERN_ALL_HELD,"p1, p2, ...","all patterns hold on the held state: 0x1000|d 3D dir (+0x2304), 0x2000|d raw dir (+0x22f0), 0x3000|m dir16 mask (+0x230c), 0x4000|m raw nibble (+0x22f8); digit 5 any, 10 non-zero, 0 neutral",C,1/2/3,70193,27,16388 ; 4096 ; 4104
+37,0x25,input,PATTERN_ALL_PRESSED,"p1, p2, ...","same on the pressed-edge fields (+0x22fc, +0x2310, +0x2314, +0x2300)",C,1,118,8,4098 ; 16392 ; 16388
+38,0x26,input,RAW_DIR_PRESSED_IS,d,pressed raw direction (+0x22fc) == d,C,1,7,2,8200 ; 8194 ; 16392
+40,0x28,input,DIR_PRESSED_IS,d,pressed 3D direction (+0x2310) == d,C,1/3,349,27,4106 ; 4104 ; 4100
+42,0x2a,combat,HIT_SIDE_TEST,v,tests the hit side class (+0x3b4c) of the contact,H,1,5099,27,2 ; 0 ; 3
+43,0x2b,input,COMMAND_STRICT,command id,"sc3_input_command_match(self, cmd, 1) (0x1d8578), strict window",C,1,2555,27,83 ; 7 ; 4
+44,0x2c,input,COMMAND_RELAXED,command id,"sc3_input_command_match(self, cmd, 0)",C,1/3,6994,27,42 ; 44 ; 45
+45,0x2d,input,GUARD_INPUT,mode 0..2,mode 0: flag 1 = guard held; mode 1: neutral-guard rule with flag 0x36; mode 2: 0x1e65f0; sets +0x3a9c bit,L,1,12581,28,0 ; 2 ; 1
+46,0x2e,anim,CHANNEL_SPEED_SIGN,v (0 / 1 / -1),the running channel's speed +0x30 is 0 / > 0 / < 0,C,1,317,27,1
+47,0x2f,misc,ROUND_STATE_GE3,-,!( +0x5254 < 3 ),H,0,768,2,
+48,0x30,combat,OPP_ATTACK_KIND_IS,kind,the opponent's current attack record +0x34 == kind (uses +0x3b58 while comboed),C,1,3025,27,2 ; 1 ; 4
+49,0x31,combat,ATTACK_KIND_IS,kind,own current attack record +0x34 == kind,C,1,1890,27,2 ; 1 ; 4
+51,0x33,combat,ATTACK_FLAGS_AND,mask,own attack record +0x32 & mask,C,1,3029,27,2 ; 1 ; 8
+53,0x35,combat,OPP_HIT_CLASS_IS,"[c1, c2...]","opponent hit-strength class (+0x3a68) in the list, or >= 2 without arguments",C,0/1,68,18, ; 8
+58,0x3a,round,MATCH_POINT,-,"both fighters one round from the match (rounds won +0x39c8 >= needed +0x39cc - 1, FUN_001a1dd8); 0 in scenes 6 / 8 [corrected: not a random]",C,0,486,27,
+60,0x3c,state,OPP_FIGHTER_ID_IS,id,opponent fighter id == id,C,1,2397,29,12 ; 18 ; 8
+62,0x3e,misc,IS_HUMAN_PAD,-,fighter+0x22c6 == 1,L,0,818,27,
+64,0x40,round,ALIVE,-,life >= KO threshold,C,0,413,27,
+65,0x41,anim,NEXT_MOTION_PENDING,-,a next motion is queued on the channel (+0x64 / +0x52 != -1),L,0,4055,27,
+66,0x42,geometry,REL_BEARING_IN_ARC,"from, to",relative bearing +0x3b38 in arc (see 19),C,2,2042,27,"90,-90 ; -90,90 ; 90,180"
+68,0x44,geometry,BODY_X_TILT_IS,v,"fighter+0x43a8 == v: the quarter class 0..3 of the pitch of slot 2's x axis (FUN_001d95f0 in the 2ND task, hysteresis 3/16 / 1/16 turn)",C,1,1863,27,0 ; 2 ; 3
+69,0x45,geometry,BODY_Z_TILT_IS,v,fighter+0x43aa == v: the quarter class 4..7 of the negated pitch of slot 2's z axis (FUN_001d95f0),C,1,3834,27,7 ; 5 ; 4
+70,0x46,misc,FLOAT_43BC_POSITIVE,-,fighter+0x43bc > 0,H,0,1134,27,
+72,0x48,state,FIGHTER_CLASS_IS,v,class of the opponent character id (two groups; inverted when opp flag +0x239c) == v,H,1,2,1,1
+73,0x49,combat,CONTACT_VALUE_3B8A,[v],"recorded contact value +0x3b8a: no arg = >= 0 flag, with arg == v (guard-impact timing data)",L,0/1,864,27, ; 0 ; 1
+74,0x4a,combat,CONTACT_VALUE_3B8C,[v],same for +0x3b8c,L,0/1,888,27, ; 0 ; 1
+75,0x4b,combat,CONTACT_VALUE_3A40,[v],same for +0x3a40,L,0/1,1108,27, ; 0 ; 1
+76,0x4c,combat,CONTACT_VALUE_3A42,[v],same for +0x3a42,L,0/1,1216,27, ; 0 ; 1
+78,0x4e,combat,CONTACT_DELTA,[v],+0x3a42 - +0x3b8a (> 0 or == v),L,1,270,27,0 ; 1 ; 2
+81,0x51,flags,FLAG_2396,-,byte +0x2396,C,0,40,6,
+84,0x54,anim,MOTION_ENDING,-,channel +0x28: 1 while the ending motion's script runs (FUN_001b45d8),C,0,62571,54,
+85,0x55,script,LAST_RESULT,-,DAT_00423994 (result of the previous script op),L,0,785,27,
+87,0x57,geometry,BONE_ON_GROUND,bone,"ground contact of a collision shape / bone (0x1c9770), false while rising",L,1,21951,27,5 ; 17 ; 21
+89,0x59,misc,FEMALE_IS,v,"the female byte +6 of the fighter's info record (+0x234c, `04` 2.3) == v; the common motion 0 picks its VS pose 4 / 5 by it, 6 / 7 for 1 (`03` 2.3 ""The load"") [corrected 2026-12-10: earlier ""byte 6 of the character package header"", H]",C,1,394,29,0 ; 1
+90,0x5a,misc,OPP_FEMALE_IS,v,same for the opponent,C,1,114,27,0 ; 1
+91,0x5b,scene,PAUSE_FLAG,v,DAT_00419e40 != 0 (v != 0) / == 0,L,1,6974,31,0
+92,0x5c,scene,GAME_SCENE_IS,id,"DAT_00419d1e == id (game mode scene, doc 03)",C,1,271,27,14 ; 18 ; 20
+93,0x5d,geometry,OPP_BEARING_FROM_OPP_IN_ARC,"from, to",bearing +0x3b34 of the opponent in the arc,C,2,117,27,"35,-35 ; -60,60 ; 120,-120"
+95,0x5f,flags,PREV_FLAG_SET,index,previous-frame copy flag (+0x23c6+index),C,1,257,27,34 ; 51 ; 57
+97,0x61,flags,OPP_PREV_FLAG_SET,index,same for the opponent,C,1,11,2,4 ; 32 ; 18
+98,0x62,flags,OPP_PREV_FLAG_CLEAR,index,opp previous flag == 0,C,1,57,27,34 ; 35 ; 3
+101,0x65,misc,WORD_4270_IS,v,fighter+0x4270 == v,H,1,351,27,4 ; 1 ; 2
+102,0x66,flags,FLAG_RISING,index,flag delta (+0x2472+index) == 1: set this frame,C,1,324,27,51 ; 41 ; 38
+103,0x67,flags,FLAG_FALLING,index,flag delta == -1: cleared this frame,C,1,491,27,32 ; 49
+107,0x6b,state,RESOURCE_ID_IS,id,"resource fighter id (+0x2322, after the 0x26-0x2a base-id mapping) == id",C,1,25157,29,22 ; 4 ; 21
+111,0x6f,round,LIFE_BELOW_OPP,-,self life*scale < opponent life*scale,C,0,2,1,
+115,0x73,scene,STAGE_IS,id,stage id (DAT_00419c8c) == id,C,1,536,27,8 ; 7 ; 13
+116,0x74,misc,BYTE_23B6,-,returns byte +0x23b6,H,0,108,27,
+117,0x75,state,WEAPON_IS,v,"weapon id (+0x235a, spawn parameter 5) == v",C,1,216,27,0 ; 1 ; 4
+119,0x77,rules,BATTLE_RULE,id,"battle rule `id` on the fighter's side (the word [side x 99 + id] of DAT_00465fd4 under the side's slot mask DAT_00465fd0, formats/stage-geometry.md 6; read only while DAT_0041a7f4 says a rule is set, else false) [corrected: not a training option]",C,1,11988,27,16 ; 43 ; 7
+120,0x78,rules,OPP_BATTLE_RULE,id,the same on the opponent's side,C,,0,0,
+121,0x79,misc,ALWAYS_FALSE,-,placeholder id: the handler returns 0,C,1,54,27,1 ; 2
+122,0x7a,scene,NTSC_IS,[v=1],DAT_00399558 == v (0 = 60 Hz / 1 = 50 Hz mode),C,0,750,27,
+123,0x7b,round,LIFE_AT_LEAST,percent,life >= percent * 240 / 100,C,1,140,27,100 ; 50 ; 6
+124,0x7c,round,ROUND_RESULT_IS,group,"round result code (+0x39d8) in group: 1 {1,2,10 win-type}, 3 {3, 0xb ring-out}, 4 {4, 0xc time up}, else exact",L,1,14,7,3
+125,0x7d,misc,WORD_51E8_IS,v,fighter+0x51e8 == v,H,1,83,27,3
+126,0x7e,round,CLOCK_ELAPSED_GE,seconds,round clock elapsed >= seconds,L,1,2,1,15
+127,0x7f,misc,RANDOM_PERCENT,percent,random(0..1) <= percent / 100 (0x154d68),L,1,35,29,50
+128,0x80,misc,FIGHTER_SIGN_1E140,v,"sign bit tests of the words at +0x1e140 (v 0 = >= 0, 1 = < 0)",H,1,16,2,0
+130,0x82,misc,FIGHTER_SIGN_1E13C,v,same for +0x1e13c,H,1,8,2,1
+132,0x84,input,COMMAND_MODE2,command id,"sc3_input_command_match(self, cmd, 2)",C,1,2,1,101
+133,0x85,state,CLASS_IS,v,"the class byte +7 of the fighter's info record (+0x234c, `04` 2.3; FUN_001b1bf8 = B03 0x1b1c38: lw / jr / lb 7) == v; every one of the scripts' uses asks 8 (a console-mode class), false for every arcade fighter (2, the bosses too) [corrected 2026-12-11: earlier ""0x1b1bf8() == v (battle sub-phase)"", L]",C,1,488,29,8
+134,0x86,state,OPP_CLASS_IS,v,same for the opponent; no script uses it,C,,0,0,
+135,0x87,misc,WORD_2348_IS,v,fighter+0x2348 == v,H,1,351,27,0 ; 1 ; 2
+142,0x8e,state,SECONDARY_STATE_IS,id,fighter+0x232e == id (a stance/sub-state word; its role is unresolved),L,1,4,1,0 ; 1 ; 8
+143,0x8f,anim,NEXT_MOTION_QUEUED,[mask],channel(s) in mask have +0x52 != -1 (queued next motion),C,0,31,4,
+145,0x91,input,OPP_PATTERN_ALL_PRESSED,"p1, ...",query 37 on the opponent,C,1,1,1,4106
+147,0x93,input,OPP_BUTTONS_PRESSED_WITHIN,"pattern, frames",query 6 on the opponent,C,1,1,1,-32767
+1000,0x3e8,vfx,CYCLE_A,-,"0x213e60 (B03 0x213978): the fighter's cycle counter 1 .. n (n = 3 / 2 / 1 by the byte table B03 0x43f470, capped at 2 for class byte 3 or an id above 0x27 on a resource below it), stepped once per VSync count (the stamp is the query's) - not an effect slot's state; `MotionQuery._cycle`",C,0,82,27,
+1001,0x3e9,vfx,CYCLE_B,-,0x213fb8 (B03 0x213ad0): the same with the table B03 0x43f4d0 (4 / 3 / 1) and 1 off the limit for class byte 3,C,0,82,27,
+2000,0x7d0,state,WALL_CLASS_IS,v,"surface class (word +0xc >> 3) of the wall polygon the stage push touched last (DAT_004269a8[slot], 0x1bfc38) == v",C,1,234,27,2 ; 0 ; 13
+2001,0x7d1,state,WALL_ANGLE_IN,"lo, hi","lo <= the move's bearing against that wall's normal (degrees - 180, DAT_00426978[slot], 0x1bfc90) <= hi",C,2,198,27,"-30,30 ; -70,70 ; -55,55"
+2002,0x7d2,state,POINT_ON_GROUND,point id,"FUN_00283540 [corrected 2026-10-31: not ""sound playing""]: the fighter's point `id` (0..0x1f a matrix slot, 0x20..0x2c a body probe, 0x2d..0x31 the extents, 0x10c the middle of slots 21 / 17, 0x103 / 0x104 a weapon tip) is over ground: the surface class under it (any polygon, FUN_001c28d8 mode 2) is not 12 (ring-out), and always without a stage table; ported (`StagePush.point_on_ground`)",C,1,537,29,21 ; 17 ; 259
+2003,0x7d3,state,WALL_TURN_IN,"lo, hi","lo <= the wall normal's bearing off the facing (degrees, DAT_00426988[slot], 0x1bfce8) <= hi",C,2,459,27,"-30,30 ; -45,45 ; -135,-45"
+2004,0x7d4,state,WALL_CRACKED,-,"a breakable wall cracked under the fighter (the crack frame DAT_004269f8[slot] != 0, 0x1bfd10)",C,0,108,27,
+2005,0x7d5,state,WALL_KIND,-,"that wall polygon's kind (word +0xc & 7): 1 -> 2, 5 -> 1, else 0 (0x1bfd30)",C,0,220,27,
+3002,0xbba,combat,CONTACT_VALUE_3A44,[v],recorded contact value +0x3a44,L,0,1,1,
+3003,0xbbb,combat,CONTACT_VALUE_3A46,[v],recorded contact value +0x3a46,L,0,79,26,
+3005,0xbbd,combat,ATTACK_DAMAGE_AT_LEAST,damage,"damage of the attack that hit (record +0x3b50 +0x3a, else *(+0x3b54)) >= value [corrected: at least]",C,1,3,1,20 ; 23 ; 21
+3006,0xbbe,state,FIGHTER_CLASS_IS_SELF,v,same as 72 for this fighter,H,1,108,27,1
+4001,0xfa1,scene,EVENT_TIME_WINDOW,"t, [t2]","FUN_002906f0 on the event clock (A10 0x41a890: +0 now, +4 the previous step, 1/300 s = 5 a frame): the step covers frame t, lo < 5t <= hi with lo / hi the two clocks in order; with t2 it overlaps t .. t2 (5t <= hi and lo < 5 t2); 0x7fff is an open bound; the block stays 0 in a bout, so only t = 0x7fff holds there; the a3 scripts' time gate (6438 calls in 90 scenes); ported (`MotionQuery._event_window`) [corrected: not an object query]",C,1,12397,28,?
+4002,0xfa2,scene,EVENT_BYTE_0C,[v],"the event block's byte +0xc (== v), the byte command 4013 sets",C,,0,0,
+4003,0xfa3,scene,EVENT_TIME_WINDOW_B,"t, [t2]",the same window as 4001,C,,0,0,
+4004,0xfa4,scene,EVENT_SCENE_SLOT,[v],"DAT_0041a6a0 (== v): the a3 scene slot the battle load plays instead of a stage when it is 0x40 or more (FUN_00199238); scene 8's init (FUN_001a7138) sets 0xffff outside modes 0xf / 0x13, which the arcade never stores",C,1,2700,27,73 ; 64 ; 98
+4005,0xfa5,scene,EVENT_COUNTER,-,"DAT_0041a6a2, the word command 4024 sets [corrected 2026-11-21: named COUNTER_41A6A2, H]",C,0,6156,27,
+4006,0xfa6,state,FIGHTER_ID_IN_LIST,"[id1, id2...]",fighter id in the list (no arg: returns the id),C,1/2/3/4/5/6/8/9/11,10665,27,"14 ; 37,45 ; 5"
+4007,0xfa7,scene,EVENT_TIME_FRAMES,-,"the event clock in frames: +0 / 5 truncated toward zero, as s16; a3: 50 calls in 2 scenes",C,,0,0,
+4008,0xfa8,scene,EVENT_BYTE_12,-,"the event block's byte +0x12 (argc 1 only, else 0), the byte command 4032 sets",C,,0,0,
+4009,0xfa9,state,OPP_FIGHTER_ID_IN_LIST,"[id1, id2...]",same for the opponent,C,1/2/3/4/5/7/10,1269,27,17 ; 7 ; 6

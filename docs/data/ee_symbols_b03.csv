@@ -1,0 +1,238 @@
+a10_address,b03_address,name,confidence,port_status,notes
+0x00100000,0x00100000,sc3_crt0,confirmed,exact,clears GPR/FPR upper halves and .bss; SetupThread/SetupHeap; calls 0x322ea8 then main
+0x00100250,0x00100250,sc3_syscall_stub_0x23,confirmed,similar,one-instruction syscall stub; NOT the main thread root (doc 02 error)
+0x00109f90,0x00109f90,sc3_vu1_program_select,confirmed,exact,flag 0x40000 selects microcode A (0x38ca90) else B (0x38ef90)
+0x0010cdd0,0x0010cdd0,sc3_dma_send,likely,exact,
+0x0010eb70,0x0010eb70,sc3_dma_ring_init,likely,exact,
+0x00117708,0x00117708,sc3_texpack_dma_bind_desc,confirmed,exact,"(dma, pack, desc index) -> ref tag to the descriptor GIF packet + VIF DIRECTHL"
+0x00117848,0x00117848,sc3_texpack_dma_upload_groups,confirmed,exact,"(dma, pack, first group, count) -> one DMA call per A record master list"
+0x00117aa8,0x00117aa8,sc3_texpack_dma_upload_group_mask,confirmed,exact,"(dma, pack, u64 mask, count) -> DMA call for every group whose bit is set"
+0x00118d40,0x00118d40,sc3_texpack_link,confirmed,exact,"turns the pack offsets (A/B/C tables, chains) into pointers; relocates segments to their bases"
+0x00119410,0x00119410,sc3_texpack_segment_list,confirmed,exact,"(pack, group, segment) -> master list: segment 0 = A word 0, segment s = node s-1 of the A word 1 list"
+0x001194f8,0x001194f8,sc3_texpack_relocate_segment,confirmed,exact,"(pack, group, segment, new base, old base): moves TBP0/CBP of descriptors with byte +9 == group and byte +0xb >> 4 == segment"
+0x00128500,0x00128500,sc3_task_run,confirmed,exact,"runs init/update/kill states of all tasks, current task in scratchpad 0x70000020+4"
+0x00128bb0,0x00128bb0,sc3_task_create,confirmed,exact,"(parent, flags, priority, name, a, b, c): links node into priority-sorted task tree"
+0x00129310,0x00129310,sc3_task_kill_current,likely,exact,
+0x00129338,0x00129338,sc3_scene_task_start,likely,exact,creates the scene task from table row (init/update/exit)
+0x0012cbd8,0x0012cbd8,sc3_gs_clear_buffers,hypothesis,exact,sets FBP/ZBP clear packets (0x6c00/0x7200)
+0x0012d1d8,0x0012d1d8,sc3_system_init,confirmed,exact,"IOP/GS/DMA/FS/sound init, task manager alloc, timer calibration, NTSC/PAL constants"
+0x0012db20,0x0012db20,sc3_frame,confirmed,exact,per-frame: sync + tasks per view + display list + GS kick + flip + wait; returns 1 to continue
+0x0013a7c0,0x0013a7c0,sc3_display_mode_setup,likely,exact,builds GS DISPFB/DISPLAY/PMODE words (0x39a1c0)
+0x00141fc8,0x00141fc8,sc3_display_flip,likely,exact,calls display setup via tables 0x39a210-0x39a240
+0x00148228,0x00148228,sc3_malloc,likely,similar,allocator object 0x39bf60
+0x0014a7e0,0x0014a7e0,sc3_model_tex_place_stage,likely,exact,stage mode: segments of group 0 alternate between 0x2c40 and 0x3800; group 2 -> 0x3e00
+0x0014a8e8,0x0014a8e8,sc3_model_tex_place_player,likely,exact,"CHAR model of player n: groups 0 and 1 -> 0x2c40 (P1) / 0x3800 (P2), group 2 -> 0x3d00 - 0x100 n"
+0x0014f2e8,0x0014f2e8,sc3_iop_gs_bringup,likely,exact,IOP reboot+IRX load+GS PMODE+DMA channel pointers
+0x0014f628,0x0014f628,sc3_alloc_impl,likely,exact,
+0x00150168,0x00150168,sc3_load_olk_slot,confirmed,exact,"(channel, archive idx, slot, dest, handle, task_out, prio, prio2): job LL%c%c:%03d"
+0x00150670,0x00150670,sc3_fs_init,confirmed,exact,"file system init: FLISTD.TXT, INTC2 vsync handler, olk archive table 0x39e7a0"
+0x00150808,0x00150808,sc3_cdvd_read_request,likely,exact,async read submit
+0x00151518,0x00151518,sc3_olk_read,likely,exact,computes DVD position from cached olnk directory (entry stride 16) and queues cdvd read via 0x150808
+0x00151710,0x00151710,sc3_fs_name_for_slot,likely,exact,returns name ptr for slot or 0x39e870 default
+0x00152518,0x00152518,sc3_fs_task_root_first,confirmed,exact,task name Root1st
+0x00152688,0x00152688,sc3_fs_task_root_reload,confirmed,exact,task name RootReld
+0x001527a0,0x001527a0,sc3_fs_task_inside_first,confirmed,exact,task name Insd1st (nested directory)
+0x00152ea8,0x00152ea8,sc3_build_dev_paths,confirmed,exact,"selects host0:~/sc3ac/product, /data/ps2 or cdrom0:/irx/ roots"
+0x00153088,0x00153088,sc3_iop_reboot,confirmed,exact,IOPRP301.246 reboot from mc0: (strings reboot_iop)
+0x00153150,0x00153150,sc3_load_irx_pack,confirmed,exact,IRXPK246.301 + module table at 0x39ec98
+0x00153420,0x00153420,sc3_read_packfile,confirmed,exact,module_manager_t::read_packfile (dwmoduleman.cpp)
+0x00153518,0x00153518,sc3_read_nlzpackfile,confirmed,exact,module_manager_t::read_nlzpackfile
+0x00153728,0x00153728,sc3_load_module_from_pack,confirmed,exact,load module from pack: %s argc=%d
+0x001538a0,0x001538a0,sc3_pack_search_file,confirmed,exact,search file: %s not found
+0x00174e18,0x00174e18,sc3_cmd_exec,C,exact,native 2/3 command executor (shared with event scripts)
+0x0018d130,0x0018d130,sc3_mscript_query,C,exact,native 0/1 query function
+0x001907f8,0x001907f8,sc3_text_get,likely,exact,text id (slot<<24|idx) to string
+0x00191a20,0x00191a20,sc3_text_bank_register,confirmed,exact,"(slot, bank ptr, lang) -> 0x3dd720 table"
+0x00191a90,0x00191a90,sc3_text_banks_from_langfile,likely,exact,registers the 8 tables of an a2 language file
+0x00191be0,0x00191be0,sc3_font_slot_for_language,confirmed,exact,returns a2 slot 0x11 (ja/default) or 0x12 (language 7)
+0x00191ca0,0x00191ca0,sc3_lz_decode,confirmed,similar,flag-byte LZ (11-bit offset/5-bit length)
+0x001922e0,0x001922e0,sc3_main,confirmed,exact,"main loop: system_init, then while(sc3_frame()==1) sc3_sound_frame()"
+0x00192360,0x00192360,sc3_main_pre_init,confirmed,exact,"resets language DAT_00419d7c, builds dev/host path table via 0x152ea8"
+0x00192398,0x00192398,sc3_main_post_init,confirmed,similar,empty in A10
+0x00199e40,0x00199e40,sc3_scene_goto,confirmed,exact,"(scene id, delay frames) request next scene"
+0x00199e70,0x00199e70,sc3_scene_start,confirmed,exact,immediate scene start; updates DAT_0041ad10/DAT_0041ad08
+0x0019a4d8,0x0019a4d8,sc3_match_state_reset,likely,exact,
+0x0019ae78,0x0019ae78,sc3_scene_table_lookup,confirmed,exact,"table at 0x41b5b8, 16-byte rows {id, init, update, exit}"
+0x0019afa0,0x0019afa0,sc3_scene01_update_boot,likely,exact,scene 1: select text bank and load language files
+0x0019b278,0x0019b278,sc3_scene02_update_setup,confirmed,similar,scene 2: SETUP/STATUS/TTL SOULCALIBUR III screen
+0x0019b720,0x0019b720,sc3_scene0d_update_namco_logo,likely,exact,
+0x0019b918,0x0019b918,sc3_scene34_update_produced_by,likely,exact,
+0x0019ba90,0x0019ba98,sc3_scene0a_update_attract_demo,likely,similar,calls 0x2861a0
+0x0019bb20,0x0019bb28,sc3_scene06_update_title,likely,exact,title/attract master screen
+0x0019c150,0x0019c158,sc3_scene10_update_password,likely,exact,Passwd task
+0x0019c938,0x0019c940,sc3_scene24_update_projectsoul_logo,likely,exact,
+0x0019cac8,0x0019cad0,sc3_scene1d_update_adx_logo,likely,exact,
+0x0019cc00,0x0019cc08,sc3_scene0e_update_join_check,hypothesis,exact,
+0x0019ce08,0x0019ce10,sc3_scene31_update_clock_error,confirmed,exact,CLOCK ERROR / PRESS START
+0x0019cf98,0x0019cfa0,sc3_scene32_update_battery_error,confirmed,exact,BATTERY ERROR / PRESS START
+0x0019d720,0x0019d728,sc3_start_battle,likely,exact,"(mode, player): profile 4, init fighter blocks, goto scene 0xb"
+0x0019d990,0x0019d998,sc3_hud_credit_prompts,confirmed,weak,coin/start/join/stage/battle prompts per player
+0x0019f678,0x0019f6b8,sc3_set_game_mode,confirmed,exact,sets DAT_00419d1e and resets match globals
+0x001a1a28,0x001a1a68,sc3_next_stage,confirmed,exact,"standard-mode route: battle 8 -> stage 4, 9 -> stage 0xb, else opponent home stage / random unused"
+0x001a1f00,0x001a1f40,sc3_life_reset,C,exact,life start = min(240 240*scale)
+0x001a4d38,0x001a4d78,sc3_mem_arena_init,confirmed,exact,allocates 0x16b2800 byte arena (DAT_00422384)
+0x001a4de0,0x001a4e20,sc3_mem_pool_clear,likely,exact,
+0x001a4e38,0x001a4e78,sc3_mem_pool_define,likely,exact,"(pool, name, address, size)"
+0x001a4eb0,0x001a4ef0,sc3_mem_pool_reset,confirmed,exact,cursor = start
+0x001a4ec8,0x001a4f08,sc3_mem_profile_select,confirmed,exact,"carves arena into named pools (SYSTEM_DATA, MODEL, MOTION, STAGE ...)"
+0x001a5c20,0x001a5c60,sc3_container_chunk,C,exact,chunk accessor of u32 count+offset container
+0x001a7138,0x001a7178,sc3_scene08_init_battle,confirmed,exact,memory profile 4
+0x001a73b8,0x001a73f8,sc3_scene08_update_battle,confirmed,exact,
+0x001a7b18,0x001a7b58,sc3_life_ko_threshold_init,C,exact,+0x3a14 = scale*0
+0x001a8d60,0x001a8da0,sc3_battle_set_phase,C,exact,"(phase,arg,flag): DAT_00419d28=phase, phase timer=-1"
+0x001a8f18,0x001a8f58,sc3_battle_hud_audio_fade,L,exact,per-frame audio/hud scale in fight phase
+0x001a9110,0x001a9150,sc3_battle_phase_dispatch,C,exact,calls PTR_LAB_00422f90[DAT_00419d28]() each frame; loops while handler returns 1
+0x001a9748,0x001a9788,sc3_phase6_handler,L,exact,sets DAT_00419d30=0x168
+0x001a9cf0,0x001a9d30,sc3_phase7_handler,L,exact,sets DAT_00419d30=0x1e0
+0x001aa8d0,0x001aa910,sc3_phase1_round_intro,C,exact,phase 1: round intro; duration DAT_00419d30=0x78 (0x9b special)
+0x001aae10,0x001aae50,sc3_phase2_fight,C,exact,phase 2: fight; clock tick + round end check
+0x001abb68,0x001abba8,sc3_phase3_round_end,L,exact,phase 3 KO/round-end sequence
+0x001ac340,0x001ac380,sc3_phase4_handler,L,exact,phase 4 (6.7KB)
+0x001ade30,0x001ade70,sc3_phase5_handler,L,exact,
+0x001aedb0,0x001aedf0,sc3_fighters_init_round_all,C,exact,
+0x001aee10,0x001aee50,sc3_fighter_init_round,C,exact,per-round fighter setup; start pos 140.0/500.0
+0x001af948,0x001af988,sc3_round_end_decide,C,exact,decides KO/ring-out/time-up/double KO -> DAT_00419d4a
+0x001b0c80,0x001b0cc0,sc3_timer_reset,C,exact,"(seconds,delta,flag): loads round clock DAT_00419d94"
+0x001b2de8,0x001b2e28,sc3_native_next_motion,C,exact,natives 5-8
+0x001b3080,0x001b30c0,sc3_native_call_script,C,exact,native 13
+0x001b31c0,0x001b3200,sc3_native_commit_transition,C,exact,native 22
+0x001b3680,0x001b36c0,sc3_event_queue_run,C,exact,runs due events of channel queue
+0x001b3730,0x001b3770,sc3_native_schedule,C,exact,native 4/25
+0x001b3870,0x001b38b0,sc3_set_flag,C,exact,"(fighter,idx,val,mode): fighter.u8[0x2370+idx]"
+0x001b39d0,0x001b3a10,sc3_set_opp_flag,C,exact,
+0x001b3cd8,0x001b3d18,sc3_set_value,C,exact,"(fighter,idx,val,mode): fighter.u16[0x2574+2*idx]"
+0x001b3d68,0x001b3da8,sc3_set_blend_channel,C,exact,
+0x001b3da0,0x001b3de0,sc3_apply_blend_channels,C,exact,
+0x001b3df8,0x001b3e38,sc3_native_set_blend,C,exact,native 12
+0x001b4078,0x001b40b8,sc3_motion_pending_transition,C,exact,applies queued NEXT_MOTION
+0x001b41e0,0x001b4220,sc3_motion_step,C,weak,per-frame channel update
+0x001b4518,0x001b44f0,sc3_motion_commit_script,C,exact,
+0x001b4710,0x001b46e8,sc3_motion_start,C,exact,"(speed,fighter,channel,motionId,...)"
+0x001b5798,0x001b5770,sc3_motion_script_ptr,C,exact,"(fighter,motionId) -> script address"
+0x001b57e8,0x001b57c0,sc3_time_expr,C,exact,resolves >=0x6000 time expressions
+0x001b6df0,0x001b6dc8,sc3_native_random,C,exact,native 35
+0x001b6e68,0x001b6e40,sc3_mscript_reg_get,C,exact,
+0x001b6f20,0x001b6ef8,sc3_mscript_push,C,exact,
+0x001b6f50,0x001b6f28,sc3_mscript_pop,C,exact,
+0x001b7108,0x001b70e0,sc3_mscript_reset,C,exact,clears registers at round start
+0x001b71e8,0x001b71c0,sc3_mscript_run,C,exact,motion script byte-code VM
+0x001b7ac8,0x001b7aa0,sc3_mscript_start,C,exact,
+0x001bab80,0x001bab58,sc3_stage_ground_query,C,exact,
+0x001bb018,0x001baff0,sc3_plane_height,L,exact,
+0x001cb1e8,0x001cb1c0,sc3_collision_pass,L,exact,fills contact lists fighter+0x3df0
+0x001d4318,0x001d42f0,sc3_scene25_update_digest,likely,exact,DIGEST MODE overlay
+0x001d5d68,0x001d5d40,sc3_roster_row,confirmed,exact,fighter id -> 10-byte row of 0x4c4650 via u16 map 0x4c477e
+0x001d5d98,0x001d5d70,sc3_char_pkg_slot,confirmed,exact,"a5 CHAR slot = (s0|s1) + min(k,n)"
+0x001d5e28,0x001d5e00,sc3_weapon_pkg_slot,confirmed,exact,a5 WEAP slot = row.s3 + costume
+0x001d5f38,0x001d5f10,sc3_motion_slot,confirmed,exact,a5 KH11 slot = row.s4 (aliases for ids 0x26-0x2a)
+0x001d60c8,0x001d60a0,sc3_fighter_ready,L,exact,
+0x001d6280,0x001d6258,sc3_fighter_spawn,C,exact,"(slot,fighterId,costume,prioBase,weapon): creates tasks %dP_1ST / %dP_2ND"
+0x001d72b0,0x001d7288,sc3_fighter_task_1st,C,similar,per-frame fighter update (pad/AI/motion/physics)
+0x001d7ff8,0x001d7fd8,sc3_pad_to_buttons,C,exact,pad word -> A=1 B=2 K=4 G=8 start=0x10
+0x001d8040,0x001d8020,sc3_fighter_clear_pad,L,exact,
+0x001d8080,0x001d8060,sc3_fighter_read_pad,C,exact,copies slot pad into fighter+0x22d8; decodes direction/buttons
+0x001d84d0,0x001d84b0,sc3_fighter_pad_aux,L,exact,
+0x001d9838,0x001d9818,sc3_guard_decide,L,exact,guard stance vs attack flags
+0x001da030,0x001da010,sc3_hit_resolve_contacts,L,exact,
+0x001daac0,0x001daaa0,sc3_hit_class,L,exact,
+0x001dacc0,0x001daca0,sc3_fighter_task_2nd_hitreact,C,exact,hit reaction/damage pass
+0x001dc898,0x001dc878,sc3_hit_sparks,C,exact,"hit effect dispatcher of the 2ND task: the contact bytes in the order of 0x429ae0 / af8 / b10 / b28, one effect per contact code"
+0x001dfb90,0x001dfb88,sc3_player_set_fighter,likely,exact,fills player struct ids (+0x2320..+0x236c) from fighter info
+0x001dfd80,0x001dfd78,sc3_fighter_info,confirmed,exact,pointer table 0x428bc8 (0x28-byte structs)
+0x001dfdb8,0x001dfdb0,sc3_fighter_home_stage,confirmed,exact,field +0x12 of the fighter-info struct
+0x001e1cf0,0x001e1ce8,sc3_format_mdl_name,confirmed,exact,MDL:%02x %1dP
+0x001e20e8,0x001e20e0,sc3_wpnmdl_task_update,confirmed,exact,loads a5 WEAP slot
+0x001e2460,0x001e2458,sc3_wpnmdl_task_create,confirmed,exact,task WPNMDL (weapon model package)
+0x001e28c0,,sc3_patch_byte,C,unmapped,
+0x001e28e8,0x001e28e0,sc3_fighter_load_state_machine,C,weak,loading state machine + balance patches
+0x001e28e8,0x001e28e0,sc3_player_load_task_update,likely,weak,"motion/model load state machine, runtime patches (FUN_001e28c0) for fighters 2,5,6,0xd,0xe,0x11,0x15,0x1a,0x1e,0x22.."
+0x001e33d0,0x001e2ee8,sc3_format_mot_name,confirmed,exact,MOT:%02x
+0x001e5590,0x001e50a8,sc3_life_update,C,exact,
+0x001e59c8,0x001e54e0,sc3_apply_damage_pool,C,exact,life -= min(pool pct*total) * scale
+0x001e5be0,0x001e56f8,sc3_life_add,C,exact,
+0x001e5cb0,0x001e57c8,sc3_set_round_result,C,exact,
+0x001e5d48,0x001e5860,sc3_add_round_win,C,exact,
+0x001e8b30,0x001e8648,sc3_stun_attack_setup,C,exact,motion start with an attack: +0x3a74..+0x3a88 by the stun level
+0x001e8c08,0x001e8720,sc3_stun_damage_factor,L,exact,
+0x001e8d50,0x001e8868,sc3_fighter_info_field10,likely,similar,
+0x001e93e0,0x001e8ef8,sc3_has_alt_voice,confirmed,exact,row field +4
+0x001e94f8,0x001e9010,sc3_stage_id_valid,confirmed,exact,id < 0x38
+0x001e9558,0x001e9070,sc3_stage_variant_count,confirmed,exact,
+0x001e9600,0x001e9118,sc3_stage_slot,confirmed,exact,a4 slot = base[stage]+7*variant
+0x001e96c0,0x001e91d8,sc3_stage_slot_ex,confirmed,exact,adds +1/+3 (camera tracks)
+0x001e9d38,0x001e9850,sc3_stage_load_task,likely,exact,STAGE / STAGE HIT / STAGE LIGHT / STAGE SOUND / STAGE VMD loaders
+0x001ea6e8,0x001ea200,sc3_stage_valid_for_random,likely,exact,
+0x001ea790,0x001ea2a8,sc3_clock_add,C,exact,clock struct add ticks
+0x001ea810,0x001ea328,sc3_clock_sub,C,exact,clock struct subtract ticks; returns 1 when expired
+0x001efb10,0x001ef628,sc3_wind_root_create,likely,exact,task WindRoot
+0x001f0e90,0x001f09a8,sc3_profile_id_for_fighter,confirmed,exact,0x42b490 u8 map; 0x3e = none
+0x001f0f38,0x001f0a50,sc3_profile_record,confirmed,exact,0x42a800 + id*16
+0x001f0f78,0x001f0a90,sc3_profile_name_upper,confirmed,similar,
+0x001f0fa8,0x001f0ac0,sc3_profile_name_full,confirmed,similar,
+0x001fcfd0,0x001fcae8,sc3_shadowrs_task_create,likely,exact,task ShadowRS
+0x001fda98,0x001fd5b0,sc3_pad_remap_buttons,L,exact,per-player button remap via 0x42f518/0x42f548/0x55bd30
+0x00200200,0x001ffd18,sc3_scene2f_update_staffroll,hypothesis,exact,loads a2 slots 303/304
+0x00204a50,0x00204568,sc3_light_dim_step,C,exact,one side's light dimming ramp (down / hold / back)
+0x00204d48,0x00204860,sc3_fx_light_create,C,exact,effect task whose object is a dynamic light of the stage light list
+0x00205130,0x00204c48,sc3_fx_light_update,C,exact,"effect light: flicker kinds, decay, weight"
+0x00207840,0x00207358,sc3_fx_emit_ring,C,exact,sprite emitter of class 0x25: 32-segment annulus
+0x0020c140,0x0020bc58,sc3_fx_burst,C,exact,sprite burst of a hit class (class table 0x43dc70)
+0x0020cab8,0x0020c5d0,sc3_fx_emit_disc,C,exact,sprite emitter of class 0xb: disc of 16 triangles
+0x002104e0,0x0020fff8,sc3_light_dim_draw,C,exact,draw callback: min of the sides' dimming -> light list channel factors
+0x00210a50,0x00210568,sc3_stun_aura,C,exact,"stun aura by value 19 (light, class 0x18 / 0x3d sparks, class 0x31 streaks)"
+0x00212218,0x00211d30,sc3_hit_contact_point,C,exact,contact point and direction of a hit effect
+0x00212978,0x00212490,sc3_hitfx_hit,C,exact,"contact codes 1 / 9: sparks, light, shock wave, sound"
+0x00212e60,0x00212978,sc3_hitfx_67,C,exact,contact codes 6 / 7
+0x00213130,0x00212c48,sc3_hitfx_2,C,exact,contact code 2
+0x00213250,0x00212d68,sc3_hitfx_4,C,exact,contact code 4
+0x002133b8,0x00212ed0,sc3_hitfx_3,C,exact,contact code 3: spark mesh
+0x00213550,0x00213068,sc3_hitfx_5,C,exact,contact code 5
+0x00216768,0x00216280,sc3_trail_hit_colour,C,exact,weapon trail colour by +0x3b80 (tables 0x4427f8 / 828 / 858 / 888)
+0x00220778,0x00220290,sc3_camera_director,likely,exact,"camera modes 0-0xc, slots at 0x443a70, views at 0x445820"
+0x0022c728,0x0022c240,sc3_ai_rand,L,exact,
+0x0022ce50,0x0022c968,sc3_ai_set_tactic,L,exact,
+0x0022e1c8,0x0022dce0,sc3_ai_think,L,exact,AI mood/tactic selection (5KB)
+0x0022f890,0x0022f3a8,sc3_ai_think2,L,exact,
+0x002354c0,0x00234fd8,sc3_ai_comload,C,exact,"COMLOAD task creation (command table load, string 0x4d0220)"
+0x00235640,0x00235158,sc3_ai_tecload,C,exact,TECLOAD (technique table load)
+0x00235a68,0x00235580,sc3_ai_set_input,C,similar,"(frames,brain,padword)"
+0x00235a78,0x00235590,sc3_ai_clear_sensors,C,exact,
+0x00235b00,0x00235618,sc3_ai_refresh_sensors,C,exact,
+0x00235bc8,0x002356e0,sc3_ai_apply_pad,C,exact,applies brain+0x10d0 pad word and decrements INPUT counter
+0x00235d60,0x00235878,sc3_ai_step,C,exact,AI VM stepper (per frame)
+0x00236068,0x00235b80,sc3_ai_vm_step,C,exact,CPU command-record bytecode interpreter
+0x00242910,0x00242428,sc3_ai_event_query,C,exact,"(cmdbuf,fighter,id 1..0x83): AI situation recognisers 0x23f9e8-0x242d00"
+0x002488d8,0x002483f0,sc3_ai_guard_update,confirmed,exact,AI tactic update of the actions 0x22 / 0x24 / 0x3a (FUN_0024f1e0 cases): counts the guard counters down (5 KB)
+0x00251758,0x00251270,sc3_set_fighter_pad,C,exact,"(history,fighter,padword): hold/press/release edges"
+0x00251840,0x00251358,sc3_fighter_query,C,exact,"(brain,fighter,idx): 47-way AI sensor jump table 0x4d1d60"
+0x0025dbb8,0x0025d6d0,sc3_stageselect_build,hypothesis,exact,builds 30 select cells from table 0x4d3240
+0x00261ef8,0x00261900,sc3_charselect_main,hypothesis,exact,12 KB select-screen function
+0x00265620,0x00265028,sc3_scene0b_init_battle_load,confirmed,exact,
+0x00265c20,0x00265628,sc3_scene0b_update_battle_load,confirmed,exact,tasks CHRSLJOB and STG_MDL; next scene 8
+0x00271868,0x002712a0,sc3_credit_mode,likely,exact,returns 'C'/'F'/'S'
+0x00271a10,0x00271448,sc3_format_credit_text,confirmed,exact,FREE PLAY/SERVICE/CREDIT(S)
+0x00271d08,0x00271740,sc3_format_start_prompt,confirmed,exact,PRESS START/INSERT COIN
+0x00271e78,0x002718b0,sc3_format_join_prompt,confirmed,exact,PRESS P1/P2 START
+0x00272378,0x00271db0,sc3_settings_unpack,confirmed,exact,copies operator-menu values (item table 0x45f3e0) into runtime block 0x55bd48-0x55bd71; language from area code
+0x00272958,0x00272390,sc3_password_encode,likely,exact,XOR stream cipher + checksum (Legend passwords)
+0x00272aa0,0x002724d8,sc3_password_decode,likely,exact,CheckSumError/PassWordError
+0x00272da0,0x002727d8,sc3_cpudata_loader_task,likely,similar,reads mc0:CPUDATA.BIN (dongle)
+0x00274898,0x002742e0,sc3_se_keyon_iop,likely,exact,task KeyOnIop
+0x00276d70,0x002767b8,sc3_loadbgm_task_create,confirmed,exact,task name loadbgm
+0x00276f38,0x00276980,sc3_onmembgm,likely,exact,
+0x00279660,0x002790a8,sc3_sound_tables_init,confirmed,exact,fetches voltable/setable chunks (a2 slot 5 chunks 13/14) and inits sound state
+0x00279cf8,0x00279740,sc3_sound_frame,likely,exact,per-iteration sound-engine update (volume fade slots at 0x53c608)
+0x0027e330,0x0027dd78,sc3_parse_se_table,likely,exact,parses the SE_ name CSV
+0x0028e0f0,0x0028db38,sc3_eventctrl_task_update,likely,exact,task EventCtrl
+0x00293be8,0x00293630,sc3_modeselect_update,confirmed,exact,"3 items: mode table 0x468cc0 {0x1b Legend, 0x01 Standard, 0x1a Training}"
+0x002941c0,0x00293c08,sc3_modeselect_versus_join,likely,exact,second player joins: mode 0x0d
+0x002942b0,0x00293cf8,sc3_scene07_init_modeselect,confirmed,exact,creates task MODESELECT
+0x002943b8,0x00293e00,sc3_text_lookup_in_bank,confirmed,exact,"(1-based id, bank, language) -> string; bank lang 0x10 = 6 languages interleaved"
+0x002a5cf8,0x002a5740,sc3_fx_spark_mesh,C,exact,SHEfSpMe: 15 tumbling pieces
+0x002ab8b8,0x002ab300,sc3_fx_shock_wave,C,exact,SHEfShWa: six ring pieces
+0x002ba260,0x002b9ca8,sc3_rank_name_list,hypothesis,exact,legend/ranking character names
+0x0030a9b8,0x0030a3f8,sc3_scene36_update_results,likely,exact,ResuMana
+0x0031a020,0x00319a60,FlushCache,confirmed,similar,syscall 100
+0x0031a7a8,0x0031a1e8,sc3_create_kernel_top_thread,likely,exact,creates SceKerneltopThread priority 1
+0x00322ea8,0x003228e8,sc3_libkernl_preinit,likely,exact,Sony libkernl/libc init: semaphores SceKernelLibc/LibcEh and syscall patches
+0x00353830,0x00353270,sc3_set_volume_table,likely,similar,

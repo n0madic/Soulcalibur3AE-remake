@@ -1,0 +1,35 @@
+# Original game data and everything extracted or rendered from it: never in the repository.
+*.chd
+*.zip
+*.iso
+*.olk
+*.acgame
+*.ps2
+*.p2s
+/soulclb3/
+/pcsx2x6/
+/work/
+/cfg/
+/2eef60
+# samples extracted from the game (textures, models, sounds) and renders of its assets
+/docs/samples/
+# game content in docs/data: text, names, move lists, command / move / AI tables, sound names (tools/a1_parse.py, ee_tables.py, se_export.py write them)
+/docs/data/a1_ai_level_tables.json
+/docs/data/a1_char*_legacy_pools.json
+/docs/data/a1_characters.csv
+/docs/data/a1_commands.csv
+/docs/data/a1_move_pools.json
+/docs/data/a1_movelist_en.csv
+/docs/data/a1_movelist_names_all_langs.csv
+/docs/data/common_input_commands.csv
+/docs/data/ee_names.csv
+/docs/data/ee_text_en.tsv
+/docs/data/audio_inventory.csv
+/docs/data/ee_text_ja_decoded.tsv
+/docs/data/se_table.csv
+
+# local files
+.DS_Store
+/.venv/
+__pycache__/
+/.claude/

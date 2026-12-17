@@ -1,0 +1,1376 @@
+extends SceneTree
+## Tests of remake/viewer/viewer.gd on the phase-1 assets (`make import`; skipped without them).
+##
+##   godot --headless --path remake --script res://tests/test_viewer.gd
+##
+## Regression: looping a clip jumped the pose and the springs swung out (the game never jumps a pose); the viewer now resets
+## the physics on the jump.  clip_045 of fighter 0008: largest spring tip speed in the 0.5 s after the loop 0.36 m/frame
+## with the reset, 0.90 without it.
+## Attack wind: clip_122 (motion 427, attack 157: active window 23..25, knock-back speeds 90 / 40 / 100) blows one gust of
+## strength 200 / 15 per loop, on the frame its window opens (FUN_001b5ed0).
+## Ring edge: the collision polygon under the fighter sets its ring-edge level (stage 0102 triangle 1: level 3), which scales
+## the WindRing updraft; a polygon with 15 keeps the level.  The floor lookups (springs, smoke, breakables) are the game's mode-0
+## queries on the collision table: under the ring-edge polygons (kind 3, up to 14 m) they answer the floor below.
+## Start: the fighter stands at its side's round-1 start (engine/start.gd; stage 0102 = stage id 6, angle 0.5: P1 at x = -1.7 on
+## the deck, y = 0, facing +x, P2 mirrored), the floor is the highest of three probes on the collision table and reads 0 below
+## -0.5 (the old viewer stood the fighter beside the ship at (15, -6, 3), where the highest polygon is -0.501).
+
+const FRAME := 1.0 / 59.94
+const CLIP := "clip_045"
+const CALM := 0.6                   # m per frame, between the two
+const WINDOW := 0.5                 # s after the loop
+const ATTACK_CLIP := "clip_122"
+const ATTACK_START := 23
+const LEVEL3_POINT := Vector3(7.1646, 14.0, -0.2709)    # centroid of stage 0102 collision triangle 1 (kind 3, level nibble 3)
+const OUTSIDE_POINT := Vector3(1000.0, 0.0, 0.0)         # outside every stage's collision grid
+const RING_0250_Y := 0.004                               # the ring's floor of stages 14 / 26 (test_start.gd START_0250_Y)
+const START_P1 := Vector3(-1.7, 0, 0)
+const MIRROR_TICKS := 30          # the mirrored bouts' first ticks, the springs still swinging from their start
+const DECK_NODE := "node_0036"                         # stage 0102: the deck under the start points
+const SEA_POINT := Vector3(15, 0, 3)                     # beside the ship: highest collision polygon -0.501
+
+var failures := 0
+var v: Node3D
+var n := 0
+var length := 0.0
+var resets := 0
+var after := 0.0
+var phase := 0
+var gust_frames: Array = []
+var closing_since := -1                    # the ticks (ms) the checks ended at, -1 before
+## The wait between the sounds' stop and the quit: the audio server drops a stopped playback only on its next mix (its own
+## thread), so a quit right after the stop left AudioStreamPlaybackWAV / AudioStreamWAV objects alive at the exit now and then.
+const CLOSE_MS := 200
+
+
+func _initialize() -> void:
+	_frame_steps_checks()
+	_legend_arg_checks()
+	_settings_checks()
+	_setup_keeps_args()
+	_touch_reads()
+	_uv_with_the_stage_at_rest()
+	_cli_motions()
+	if not FileAccess.file_exists("res://assets/fighter_0008.glb"):
+		BoutHarness.dispose_all()
+		print("viewer tests skipped (run make import)" if failures == 0 else "FAILED (%d)" % failures)
+		quit(1 if failures else 0)
+		return
+	v = load("res://viewer/viewer.gd").new()
+	v.vm_on = false                 # these checks drive raw clips (the VM has its own, tests/test_motion_vm.gd)
+	root.add_child(v)
+
+
+## BoutViewer.frame_steps (no assets): the springs, the stage and the lights step once a VM tick of the frame; without the VM
+## whole FRAMEs of the time, at most MAX_TICKS with the backlog dropped.  Regression: they ran every FRAME of real time behind
+## the VM's cap, 7 steps a frame against the fighters' 4 in a bout slower than the game.
+func _frame_steps_checks() -> void:
+	var f := BoutViewer.FRAME
+	check(BoutViewer.frame_steps(0.5 * f, 0.2, 3) == [3, 0.0], "with the VM: its ticks, nothing carried over")
+	check(BoutViewer.frame_steps(0.0, 0.2, 0) == [0, 0.0], "with the VM and no tick: no step")
+	var slow := BoutViewer.frame_steps(0.0, 0.2, -1)
+	check(slow[0] == BoutViewer.MAX_TICKS and slow[1] <= f, "without the VM a slow frame: MAX_TICKS steps, the backlog dropped (%s)" % [slow])
+	var half := BoutViewer.frame_steps(0.0, 0.5 * f, -1)
+	check(half[0] == 0 and is_equal_approx(half[1], 0.5 * f), "half a frame: no step, carried over (%s)" % [half])
+	var one := BoutViewer.frame_steps(half[1], 0.5 * f + 1e-6, -1)
+	check(one[0] == 1 and one[1] < 1e-5, "the second half: one step (%s)" % [one])
+
+
+## `--legend=` (ViewerArgs.legend_stats, needs no assets).  Regression: split_floats read a non-numeric token as 0, which the
+## clamp raised to 1, so a typo ran the bout at stat 1 instead of being refused.
+func _legend_arg_checks() -> void:
+	var one: Array = ViewerArgs.legend_stats("20,1,1,200")
+	check(one.size() == 2 and one[0] == PackedByteArray([20, 1, 1, 200]) and one[1] == one[0], "one group: both sides: %s" % [one])
+	var two: Array = ViewerArgs.legend_stats("20,1,1,200:5,10,10,0")
+	check(two.size() == 2 and two[1] == PackedByteArray([5, 10, 10, 1]), "two groups, a stat clamped to 1: %s" % [two])
+	for bad in ["STR20,1,1,200", "20,1,1", "20,1,1,2x0", "20,1,1,200:5,10,10"]:
+		check(ViewerArgs.legend_stats(bad).is_empty(), "--legend=%s refused" % bad)
+
+
+func check(cond: bool, what: String) -> void:
+	if not cond:
+		failures += 1
+		print("FAIL: ", what)
+
+
+func _process(_d: float) -> bool:
+	if v == null:
+		return true
+	if closing_since >= 0:
+		if Time.get_ticks_msec() - closing_since < CLOSE_MS:
+			return false
+		print("FAILED (%d)" % failures if failures else "OK")
+		quit(1 if failures else 0)
+		return true
+	if phase == 1:
+		return _attack_phase()
+	if n == 0:
+		v.set_process(false)        # driven frame by frame below
+		v.clip_index = maxi(0, v.clips.find(CLIP))
+		v._play()
+		length = v.player.current_animation_length
+		resets = v.swing_resets
+	v._process(FRAME)
+	n += 1
+	var t: float = n * FRAME
+	if t > length:
+		for s in v.rig.swing.springs:
+			after = maxf(after, (s.V as Vector3).length())
+	if t < length + WINDOW:
+		return false
+	check(v.swing_resets == resets + 1, "the loop of %s (%.2f s) reset the springs once (%d)" % [CLIP, length, v.swing_resets - resets])
+	check(after < CALM, "springs after the loop: %.3f m/frame" % after)
+	print("%s loops after %.2f s; largest tip speed in the next %.1f s: %.3f m/frame" % [CLIP, length, WINDOW, after])
+	phase = 1
+	n = 0
+	return false
+
+
+func _attack_phase() -> bool:
+	if n == 0:
+		v.clip_index = maxi(0, v.clips.find(ATTACK_CLIP))
+		v._play()
+		length = v.player.current_animation_length
+		resets = v.attack_gusts
+	var before: int = v.attack_gusts
+	v._process(FRAME)
+	n += 1
+	if v.attack_gusts > before:
+		gust_frames.append(n)
+	if n * FRAME < 2.0 * length + 0.05:
+		return false
+	var loop := int(round(length * 59.94))
+	check(gust_frames.size() == 2, "one attack gust per loop of %s: frames %s" % [ATTACK_CLIP, gust_frames])
+	if gust_frames.size() == 2:
+		check(absi(gust_frames[0] - ATTACK_START) <= 1 and absi(gust_frames[1] - gust_frames[0] - loop) <= 1, "gust on the window's first frame %s" % [gust_frames])
+	var g: StageWind.Gust = v.wind.gusts.back() if not v.wind.gusts.is_empty() else null
+	check(g != null and absf(g.strength - 200.0 * 0.06666666) < 1e-4, "attack gust strength")
+	print("%s: attack gusts at frames %s (loop %d frames)" % [ATTACK_CLIP, gust_frames, loop])
+	_ring_checks()
+	_break_checks()
+	_start_checks()
+	_side2_bout_checks()
+	_side2_mirror_checks()
+	_side2_training_checks()
+	_deck_checks()
+	_blast_checks()
+	_flow_switch_checks()
+	_flow_bout_checks()
+	_haze_checks()
+	_replay_checks()
+	_present_checks()
+	_local_track_checks()
+	# regression: the side sounds read the surface table DAT_00425d20 [P2] where no stage push had mapped it
+	check(EeMem.missing.is_empty(), "no read outside the memory regions: %s" % [EeMem.missing.keys().map(func(a): return "0x%x" % a)])
+	BoutHarness.dispose_all()
+	BoutHarness.stop_sounds(root)
+	closing_since = Time.get_ticks_msec()
+	return false
+
+
+## Regression: the AnimationPlayer's clips kept the weapons' local tracks ('<bone>_local', FighterPose's data, no node in the
+## fighter scene) on, and the mixer warned of each of them on every cache build (thousands of lines a run).
+func _local_track_checks() -> void:
+	var lib: AnimationLibrary = v.player.get_animation_library(&"")
+	var on := 0
+	var off := 0
+	var read := 0
+	for nm in lib.get_animation_list():
+		var a := lib.get_animation(nm)
+		for i in a.get_track_count():
+			if not str(a.track_get_path(i)).ends_with(FighterPose.LOCAL_SUFFIX):
+				continue
+			if a.track_is_enabled(i):
+				on += 1
+			else:
+				off += 1
+				if read == 0 and a.track_get_key_count(i) > 0 and a.track_get_type(i) == Animation.TYPE_POSITION_3D:
+					read = 1 if a.position_track_interpolate(i, 0.0) == a.track_get_key_value(i, 0) else -1
+	check(on == 0 and off > 0, "the weapon locals are off in the player (%d on, %d off)" % [on, off])
+	check(read >= 0, "an off weapon local still samples its key")
+
+
+## Regression (no assets): a bout without the flow's settings ran its scripts with the default board's voice flag (English,
+## DAT_00419e40, which query 0x5b reads) while --lang=ja played the Japanese voice banks.
+func _settings_checks() -> void:
+	var ja := BoutViewer.bout_settings(null, false)
+	var b := BoutHarness.new_bout()
+	b.set_settings(ja)
+	check(not ja.english() and b.vm.gs32(OperatorSettings.G_VOICE_ENGLISH) == 0, "--lang=ja: the bout's voice flag is Japanese")
+	b.set_settings(BoutViewer.bout_settings(null, true))
+	check(b.vm.gs32(OperatorSettings.G_VOICE_ENGLISH) == 1, "English: the voice flag is English")
+	var own := OperatorSettings.new()
+	check(BoutViewer.bout_settings(own, false) == own, "a flow's settings as they are")
+
+
+## --fighter without --motions plays the fighter's own pack (ViewerArgs.cli_motions, ViewerCatalog.motions_of); regression: it
+## played Mitsurugi's (MOTIONS) on every fighter.  Night Terror's model (CHAR 176) plays Nightmare's pack 635 (Roster's
+## sc3_motion_slot remap) without the assets; with them the path is his copy of it (ViewerCatalog.boss_pack), else Nightmare's.
+func _cli_motions() -> void:
+	var nt := "res://assets/fighter_0176.glb"
+	check(Roster.pack_of(ViewerCatalog.block_of(ViewerCatalog.slot_of(nt, "fighter_"))) == 635,
+			"Night Terror's model plays Nightmare's pack 635")
+	check(ViewerArgs.cli_motions(nt, "res://x/motions_0001.glb") == "res://x/motions_0001.glb", "--motions wins")
+	var own := ""
+	for f in ["res://assets/motions_0635_39.glb", "res://assets/motions_0635.glb"]:   # his copy of the pack, else the donor's
+		if own == "" and ResourceLoader.exists(f):
+			own = f
+	check(ViewerArgs.cli_motions(nt, "") == (own if own != "" else BoutViewer.MOTIONS),
+			"--fighter alone: its own pack (MOTIONS without that file): %s" % ViewerArgs.cli_motions(nt, ""))
+	check(ViewerArgs.cli_motions("res://x/not_a_fighter.glb", "") == BoutViewer.MOTIONS, "no pack: MOTIONS")
+
+
+## Regression (no assets): --stage-anim=off / A freeze the stage alone; the shown fighter's op-8 UV animations
+## (FighterLight.step_uv) stepped only in _stage_frame, so they froze with it.  The light loop (`_light_ticks`) steps them then.
+func _uv_with_the_stage_at_rest() -> void:
+	var w: BoutViewer = load("res://viewer/viewer.gd").new()
+	var mat := StandardMaterial3D.new()
+	mat.resource_name = "body_tex_10"
+	var am := ArrayMesh.new()
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	am.surface_set_material(0, mat)
+	var mi := MeshInstance3D.new()
+	mi.mesh = am
+	root.add_child(mi)
+	var fl := FighterLight.new()
+	var speed := 0.6
+	fl.bind(mi, {"body_tex_10": {program = FighterLight.UV_PROGRAM, section = 1,
+			uv = {mode = StageTex.UV_SCROLL, cols = 0, values = [0.0, 0.0, speed, 0.0], scale = [1.0, 1.0]}}})
+	var r := FighterRig.new()                      # a rig without a model: its node and light set here
+	r.node = mi
+	r.light = fl
+	w.rigs.assign([r])
+	w.stage_anim_on = false
+	w._light_ticks(2)                              # two ticks: the second draws the offset the first stepped to
+	var sm := mi.get_surface_override_material(0) as ShaderMaterial
+	var off: Variant = sm.get_shader_parameter("uv_offset")   # null while nothing stepped
+	check(off is Vector2 and (off as Vector2).is_equal_approx(Vector2(speed * BoutViewer.FRAME, 0.0)),
+			"the stage at rest: the fighter's scroll runs (%s)" % off)
+	w.stage_anim_on = true
+	w._light_ticks(1)                              # _stage_frame steps them then, not the light loop
+	check(sm.get_shader_parameter("uv_offset") == off, "the stage running: the light loop leaves them to _stage_frame")
+	mi.free()
+	w.free()
+
+
+## Regression (no assets): the HUD line read the pad as the bout's touch reader once a frame, so with one tick a frame a double
+## tap's let-go went to the HUD and the ticks saw a held direction; the line reads the bits held now, the ticks every change.
+func _touch_reads() -> void:
+	var w: BoutViewer = load("res://viewer/viewer.gd").new()
+	Pad.touch.reset()
+	w._pad()                                               # the bout's reader starts at the log's end
+	var t := Time.get_ticks_msec()
+	for b in [Pad.RIGHT, 0, Pad.RIGHT, 0]:
+		Pad.touch.set_bits(b, t)
+	var ticks := []
+	for i in 4:
+		ticks.append(w._pad() & Pad.RIGHT)
+		w._pad(&"")                                        # the frame's HUD line after its one tick
+	check(ticks == [Pad.RIGHT, 0, Pad.RIGHT, 0], "a double tap reaches the ticks between the HUD's reads (%s)" % [ticks])
+	Pad.touch.reset()
+	w.free()
+
+
+## Regression (no assets): a fighter or stage switch reloads through `next_bout`, which has no mode, sides or training outside
+## a flow; the handoff reset them, so --training lost its computer side and clock after a switch.
+func _setup_keeps_args() -> void:
+	var w: BoutViewer = load("res://viewer/viewer.gd").new()
+	var cli := ViewerArgs.parse(PackedStringArray(["--training"]), w)
+	var t := cli.training
+	w._apply_setup(BoutSetup.resolve(cli, BoutSetup.files("res://s.glb", "res://f.glb", "res://m.glb")), true)
+	check(t != null and w.training == t and w.game_mode == Training.MODE and w.humans == [true, false], "a switch keeps --training")
+	w.free()
+	w = load("res://viewer/viewer.gd").new()
+	var flow := BoutSetup.files("res://s.glb", "res://f.glb", "res://m.glb")
+	flow.mode = GameFlow.MODE_VERSUS
+	flow.humans = [true, true]
+	w._apply_setup(BoutSetup.resolve(ViewerArgs.parse(PackedStringArray(), w), flow), true)
+	check(w.training == null and w.game_mode == GameFlow.MODE_VERSUS and w.humans == [true, true], "a flow's bout sets them")
+	check(w.continuing == -1 and w.legend_enter == 1, "no continue, the Legend human enters by default")
+	var cont := BoutSetup.files("res://s.glb", "res://f.glb", "res://m.glb")
+	cont.continuing = 1
+	cont.legend_enter = 0
+	w._apply_setup(cont, true)
+	check(w.continuing == 1 and w.legend_enter == 0, "a continue's side and the Legend run's flag come through the handoff")
+	check(w.incumbent == -1, "no incumbent outside a versus")
+	var vs := BoutSetup.files("res://s.glb", "res://f.glb", "res://m.glb")
+	vs.incumbent = 1
+	w._apply_setup(vs, true)
+	check(w.incumbent == 1, "the versus incumbent comes through the handoff")
+	w.free()
+	# the stage words of a stage file (FUN_001e9738 / FightStart.stage_of_slot): its a4 slot -> id and layout
+	check(BoutViewer._stage_of("res://assets/stage_0102.glb") == Vector2i(6, 0) and BoutViewer._stage_of("stage_0028.glb") == Vector2i(1, 2)
+			and BoutViewer._stage_of("res://assets/select_bg_0038.glb") == Vector2i(-1, -1), "stage file -> (id, layout)")
+
+
+## A stage with the haze filter (type 2: 0310) keeps the frame's decoding: StageHaze, then GammaFrame in the camera's
+## compositor (GammaFrame.add_before).  Regression: the viewer gave the camera a compositor of the haze alone, the frame of the
+## haze stages was never decoded.
+func _haze_checks() -> void:
+	var st := "res://assets/stage_0310.glb"
+	if not ResourceLoader.exists(st):
+		print("haze checks skipped (no %s: make import)" % st)
+		return
+	BoutViewer.next_bout = BoutSetup.files(st, "res://assets/fighter_0008.glb", "res://assets/motions_0608.glb")
+	var w: BoutViewer = load("res://viewer/viewer.gd").new()
+	root.add_child(w)
+	w.set_process(false)
+	var fx: Array = w.camera.compositor.compositor_effects if w.camera.compositor else []
+	check(w.stage_haze != null and fx.size() == 2 and fx[0] == w.stage_haze and fx[1] is GammaFrame,
+			"the haze stage's camera: StageHaze, then GammaFrame (%s)" % [fx])
+	# the VS draw mode (BattleLoad.posed) drops the stage's filter and keeps the decoding, then gives the compositor back.
+	# Regression: it took the whole compositor off, and the VS picture and the posed fighters showed undecoded (washed out).
+	var saved := w.camera.compositor
+	w.loading.vs_scene(true)
+	var vs_fx: Array = w.camera.compositor.compositor_effects if w.camera.compositor else []
+	check(vs_fx.size() == 1 and fx.size() == 2 and vs_fx[0] == fx[1], "the VS draw mode: the camera's GammaFrame alone (%s)" % [vs_fx])
+	w.loading.vs_scene(false)
+	check(w.camera.compositor == saved and saved.compositor_effects == fx, "after the VS draw mode: the haze and the decoding back")
+	BoutHarness.stop_sounds(w)
+	w.queue_free()
+	BoutViewer.next_bout = null
+
+
+## A game's bout in the viewer starts with the battle load (BattleLoad, docs/03 2.4.1 "The battle load"): phase 0 behind the
+## LOADING screen for 172 frames, the computer's (P2's) own-bank entry 1 asked at the counter's frame 0x47 and played on the next
+## tick, both eyelids shut at 0x5b; then the battle start (RoundFlow.battle_start): the stage words set, phase 6 with both
+## fighters hidden, the stage's intro track (stage 0102: a4/0103, extras.sc3_intro_track) driving the camera on sub-camera 3
+## alone and the music title on the HUD; an attract bout loads too, then goes to phase 1, where the director's mode 7 (the
+## showcase) takes the view, and again at phase 2's frame 0.
+func _flow_bout_checks() -> void:
+	var st := "res://assets/stage_0102.glb"
+	var track := Marshalls.base64_to_raw(str(_root_extras(st).get("sc3_intro_track", "")))
+	if track.size() <= 0x48:
+		print("flow bout checks skipped (no intro track in %s: make assets, make import)" % st)
+		return
+	BoutViewer.next_bout = BoutHarness.flow_bout(st, GameFlow.MODE_STANDARD, 0, [true, false])
+	var w: BoutViewer = load("res://viewer/viewer.gd").new()
+	root.add_child(w)
+	w.set_process(false)
+	var vm: MotionVM = w.bout.vm
+	check(vm.gs32(RoundFlow.G_STAGE) == 6 and vm.gs32(Bout.G_LAYOUT) == 0, "the bout's stage words (stage id 6)")
+	check(w.bout.round.loading() and w.bout.round.phase() == 0 and w.loading.loading_screen and w.loading.loading_screen.visible,
+			"a game's new battle starts with its load behind the LOADING screen (phase %d)" % w.bout.round.phase())
+	var own: AudioStream = w.audio.sound.char_request(1, BattleLoad.VOICE_ENTRY).get("stream") if w.audio.sound else null
+	var sys: AudioStream = w.audio.sound.system_request(BattleLoad.SYSTEM_SOUND).get("stream") if w.audio.sound else null
+	var asked := []
+	var heard := -1
+	var sys_heard := -1
+	var tick := [0]
+	var lids := []                                        # Bout's eyelid hook (FaceCtl.blink_mode(f, 0)): [tick, fighter, mode]
+	var hook: Callable = w.bout.round.on_eyelids
+	w.bout.round.on_eyelids = func(fi: int) -> void:
+		hook.call(fi)
+		var face: FaceCtl = w.bout._face(fi)
+		lids.append([tick[0], fi, face._i(fi, 2) if face else -1])
+	var n := 0
+	var pics := {}                                        # the load screen's picture per tick (regression: a black LOADING)
+	var bgm := w.bout.round.bgm
+	var jingle := []                                      # the BGM at the load's frame 0: [file, level, the player on at some frame of the load]
+	while w.bout.round.loading() and n < 400:
+		tick[0] = n
+		w._vm_tick()
+		if n == 0:
+			jingle = [bgm.file, bgm.volume, false]
+		if bgm.file == Bgm.JINGLE_FILE and w.audio.bgm_player != null and w.audio.bgm_player.playing:
+			jingle[2] = true                              # the stream's preparing frames (Bgm.PREP_*) come first: not on at frame 0
+		if w.bout.round.loading():
+			pics[w.loading.loading_screen.slot] = true
+		if w.bout.round.own_sound.x >= 0:
+			asked.append([n, w.bout.round.own_sound])
+		if heard < 0 and own and w.audio.sound_players.any(func(pl: AudioStreamPlayer3D) -> bool: return pl.playing and pl.stream == own):
+			heard = n
+		if sys_heard < 0 and sys and w.audio.sound_players.any(func(pl: AudioStreamPlayer3D) -> bool: return pl.playing and pl.stream == sys):
+			sys_heard = n
+		n += 1
+	check(n == 173 and w.bout.round.phase() == 6 and not w.loading.loading_screen.visible,
+			"the load ends at its frame 172 in the stage intro, the screen hidden (%d ticks, phase %d)" % [n, w.bout.round.phase()])
+	check(asked == [[BattleLoad.VOICE_AT, Vector2i(1, BattleLoad.VOICE_ENTRY)]], "P2's entry 1 asked at frame 0x47 (%s)" % [asked])
+	_spring_reset_checks(w)
+	_stage_smoke_checks(w)
+	_glare_checks(w)
+	_light_point_checks(w)
+	_bgm_checks(w, jingle)
+	if own:
+		check(heard == BattleLoad.VOICE_AT + 1, "and played on the next tick (%d)" % heard)
+	var want := BattleLoad.PICTURE if LoadScreen.pictures().has(BattleLoad.PICTURE) else -2
+	if want >= 0:
+		check(pics.keys() == [want] and not w.loading.loading_screen.text_on and LoadScreen.pictures()[want].get_size() == Vector2(640, 448),
+				"the load shows the VS picture a2/0053 on every frame, no NOW LOADING (%s)" % [pics.keys()])
+	else:
+		print("load picture check skipped (no screens.glb with slot 0x35: make assets, make import)")
+	if sys:                                               # regression: the system sound 0x1c had no bank (FUN_0027ca38)
+		check(sys_heard == BattleLoad.SOUND_AT + 1, "the system sound 0x1c played at frame 0x%x's tick (%d)" % [BattleLoad.SOUND_AT, sys_heard])
+	var faced := w.bout._face(MotionVM.P1) != null
+	check(lids == ([[BattleLoad.EYES_AT, MotionVM.P1, 0], [BattleLoad.EYES_AT, MotionVM.P2, 0]] if faced else
+			[[BattleLoad.EYES_AT, MotionVM.P1, -1], [BattleLoad.EYES_AT, MotionVM.P2, -1]]),
+			"both fighters' eyelids set to mode 0 at frame 0x5b (%s)" % [lids])
+	var eyes := []                                        # the track's eyes (block 0's frames from 0x48 + 0x20, 24 bytes each)
+	for k in 8:
+		var at := 0x68 + 24 * k
+		eyes.append(Vector3(track.decode_float(at), track.decode_float(at + 4), track.decode_float(at + 8)))
+	for k in 3:
+		w._vm_tick()
+	var eye := CameraBlend.transform(w.bout.m, BoutCameras.DIRECTOR_AT).origin
+	var near: float = eyes.map(func(e: Vector3) -> float: return e.distance_to(eye)).min()
+	check(not w.rigs[0].node.visible and not w.rigs[1].node.visible, "both fighters hidden in the stage intro")
+	check(w.cameras.start_cam == 6 and near < 0.05, "the intro track drives the camera (eye %s, %.3f m from the track)" % [eye, near])
+	check(w.bout.round.music_title == RoundFlow.MUSIC_TITLES[6], "the stage's music title (0x%x)" % w.bout.round.music_title)
+	if TextBank.shared().text(RoundFlow.MUSIC_TITLES[6]) != "":
+		check(w.battle_hud.music_title == TextBank.shared().text(RoundFlow.MUSIC_TITLES[6]), "the HUD draws it (%s)" % w.battle_hud.music_title)
+	# Regression: the round intro (phase 1) ran the bout's cameras (mode 4) from its frame 0; the game runs mode 3 there (the
+	# great camera alone on sub-camera 3, handed back to the GameCamera from frame 60) and mode 4 from phase 2's frame 0
+	# (ThrowCamera.round_intro, intro_standard1.json).
+	w.bout.round.set_phase(1)
+	var intro := []                                       # per phase-1 frame: [start_cam, GameCamera weight, sub-camera 3 weight]
+	for k in RoundFlow.INTRO + 2:
+		w._vm_tick()
+		intro.append([w.cameras.start_cam, w.cameras.throw_cam.weight(0), w.cameras.throw_cam.weight(ThrowCamera.ORBIT_VIEW)])
+	check(intro[0][0] == 1 and intro[30] == [1, 0.0, 1.0] and intro[59][1] == 0.0 and intro[60][1] > 0.0 and intro[60][1] < 0.001,
+			"phase 1: the great camera alone to frame 59, the hand-back from 60 (%s %s %s)" % [intro[0], intro[30], intro[60]])
+	var last: Array = intro[RoundFlow.INTRO + 1]
+	check(intro[RoundFlow.INTRO][0] == 1 and w.bout.round.phase() == 2 and last[0] == 0 and absf(last[1] - 0.999315) < 1e-5
+			and last[2] == 0.0 and w.cameras.throw_cam.d.view(0) == BoutCameras.BOUT_CAM_AT,
+			"phase 2's frame 0: the bout's cameras, the GameCamera keeping 0.9993 (%s %s)" % [intro[RoundFlow.INTRO], last])
+	# Regression: the frame phase 7 ends (phase 1 at its time -1) ran the bout's cameras between the entrance's StareCamera and
+	# the round intro's great camera; the director keeps mode 2 until phase 1's frame 0.
+	w.cameras.throw_cam.round_start(MotionVM.P1, 0)
+	w.cameras.start_cam = 7
+	w.bout.round.set_phase(7)
+	for k in 2:                                           # phase 7's frame 0, then (with an entrant left) its last frame
+		w._vm_tick()
+		if w.bout.round.phase() == 1:
+			break
+		w.bout.m.w32(MotionVM.g(RoundFlow.G_PHASE_TIME), RoundFlow.ENTRANCES - 1)
+	var hand := [w.bout.round.phase(), w.bout.vm.gs32(RoundFlow.G_PHASE_TIME), w.cameras.start_cam, w.cameras.throw_cam.weight(0)]
+	check(hand == [1, -1, 7, 0.0], "phase 7's last frame keeps the entrance's camera (phase, time, start_cam, GameCamera: %s)" % [hand])
+	w._vm_tick()
+	check(w.cameras.start_cam == 1 and w.cameras.throw_cam.weight(ThrowCamera.ORBIT_VIEW) == 1.0 and w.cameras.throw_cam.weight(0) == 0.0,
+			"phase 1's frame 0: the great camera alone (start_cam %d)" % w.cameras.start_cam)
+	# Regression: without the world step (--push=off) the round never runs, so a load started there held the LOADING screen for
+	# good; the bout starts in the stage intro instead, and with the world step it loads.
+	w.hitbones_on = false
+	w._start_battle()
+	check(not w.bout.round.loading() and w.bout.round.phase() == 6, "--push=off: no load, the stage intro")
+	w.hitbones_on = true
+	w._start_battle()
+	check(w.bout.round.loading() and w.loading.loading_screen.visible, "with the world step: the load behind its screen")
+	# Regression: a drawn frame slower than the game stepped the stage, the springs and the lights every FRAME of its time (12
+	# for 0.2 s) behind the VM's MAX_TICKS ticks; now once a tick.
+	var vm0 := w.vm_frames
+	var stage0 := w.track_frame
+	w._process(0.2)
+	check(w.vm_frames - vm0 == BoutViewer.MAX_TICKS and w.track_frame - stage0 == w.vm_frames - vm0,
+			"a 0.2 s frame: %d VM ticks, %d stage steps" % [w.vm_frames - vm0, w.track_frame - stage0])
+	# the fighter's light constants go to its shaders once a drawn frame, from the frame's last step (_light_frame `present`)
+	check(w.rig.light != null and w.lights != null, "the bout's fighter is lit")
+	if w.rig.light and w.lights:
+		var ch := w.side + 1
+		var off := 0
+		for lit in w.rig.light.mats:
+			var k := FighterLight.constants(lit.op, w.lights.block(ch), FighterLight.brightness(w.lights.ev, ch))
+			for p in k:
+				off += int((lit.sm as ShaderMaterial).get_shader_parameter(p) != k[p])
+		check(off == 0 and not w.rig.light.mats.is_empty(), "the shaders hold the last step's light constants (%d off)" % off)
+	BoutHarness.stop_sounds(w)                            # the entrance's sounds still on: a playback at the quit leaks
+	w.queue_free()
+	BoutViewer.next_bout = BoutHarness.flow_bout(st, GameFlow.MODE_ATTRACT, 1, [false, false])
+	var a: BoutViewer = load("res://viewer/viewer.gd").new()
+	root.add_child(a)
+	a.set_process(false)
+	check(a.bout.round.loading() and a.bout.round.phase() == 0, "an attract bout starts with its load")
+	var k := 0
+	while a.bout.round.loading() and k < 400:
+		a._vm_tick()
+		k += 1
+	check(not a.bout.round.loading() and a.bout.round.phase() == 1, "the attract's load goes on to phase 1 (load_attract1.json)")
+	a._vm_tick()
+	var lives := a.bout.sides.map(func(sd): return a.bout.m.f32(sd.f + AttractDirector.MAX_LIFE))
+	check(lives == [AttractDirector.INFINITE_LIFE, AttractDirector.INFINITE_LIFE],
+			"regression: phase 1's frame 0 gives the demo its infinite life (it started in the fight and never had it: %s)" % [lives])
+	var sm := a.bout.m
+	var showcase := CameraDirector.slot(CameraDirector.SHOWCASE_VIEW)
+	check(a.cameras.start_cam == BoutCameras.SHOWCASE_CAM and a.cameras.showcase_phase == 1 and a.cameras.throw_cam.weight(ThrowCamera.ORBIT_VIEW) == 1.0
+			and a.cameras.throw_cam.weight(0) == 0.0 and sm.s32(showcase + 0x2c) == 5,
+			"the attract's phase 1: the director's mode 7, the showcase alone on its arena sweep (request 5; it kept the bout's cameras)")
+	check(a.bout.director.bands and a.battle_hud != null and a.battle_hud.bands == AttractDirector.BANDS, "the attract's phase 1: its bands")
+	k = 0
+	while a.bout.round.phase() == 1 and k < 400:
+		a._vm_tick()
+		k += 1
+	check(a.bout.vm.gs32(RoundFlow.G_PHASE_TIME) == -1 and sm.s32(showcase) == RoundFlow.INTRO_SPECIAL + 1 and sm.s32(showcase + 0x2c) == 5,
+			"phase 2's hand-over frame: the sweep still runs, 156 frames on (camera_director2.json: counter 156, sub-mode 5)")
+	a._vm_tick()
+	check(a.bout.round.phase() == 2 and a.bout.vm.gs32(RoundFlow.G_PHASE_TIME) == 0 and a.cameras.showcase_phase == 2
+			and sm.s32(showcase + 0x2c) == 0 and sm.s32(showcase) == 1 and a.cameras.throw_cam.weight(ThrowCamera.ORBIT_VIEW) == 1.0
+			and not a.bout.director.bands and a.battle_hud.bands.is_empty(),
+			"the attract's phase 2 frame 0: mode 7 again, the free shot (request -1), no bands (%d %d %d %d %d %f %s %s)" % [
+			a.bout.round.phase(), a.bout.vm.gs32(RoundFlow.G_PHASE_TIME), a.cameras.showcase_phase, sm.s32(showcase + 0x2c), sm.s32(showcase),
+			a.cameras.throw_cam.weight(ThrowCamera.ORBIT_VIEW), a.bout.director.bands, a.battle_hud.bands])
+	for i in 30:
+		a._vm_tick()
+	check(a.cameras.start_cam == BoutCameras.SHOWCASE_CAM and a.cameras.throw_cam.weight(ThrowCamera.ORBIT_VIEW) == 1.0, "the showcase keeps the fight")
+	BoutHarness.stop_sounds(a)
+	a.queue_free()
+	BoutViewer.next_bout = null
+
+
+## The BGM of a game's bout (Bgm, docs/05 5.1 "The battle's BGM"): the jingle at the load's frame 0 (level 0.63), the stage 6's track
+## bgm.afs 18 at the load's end with phase 6's level 0.56; with the files (convert.py --audio: SC3_AUDIO_DIR) the player plays them
+## at Bgm.out_vol, without them none starts and the stream ends at once (its error status: not busy).
+## Regression: the springs' reset request (fighter +0x22a0: the round starts, the K.O. replay's, the ending's cuts) had no
+## reader; the viewer's spring frame now takes it for both fighters (FighterMotion.take_spring_reset) and settles their springs
+## (10 passes), as the 2nd task does; the next frame runs one pass again.
+func _spring_reset_checks(w: BoutViewer) -> void:
+	if w.rig.swing == null or w.rigs.size() < 2:
+		print("spring reset checks skipped (no springs)")
+		return
+	var m: EeMem = w.bout.m
+	for f in [MotionVM.P1, MotionVM.P2]:
+		m.w32(f + FighterMotion.F_SPRING_RESET, 1)
+	var before: int = w.swing_resets
+	w._swing_frame()
+	check(m.s32(MotionVM.P1 + FighterMotion.F_SPRING_RESET) == 0 and m.s32(MotionVM.P2 + FighterMotion.F_SPRING_RESET) == 0,
+			"the spring frame takes both fighters' reset requests")
+	check(w.swing_resets == before + 1, "and settles P1's springs once (%d)" % (w.swing_resets - before))
+	w._swing_frame()
+	check(w.swing_resets == before + 1, "no request: no settle on the next frame")
+	_spring_toggle_checks(w)
+
+
+## Regression: key F turned both fighters' springs off, but turning them on again settled only the command line's fighter's, so
+## the other's went on from the velocities it had before (BoutViewer.toggle_springs).
+func _spring_toggle_checks(w: BoutViewer) -> void:
+	var other: FighterRig = w.rigs[1 - w.side]
+	if other.swing == null or other.swing.springs.is_empty():
+		print("spring toggle checks skipped (no springs on the other fighter)")
+		return
+	var stale := Vector3(50, 0, 0)
+	for s in other.swing.springs:
+		s.V = stale
+	w.toggle_springs()
+	w.toggle_springs()
+	var kept := other.swing.springs.filter(func(s) -> bool: return not s.chain and s.V == stale).size()
+	check(w.swing_on and kept == 0, "F off and on settles the other fighter's springs too (%d kept the old velocity)" % kept)
+
+
+## The weapons' glare in the bout (BoutViewer._glare_frame, WeaponGlare.switch_on; model.md 5.10): built for both sides when the
+## weapon has glare records, one step per game tick, its parts switched by the fighter's weapon word +0x2338 (regression: the
+## bout ran no glare, the game does, PCSX2x6 probe 2026-11-27).
+func _glare_checks(w: BoutViewer) -> void:
+	if w.glares.size() != 2 or w.glares[0] == null:
+		print("glare checks skipped (no glare records on %s)" % w.fighter_path)
+		return
+	var g: WeaponGlare = w.glares[0]
+	var m: EeMem = w.bout.m
+	var shown := m.s32(MotionVM.P1 + WeaponGlare.F_WEAPON_SHOWN)   # given back at the end: the viewer draws the weapon by it
+	w.glare_ticks = 0
+	w._vm_tick()
+	check(w.glare_ticks == 1, "a game tick counts one glare step (%d)" % w.glare_ticks)
+	m.w32(MotionVM.P1 + WeaponGlare.F_WEAPON_SHOWN, 1)    # after the tick: the round's phases write the word too
+	w._glare_frame()
+	check(w.glare_ticks == 0, "the frame takes the ticks")
+	check(g.parts.all(func(p: WeaponGlare.Part) -> bool: return p.strip_on), "the weapon drawn: every part on (FUN_002954c0)")
+	m.w32(MotionVM.P1 + WeaponGlare.F_WEAPON_SHOWN, 0)
+	w.glare_ticks = 1
+	w._glare_frame()
+	check(g.parts.all(func(p: WeaponGlare.Part) -> bool: return not p.strip_on), "+0x2338 = 0: every part off (FUN_00295528)")
+	m.w32(MotionVM.P1 + WeaponGlare.F_WEAPON_SHOWN, 1)
+	# FUN_001e1c20 inside a tick (Round.show, the K.O. replay): the request belongs to that tick and turns the parts on before
+	# its step, so the parts WPNMDL left off run in that frame (regression: they waited a frame for WPNMDL)
+	var strips := g.parts.filter(func(p: WeaponGlare.Part) -> bool: return p.kind == WeaponGlare.STRIP and p.started)
+	for asked in [false, true]:
+		g.immediate(false)
+		w.glare_ticks = 0
+		w.glare_requests = []
+		w._vm_tick()
+		if asked:
+			w.bout.vm.glare_switch[MotionVM.P1] = true
+		w._glare_collect()
+		check(w.glare_requests.size() == 1 and w.bout.vm.glare_switch.is_empty()
+				and (w.glare_requests[0] as Dictionary).has(MotionVM.P1) == asked, "the tick's FUN_001e1c20 request kept for it")
+		var before := strips.map(func(p: WeaponGlare.Part) -> int: return p.counter)
+		w._glare_frame()
+		var ran := range(strips.size()).all(func(i: int) -> bool: return (strips[i] as WeaponGlare.Part).counter == before[i] + 1)
+		var stood := range(strips.size()).all(func(i: int) -> bool: return (strips[i] as WeaponGlare.Part).counter == before[i])
+		check(strips.is_empty() or (ran if asked else stood), "%s the request the strips %s in that frame"
+				% ["with" if asked else "without", "run" if asked else "stand"])
+		check(w.glare_requests.is_empty(), "the frame takes the requests")
+	m.w32(MotionVM.P1 + WeaponGlare.F_WEAPON_SHOWN, shown)
+
+
+## The fighter's light channel point (FUN_00115d70 -> FUN_00147cc0): the body draw adds matrix slot 1 (the hips' height), the
+## weapon draw slot 0x17 (buki_1) [C PCSX2x6 probe, 2026-11-27: the evaluator's sums +0x610 / +0x620 equal those two slots of
+## each fighter's current matrix array]; the rigs' light points are those two.
+func _light_point_checks(w: BoutViewer) -> void:
+	# regression: the viewer's own light points asked for a skeleton first, FighterRig.light_points did not (a glb without one)
+	var bare := FighterRig.new()
+	bare.node = Node3D.new()
+	w.add_child(bare.node)
+	bare.node.position = Vector3(1, 2, 3)
+	check(bare.light_points() == [bare.node.global_position + Vector3(0, 1, 0)], "a rig without a skeleton: one light point over its node")
+	bare.node.free()
+	var r := w.rig
+	if r.skeleton == null or r.skeleton.find_bone("buki_1") < 0:
+		print("light point checks skipped (no weapon bone)")
+		return
+	var pts := r.light_points()
+	check(pts.size() == 2, "two light points: the body and the weapon (%d)" % pts.size())
+	if pts.size() == 2:
+		check((pts[0] as Vector3).is_equal_approx(r.slot_world(1).origin), "the body's point is slot 1's (%s vs %s)"
+				% [pts[0], r.slot_world(1).origin])
+		check((pts[1] as Vector3).is_equal_approx(r.slot_world(FighterFx.WEAPON_FIRST).origin), "the weapon's point is slot 0x17's")
+
+
+## The animals' smokes (StageAnim.smokes) go to FighterFx with the surface under them and the list is cleared.
+func _stage_smoke_checks(w: BoutViewer) -> void:
+	var fx: FighterFx = w.fxs[0]
+	if fx == null or w.fx_off or w.stage_anim == null:
+		print("stage smoke checks skipped (no effects)")
+		return
+	var before: int = w.stage_smokes
+	var live: int = fx.smoke.size()
+	var p: Vector3 = w._fighter_point()
+	w.stage_anim.smokes.append({s = StageAnim.FLOCK_OUT_DUST, life = StageAnim.FLOCK_DUST_LIFE, p = p, v = Vector3(0.01, 0, 0),
+			colour = StageAnim.FLOCK_OUT_COLOUR})
+	w._stage_smokes()
+	check(w.stage_anim.smokes.is_empty() and w.stage_smokes == before + 1, "the viewer hands the animals' smokes to FighterFx")
+	var k := int(w._ground(p.x, p.z).y)
+	var kk := k if k >= 0 and k < StageFx.SMOKE_CLASSES else FighterFx.SURF_WOOD
+	if not (fx.textures.get(kk, []) as Array).is_empty() and live < FighterFx.SMOKE_MAX:
+		var sm: Dictionary = fx.smoke[-1]
+		check(fx.smoke.size() == live + 1 and is_equal_approx(sm.alpha, StageAnim.FLOCK_OUT_COLOUR.a),
+				"a smoke of the floor's class %d made" % kk)
+
+
+func _bgm_checks(w: BoutViewer, jingle: Array) -> void:
+	var bgm := w.bout.round.bgm
+	var dir := w.audio.sound.audio_dir if w.audio.sound else ""
+	check(jingle.slice(0, 2) == [Bgm.JINGLE_FILE, EeMem.f(BattleLoad.JINGLE_LEVEL)], "the load's frame 0: the jingle at 0.63 (%s)" % [jingle])
+	check(bgm.file == 18 and bgm.track == 18 and bgm.volume == EeMem.f(RoundFlow.BGM_STAGE_INTRO),
+			"the load's end: stage 6's track 18 at phase 6's 0.56 (%d, %s)" % [bgm.file, bgm.volume])
+	if dir != "" and FileAccess.file_exists(dir + BgmPlayer.JINGLE_WAV):
+		check(jingle[2], "the jingle's file plays")
+	if dir != "" and FileAccess.file_exists(dir + "bgm_018.wav"):
+		# the track starts at the load's end: its player is on exactly when the stream's status is PLAYING (after the preparing frames)
+		check(w.audio.bgm_player and w.audio.bgm_player.playing == (bgm.status == Bgm.PLAYING) and bgm.busy()
+				and (w.audio.bgm_player.stream as AudioStreamWAV).loop_mode != 0 and is_equal_approx(w.audio.bgm_player.volume_db, bgm.out_vol() / 10.0),
+				"bgm_018.wav plays looped at %.1f dB" % (bgm.out_vol() / 10.0))
+	else:
+		check(not bgm.busy() and (w.audio.bgm_player == null or not w.audio.bgm_player.playing), "no bgm_018.wav: silent, the stream ended")
+		print("BGM player check without files (set SC3_AUDIO_DIR to convert.py --audio's audio/)")
+	# Regression: without the sound (--sound=off, no converted banks) a start stayed busy for good, so the load's stream case
+	# waited for the counter's 0x13e; it ends at once, as a missing file.
+	var keep := w.audio.sound
+	w.audio.sound = null
+	if w.audio.bgm_player:                                      # the player takes `enabled` at its creation: a new one, without the sound
+		w.audio.bgm_player.stop()
+		w.audio.bgm_player.free()
+		w.audio.bgm_player = null
+	bgm.play(BattleLoad.STREAM)
+	w.audio.bgm_sync()
+	check(bgm.file == BattleLoad.STREAM and not bgm.busy() and (w.audio.bgm_player == null or not w.audio.bgm_player.playing),
+			"without the sound: a started stream ends at once, nothing plays")
+	w.audio.sound = keep
+
+
+## The K.O. replay in a versus bout (docs/06 2 "The K.O. replay"): the fighters replay their recorded poses (FighterRig.capture_pose
+## / replay_pose through KoReplay's host hooks), views 5 and 1 drive the camera (ThrowCamera.replay_start ..), "REPLAY" blinks,
+## and phase 5 gives the bout's cameras back.
+func _replay_checks() -> void:
+	var vs := BoutHarness.flow_bout("res://assets/stage_0102.glb", GameFlow.MODE_VERSUS, 0, [true, true])
+	vs.incumbent = 0
+	BoutViewer.next_bout = vs
+	var w: BoutViewer = load("res://viewer/viewer.gd").new()
+	root.add_child(w)
+	w.set_process(false)
+	var r := w.bout.round
+	var m := w.bout.m
+	check(w.bout.vm.gs32(MotionVM.G_INCUMBENT) == MotionVM.P1, "a versus bout's incumbent from the handoff (P1 holds the cabinet)")
+	var voice := []                                       # the battle load first: the incumbent's opponent's (P2's) entry 1
+	for k in 200:
+		if not r.loading():
+			break
+		w._vm_tick()
+		if r.own_sound.x >= 0:
+			voice.append([k, r.own_sound])
+	check(voice == [[BattleLoad.VOICE_AT, Vector2i(r.own_slot(1), BattleLoad.VOICE_ENTRY)]],
+			"versus: the load voices the incumbent's opponent (%s)" % [voice])
+	w.audio.play_sound({stop = 0}, Vector3.ZERO)               # its line ends here (no audio frames run; both sides share the sample)
+	r.set_phase(1)
+	for k in RoundFlow.INTRO + 40:
+		w.p2_pad = FighterMotion.PAD_FORWARD if k % 40 < 20 else FighterMotion.PAD_BACK   # P2 moves: a pose to replay
+		w._vm_tick()
+	w.p2_pad = 0
+	m.w32(MotionVM.P2 + RoundFlow.RESULT, 1)
+	m.wf(MotionVM.P2 + RoundFlow.LIFE, 0.0)
+	m.w8(MotionVM.g(RoundFlow.G_MATCH_CODE), 1)           # the match's last replay: the narrator task runs
+	var n := 0
+	while r.phase() != 4 and n < 400:
+		w._vm_tick()
+		n += 1
+	check(r.phase() == 4, "a versus K.O. replays (phase %d)" % r.phase())
+	var voiced := []                                       # the narrator task's second sound asked: [phase time, slot, tick]
+	var heard := -1                                        # the first tick a pool voice holds the winner's (P1's) own-bank entry
+	var own: AudioStream = w.audio.sound.char_request(0, RoundFlow.REPLAY_VOICE_ENTRY).get("stream") if w.audio.sound else null
+	var talking := false                                   # SC3_AUDIO_DIR: the narrator's line plays on its own channel
+	var eyes := []
+	var texts := 0
+	var p2_x := []
+	n = 0
+	while r.phase() == 4 and n < 1000:
+		if n == 10 and w.audio.narrator_player and w.audio.narrator_player.playing:
+			talking = true
+			w.audio.narrator_player.stop()                       # its line ends here (this loop runs no audio frames)
+		w._vm_tick()
+		if n % 20 == 0:
+			eyes.append(CameraBlend.transform(m, BoutCameras.DIRECTOR_AT).origin)
+			p2_x.append(w.rigs[1].node.global_position.x)
+		texts += int(w.battle_hud.replay_text)
+		if r.own_sound.x >= 0:
+			voiced.append([m.s32(MotionVM.g(RoundFlow.G_PHASE_TIME)), r.own_sound.x, n, r.own_sound.y])
+		if heard < 0 and own and w.audio.sound_players.any(func(pl: AudioStreamPlayer3D) -> bool: return pl.playing and pl.stream == own):
+			heard = n
+		if n == 5:
+			check(w.cameras.replay_cam and w.cameras.throw_cam.d.view(ThrowCamera.REPLAY_VIEW) != 0, "views 5 and 1 drive the replay")
+		n += 1
+	check(r.phase() == 5 and not w.cameras.replay_cam and w.cameras.throw_cam.d.view(ThrowCamera.REPLAY_VIEW) == 0, "phase 5: the bout's cameras back")
+	if own:                                                # regression: the check ran on the tick of the request, before the viewer
+		check(voiced.size() == 1 and voiced[0][1] == 0 and voiced[0][3] == RoundFlow.REPLAY_VOICE_ENTRY and heard == voiced[0][2] + 1
+				and (not talking or voiced[0][2] >= 10),
+				"the replay's second sound: asked once for the winner's (P1) slot after the narrator's line, played on the next tick (%s, heard %d)" % [voiced, heard])
+	var result: AudioStream = w.audio.sound.char_request(0, RoundFlow.RESULT_VOICE_ENTRY).get("stream") if w.audio.sound else null
+	if result:                                             # phase 5's result task in a versus bout (DAT_00419d13 set): the
+		var asked := []                                    # winner's entry 0 at its frame 0, after the replay's sound stop,
+		var played := -1                                   # played on the next tick
+		for k in 3:
+			w._vm_tick()
+			if r.own_sound.x >= 0:
+				asked.append([m.s32(MotionVM.g(RoundFlow.G_PHASE_TIME)), r.own_sound])
+			if played < 0 and w.audio.sound_players.any(func(pl: AudioStreamPlayer3D) -> bool: return pl.playing and pl.stream == result):
+				played = k
+		check(asked == [[0, Vector2i(0, RoundFlow.RESULT_VOICE_ENTRY)]] and played == 1,
+				"phase 5: the winner's (P1) entry 0 asked at frame 0 and played on the next tick (%s, played %d)" % [asked, played])
+	check(texts > 0 and texts < n, "REPLAY blinks (%d of %d)" % [texts, n])
+	var spread := 0.0
+	for e in eyes:
+		spread = maxf(spread, (e as Vector3).distance_to(eyes[0]))
+	check(spread > 0.05 and eyes.all(func(e: Vector3) -> bool: return e.is_finite()), "the replay camera moves (%.3f m)" % spread)
+	var walk := 0.0
+	for x in p2_x:
+		walk = maxf(walk, absf(float(x) - float(p2_x[0])))
+	check(walk > 0.05, "P2 walks again in the replay (%.3f m)" % walk)
+	_narrator_channel_checks(w)
+	_stream_level_checks(w)
+	_voice_centre_checks(w)
+	_gate_checks(w)
+	_replay_stop_checks(w)
+	w.queue_free()
+	BoutViewer.next_bout = null
+
+
+## What a drawn frame of several ticks shows is what its last tick left (frame_steps: the picture's work on the last step only).
+## Regressions guarded: the helper bones posed once a tick by the world slots' pass from the final pose (not by the pose before
+## it as well; flushed when that pass does not run), the stage's nodes and effects drawn from the last step, the shadow pass fed
+## on the last step alone.
+func _present_checks() -> void:
+	var vs := BoutHarness.flow_bout("res://assets/stage_0102.glb", GameFlow.MODE_VERSUS, 0, [true, true])
+	vs.incumbent = 0
+	BoutViewer.next_bout = vs
+	var w: BoutViewer = load("res://viewer/viewer.gd").new()
+	root.add_child(w)
+	w.set_process(false)
+	for k in 200:
+		if not w.bout.round.loading():
+			break
+		w._vm_tick()
+	w.bout.round.set_phase(1)
+	for k in RoundFlow.INTRO + 40:
+		w.p2_pad = FighterMotion.PAD_FORWARD if k % 40 < 20 else FighterMotion.PAD_BACK
+		w._vm_tick()
+	var vm0 := w.vm_frames
+	w._process(FRAME * BoutViewer.MAX_TICKS)
+	check(w.vm_frames - vm0 == BoutViewer.MAX_TICKS, "the frame ran %d ticks" % (w.vm_frames - vm0))
+	# the helper bones: none left due, and posing them again from the last pose changes nothing
+	var none_due := func() -> bool: return w.rigs.size() == 2 and w.rigs.all(func(r: FighterRig) -> bool: return not r.helpers_due)
+	check(none_due.call(), "the frame's last pose has its helper bones")
+	var poses := func() -> Array:
+		var out := []
+		for r in w.rigs:
+			for i in r.skeleton.get_bone_count():
+				out.append(r.skeleton.get_bone_pose(i))
+		return out
+	var drawn: Array = poses.call()
+	for r in w.rigs:
+		r.helper_frame()
+	check(poses.call() == drawn, "the helper bones posed again from the last pose: unchanged")
+	w.hitbones_on = false                                # no world step's slots pass (as under the K.O. replay's freeze)
+	w._process(FRAME * BoutViewer.MAX_TICKS)
+	check(none_due.call(), "without the world slots' pass the frame flushes the helper bones itself")
+	w.hitbones_on = true
+	# the stage's nodes stand where the last step put them; a step that is not the frame's last leaves them
+	var sa := w.stage_anim
+	var nodes := func() -> Array:
+		var out := []
+		for i in sa.nodes.size():
+			var mi: GeometryInstance3D = sa.nodes[i].mesh
+			if mi != null and sa.nodes[i].skin == null:
+				out.append([i, mi.transform, mi.visible, mi.transparency])
+		return out
+	var placed: Array = nodes.call()
+	var off := placed.filter(func(e: Array) -> bool: return e[1] != sa.node_transform(e[0]) or e[2] != sa.node_drawn(e[0]))
+	check(not placed.is_empty() and off.is_empty(), "the stage's %d nodes as the last step left them (%d off)" % [placed.size(), off.size()])
+	w._stage_frame(FRAME, false)
+	var moved := placed.filter(func(e: Array) -> bool: return e[1] != sa.node_transform(e[0]))
+	check(nodes.call() == placed, "a step that is not the frame's last leaves the nodes (%d moved in the model)" % moved.size())
+	check(not moved.is_empty(), "0102's ships move on every step")
+	w._stage_frame(FRAME, true)
+	off = nodes.call().filter(func(e: Array) -> bool: return e[1] != sa.node_transform(e[0]) or e[2] != sa.node_drawn(e[0]))
+	check(off.is_empty(), "the frame's last step places them (%d off)" % off.size())
+	# the shadow pass: fed on the frame's last step only
+	var sp := w.shadow_pass
+	ShadowPass.globals[&"sdw_count"] = -1                # a count no pass writes
+	sp.visible = false
+	w._shadow_frame(false)
+	check(int(ShadowPass.globals[&"sdw_count"]) == -1 and not sp.visible,
+			"a step that is not the frame's last leaves the shadow pass")
+	w._shadow_frame(true)
+	check(int(ShadowPass.globals[&"sdw_count"]) > 0 and sp.visible,
+			"the frame's last step feeds it (%d volumes, shown %s)" % [ShadowPass.globals[&"sdw_count"], sp.visible])
+	BoutHarness.stop_sounds(w)
+	w.queue_free()
+
+
+## The K.O. replay's end (RoundFlow.sounds_stop; regression: the viewer stopped only the SE pool and the narrator's channel): the
+## next tick also drops each side's running voice sequences and ends their lip-sync lines (FUN_0027cd98).
+func _replay_stop_checks(w: BoutViewer) -> void:
+	var sh := PackedByteArray()
+	sh.resize(64)
+	var lv := PackedByteArray()
+	lv.resize(128)
+	var desc := {"lines": [[[0, 60]]], "shapes": Marshalls.raw_to_base64(sh), "levels": Marshalls.raw_to_base64(lv)}
+	var lips := []
+	for r in w.rigs:
+		var fm := r.fm
+		var face: FaceCtl = fm.task_2nd.face if fm.task_2nd else null
+		if face:
+			face.lips = LipSync.new(desc)
+			face.lips.start(0, 0, 1.0)
+			lips.append(face.lips)
+	var seqs := [VoiceSeq.new([[0, 1]], [[[30, 2, 0]]]), VoiceSeq.new([[0, 1]], [[[30, 2, 0]]])]
+	w.audio.voices[0] = seqs[0]
+	w.audio.voices[1] = seqs[1]
+	for vs in seqs:
+		vs.request(0, 0)
+	w.bout.round.sounds_stop = true
+	w.bout.round.key_system(RoundFlow.REPLAY_END_SOUND)
+	w._vm_tick()
+	var end: AudioStream = w.audio.sound.system_request(RoundFlow.REPLAY_END_SOUND).get("stream") if w.audio.sound else null
+	if end:                                               # regression: FUN_0027ce18's 0x35 was not keyed on
+		check(w.audio.sound_players.any(func(pl: AudioStreamPlayer3D) -> bool: return pl.playing and pl.stream == end),
+				"the replay's end keys the system sound 0x35 on after its stop")
+	check(seqs.all(func(vs: VoiceSeq) -> bool: return vs.slots.all(func(sl) -> bool: return sl.count == -1)),
+			"the replay's end drops both sides' voice sequences")
+	check(not lips.is_empty() and lips.all(func(ls: LipSync) -> bool: return ls.state != 2),
+			"the replay's end ends both sides' lip-sync lines (%d channels)" % lips.size())
+	# The fighter's reset (RoundFlow.fighter_reset, FUN_001e3d88's FUN_00278a68) drops that side's sequences alone and ends its
+	# lip-sync lines (FUN_00283ea0); regression: a round's reset left the round before's queued lines running.
+	for vs in seqs:
+		vs.request(0, 0)
+	for ls: LipSync in lips:
+		ls.start(0, 0, 1.0)
+	w.bout.round.fighter_reset(w.rigs[0].fm.f)
+	check(seqs[0].slots.all(func(sl) -> bool: return sl.count == -1) and seqs[1].slots.any(func(sl) -> bool: return sl.count != -1),
+			"P1's reset drops P1's voice sequences, not P2's")
+	check(lips.size() < 1 or (lips[0] as LipSync).state != 2, "P1's reset ends P1's lip-sync line")
+
+
+
+## The narrator's line plays on a channel of its own (regression: it took a voice of the SE pool, so a full pool or an SE stop
+## cut it and freed RoundFlow.narrator_busy early, letting the replay's second sound start over the line).
+func _narrator_channel_checks(w: BoutViewer) -> void:
+	var line := AudioStreamWAV.new()
+	line.format = AudioStreamWAV.FORMAT_16_BITS
+	line.data = PackedByteArray()
+	line.data.resize(2 * 48000)
+	var other := line.duplicate() as AudioStreamWAV
+	w.audio.play_centred({stream = line}, w.audio.narrator_voice())
+	for k in BoutSound.SOUND_VOICES + 1:
+		w.audio.play_sound({stream = other}, Vector3.ZERO)
+	w.audio.play_sound({stop = -1}, Vector3.ZERO)
+	check(w.audio.narrator_player.playing and w.audio.narrator_player.stream == line and not w.audio.sound_players.has(w.audio.narrator_player)
+			and bool(w.bout.round.narrator_busy.call()), "the narrator's line outlives a full SE pool and an SE stop")
+	w.audio.narrator_player.stop()
+	check(not bool(w.bout.round.narrator_busy.call()), "its end frees the narrator's channel")
+
+
+## The voice.afs streams at the game's levels (FUN_00276d60 / FUN_00276b00 [B03], SoundBus.narrator_vol / line_vol).
+## Regression: the narrator's line and the fighters' streamed lines played at 0 dB (a fighter's line louder still near the
+## camera), some 9 dB above the game, so the round call's BATTLE n / FIGHT!! (the system bank on the bus 15) sounded quieter.
+func _stream_level_checks(w: BoutViewer) -> void:
+	var line := AudioStreamWAV.new()
+	line.format = AudioStreamWAV.FORMAT_16_BITS
+	line.data = PackedByteArray()
+	line.data.resize(2 * 4800)
+	var b := w.audio.buses()
+	var p := w.audio.play_narrator({stream = line})
+	check(p == w.audio.narrator_player and is_equal_approx(p.volume_db, b.narrator_vol() / 10.0)
+			and p.attenuation_model == AudioStreamPlayer3D.ATTENUATION_DISABLED,
+			"the narrator's line at %.1f dB (%.1f), not by the distance" % [b.narrator_vol() / 10.0, p.volume_db])
+	var system := linear_to_db(b.gain(SoundBus.SYSTEM))
+	check(p.volume_db < system and p.volume_db > system - 1.5,
+			"... about the system sounds' %.1f dB less 0.9 (BATTLE n / FIGHT!!)" % system)
+	p.stop()
+	var fm := w.rigs[0].fm
+	var cid := fm.m.s16(fm.f + 0x2332) if fm.m.s16(fm.f + 0x2332) != 0 else fm.m.s16(fm.f + WeaponTable.F_LAYER_ID)
+	if w.audio.sound and not w.audio.sound.stream_line(0x200e, 0, cid, 1 if w.audio.english else 0).is_empty():
+		w.audio.voice_line(0x200e, 0, 0)                       # P1's entrance line 0 from voice.afs
+		var q: AudioStreamPlayer3D = w.audio.sound_players.back()
+		check(q.playing and is_equal_approx(q.volume_db, b.line_vol(0) / 10.0)
+				and q.attenuation_model == AudioStreamPlayer3D.ATTENUATION_DISABLED,
+				"P1's streamed line at %.1f dB (%.1f), not by the distance" % [b.line_vol(0) / 10.0, q.volume_db])
+		# FUN_002772f0 [B03] gives the ADX stream no pan: centred, before the camera (regression: at the fighter, panned)
+		check(q.global_position.distance_to(w.camera.global_position - w.camera.global_transform.basis.z * 0.1) < 0.001,
+				"P1's streamed line centred before the camera (%s)" % q.global_position)
+		w.audio.play_sound({stop = 0}, Vector3.ZERO)
+	else:
+		print("streamed line level check skipped (no voice.afs lines: SC3_AUDIO_DIR)")
+
+## A fighter's table line in the bout (FUN_0027bc90 [B03 0x27b6d8]: the key-on's pan 0, volume 1.0) plays centred (just before the camera,
+## as every centred sound), not by the distance, at the voice's pitch; a rung-out fighter below the root y -2 in the fight says
+## nothing (SoundSE.battle_line).
+## Regression: the bout's lines played in 3D at the fighter (AudioStreamPlayer3D with the inverse-distance attenuation).
+func _voice_centre_checks(w: BoutViewer) -> void:
+	var fm := w.rigs[0].fm
+	var line := -1
+	for id in [0x1008, 0x1007, 1, 0, 7, 8, 9]:
+		if w.audio.sound and w.audio.sound.fighter_line(fm.m, fm.f, id, 0, 0).get("stream") != null:
+			line = id
+			break
+	if line < 0:
+		print("centred voice line check skipped (no voice bank for P1)")
+		return
+	var vm := w.bout.vm
+	var keep := [vm.gs16(MotionVM.G_MODE), vm.gs32(MotionVM.G_PHASE), fm.m.s32(fm.f + SoundSE.F_RESULT), fm.m.f32(fm.f + SoundSE.F_ROOT_Y)]
+	fm.m.w16(MotionVM.g(MotionVM.G_MODE), SoundSE.PROFILE_RUN)
+	fm.m.w32(MotionVM.g(MotionVM.G_PHASE), 2)
+	fm.m.w32(fm.f + SoundSE.F_RESULT, 0)
+	var want: AudioStream = w.audio.sound.fighter_line(fm.m, fm.f, line, 0, 0).stream
+	w.audio.play_sound({stop = 0}, Vector3.ZERO)
+	w.audio.voice_line(line, 0, 0)
+	var q: AudioStreamPlayer3D = w.audio.sound_players.back()
+	check(q.playing and q.stream == want and q.attenuation_model == AudioStreamPlayer3D.ATTENUATION_DISABLED
+			and q.global_position.distance_to(w.camera.global_position - w.camera.global_transform.basis.z * 0.1) < 0.001
+			and is_equal_approx(q.pitch_scale, SoundSE.voice_pitch(fm.m, fm.f)),
+			"P1's line 0x%x centred before the camera, not by the distance (playing %s, model %d, at %s, camera %s, pitch %.3f)" % [line,
+			q.playing, q.attenuation_model, q.global_position, w.camera.global_position, q.pitch_scale])
+	_breath_checks(w, line)
+	w.audio.play_sound({stop = 0}, Vector3.ZERO)
+	fm.m.w32(fm.f + SoundSE.F_RESULT, 3)
+	fm.m.wf(fm.f + SoundSE.F_ROOT_Y, -3.0)
+	var sb := _breath(w)
+	w.audio.voice_line(line, 0, 0)
+	check(not w.audio.sound_players.any(func(pl: AudioStreamPlayer3D) -> bool: return pl.playing) and sb.sides[0].time == 0.0,
+			"a fighter rung out below y -2 in the fight says nothing, nor breathes")
+	_breath(w, true)
+	fm.m.w16(MotionVM.g(MotionVM.G_MODE), keep[0])
+	fm.m.w32(MotionVM.g(MotionVM.G_PHASE), keep[1])
+	fm.m.w32(fm.f + SoundSE.F_RESULT, keep[2])
+	fm.m.wf(fm.f + SoundSE.F_ROOT_Y, keep[3])
+
+
+## A table line's key-on breathes (FUN_0027b6d8 [B03] -> FUN_0015c928(0.4, side): StageBreath's side time 0.4 on a stage with
+## the breath, BoutViewer._breathe), the streamed lines (0x200e ..) and the face ids (0x4000) do not.  Regression: only command 49
+## breathed, a voice line never.
+func _breath_checks(w: BoutViewer, line: int) -> void:
+	var sb := _breath(w)
+	w.audio.voice_line(line, 0, 0)
+	check(sb.sides[0].time == StageBreath.COMMAND_TIME and sb.sides[1].time == 0.0,
+			"P1's line 0x%x: P1 breathes 0.4 s (%s)" % [line, sb.sides[0].time])
+	sb = _breath(w)
+	w.audio.voice_line(0x4002, 0x8000, 0)
+	w.audio.voice_line(0x200e, 0, 0)
+	check(sb.sides[0].time == 0.0, "a face id and a streamed line: no breath (%s)" % sb.sides[0].time)
+	_breath(w, true)
+
+
+## A fresh StageBreath on the viewer's stage effects (the one there kept aside), or with `restore` the stage's own back.
+var _kept_breath: StageBreath = null
+var _breath_kept := false
+var _made_fx := false
+
+
+func _breath(w: BoutViewer, restore := false) -> StageBreath:
+	if restore:
+		if _made_fx:
+			w.stage_fx = null
+		elif w.stage_fx:
+			w.stage_fx.breath = _kept_breath
+		_breath_kept = false
+		_made_fx = false
+		return null
+	if w.stage_fx == null:
+		w.stage_fx = StageFx.new({})
+		_made_fx = true
+	if not _breath_kept:
+		_kept_breath = w.stage_fx.breath
+		_breath_kept = true
+	var rec := {matrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], a = 0, b = 0}
+	w.stage_fx.breath = StageBreath.new(rec, null, GameRng.seeded(0))
+	return w.stage_fx.breath
+
+
+## The sound engine's gate on every key-on (SoundSE.allowed, FUN_002780f0; regression: only the BGM asked it, so an attract
+## bout without SOUND IN ATTRACT MODE still played its SE, voices and narrator): closed, the pool and the narrator's channel
+## key nothing on; SOUND IN ATTRACT MODE or a player's battle opens it.
+func _gate_checks(w: BoutViewer) -> void:
+	var vm := w.bout.vm
+	var a := MotionVM.g(OperatorSettings.G_ATTRACT_SOUND)
+	if not vm.m.has(a, 1):
+		vm.m.alloc(a, 1)
+	var special := vm.gs8(RoundFlow.G_SPECIAL)
+	var byte := vm.m.u8(a)
+	var tone := AudioStreamWAV.new()
+	tone.format = AudioStreamWAV.FORMAT_16_BITS
+	tone.data = PackedByteArray()
+	tone.data.resize(4800)
+	vm.m.w8(MotionVM.g(RoundFlow.G_SPECIAL), 1)
+	vm.m.w8(a, 0)
+	check(not SoundSE.allowed(vm) and w.audio.play_sound({stream = tone}, Vector3.ZERO) == null
+			and w.audio.play_centred({stream = tone}, w.audio.narrator_voice()) == null,
+			"an attract bout without SOUND IN ATTRACT MODE keys nothing on")
+	vm.m.w8(a, 1)
+	var p := w.audio.play_sound({stream = tone}, Vector3.ZERO)
+	check(SoundSE.allowed(vm) and p != null and p.playing, "... and with it, the sound plays")
+	vm.m.w8(a, 0)
+	vm.m.w8(MotionVM.g(RoundFlow.G_SPECIAL), 0)
+	check(w.audio.play_sound({stream = tone}, Vector3.ZERO) != null, "a player's battle keys on without the setting")
+	vm.m.w8(MotionVM.g(RoundFlow.G_SPECIAL), special)
+	vm.m.w8(a, byte)
+	w.audio.play_sound({stop = 0}, Vector3.ZERO)
+	# regression: a system sound's delay was dropped (0x18 played at once); it waits that many frames now (FUN_00275860)
+	w.audio.delayed.append([3, {stream = tone}])
+	var at := []
+	for k in 4:
+		w.audio.delayed_tick()
+		at.append(w.audio.sound_players.any(func(pl: AudioStreamPlayer3D) -> bool: return pl.playing and pl.stream == tone))
+	check(at == [false, false, true, true] and w.audio.delayed.is_empty(), "a key-on 3 frames late plays at the third tick (%s)" % [at])
+	w.audio.play_sound({stop = 0}, Vector3.ZERO)
+	if w.audio.sound and not w.audio.sound.system_request(0x18).is_empty():
+		w.bout.round.keyons.clear()
+		w.bout.round.key_system(0x18, 50)
+		w.audio.keyons()
+		check(w.audio.delayed.size() == 1 and int(w.audio.delayed[0][0]) == 54, "0x18 at delay 50 waits 54 frames (%s)" % [w.audio.delayed])
+		w.audio.delayed.clear()
+		w.bout.round.keyons.clear()
+
+
+func _root_extras(path: String) -> Dictionary:
+	if not ResourceLoader.exists(path):
+		return {}
+	var sc := (load(path) as PackedScene).instantiate()
+	var r: Node = sc if sc.name == "stage" else sc.find_child("stage", true, false)
+	var x: Dictionary = r.get_meta("extras", {}) if r else {}
+	sc.free()
+	return x
+
+
+## Regression: in a flow's bout (the Legend run) a stage or fighter key reloads the viewer through `next_bout`, which switch_to built
+## without "flow" and "legend": the reloaded bout lost the Legend stats and never went back to the run.
+func _flow_switch_checks() -> void:
+	if ViewerCatalog.list("res://assets", "stage_").size() < 2:
+		print("flow switch checks skipped (one stage)")
+		return
+	var stats := [PackedByteArray([20, 1, 1, 200]), PackedByteArray([5, 10, 10, 1])]
+	v.flow_scene = LegendFlow.SCENE
+	v.legend_stats = stats
+	v.switch_to("stage_", 1)                           # not the running scene here: `next_bout` is built, nothing reloads
+	var b := BoutViewer.next_bout
+	check(b != null and b.flow == LegendFlow.SCENE and b.legend == stats and b.has_camera,
+			"a stage switch in a flow's bout keeps its way back, its Legend stats and the camera")
+	BoutViewer.next_bout = null
+	v.flow_scene = ""
+	v.legend_stats = []
+	v.switch_to("stage_", 1)
+	b = BoutViewer.next_bout
+	check(b != null and b.flow == "" and b.legend.is_empty(), "a plain bout's switch carries no flow")
+	BoutViewer.next_bout = null
+
+
+## FUN_002806c0's WindLBom: a wall hit blows one blast at the root slot, at most one per 60 frames per side.
+func _blast_checks() -> void:
+	var w: StageWind = v.wind
+	var before := w.blasts.size()
+	v.vm_frames = 1000
+	v.last_blast = [-1000, -1000]
+	v._wall_blast(Vector3(1, 1, 1))
+	v.vm_frames += 30
+	v._wall_blast(Vector3(1, 1, 1))
+	check(w.blasts.size() == before + 1, "one blast within 60 frames (%d)" % (w.blasts.size() - before))
+	# regression: both fighters shared one gap, so the other side's wall hit lost its blast (DAT_0053e7f0[side])
+	v._wall_blast(Vector3(3, 1, 1), 1)
+	check(w.blasts.size() == before + 2, "the other side's blast within the first side's 60 frames")
+	v.vm_frames += 31
+	v._wall_blast(Vector3(2, 1, 1))
+	check(w.blasts.size() == before + 3 and (w.blasts.back() as StageWind.Blast).pos == Vector3(2, 1, 1), "the next after 61 frames")
+	_sound_state_checks()
+
+
+## The SE dispatcher's state is the requester's (regression: the other fighter's sounds were remapped by this fighter's attack
+## state, as side 0): its own class / sub / id, its SE side, the opponent on the other side.
+func _sound_state_checks() -> void:
+	var m := EeMem.new()
+	for k in 2:
+		var f: int = [MotionVM.P1, MotionVM.P2][k]
+		m.alloc(f, MotionVM.FIGHTER_SIZE)
+		m.w32(f + MotionVM.F_OPP, [MotionVM.P2, MotionVM.P1][k])
+		m.w32(f + 0x3b6c, 10 + k)
+		m.w32(f + 0x3b68, 20 + k)
+		m.w32(f + 0x3a68, 30 + k)
+		m.w16(f + 0x2324, 1 + k)
+	var st: Dictionary = BoutSound.sound_state(m, MotionVM.P2, 1)
+	check(st.cls == 11 and st.sub == 21 and st.hit_class == 31 and st.fid == 2 and st.side == 1, "the requester's own state: %s" % st)
+	check(st.opp.cls == 10 and st.opp.fid == 1 and st.opp.side == 0, "its opponent on the other side: %s" % st.opp)
+	# regression: the other fighter's 2023 (stop its loop) was ignored, so its 2022 loop played on for ever
+	var fm := FighterMotion.new()
+	fm.m = m
+	fm.f = MotionVM.P2
+	fm.effects = [[MotionVM.P2, 2023, PackedInt32Array([2023]), Vector3.ZERO]]
+	var mine := AudioStreamPlayer3D.new()
+	var other := AudioStreamPlayer3D.new()
+	v.audio.sound_loops = [mine, other]
+	v.audio._side_sounds(fm, 1, v, null)
+	check(v.audio.sound_loops[1] == null and v.audio.sound_loops[0] == mine, "2023 stops the requesting side's loop only")
+	mine.free()
+	other.free()
+
+
+func _ring_checks() -> void:
+	if not String(v.stage_path).ends_with("stage_0102.glb"):
+		return
+	v.ring_level = 0
+	var fy: float = v._floor(LEVEL3_POINT)
+	check(v.ring_level == 3, "level-3 polygon under the fighter: %d" % v.ring_level)
+	# regression: the springs' floor came from a ray, which here hit the level-3 polygon 14 m up (kind 3, not a floor: mode 0
+	# skips it), so the springs could not hang below 14 m; sc3_collision_pass asks FUN_001c28d8 mode 0 = the deck
+	check(absf(fy) < 1e-4, "the springs' floor under the level-3 polygon is the deck (%.3f)" % fy)
+	v._floor(OUTSIDE_POINT)                                     # nothing under the point: the level stays
+	check(v.ring_level == 3, "no polygon keeps the level")
+	var w: StageWind = v.wind
+	w.ring.out = Vector3(0, 0.01, 0)
+	var with_ring := w.step(StageWind.FAR_POINT, v.ring_level)
+	check(with_ring.y > 0.0, "the ring updraft blows at level 3 (%s)" % with_ring)
+	print("ring edge: polygon level %d" % v.ring_level)
+
+
+## 6022's hit on the breakables (FighterFx.breaks): the polygon under P1's start is wood (code 2 = surface 2, word 0xffff), the
+## group of 0102's breakable pieces, so the hit breaks some (stage-geometry.md 6).
+func _break_checks() -> void:
+	if not String(v.stage_path).ends_with("stage_0102.glb"):
+		return
+	var code: int = v._break_code(START_P1.x, START_P1.z)
+	check(code == 2, "breakable code under P1's start on 0102: %d" % code)
+	check(v.stage_anim.break_group(code, Vector3(START_P1.x, 0.0, START_P1.z), 1.0), "the hit breaks 0102's group-2 pieces")
+	v.stage_anim.reset_breakables()
+	# regression: under the ring-edge polygons (kind 3, 12 .. 14 m up) the ray answered their class 0 (stone) and code 0, not
+	# the deck's wood
+	check(v._break_code(LEVEL3_POINT.x, LEVEL3_POINT.z) == 2, "the deck's code under the ring-edge polygons: %d" % v._break_code(LEVEL3_POINT.x, LEVEL3_POINT.z))
+	var g: Vector2 = v._ground(LEVEL3_POINT.x, LEVEL3_POINT.z)
+	check(absf(g.x) < 1e-4 and g.y == 2.0, "the smoke's floor and class there are the deck's, wood: %s" % g)
+	check(v._ground(OUTSIDE_POINT.x, OUTSIDE_POINT.z) == Vector2(StagePush.NONE, -1), "no polygon: (-40, -1)")
+	_stacked_floor_checks()
+
+
+## Stages 14 and 26 (a4 0250 / 0442, from make import) lay one ring-edge polygon (kind 3, level 0) 14 m over the whole
+## arena.  Regression: the viewer's floor lookups were rays that took the highest polygon, so the springs, effects, grass and
+## dust stood 14 m up; the game's mode-0 query skips kind 3 and answers the ring at 0.004 (the start capture's height).
+func _stacked_floor_checks() -> void:
+	var keep: StagePush = v.floors
+	for slot in [250, 442]:
+		var path := "res://assets/stage_%04d.glb" % slot
+		if not ResourceLoader.exists(path):
+			print("stage %04d floor checks skipped (run make import)" % slot)
+			continue
+		var st := (load(path) as PackedScene).instantiate()
+		var sr: Node = st if st.name == "stage" else st.find_child("stage", true, false)
+		v.floors = FightStart.table_floors(Marshalls.base64_to_raw(str(sr.get_meta("extras", {}).get("sc3_collision_table", ""))))
+		st.free()
+		var y: float = v._floor_height(0.0, 0.0)
+		check(absf(y - RING_0250_Y) < 0.0005, "stage %04d: the floor at the centre is the ring (%.4f), not 14 m" % [slot, y])
+		check(absf(v._floor(Vector3(0.0, 14.0, 0.0)) - RING_0250_Y) < 0.0005, "stage %04d: the springs' floor is the ring" % slot)
+		check(absf(v._ground(0.0, 0.0).x - RING_0250_Y) < 0.0005, "stage %04d: the smoke's floor is the ring" % slot)
+	v.floors = keep
+
+
+func _start_checks() -> void:
+	if not String(v.stage_path).ends_with("stage_0102.glb"):
+		return
+	check((v.fighter_pos as Vector3).distance_to(START_P1) < 1e-4, "P1 start on stage 0102: %s" % v.fighter_pos)
+	var p2: Dictionary = v.start_placement(1)
+	check((p2.pos as Vector3).distance_to(-START_P1) < 1e-4 and p2.row == 6, "P2 start: %s" % [p2])
+	for pair in [[v.fighter_yaw, -START_P1 - START_P1], [p2.yaw, START_P1 - (p2.pos as Vector3)]]:
+		var z := Basis(Vector3.UP, pair[0]).z
+		check(z.distance_to((pair[1] as Vector3).normalized()) < 1e-4, "a side faces the other (%s)" % z)
+	check(is_equal_approx(v.start_floor(SEA_POINT), 0.0), "a floor below -0.5 reads 0")
+	# the other fighter stands at the other side's start (1 - side); regression: with --side=2 the viewer asked for start 2 of the
+	# two FightStart.place entries
+	check((v.p2_point as Vector3).distance_to(p2.pos) < 1e-4 and is_equal_approx(v.p2_yaw, p2.yaw), "the other fighter's start")
+	check((v.start_placement(1 - 1).pos as Vector3).distance_to(v.fighter_pos) < 1e-4, "--side=2's other side is P1's start")
+	print("start: P1 %s yaw %.4f, P2 %s yaw %.4f" % [v.fighter_pos, v.fighter_yaw, p2.pos, p2.yaw])
+
+
+## --side=2 (BoutViewer.side 1): the command line's fighter is the bout's side 1 (P2) at P2's start, the other fighter (--p2)
+## side 0; each takes its own side's light channel (side + 1) and draw priorities (FighterLight.priority / redraw_priority).
+## Regression: the command line's fighter stayed the bout's side 0 but took side 1's light channel and priorities, so in a
+## mirror match both fighters drew at P2's priorities.
+func _side2_bout_checks() -> void:
+	BoutViewer.next_bout = BoutSetup.files("res://assets/stage_0102.glb", "res://assets/fighter_0008.glb",
+		"res://assets/motions_0608.glb", "", "res://assets/fighter_0008.glb")
+	var w: BoutViewer = load("res://viewer/viewer.gd").new()
+	w.side = 1
+	w.swing_on = false                                   # --swing=off as well
+	root.add_child(w)
+	w.set_process(false)
+	check(w.rigs.size() == 2 and w.rigs[1] == w.rig and w.rig.side == 1 and w.rig.fm.side == 1 and w.rig.fm.f == MotionVM.P2
+			and w.rigs[0].side == 0 and w.rigs[0].fm.f == MotionVM.P1, "--side=2: the command line's fighter is the bout's side 1")
+	# regression: under --swing=off the other fighter's springs were never set up, so F later swung only this one's
+	check(w.rig.swing != null and w.rigs[0].swing != null, "--swing=off: both fighters' springs set up all the same")
+	# regression: --wall-hit spent side 0's blast gap (DAT_0053e7f0[side]) whatever the command line's fighter's side
+	w.vm_frames = 1000
+	w.last_blast = [-1000, -1000]
+	w.wall_hit_at = true
+	w._stage_frame(BoutViewer.FRAME)
+	check(w.last_blast == [-1000, 1000], "--wall-hit blows on the command line's fighter's side (%s)" % [w.last_blast])
+	check(w.rig.fm.position().distance_to(w.start_placement(1).pos) < 1e-4
+			and w.rigs[0].fm.position().distance_to(w.start_placement(0).pos) < 1e-4, "... at P2's start, the other at P1's")
+	check(w.rig.light != null and w.rigs[0].light != null, "both fighters lit")
+	if w.rig.light and w.rigs[0].light:
+		var checked := 0
+		var apart := 0
+		var off := 0
+		for r in w.rigs:
+			for lit in r.light.mats:
+				var body: bool = lit.at == FighterLight.AT_BODY
+				var want: Variant = null
+				var other: Variant = null
+				if lit.role == FighterLight.REDRAW:
+					want = FighterLight.redraw_priority(body, r.side)
+					other = FighterLight.redraw_priority(body, 1 - r.side)
+				elif lit.role == FighterLight.DRAW and lit.kind != FighterLight.OPAQUE and lit.kind != FighterLight.MASK:
+					want = FighterLight.priority(int(lit.op.get("section", 0)), body, r.side)
+					other = FighterLight.priority(int(lit.op.get("section", 0)), body, 1 - r.side)
+				if want == null:
+					continue
+				checked += 1
+				apart += int(want != other)
+				off += int((lit.sm as ShaderMaterial).render_priority != want)
+		check(checked > 0 and apart > 0 and off == 0,
+				"each fighter's blended passes at its own side's priorities (%d checked, %d differ by side, %d off)" % [checked, apart, off])
+		w._process(BoutViewer.FRAME)
+		var coff := 0
+		for r in w.rigs:
+			var ch := r.side + 1
+			for lit in r.light.mats:
+				var k := FighterLight.constants(lit.op, w.lights.block(ch), FighterLight.brightness(w.lights.ev, ch))
+				for q in k:
+					coff += int((lit.sm as ShaderMaterial).get_shader_parameter(q) != k[q])
+		check(coff == 0, "each fighter's shaders hold its own light channel's constants (side + 1; %d off)" % coff)
+	# Regression: the viewer's own P1 pose evaluator took IVY COMMON MOTION's tables from set_ivy and then replaced its slot,
+	# parent and IK tables by three-entry lists, so P1 played bank 4's clips (Ivy's own moves) without their slots, weapon
+	# parents and hand IK targets while P2 had them.
+	var iv := FighterRig.ivy()
+	if not iv.is_empty():
+		for r in w.rigs:
+			var i := r.pose_eval.lib_index(FighterPose.BANK_IVY)
+			check(r.pose_eval.clip_slots[i] == iv.extras.get("sc3_clip_slots", {})
+					and r.pose_eval.clip_parents[i] == iv.extras.get("sc3_clip_parents", {})
+					and r.pose_eval.clip_ik[i] == iv.extras.get("sc3_ik", {}),
+					"side %d's pose plays IVY COMMON MOTION with its slots, weapon parents and IK targets" % r.side)
+	BoutHarness.stop_sounds(w)
+	w.queue_free()
+	BoutViewer.next_bout = null
+
+
+## Regression: the set-up posed only the command line's fighter before the springs settled, so the other fighter's springs
+## settled from its unposed skeleton and --side=2 was not the default bout's mirror.  With one fighter on both sides and no
+## stage wind (it is taken at the command line's fighter), the default bout and the --side=2 one are the same bout: each
+## side's bones equal at the start and after the first ticks.
+## Regression: --training made side 0 the human (`humans` [true, false]) while --side=2 put the command line's fighter on side
+## 1, so the AI drove the keys' fighter and the keys went to nobody; the human is the command line's fighter's side.
+func _side2_training_checks() -> void:
+	BoutViewer.next_bout = BoutSetup.files("res://assets/stage_0102.glb", "res://assets/fighter_0008.glb",
+		"res://assets/motions_0608.glb", "", "res://assets/fighter_0008.glb")
+	var w: BoutViewer = load("res://viewer/viewer.gd").new()
+	w.command_line = PackedStringArray(["--training", "--side=2"])
+	root.add_child(w)
+	w.set_process(false)
+	var human := func(r: FighterRig) -> bool: return w.bout.m.u8(r.fm.f + 0x22c6) == 0
+	check(w.humans == [false, true] and human.call(w.rig) and not human.call(w.rigs[0]) and w.training.human_side() == 1,
+			"--training --side=2: the command line's fighter (side 1) the human, the other the computer (humans %s)" % [w.humans])
+	BoutHarness.stop_sounds(w)
+	w.queue_free()
+	BoutViewer.next_bout = null
+
+
+func _side2_mirror_checks() -> void:
+	var runs := []
+	for s in 2:
+		BoutViewer.next_bout = BoutSetup.files("res://assets/stage_0102.glb", "res://assets/fighter_0008.glb",
+			"res://assets/motions_0608.glb", "", "res://assets/fighter_0008.glb")
+		var w: BoutViewer = load("res://viewer/viewer.gd").new()
+		w.side = s
+		w.wind_off = true
+		root.add_child(w)
+		w.set_process(false)
+		var frames := [_side_bones(w)]
+		for t in MIRROR_TICKS:
+			w._process(BoutViewer.FRAME)
+		frames.append(_side_bones(w))
+		runs.append(frames)
+		BoutHarness.stop_sounds(w)
+		w.queue_free()
+	BoutViewer.next_bout = null
+	for k in 2:
+		var off := 0
+		for i in mini(runs[0][k].size(), runs[1][k].size()):
+			off += int(runs[0][k][i] != runs[1][k][i])
+		check(runs[0][k].size() == runs[1][k].size() and runs[0][k].size() > 2 and off == 0,
+				"--side=2 mirrors the default bout %s (%d of %d node and bone transforms off)"
+				% ["at the springs' start" if k == 0 else "after %d ticks" % MIRROR_TICKS, off, runs[0][k].size()])
+
+
+## Each bout side's fighter node and bones in the world, P1's first.
+func _side_bones(w: BoutViewer) -> Array:
+	var out := []
+	for r in w.rigs:
+		out.append(r.node.global_transform)
+		for i in r.skeleton.get_bone_count():
+			out.append(r.skeleton.get_bone_global_pose(i))
+	return out
+
+## Stage 0102 rocks by its instance motion: the nodes that read M^-1 (the ships and sea around) move, the deck (node 36, no
+## program) stays put, and the fighter stands on it.  Regression: the viewer hung the fighter under M^-1 and it sank through
+## the deck as the ship rocked.
+func _deck_checks() -> void:
+	if not String(v.stage_path).ends_with("stage_0102.glb") or not v.stage_anim_on:
+		return
+	var moved := 0
+	var deck: GeometryInstance3D = null
+	for i in v.stage_anim.nodes.size():
+		var nd: Dictionary = v.stage_anim.nodes[i]
+		if nd.name == DECK_NODE:
+			deck = nd.mesh
+		if not v.stage_anim.node_transform(i).is_equal_approx(Transform3D.IDENTITY):
+			moved += 1
+	check(moved > 0, "the instance motion moves the nodes around the deck (%d)" % moved)
+	check(deck != null and deck.global_transform.is_equal_approx(Transform3D.IDENTITY), "the deck stays put")
+	var sa: StageAnim = v.stage_anim
+	var m_inv: Transform3D = sa.mem.get(int(sa.motions[0].pair) + StageAnim.PAIR_INVERSE, Transform3D.IDENTITY)
+	check((m_inv * Vector3(-1.7, 0, 0)).distance_to(Vector3(-1.7, 0, 0)) > 1e-3, "M^-1 moves the start point (%s)" % m_inv)
+	var feet: Vector3 = (v.rig.motion_node.get_parent() as Node3D).global_position
+	check(absf(feet.y - (v.fighter_pos as Vector3).y) < 1e-4, "the fighter stands on the deck (%s)" % feet)
+	print("deck: %d nodes move around it, M^-1 would carry the start point to %s, fighter root %s" % [moved,
+		m_inv * Vector3(-1.7, 0, 0), feet])

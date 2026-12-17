@@ -1,0 +1,334 @@
+class_name BoutCameras
+extends RefCounted
+## The game's cameras of the viewer's bout (BoutViewer.cameras, docs/05 3.2): with --camera=bout (every flow's bout and demo) the
+## GameCamera (BoutCamera) and the director's sub-cameras (ThrowCamera on CameraDirector) in the bout's VM memory, blended by
+## CameraBlend at DIRECTOR_AT; each tick after the fighters' tasks the chain of the phases' cameras (the battle load's VS camera,
+## the K.O. replay's, Night Terror's ring-out return, phase 5's victory, the ending's scene, the demonstration's track, the battle
+## start's) takes the view while its phase runs, else the throw camera (command 47) blends with the GameCamera.  --camera=showcase
+## runs the director's showcase slot alone, --camera=intro= / panorama= an a4 camera track.  The viewer's own orbit and CSV
+## track cameras are the viewer's (BoutViewer._update_camera).
+
+const BOUT_CAM_AT := 0x1f00000      # the camera object's place in the VM memory (no game object lives there)
+const DIRECTOR_AT := 0x1f10000      # the director's views root and sub-camera 3 in the VM memory
+const CAMERA_SETS_AT := 0x1f40000   # the fighter's camera sets (extras.sc3_kh11.cameras) in the VM memory
+const INTRO_FILE_AT := 0x1f80000    # the track file in the VM memory
+const SHOWCASE_CAM := 0x70          # start_cam: the attract's showcase (the director's mode 7)
+const SHOWCASE_PHASES := [1, 2, 3]  # the phases it keeps the view through (phase 5 hands it to the victory camera)
+const REPLAY_CAMS_AT := 0x1f30000   # the K.O. replay's views 1 and 5 (ThrowCamera.replay_start) in the VM memory
+
+var host: BoutViewer                # the viewer: its rigs (P1's camera sets and command 47) and floors (the throw camera's ground)
+var bout: Bout:                     # the viewer's bout, whose memory holds the cameras
+	get: return host.bout
+var bout_cam_on := false            # --camera=bout: the game's GameCamera (engine/bout_camera.gd) instead of the orbit
+var bout_cam: BoutCamera
+var showcase_request := -2          # --camera=showcase[=N]: the director's showcase (engine/camera_director.gd), request N
+var director: Array = []            # [CameraDirector, slot object, camera] of the showcase
+var intro_path := ""                # --camera=intro=<a4 track file> (or panorama=): the director's track slot (05 3.2)
+var intro_panorama := false
+var intro_slot := 0
+var throw_cam: ThrowCamera          # --camera=bout: the director's throw camera (slot 3, command 47) blended with the GameCamera
+var replay_cam := false             # the K.O. replay's cameras run (phase 4)
+var ring_cam := false               # phase 0x1c's camera runs (Night Terror's return)
+var load_cam := false               # the battle load's VS camera runs (BattleLoad.posed, _load_camera)
+var victory_cam := 0                # phase 5's camera (_victory_camera): 0 the bout's, RoundFlow.VIEW_VICTORY / VIEW_DRAW
+var victory_slot := 0               # its slot object (slot 5's record camera / slot 3's drift)
+var intro_track := PackedByteArray()   # the stage's intro camera track (a4 slot K + 1, extras.sc3_intro_track)
+var start_cam := 0                     # the battle start's camera (_start_camera): 0 the bout's, 6 the intro track, 7 an entrance,
+                                       # 1 the round intro's great camera, SHOWCASE_CAM the attract's showcase
+var start_slot := 0                    # the intro track's / great camera's / showcase's slot object (ThrowCamera.setup_track /
+                                       # round_intro / showcase_start)
+var showcase_phase := 0                # the phase whose frame 0 last started the showcase (1 or 2)
+var demo_slot := 0                   # the demonstration's camera track's slot object (director mode 0x11), 0 before phase 0x14's frame 0
+
+
+func _init(h: BoutViewer) -> void:
+	host = h
+
+
+## The cameras in the bout's memory, as the command line asks for them: the GameCamera and the director's throw camera with P1's
+## camera sets (KH11 chunk 2), the showcase, or an a4 track slot.  Once the bout's rigs have joined it.
+func setup() -> void:
+	start_cam = 0
+	var m := bout.m
+	if bout_cam_on:
+		m.alloc(BOUT_CAM_AT, 0x300)
+		bout_cam = BoutCamera.new(m, BOUT_CAM_AT)
+		bout_cam.reset()
+		ThrowCamera.setup_bout(m, DIRECTOR_AT, BOUT_CAM_AT)
+		throw_cam = ThrowCamera.new(CameraDirector.new(m, bout.vm.rng))
+		throw_cam.xfade = bout.round.xfade               # FUN_00225388's cut
+		var h := host                                    # (a lambda on a member would hold this object: a cycle through throw_cam)
+		throw_cam.ground = func(x: float, z: float) -> float: return h.floors.floor_at(x, z, ThrowCamera.GROUND_MODE)[0]
+		var sets := Marshalls.base64_to_raw(str(host.rigs[0].kh11.get("cameras", "")))
+		if not sets.is_empty():                          # P1's camera sets (KH11 chunk 2) at +0x3ddc
+			m.add(CAMERA_SETS_AT, sets)
+			m.w32(host.rigs[0].fm.f + ThrowCamera.F_CAMERAS, CAMERA_SETS_AT)
+		bout_cam.eye()
+		CameraBlend.blend(m, DIRECTOR_AT)
+	elif showcase_request >= -1:
+		director = CameraDirector.setup(m, DIRECTOR_AT, showcase_request, bout.vm.rng)
+	elif intro_path != "":
+		var raw := FileAccess.get_file_as_bytes(intro_path)
+		if raw.size() > 0x48:
+			m.add(INTRO_FILE_AT, raw)
+			intro_slot = ThrowCamera.setup_track(m, DIRECTOR_AT, INTRO_FILE_AT, intro_panorama)
+			throw_cam = ThrowCamera.new(CameraDirector.new(m, bout.vm.rng))
+			throw_cam.xfade = bout.round.xfade
+		else:
+			push_warning("no a4 camera track at %s" % intro_path)
+
+
+## One tick of the cameras after the fighters' tasks: the GameCamera, then the first camera of the chain whose phase runs (each
+## one, when it does not, hands the views back as it leaves; the order matters: a camera that takes the view skips the ones
+## after it), else the throw camera; the a4 track slot, the showcase.
+func step() -> void:
+	var m := bout.m
+	if bout_cam:                                          # the GameCamera after the fighters' tasks [L: task order]
+		bout_cam.update()
+		if not _load_camera() and not _replay_camera() and not _ring_camera() and not _victory_camera() and not _ending_camera() \
+				and not _demo_camera() and not _start_camera():
+			_throw_camera()
+	if intro_slot != 0:                                   # the stage intro / panorama track slot and its MotionCamera
+		throw_cam.track_slot(intro_slot)
+		throw_cam.motion_step(DIRECTOR_AT + 0x1400)
+		CameraBlend.blend(m, DIRECTOR_AT)
+	if not director.is_empty():                           # the showcase slot, then its camera (as the game, 05 3.2)
+		director[0].showcase(director[1])
+		director[0].camera_step(director[2])
+		CameraBlend.blend(m, DIRECTOR_AT)                 # the root's blend (only sub-camera 3 weighted)
+
+
+## The director's blend on `camera` (its transform and the GS's field of view) when a game camera runs; false: the viewer's own.
+func apply(camera: Camera3D) -> bool:
+	if director.is_empty() and intro_slot == 0 and bout_cam == null:
+		return false
+	camera.global_transform = CameraBlend.transform(bout.m, DIRECTOR_AT)
+	BoutCamera.set_gs_fov(camera, CameraBlend.fov(bout.m, DIRECTOR_AT))
+	return true
+
+
+## The blended view's target (the root's +0x20: FUN_00135d60 for the stage sounds' mix).
+func target() -> Vector3:
+	return Vector3(bout.m.f32(DIRECTOR_AT + 0x20), bout.m.f32(DIRECTOR_AT + 0x24), bout.m.f32(DIRECTOR_AT + 0x28))
+
+
+## The command 47 among P1's effect commands of this tick arms the throw camera.
+## TODO: P2's command 47 too (ThrowCamera.start takes either fighter), with its KH11 camera sets mapped as P1's (setup).
+func throw_commands() -> void:
+	for e in host.rigs[0].fm.effects:
+		if int(e[1]) == ThrowCamera.COMMAND:
+			var fa: Array = ThrowCamera.command_args(e[2])
+			var ok := throw_cam.start(int(e[0]), fa[0], fa[1])
+			print_verbose("throw camera: flags 0x%x delay %d armed %s" % [fa[0], fa[1], ok])
+
+
+## The director's throw camera in the bout (docs/05 3.2): the command 47 arms it, then its slot, the fader, the fade tasks,
+## sub-camera 3's base and the blend with the GameCamera.
+func _throw_camera() -> void:
+	throw_commands()
+	throw_cam.step(throw_cam.slot_object(ThrowCamera.THROW_SLOT))
+	throw_cam.fader_step()
+	throw_cam.tasks_step()
+	throw_cam.d.camera_step(DIRECTOR_AT + 0x1000)
+	throw_cam.motion_step(DIRECTOR_AT + 0x1400)
+	bout_cam.eye()
+	CameraBlend.blend(bout.m, DIRECTOR_AT)
+	var o := throw_cam.slot_object(ThrowCamera.THROW_SLOT)
+	if OS.is_stdout_verbose() and bout.m.s32(o + 0x10) != 0:
+		print_verbose("throw camera: path %d phase %d frame %.1f of %.1f, weights 0 %.2f 2 %.2f 3 %.2f" % [bout.m.s32(o + 0x318),
+				bout.m.s32(o + 0x324), bout.m.f32(o + 4), bout.m.f32(o + 0x304), throw_cam.weight(0), throw_cam.weight(2),
+				throw_cam.weight(3)])
+		var mc := DIRECTOR_AT + 0x1400
+		print_verbose("  motion camera eye %s target %s keys eye %s floor mode %d height %f" % [
+				Vector3(bout.m.f32(mc + 0x10), bout.m.f32(mc + 0x14), bout.m.f32(mc + 0x18)),
+				Vector3(bout.m.f32(mc + 0x50), bout.m.f32(mc + 0x54), bout.m.f32(mc + 0x58)),
+				Vector3(bout.m.f32(mc + 0x1e0), bout.m.f32(mc + 0x1e4), bout.m.f32(mc + 0x1e8)),
+				throw_cam._gs(ThrowCamera.FLOOR_MODE), bout.m.f32(BoutCamera.g(ThrowCamera.FLOOR_HEIGHT))])
+
+
+## The battle load's VS camera (BattleLoad.posed: the director's mode 4 with view 5 alone, ThrowCamera.vs_start); on leaving it
+## the bout's views again.  True while it drives the view.
+func _load_camera() -> bool:
+	var m := bout.m
+	var ld := bout.round.load
+	if ld == null or not ld.posed or throw_cam == null:
+		if load_cam:
+			load_cam = false
+			m.w32(DIRECTOR_AT + 0xf8 + 4 * ThrowCamera.REPLAY_VIEW, 0)
+			ThrowCamera.setup_bout(m, DIRECTOR_AT, BOUT_CAM_AT)
+		return false
+	if not load_cam:
+		load_cam = true
+		throw_cam.vs_start(DIRECTOR_AT, BOUT_CAM_AT, REPLAY_CAMS_AT)
+	throw_cam.d.camera_step(throw_cam.d.view(ThrowCamera.REPLAY_VIEW))
+	CameraBlend.blend(m, DIRECTOR_AT)
+	return true
+
+
+## The K.O. replay's cameras (phase 4, docs/06 2 "The K.O. replay"; ThrowCamera.replay_start / replay_frame / replay_step):
+## view 5 on the winner's pad and view 1 blended by the round's weight.  True while it drives the view.  On leaving phase 4 the
+## bout's cameras come back, which phase 5's frame 0 hands to its own (_victory_camera).
+func _replay_camera() -> bool:
+	var m := bout.m
+	var r := bout.round
+	if r.phase() != 4:
+		if replay_cam:
+			replay_cam = false
+			for k in [ThrowCamera.STILL_VIEW, ThrowCamera.REPLAY_VIEW]:
+				m.w32(DIRECTOR_AT + 0xf8 + 4 * k, 0)
+			ThrowCamera.setup_bout(m, DIRECTOR_AT, BOUT_CAM_AT)
+		return false
+	var w := r.fighters[maxi(bout.vm.gs8(RoundFlow.G_WINNER), 0)]
+	if not replay_cam:
+		replay_cam = true
+		var human := w != bout.vm.gs32(MotionVM.G_COMPUTER)
+		var vm := bout.vm                                # (not `bout` in the lambda: it would hold this object, see setup)
+		throw_cam.replay_start(human, REPLAY_CAMS_AT, func() -> float: return vm.rng.mrg_float(), w)
+	throw_cam.replay_frame(bout.vm.gs32(RoundFlow.G_PHASE_TIME), w, r.fighters[r.replay_target], r.replay_weight)
+	throw_cam.replay_step(throw_cam.d.view(ThrowCamera.REPLAY_VIEW), m.u32(w + 0x22d8))
+	throw_cam.still_step()
+	CameraBlend.blend(m, DIRECTOR_AT)
+	return true
+
+
+## Phase 0x1c's camera (Night Terror's return after a ring out, RoundFlow.ring_return): view 5 alone, turning about him
+## (ThrowCamera.ring_return_start / ring_return_step); on leaving it the bout's views again (phase 0x1d's FUN_00227068(0) and
+## director mode 4).  True while it drives the view.
+func _ring_camera() -> bool:
+	var m := bout.m
+	var r := bout.round
+	if r.phase() != RoundFlow.RING_RETURN or r.ring_fighter == 0:
+		if ring_cam:
+			ring_cam = false
+			m.w32(DIRECTOR_AT + 0xf8 + 4 * ThrowCamera.REPLAY_VIEW, 0)
+			ThrowCamera.setup_bout(m, DIRECTOR_AT, BOUT_CAM_AT)
+		return false
+	if not ring_cam:
+		ring_cam = true
+		throw_cam.ring_return_start(REPLAY_CAMS_AT, r.ring_fighter)
+	throw_cam.ring_return_step(r.ring_fighter, bout.vm.gs32(RoundFlow.G_PHASE_TIME))
+	CameraBlend.blend(m, DIRECTOR_AT)
+	return true
+
+
+## Phase 5's cameras (RoundFlow.victory, FUN_001ad970 from its frame 0): with a winner the director's mode 10, the victory
+## camera on the scene's fighter (ThrowCamera.victory_start / victory_step: slot 5's record camera on view 5 alone, the record
+## RoundFlow.victory_record), without one mode 0xb (view 3 taking the GameCamera's view and drifting up, ThrowCamera.drift_start
+## / drift_step); on leaving phase 5 the bout's views again (the next round's director mode 4).  True while it drives the view.
+func _victory_camera() -> bool:
+	var m := bout.m
+	var r := bout.round
+	if r.phase() != 5 or bout.vm.gs32(RoundFlow.G_PHASE_TIME) < 0 or r.victory_view == 0:
+		if victory_cam != 0:
+			victory_cam = 0
+			m.w32(DIRECTOR_AT + 0xf8 + 4 * ThrowCamera.VICTORY_SLOT, 0)
+			ThrowCamera.setup_bout(m, DIRECTOR_AT, BOUT_CAM_AT)
+		return false
+	if victory_cam == 0:
+		victory_cam = r.victory_view
+		if victory_cam == RoundFlow.VIEW_VICTORY:
+			victory_slot = throw_cam.victory_start(REPLAY_CAMS_AT, r.victory_fighter, r.victory_record)
+		else:
+			victory_slot = throw_cam.drift_start()
+	if victory_cam == RoundFlow.VIEW_VICTORY:
+		throw_cam.victory_step(victory_slot)
+	else:
+		throw_cam.drift_step(victory_slot)
+	CameraBlend.blend(m, DIRECTOR_AT)
+	return true
+
+
+## Phase 0x19's camera: the scene's own track (4014) on sub-camera 3 alone, the bout's views again once the phase ends.  True while it
+## drives the view.
+func _ending_camera() -> bool:
+	var e := bout.round.ending
+	if e == null or bout.round.phase() != EndingScene.PHASE or throw_cam == null:
+		return false
+	return e.camera_step(throw_cam, DIRECTOR_AT, BOUT_CAM_AT)
+
+
+## Phase 0x14's camera (EnbuDemo; director mode 0x11, FUN_001d47e0): at the phase's frame 0 the director's mode 0 (FUN_0021fc30)
+## then the fighter's first camera-set track on sub-camera 3 alone (ThrowCamera.setup_fighter_track), at the fighter's place and
+## facing after its placement (FUN_00224660's re-anchor); each frame the track plays (slot type 16) and the views blend.  The pad
+## camera on sub-camera 5 and the selector task FUN_00223be0 keep weight 0 in the attract (not ported).  True while it drives.
+func _demo_camera() -> bool:
+	var d := bout.round.demo
+	if d == null or bout.round.phase() != EnbuDemo.PHASE or throw_cam == null:
+		return false
+	var m := bout.m
+	if d.camera_pending:
+		d.camera_pending = false
+		ThrowCamera.setup_bout(m, DIRECTOR_AT, BOUT_CAM_AT)
+		demo_slot = throw_cam.setup_fighter_track(host.rigs[0].fm.f)
+	if demo_slot == 0:
+		return false
+	throw_cam.track_slot(demo_slot, ThrowCamera.FIGHTER_TRACK)
+	throw_cam.motion_step(throw_cam.d.view(ThrowCamera.ORBIT_VIEW))   # the track's MotionCamera is sub-camera 3 itself
+	CameraBlend.blend(m, DIRECTOR_AT)
+	return true
+
+
+## The battle start's cameras (docs/03 2.4.1 "The battle start"): phase 6 the director's mode 1, the stage's intro track on
+## sub-camera 3 alone (ThrowCamera.setup_track, weights by FUN_00227068); phase 7 from an entrant's frame 1 mode 2
+## (ThrowCamera.round_start with the fighter's +0x23ae as the variant, the StareCamera); every round's phase 1 in a player's
+## bout from its frame 0 mode 3 (ThrowCamera.round_intro: the "great" camera, handed back to the GameCamera from its frame 60);
+## from phase 2 the bout's cameras again (mode 4, ThrowCamera.setup_bout; after the round intro the GameCamera keeps its
+## weight).  The frame phase 7 (or 6) hands over to phase 1 (its time -1) keeps the start's camera: the director's mode stays
+## until phase 1's frame 0 sets mode 3 (regression: the bout's cameras showed for that one frame).  True while it drives the
+## view.  Not ported [L]: a command 47 during an entrance (the throw camera would take over in the game).  The attract's bouts
+## (DAT_00419d1c 1 .. 2) run the director's mode 7 instead, at phase 1's and again at phase 2's frame 0 (ThrowCamera.showcase_start:
+## the showcase on sub-camera 3 alone, its sub-modes asked by AttractDirector.REQUESTS); it keeps the view through the fight and
+## the round's end (phase 3; the attract has no K.O. replay) until phase 5's victory camera, as in camera_director2.json.  (Game
+## mode 0xb's FUN_00220118 / FUN_00221e48 are dead code: the arcade never stores the mode, docs/03 1.)
+func _start_camera() -> bool:
+	var m := bout.m
+	var ph := bout.round.phase()
+	var t := bout.vm.gs32(RoundFlow.G_PHASE_TIME)
+	var player := bout.vm.gs8(RoundFlow.G_SPECIAL) == 0              # a player's bout: every phase 1 runs the round intro
+	if (ph == 1 or ph == 2) and t == 0 and RoundFlow.in_demo(bout.vm) and throw_cam \
+			and not (start_cam == SHOWCASE_CAM and showcase_phase == ph):
+		start_slot = throw_cam.showcase_start()
+		start_cam = SHOWCASE_CAM
+		showcase_phase = ph
+	if ph == 1 and start_cam != 1 and t == 0 and player and throw_cam:
+		ThrowCamera.setup_bout(m, DIRECTOR_AT, BOUT_CAM_AT)   # the views' memory as the bout lays it out (sub-camera 3 at +0x1000)
+		start_slot = throw_cam.round_intro()
+		start_cam = 1
+	if ph == 6 and start_cam == 0 and intro_track.size() > 0x48 and throw_cam:
+		m.add(INTRO_FILE_AT, intro_track)
+		start_slot = ThrowCamera.setup_track(m, DIRECTOR_AT, INTRO_FILE_AT)
+		m.w32(DIRECTOR_AT + 0xf8 + 4 * ThrowCamera.MOTION_VIEW, 0)   # the track's camera takes the bout MotionCamera's memory:
+		for k in 8:                                                   # view 2 off until setup_bout, or the blend adds it twice
+			throw_cam.set_weight(k, 1.0 if k == ThrowCamera.ORBIT_VIEW else 0.0)
+		start_cam = 6
+	if ph == 7 and bout.round.entering != 0 and throw_cam:
+		throw_cam.round_start(bout.round.entering, int(m.u8(bout.round.entering + 0x23ae) != 0))
+		start_cam = 7
+	var intro_next := ph == 1 and t < 0 and player                    # phase 1's frame 0 (mode 3) comes next
+	if start_cam != 0 and ph != 6 and ph != 7 and not intro_next and not (start_cam == 1 and (ph == 1 or t < 0)) \
+			and not (start_cam == SHOWCASE_CAM and ph in SHOWCASE_PHASES):
+		ThrowCamera.setup_bout(m, DIRECTOR_AT, BOUT_CAM_AT, start_cam == 1)
+		start_cam = 0
+	match start_cam:
+		SHOWCASE_CAM:
+			throw_commands()                                  # a command 47 sets the mode word 4 only (DAT_00419d1c)
+			throw_cam.d.showcase(start_slot)
+			throw_cam.fader_step()
+			throw_cam.tasks_step()
+			throw_cam.d.camera_step(throw_cam.d.view(ThrowCamera.ORBIT_VIEW))
+			bout_cam.eye()
+		1:
+			throw_cam.great_step(start_slot)
+			throw_cam.fader_step()
+			throw_cam.tasks_step()
+			throw_cam.d.camera_step(throw_cam.d.view(ThrowCamera.ORBIT_VIEW))
+			bout_cam.eye()
+		6:
+			throw_cam.track_slot(start_slot)
+			throw_cam.motion_step(DIRECTOR_AT + 0x1400)
+		7:
+			throw_cam.stare_step(throw_cam.d.view(ThrowCamera.ORBIT_VIEW))
+		_:
+			return false
+	CameraBlend.blend(m, DIRECTOR_AT)
+	return true

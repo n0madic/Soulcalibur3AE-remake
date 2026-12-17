@@ -1,0 +1,219 @@
+class_name BoutHarness
+extends RefCounted
+## What the bout tests share (tests/test_bout.gd, test_content.gd): two fighters of the viewer assets in one Bout, one tick of it,
+## the stage's collision table, and a captured fighter object (test_motion_vm.gd, test_fighter_pose.gd, test_ai_brain.gd).  A bout
+## is the array [Bout, FighterRig 1, FighterRig 2].
+
+const ASSETS := "res://assets/"
+
+var holder: Node3D                       # the node the fighters' models hang from (in the scene tree, for their transforms)
+
+static var _made: Array = []              # the bouts new_bout made, until dispose_all
+
+
+## A fresh Bout (over `machine` when given) that a check may drop as it likes: dispose_all frees it with the others at the end.
+## Regression: the checks dropped their bouts, which never free on their own (Bout.dispose), and every run leaked them at exit.
+static func new_bout(machine: MotionVM = null) -> Bout:
+	var b := Bout.new(machine)
+	_made.append(b)
+	return b
+
+
+## A flow's bout as the viewer gets it (BoutViewer.next_bout): Mitsurugi (fighter_0008, motions_0608) on stage `stage` in game mode
+## `mode` and battle kind `kind`, the keys driving the sides `humans`; the way back LegendFlow.SCENE (no flow runs in the tests).
+static func flow_bout(stage: String, mode: int, kind: int, humans: Array) -> BoutSetup:
+	var b := BoutSetup.files(stage, ASSETS + "fighter_0008.glb", ASSETS + "motions_0608.glb")
+	b.flow = LegendFlow.SCENE
+	b.mode = mode
+	b.battle_kind = kind
+	b.humans = humans
+	return b
+
+
+## The console's demonstration of fighter `id` on its files `fs` (EnbuDemo.files), as the arcade's flow hands it over (game mode 10,
+## its battle kind, no side the keys drive) when `flow` names the way back, else as `--demo` runs it.
+static func demo_bout(fs: Dictionary, id: int, flow := LegendFlow.SCENE) -> BoutSetup:
+	var b := BoutSetup.files(fs.stage, fs.fighter, fs.motions, fs.weapon)
+	b.demo = id
+	if flow != "":
+		b.flow = flow
+		b.mode = EnbuDemo.MODE
+		b.battle_kind = EnbuDemo.KIND
+		b.humans = [false, false]
+	return b
+
+
+## Every bout new_bout made drops its cycles (Bout.dispose): the run ends without leaked objects.
+static func dispose_all() -> void:
+	for b in _made:
+		(b as Bout).dispose()
+	_made.clear()
+
+
+## Every sound player under `node` stopped (the stage's loop voices, the BGM and any sound still on): a playback running at the
+## quit leaked its AudioStreamPlaybackWAV and the stream.
+static func stop_sounds(node: Node) -> void:
+	for pl in node.find_children("*", "AudioStreamPlayer3D", true, false):
+		(pl as AudioStreamPlayer3D).stop()
+	for pl in node.find_children("*", "AudioStreamPlayer", true, false):
+		(pl as AudioStreamPlayer).stop()
+
+
+## The longest drain_sounds waits for the audio server (ms).
+const DRAIN_MS := 2000
+
+
+## stop_sounds, then the frames until the audio server has let every stopped playback go (true; false after DRAIN_MS): it
+## drops one only after its mix thread's next step and the main loop's next update, so a quit in the same frame as the stop
+## (or as the players' free) left an AudioStreamPlaybackWAV and its AudioStreamWAV alive at the exit now and then.  Two physics
+## frames first: an AudioStreamPlayer3D hands a play() to the server in its next physics step and, stopped before it, keeps
+## that playback (`setplayback`, Godot 4.7.2 audio_stream_player_3d.cpp: stop() does not drop it) until it plays again or is
+## freed.
+static func drain_sounds(tree: SceneTree, node: Node) -> bool:
+	for k in 2:
+		await tree.physics_frame
+	var held := playbacks(node)
+	stop_sounds(node)
+	return await released(tree, held)
+
+
+## Weak references to the playbacks of every sound player under `node` (no strong one kept here).  Taken before the code under
+## test stops or frees its players (a stopped player no longer hands its playback out), then waited on by released.
+static func playbacks(node: Node) -> Array[WeakRef]:
+	var held: Array[WeakRef] = []
+	for pl in node.find_children("*", "AudioStreamPlayer3D", true, false) + node.find_children("*", "AudioStreamPlayer", true, false):
+		if pl.has_stream_playback():
+			held.append(weakref(pl.get_stream_playback()))
+	return held
+
+
+## The frames until the audio server has let every playback of `held` go (true; false after DRAIN_MS); see drain_sounds.
+static func released(tree: SceneTree, held: Array[WeakRef]) -> bool:
+	var since := Time.get_ticks_msec()
+	while held.any(func(r: WeakRef) -> bool: return r.get_ref() != null):
+		if Time.get_ticks_msec() - since >= DRAIN_MS:
+			return false
+		await tree.process_frame
+	return true
+
+
+func _init(parent: Node3D) -> void:
+	holder = parent
+
+
+## A bout of `a` (P1, at -d/2 facing +x) against `b` (P2, at +d/2 facing -x); a = [fighter glb, motions glb] under ASSETS, optionally
+## + a third item: the weapon glb (default: the costume's).
+func bout(a: Array, b: Array, d: float) -> Array:
+	return bout_at(a, b, Vector3(-d / 2, 0, 0), TAU * 0.25, Vector3(d / 2, 0, 0), TAU * 0.75)
+
+
+## The same with each side's position and yaw (radians about +y).
+func bout_at(a: Array, b: Array, pos1: Vector3, yaw1: float, pos2: Vector3, yaw2: float) -> Array:
+	var bt := Bout.new()
+	var r1 := FighterRig.new(ASSETS + a[0], ASSETS + a[1], holder, false, ASSETS + a[2] if a.size() > 2 else "")
+	var r2 := FighterRig.new(ASSETS + b[0], ASSETS + b[1], holder, false, ASSETS + b[2] if b.size() > 2 else "")
+	r1.join(bt, pos1, yaw1)
+	r2.join(bt, pos2, yaw2)
+	r1.set_opponent(r2)
+	r2.set_opponent(r1)
+	return [bt, r1, r2]
+
+
+## One tick of the bout with the pads of P1 / P2.
+static func tick(t: Array, p1: int, p2: int) -> void:
+	var bt: Bout = t[0]
+	bt.step(PackedInt32Array([p1, p2]), [t[1].pose, t[2].pose])
+	bt.world_step()
+	for k in 2:
+		(t[1 + k] as FighterRig).apply_world_slots(bt.world)
+
+
+## The bout is done: its models go and the Bout drops its cycles (Bout.dispose; without it every bout of a run stayed in memory
+## with its clips, thousands of objects leaked at exit).
+static func free_bout(t: Array) -> void:
+	for k in 2:
+		(t[1 + k] as FighterRig).node.queue_free()
+	(t[0] as Bout).dispose()
+
+
+## A captured fighter block (tools/motion_capture.py: its `fighter_ranges` back to back) as the fighter object: each range at its
+## offset, zeros between, placed in address order.  Regression: an --ai capture appends +0x3de0 .. +0x3df0 after the matrix
+## arrays, and the replays that took the ranges as ascending cut the object back to +0x3de0 and zeroed everything above it.
+static func capture_fighter(blob: PackedByteArray, ranges: Array) -> PackedByteArray:
+	var parts := []
+	var pos := 0
+	for r in ranges:
+		parts.append([int(r[0]), int(r[1]), pos])
+		pos += int(r[1]) - int(r[0])
+	parts.sort_custom(func(x: Array, y: Array) -> bool: return x[0] < y[0])
+	var region := PackedByteArray()
+	for p in parts:
+		region.resize(p[0])
+		region.append_array(blob.slice(p[2], p[2] + p[1] - p[0]))
+	region.resize(MotionVM.FIGHTER_SIZE)
+	return region
+
+
+## A captured frame's memory: the two fighters, the globals and the joint springs (add_joints) at their game addresses.
+static func frame_mem(cap: Dictionary, fr: Dictionary) -> EeMem:
+	var m := EeMem.new()
+	for k in 2:
+		var blob := Marshalls.base64_to_raw(fr["p%d" % (k + 1)]).decompress_dynamic(-1, FileAccess.COMPRESSION_DEFLATE)
+		m.add(int(cap.fighters[k]), capture_fighter(blob, cap.fighter_ranges))
+	add_globals(m, cap, fr)
+	add_joints(m, cap, fr)
+	return m
+
+
+## A captured frame's global ranges at their (data-shifted) game addresses.
+static func add_globals(m: EeMem, cap: Dictionary, fr: Dictionary) -> void:
+	var g := Marshalls.base64_to_raw(fr.g).decompress_dynamic(-1, FileAccess.COMPRESSION_DEFLATE)
+	var at := 0
+	for r in cap.global_ranges:
+		var n := int(r[1]) - int(r[0])
+		m.add(int(r[0]) + int(cap.data_shift), g.slice(at, at + n))
+		at += n
+
+
+## The chained weapons' joint-spring objects of a `--joints` frame (tools/motion_capture.py `j`: P1's then P2's, at the addresses
+## of `joint_layouts[fr.joints]`); nothing for other frames.
+static func add_joints(m: EeMem, cap: Dictionary, fr: Dictionary) -> void:
+	if not fr.has("j") or not cap.has("joint_layouts"):
+		return
+	var blob := Marshalls.base64_to_raw(fr.j).decompress_dynamic(-1, FileAccess.COMPRESSION_DEFLATE)
+	var n := int(cap.joint_size)
+	var at := 0
+	for side in joint_addrs(cap, fr):
+		for addr in side:
+			m.add(int(addr), blob.slice(at, at + n))
+			at += n
+
+
+## Both fighters' joint-spring addresses of a `--joints` frame, [[P1's], [P2's]] ([[], []] without them).
+static func joint_addrs(cap: Dictionary, fr: Dictionary) -> Array:
+	if not fr.has("j") or not cap.has("joint_layouts"):
+		return [[], []]
+	return cap.joint_layouts[int(fr.joints)]
+
+
+## The extras of a glb's scene root read from its JSON chunk (no import needed); {} without the file.
+static func glb_extras(path: String) -> Dictionary:
+	var b := FileAccess.get_file_as_bytes(path)
+	if b.size() < 20 or b.slice(0, 4).get_string_from_ascii() != "glTF":
+		return {}
+	var j: Variant = JSON.parse_string(b.slice(20, 20 + b.decode_u32(12)).get_string_from_utf8())
+	if not j is Dictionary:
+		return {}
+	var root: int = j.scenes[int(j.get("scene", 0))].nodes[0]
+	return j.nodes[root].get("extras", {})
+
+
+## extras.sc3_collision_table of the stage glb `name` under ASSETS (empty without the file).
+static func stage_table(name: String) -> PackedByteArray:
+	if not ResourceLoader.exists(ASSETS + name):
+		return PackedByteArray()
+	var st := (load(ASSETS + name) as PackedScene).instantiate()
+	var sr: Node = st if st.name == "stage" else st.find_child("stage", true, false)
+	var t := Marshalls.base64_to_raw(str(sr.get_meta("extras", {}).get("sc3_collision_table", ""))) if sr else PackedByteArray()
+	st.free()
+	return t

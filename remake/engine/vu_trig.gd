@@ -1,0 +1,122 @@
+class_name VuTrig
+extends RefCounted
+## The engine's VU0 trigonometry, step for step (B03, the micro memory's programs 0, 7 and 0x1e; angles in turns):
+## * `sin_t(x)` FUN_001009b8 and `cos_t(x)` FUN_00100aa8: program 0, the angle folded into a quarter turn on the FPU;
+## * `sincos(a)` FUN_00100ae0: program 7 on both phases at once;
+## * `yaw_rows(a)` FUN_001012b0: the rows of the rotation about y (program 7);
+## * `atan_t(y, x)` FUN_00100c28: program 0x1e on (|y|, |x|) and the EE's quadrant step.
+## VU and FPU products and sums round toward zero (StageAnim.chop / chop_add; fpu_add for the FPU's add.s / sub.s); the arc
+## tangent's quotient (VU DIV) is taken toward zero [L].  The other users of these functions in the port keep the native
+## approximations (StageAnim.sin_t, BoutCamera.atan_t).
+
+const HALF_PI := 0x3fc90fdb               # program 0's scale (quarter turns -> radians)
+const TWO_PI := 0x40c90fdb                # program 7's (turns -> radians)
+const SIN_C := [0x3c0bd0f0, 0xb9526c8f, 0x362e9bf5, 0xbe3367b3]
+# program 0x1e: the polynomial's words, its offset pi / 4, the first term's factor and 1 / 2 pi
+const AT_Y0 := 0xbddca708
+const AT_X2 := 0xbeaaa61c
+const AT_Y2 := 0x3cf58245
+const AT_X4 := 0x3e9d4a15
+const AT_Y4 := 0xbb84d7e7
+const AT_X6 := 0x3d3e2971
+const AT_X8 := 0x3e831493
+const AT_QUARTER_PI := 0x3f490fdb
+const AT_FIRST := 0x3f7ffff5
+const AT_TURNS := 0x3e22f983
+
+
+## FUN_001009b8.
+static func sin_t(x: float) -> float:
+	var q := StageAnim.chop(4.0 * absf(x))
+	var n := int(q)
+	var f := StageAnim.fpu_add(q, -float(n))
+	if n & 1:
+		f = StageAnim.fpu_add(1.0, -f)
+	var r := _poly(StageAnim.chop(f * _word(HALF_PI)))
+	var sign := (_to_word(x) & 0x80000000) ^ (((n & 2) << 30) & 0x80000000)
+	return _word(_to_word(r) ^ sign)
+
+
+## FUN_00100aa8: the cosine, sin_t(x + 1/4).
+static func cos_t(x: float) -> float:
+	return sin_t(StageAnim.fpu_add(x, 0.25))
+
+
+## FUN_00100ae0: (sine, cosine).
+static func sincos(a: float) -> Vector2:
+	return Vector2(_half(StageAnim.chop_add(a, 0.25)), _half(StageAnim.chop_add(a, 0.5)))
+
+
+## FUN_00100ae0's output for a phase v: program 7 of 0.75 - fr past half a turn of v's fraction fr, else of fr - 0.25.
+static func _half(v: float) -> float:
+	var fr := absf(StageAnim.chop_add(v, -float(int(v))))
+	var u := StageAnim.chop_add(0.75, -fr) if fr > 0.5 else StageAnim.chop_add(fr, -0.25)
+	return _poly(StageAnim.chop(u * _word(TWO_PI)))
+
+
+## FUN_001012b0: the rows x, y, z of the rotation about y by `a`: (cos, 0, -sin), (0, 1, 0), (sin, 0, cos).
+static func yaw_rows(a: float) -> Array[Vector3]:
+	var half := 0.5 if _to_word(a) & 0x80000000 == 0 else -0.5
+	var b := StageAnim.fpu_add(a, 0.25)
+	var s := _folded(StageAnim.fpu_add(a, -float(int(StageAnim.fpu_add(a, half)))))
+	var c := _folded(StageAnim.fpu_add(b, -float(int(StageAnim.fpu_add(b, half)))))
+	return [Vector3(c, 0.0, -s), Vector3(0.0, 1.0, 0.0), Vector3(s, 0.0, c)]
+
+
+## FUN_001012b0's fold of a phase into [-1/4, 1/4], then program 7.
+static func _folded(v: float) -> float:
+	if 0.25 < v:
+		v = StageAnim.fpu_add(0.5, -v)
+	elif v < -0.25:
+		v = StageAnim.fpu_add(-0.5, -v)
+	return _poly(StageAnim.chop(v * _word(TWO_PI)))
+
+
+## FUN_00100c28(y, x): atan2(y, x) in turns (-0.5 .. 0.5), 0 for two zeros.
+static func atan_t(y: float, x: float) -> float:
+	var ay := absf(y)
+	var ax := absf(x)
+	if ay == 0.0 and ax == 0.0:
+		return 0.0
+	var q := StageAnim.chop(StageAnim.chop_add(ay, -ax) / StageAnim.chop_add(ay, ax))
+	var q2 := StageAnim.chop(q * q)
+	var q4 := StageAnim.chop(q2 * q2)
+	var acc := StageAnim.chop(q2 * _word(AT_X2))
+	var low := StageAnim.chop_add(_word(AT_Y0), StageAnim.chop(q2 * _word(AT_Y2)))
+	var q6 := StageAnim.chop(q4 * q2)
+	var s2 := StageAnim.chop_add(q4, q2)
+	acc = StageAnim.chop_add(acc, StageAnim.chop(q4 * _word(AT_X4)))
+	low = StageAnim.chop_add(low, StageAnim.chop(q4 * _word(AT_Y4)))
+	var q8 := StageAnim.chop(q6 * q2)
+	var s3 := StageAnim.chop_add(s2, q6)
+	acc = StageAnim.chop_add(acc, StageAnim.chop(q6 * _word(AT_X6)))
+	low = StageAnim.chop(low * s2)
+	acc = StageAnim.chop_add(acc, StageAnim.chop(q8 * _word(AT_X8)))
+	var rest := StageAnim.chop_add(acc, StageAnim.chop(s3 * low))
+	var r := StageAnim.chop_add(_word(AT_QUARTER_PI), StageAnim.chop(q * _word(AT_FIRST)))
+	r = StageAnim.chop_add(r, StageAnim.chop(rest * q))
+	var turns := StageAnim.chop(r * _word(AT_TURNS))
+	var ys := _to_word(y) & 0x80000000 != 0
+	var xs := _to_word(x) & 0x80000000 != 0
+	if ys:
+		return StageAnim.fpu_add(turns, -0.5) if xs else -turns
+	return StageAnim.fpu_add(0.5, -turns) if xs else turns
+
+
+## The sine's polynomial of programs 0 and 7: x + t x with t = x^2 c4 + (x^4 + x^2) (c1 + x^2 c2 + x^4 c3).
+static func _poly(x: float) -> float:
+	var x2 := StageAnim.chop(x * x)
+	var x4 := StageAnim.chop(x2 * x2)
+	var p := StageAnim.chop_add(_word(SIN_C[0]), StageAnim.chop(x2 * _word(SIN_C[1])))
+	p = StageAnim.chop_add(p, StageAnim.chop(x4 * _word(SIN_C[2])))
+	var s := StageAnim.chop_add(x4, x2)
+	var t := StageAnim.chop_add(StageAnim.chop(x2 * _word(SIN_C[3])), StageAnim.chop(s * p))
+	return StageAnim.chop_add(x, StageAnim.chop(t * x))
+
+
+static func _word(u: int) -> float:
+	return PackedInt32Array([u]).to_byte_array().decode_float(0)
+
+
+static func _to_word(x: float) -> int:
+	return PackedFloat32Array([x]).to_byte_array().decode_u32(0)

@@ -1,0 +1,264 @@
+extends SceneTree
+## The stage's clocks through a flow bout's battle load (BoutViewer._stage_clock / _stage_frame, BattleLoad.stage_in /
+## stage_shown; docs/formats/stage-geometry.md 3.1 "Every scene", docs/03 2.4.1 "The battle load").  The game makes the stage's
+## node-record tasks (effect objects, movers, gimmicks, instance motion, filters: FUN_00117318) as STG_MDL's children at its
+## stage load's case 3, the loading task's step 165, and runs them from that frame; STG_MDL draws the model, whose draw runs the
+## transform stream (FUN_00104300: animation records, node programs, flip-books), from the frame the stage is shown (+0x69: the
+## loading word 3, step 171) [C code, B03 0x1e9850 / 0x1e9640; C live 2026-12-11, attract loads of stage ids 25, 24, 20 and two
+## forced to stage id 4 (0074)].
+## Regression: the port ran the whole stage from the load's first frame, 165 game frames ahead of the game's at the fight.
+##
+##   godot --headless --path remake --script res://tests/test_stage_clock.gd
+## Needs the viewer assets (`make import`: stage_0310.glb, stage_0074.glb, fighter_0008.glb, motions_0608.glb; the reel's
+## piece: `make import`, EnbuDemo.files of Abyss) and is skipped without them.
+
+const STAGE := "res://assets/stage_0310.glb"      # a haze grid (its filter task), movers and animation records
+const LOAD_FRAMES := 400                 # at most this many frames to the load's end
+const SHOWN_AFTER := 6                   # the stage shown 6 frames after its stage load (steps 165 / 171)
+const AFTER := 10                        # frames run after the load
+const ABYSS := 0x26                      # a demonstration reel piece (game mode 10's short load)
+## 0074's one kind-3 mover through an attract load, live 2026-12-11 (B03 through PINE every vsync, the bout forced to stage id 4):
+## FUN_00162608 registers and starts it at the stage load's case 3 (t one frame's step, 1/240), the mover task FUN_00162ae0 runs
+## it in that frame and every frame on with dt 1 and the factor 1: its t and target position after the stage load's frame and
+## after the fight's first frame (phase 1), 7 frames later; the positions as read, to 3 places.
+const STAGE_MOVER := "res://assets/stage_0074.glb"
+const MOVER_T := [0.008333333767950535, 0.03749999776482582]
+const MOVER_POS := [Vector3(0.119, 0.0, -0.026), Vector3(0.964, 0.0, -0.215)]
+const POS_EPS := 0.0006
+
+var failures := 0
+
+
+func _initialize() -> void:
+	process_frame.connect(_run, CONNECT_ONE_SHOT)
+
+
+func check(cond: bool, what: String) -> void:
+	if not cond:
+		failures += 1
+		print("FAIL: ", what)
+
+
+func _run() -> void:
+	if not FileAccess.file_exists(STAGE) or not FileAccess.file_exists("res://assets/fighter_0008.glb") \
+			or not FileAccess.file_exists("res://assets/motions_0608.glb"):
+		print("stage clock checks skipped (run make import)")
+	else:
+		var at := await _flow_clock(_viewer(STAGE), true)
+		if at >= 2:
+			await _process_frame(at)
+		if FileAccess.file_exists(STAGE_MOVER):
+			await _mover_clock()
+		else:
+			print("mover check skipped (run make import)")
+		await _wind_root()
+	var abyss := EnbuDemo.files(ABYSS)
+	if not abyss.is_empty() and FileAccess.file_exists(abyss.fighter) and FileAccess.file_exists(abyss.stage):
+		await _flow_clock(_demo_piece(ABYSS), false)
+	else:
+		print("demonstration piece check skipped (run make import)")
+	BoutHarness.dispose_all()
+	BoutViewer.next_bout = null
+	print("FAILED (%d)" % failures if failures else "OK")
+	quit(1 if failures else 0)
+
+
+func _viewer(stage: String) -> BoutViewer:
+	BoutViewer.next_bout = BoutHarness.flow_bout(stage, GameFlow.MODE_ATTRACT, 1, [false, false])
+	var w: BoutViewer = load("res://viewer/viewer.gd").new()
+	root.add_child(w)
+	w.set_process(false)
+	return w
+
+
+## A piece of the demonstration reel as game/arcade.gd's `bout_picked` makes it (game mode 10, its quick load).
+func _demo_piece(id: int) -> BoutViewer:
+	var fs := EnbuDemo.files(id)
+	BoutViewer.next_bout = BoutHarness.demo_bout(fs, id)
+	var w: BoutViewer = load("res://viewer/viewer.gd").new()
+	root.add_child(w)
+	w.set_process(false)
+	return w
+
+
+## One frame of the viewer as its _process runs it with one tick: the VM's tick (the load's step, _loading_frame, _stage_clock),
+## the stage, the lights.
+static func _frame(w: BoutViewer) -> void:
+	w._vm_tick()
+	w._stage_frame(BoutViewer.FRAME)
+	w._light_frame()
+
+
+## What only the stage's tasks change (the gimmicks' frame counter DAT_00399590, the haze grid) and what only its model's draw
+## changes (the transform stream's animation records and node matrices, the flip-books).
+static func _tasks_state(w: BoutViewer) -> Array:
+	return [w.stage_anim.flock_frame, w.stage_haze.grid.duplicate() if w.stage_haze else PackedFloat32Array()]
+
+
+static func _stream_state(w: BoutViewer) -> int:
+	return str([w.stage_anim.anims, w.stage_anim.world, w.stage_anim.weights]).hash()
+
+
+## A flow bout through its load: nothing of the stage runs before its stage load; its tasks from the tick the stage load comes
+## (BattleLoad.stage_in), its model's draw SHOWN_AFTER ticks later (BattleLoad.stage_shown) in a full load; both on to the
+## load's end and after.  -> the frame the stage load came at (-1 when it never came).
+func _flow_clock(w: BoutViewer, full: bool) -> int:
+	var r := w.bout.round
+	var name := "demonstration" if not full else "attract bout"
+	check(r.loading() and w.stage_fx.waiting and w.stream_waiting, "%s: its load holds the stage" % name)
+	var tasks0 := _tasks_state(w)
+	var stream0 := _stream_state(w)
+	var steps0 := w.stage_steps
+	var draws0 := w.stream_steps
+	var n := 0
+	var early := 0
+	var faded := 0                                          # frames with a light's fader before STG_MDL (FUN_00144118)
+	var fx_seen := 0                                        # frames with StageFx drawn before the stage is shown
+	while r.load and not r.load.stage_in() and n < LOAD_FRAMES:
+		_frame(w)
+		n += 1
+		if not r.load or not r.load.stage_in():
+			early += int(w.stage_steps != steps0 or w.stream_steps != draws0 or _tasks_state(w) != tasks0
+					or _stream_state(w) != stream0)
+			faded += int(w.lights != null and (w.lights.stage_model or not w.lights.faders.is_empty()))
+			fx_seen += int(_fx_visible(w))
+	check(early == 0, "%s: no stage step before its stage load (%d frames with one)" % [name, early])
+	check(faded == 0, "%s: no STG_MDL and no light fader before the stage load (%d frames with one)" % [name, faded])
+	if r.load == null or not r.load.stage_in():
+		check(false, "%s: the stage load during the battle load (%d frames)" % [name, n])
+		w.queue_free()
+		await process_frame
+		return -1
+	var at := n
+	check(w.stage_steps == steps0 + 1 and w.stage_anim.flock_frame == tasks0[0] + 1,
+			"%s: the stage's tasks run from the stage load's tick (frame %d: %d steps)" % [name, at, w.stage_steps - steps0])
+	check(w.lights.stage_model, "%s: STG_MDL lives from the stage load's frame" % name)
+	if full:                                                # 0310's two kind-6 lights of type 1 (C live on 0324 / 0344: 6 / 1)
+		var want := w.lights.order.filter(func(i: int) -> bool: return w.lights.lights[i][0xc] == 1).size()
+		check(want == 2 and w.lights.faders.size() == want,
+				"the list's flickering lights get their faders in the stage load's frame (%d of %d)" % [w.lights.faders.size(), want])
+	if w.stage_haze:
+		check(w.stage_haze.grid != tasks0[1], "%s: the haze filter task ran its grid at the stage load" % name)
+	var shown := n if r.load.stage_shown() else -1
+	while shown < 0 and r.load and n < LOAD_FRAMES:
+		check(w.stream_steps == draws0 and _stream_state(w) == stream0,
+				"%s: no model draw before the stage is shown (frame %d)" % [name, n])
+		fx_seen += int(_fx_visible(w))
+		_frame(w)
+		n += 1
+		if r.load == null or r.load.stage_shown():
+			shown = n
+	check(shown >= 0 and w.stream_steps == draws0 + 1 and _stream_state(w) != stream0,
+			"%s: the model's draw from the frame the stage is shown (frame %d, %d draws)" % [name, shown, w.stream_steps - draws0])
+	check(fx_seen == 0 and _fx_visible(w), "%s: the stage's effect objects draw from the stage shown (%d frames before, %s then)" % [
+			name, fx_seen, _fx_visible(w)])
+	check(w.stage_steps - steps0 == shown - at + 1, "%s: the tasks every frame since the stage load (%d steps in %d frames)" % [
+			name, w.stage_steps - steps0, shown - at + 1])
+	if full:
+		check(shown - at == SHOWN_AFTER, "the stage shown %d frames after its stage load (%d)" % [SHOWN_AFTER, shown - at])
+	while r.loading() and n < LOAD_FRAMES:
+		_frame(w)
+		n += 1
+	check(not r.loading(), "%s: the load ends (frame %d)" % [name, n])
+	if full:
+		check(n == shown + 1, "the load ends the frame after the stage is shown (%d, %d)" % [n, shown])
+	for i in AFTER:
+		_frame(w)
+		n += 1
+	check(w.stage_steps - steps0 == n - at + 1 and w.stream_steps - draws0 == n - shown + 1,
+			"%s: both clocks on after the load (%d / %d steps)" % [name, w.stage_steps - steps0, w.stream_steps - draws0])
+	check(await BoutHarness.drain_sounds(self, w), "%s: the bout's sounds let go" % name)
+	w.queue_free()
+	await process_frame
+	return at
+
+
+## StageFx drawn: its meshes' node and its flares' CanvasLayer (BoutViewer._fx_drawn: the 0x200 / 0x800 rule of sc3_task_run).
+## Regression: the effect objects drew from the load's start, the flares' sprites over the VS picture.
+static func _fx_visible(w: BoutViewer) -> bool:
+	return w.stage_fx_node.visible and (w.stage_fx.layer == null or w.stage_fx.layer.visible)
+
+
+## 0074's mover against the game's: after the stage load's frame and after the fight's first frame.
+func _mover_clock() -> void:
+	var w := _viewer(STAGE_MOVER)
+	var r := w.bout.round
+	var n := 0
+	while r.load and not r.load.stage_in() and n < LOAD_FRAMES:
+		_frame(w)
+		n += 1
+	check(w.stage_anim.movers.size() == 1, "0074 has one mover (%d)" % w.stage_anim.movers.size())
+	if w.stage_anim.movers.size() == 1:
+		_check_mover(w, 0, "the stage load's frame %d" % n)
+		while r.loading() and n < LOAD_FRAMES:
+			_frame(w)
+			n += 1
+		_check_mover(w, 1, "the fight's first frame %d" % n)
+	check(await BoutHarness.drain_sounds(self, w), "0074: the bout's sounds let go")
+	w.queue_free()
+	await process_frame
+
+
+func _check_mover(w: BoutViewer, i: int, at: String) -> void:
+	var mv: Dictionary = w.stage_anim.movers[0]
+	var pos: Vector3 = (w.stage_anim.mem.get(int(mv.target), Transform3D.IDENTITY) as Transform3D).origin
+	check(float(mv.t) == StageAnim.f32(MOVER_T[i]) and pos.distance_to(MOVER_POS[i]) < POS_EPS,   # the float32 the game read
+			"0074's mover after %s: t %.9f at %s, the game's %.9f at %s" % [at, mv.t, pos, MOVER_T[i], MOVER_POS[i]])
+
+
+## The arcade's one wind root through a flow bout's load: the bout blows the root the scene before left (its emitters and its
+## scale) until its VS set-up writes the scale 0.2 and its stage load's case 3 runs the stage's type-5 record (FUN_001f09e0: the
+## emitters killed, the record's WindPara and a WindRing made); the load's end writes 1 [C code, B03 0x1a7e70 / 0x1f04f8 /
+## 0x1eff10; docs/formats/model.md 5.6 "One root for the whole game"].
+## Regression: a flow bout built a root of its own from the record at its set-up, 165 frames ahead of the game's, and the next
+## scenes saw the select's or the title's emitters instead of the bout's.
+func _wind_root() -> void:
+	var gf := GameFlow.new()
+	GameFlow.current = gf
+	gf.wind_root.rebuild({"dir": [1.0, 0.0, 0.0], "strength": 7.5, "period": 3.0})   # the scene before's emitters and a
+	gf.wind_root.scale = StageWind.SCALE_NEW          # scale none of the load's writes gives (the values only tell them apart)
+	var before := gf.wind_root.para
+	var w := _viewer(STAGE)
+	var r := w.bout.round
+	check(w.wind == gf.wind_root and w.wind.para == before and not w.wind_record.is_empty(),
+			"a flow bout blows the arcade's root as the scene before left it")
+	var n := 0
+	var kept := true
+	var scale_ok := true
+	while r.load and not r.load.stage_in() and n < LOAD_FRAMES:
+		_frame(w)
+		n += 1
+		if r.load and not r.load.stage_in():
+			kept = kept and gf.wind_root.para == before
+			scale_ok = scale_ok and gf.wind_root.scale == (BattleLoad.VS_WIND if r.load.posed else StageWind.SCALE_NEW)
+	check(kept, "the root keeps the scene before's emitters to the stage load")
+	check(scale_ok, "the scene before's scale to the VS set-up, then 0.2")
+	var want := StageWind.compressed(float(w.wind_record.get("strength", 0.0)), w.game_mode)
+	check(gf.wind_root.para != before and gf.wind_root.para != null and gf.wind_root.para.strength == want
+			and gf.wind_root.ring != null, "the stage load's frame %d: the stage's record rebuilt the root" % n)
+	while r.loading() and n < LOAD_FRAMES:
+		_frame(w)
+		n += 1
+	check(gf.wind_root.scale == BattleLoad.RUN_WIND, "the load's end: the root's scale 1")
+	check(await BoutHarness.drain_sounds(self, w), "the wind bout's sounds let go")
+	w.queue_free()
+	await process_frame
+	GameFlow.current = null
+
+
+## _process with two VM ticks in one drawn frame, the stage load's tick the second: the first tick's stage step is held, the
+## second's runs (frame_steps: the stage steps once a tick, after all of the frame's ticks).
+func _process_frame(at: int) -> void:
+	var w := _viewer(STAGE)
+	for i in at - 2:
+		_frame(w)
+	var steps := w.stage_steps
+	var flock := w.stage_anim.flock_frame
+	check(not w.bout.round.load.stage_in(), "two ticks before the stage load")
+	w._process(BoutViewer.FRAME * 2.5)
+	check(w.bout.round.load.stage_in(), "the drawn frame's second tick is the stage load's")
+	check(w.stage_steps == steps + 1 and w.stage_anim.flock_frame == flock + 1,
+			"one stage step of the frame's two: the stage load's tick (%d)" % [w.stage_steps - steps])
+	check(await BoutHarness.drain_sounds(self, w), "the bout's sounds let go")
+	w.queue_free()
+	await process_frame

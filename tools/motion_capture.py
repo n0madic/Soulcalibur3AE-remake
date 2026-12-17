@@ -1,0 +1,675 @@
+#!/usr/bin/env python3
+"""Ground-truth capture of the motion system (docs/07-fighter-state-and-move-system.md section 6, docs/formats/animation.md 2.3)
+from a running PCSX2x6 via PINE (tools/pine_dump.py): the state the motion-script VM reads and writes, one frame at a time.
+
+Per frame, once both fighters' task counters (+0x4388) moved on, the tool waits STEP_DELAY and reads until two reads in a row
+agree with the counter unchanged (`settle`, at most SETTLE: the tick's remaining tasks are done): the ranges FIGHTER_RANGES of both fighter objects (motion channels +0x08 / +0x410, clip players +0x820,
+pose layers +0x1940, the collision pass's ground contacts +0x1f30 (queries 86 / 87), the trail weights +0x2018, pad fields
++0x22c0, status flags +0x2370, values +0x2574, the input caches +0x2744 and history +0x2a8c, combat +0x39b4, the bone heights
+over the floor cached by query 30 (+0x4018), script context and physics +0x4250, the first 8 slots of the three matrix
+arrays +0x54d0 + 0x4000 k (+0xb90 the current one: the hips for TURN_TO_TARGET, the root for ANCHOR_POSE)) and GLOBAL_RANGES (A10 addresses: the frame-rate words 0x399558..0x39957c, the random
+generators' states 0x3db670..0x3db6b4 / 0x522618..0x523044 (remake/engine/game_rng.gd), battle phase 0x419d28, the VM's flags
+0x423994..0x4239a0, the script registers 0x423a40, the throw owner 0x5239d8).  A frame is kept only if two reads agree before the
+next tick starts (the matrices, the vsync counters and the random states are read once after, other threads touch them).  Until
+2026-11-25 the tool read twice after a fixed 3 ms (~80..98 % of the frames kept); that day the emulator ran its ticks in bursts
+(median 6.5 ms apart at ~53 frames/s) and the fixed wait kept 118 of 300 frames, the settle loop 299 of 300 (median 1.8 ms after
+the 1 ms wait).  Each fighter / the globals are one byte string with the ranges back to back, zlib + base64.  Once per bout (other fighter ids or tables): the KH11 motion table of each fighter (+0x4274) and the
+clip packs of the four banks (+0x427c + 4 bank; 1..3 = a5/0000's pack in a bout) are matched against the a5 files (`--a5`;
+with `--world` each frame also keeps `act`: the activity words +0xc of the hit shapes, and `body`: the world centres of the body
+spheres (+0x30 of the list +0x200's shapes, as the body push left them), read right after the frame;
+frame `set` indexes `tables`), so the check (remake/tests/test_motion_vm.gd) loads the same data from the DVD.  B03 data =
+A10 data - 0x600 (docs/10-b03-differences.md).
+
+`--ai --a1 DIR` adds the computer players' state (07-fighter-state-and-move-system.md 1.6, 06-combat-logic.md 9): the AI
+generators' indices and both brains (A10 0x44c300 .. 0x44f8e0 = B03 0x44bd00 .. 0x44f2e0), the per-side pad histories, fighter
+words and move memory (A10 0x452d40 .. 0x453280), the libc `rand` state (A10 0x4b0b90 = B03 0x4b0590, read once after the frame
+like the other generators), each fighter's command-file pointer and ready flag (+0x3de0 / +0x3de4) and its battle statistics
+block (+0x46c8 .. +0x4e9b, 06-combat-logic.md section 12); per set and fighter
+`cmd` = {addr, size, a1, exact}: the command file in memory matched against the a1 files (`--a1`, slot = fighter id x 8),
+matched once more when the ready flag is up and the match is not exact or not the slot of the fighter's resource id +0x2322
+(a buffer may still hold the last bout's file when the set starts).  The summary adds per side the frames the AI ran and the
+actions (+0x151c), keys (+0x1a24) and levels seen.  `--training` starts a training bout (the mode select's TRAINING) and
+captures it CPU mode by CPU mode (TRAINING_MODES: Start + right until the computer's type and level are the mode's), the human
+side pressing TRAINING_PADS.  `--standard` first starts a Standard run with tools/results_capture.py's
+driver (free play, Start until the mode select, its cursor on STANDARD, A until a Standard bout loads; up to five minutes of
+boot; the a5 / a1 indexes are built before it, so the first bout's load is captured) and captures its bouts: the human side
+gets no input, the computer plays with the Standard mode's levels (06-combat-logic.md 9.8).
+
+`--joints` adds the chained weapons' joint springs (formats/model.md 5.6 "Chained weapons": Maxi, Ivy, Aurelia, Li Long): each
+fighter's spring context head +0xbc0 .. +0xbf0 (its chain lists, the joint springs' mode +0xbdc and weight +0xbe4), its reset
+request +0x22a0 and the floor / pause words (A10 0x4e50f8 .. 0x4e5108), and per frame `j`: every joint-spring object
+(swing_capture.JOINT_SIZE bytes) of both fighters' weapon chain lists, P1's then P2's, in the settled read, at the addresses of
+`joint_layouts[frame['joints']]` (swing_capture.discover, run again when a weapon list head +0xbd4 moves; a failed walk is
+retried every JOINT_RETRY frames, its frames without `j`).
+
+`--pads FILE:NAME[,NAME...]` (B03 only) runs scenarios of tools/pad_script.py, one attract bout each, into one capture (a set
+per bout): the stub replaces the AI's pads of the scripted sides,
+the scenario's stage (and fighters, written at the same moment) is forced, the life scale is set to the plain one once the
+bout's intro phase runs (the capture starts there), and the script is cleared after the capture.  The first `--pads` run of an
+emulator session must start before the first bout (tools/pad_script.py `install`).  Without `--frames` a bout is captured for
+its longest script plus PAD_MARGIN frames.  The capture keeps `pads`, one entry per scenario (its sets, the tables and the
+stub's counters); the summary compares the scripted sides' hold words with the tables.
+
+    python3 -I tools/motion_capture.py capture --a5 work/dvd/ex/a5 --frames 600 --out work/captures/motion_attract.json [--build B03]
+        [--force STAGE [--layout N]] [--pads tools/pad_scenarios.json:NAME[,NAME...]] [--world] [--ai --a1 work/dvd/ex/a1]
+        [--joints] [--standard | --training]
+    python3 -I tools/motion_capture.py summary work/captures/motion_attract.json
+"""
+import argparse
+import base64
+import hashlib
+import json
+import os
+import struct
+import sys
+import time
+import zlib
+from collections import Counter
+from typing import Any
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from chunks import split  # noqa: E402
+import pad_script as P  # noqa: E402
+from pine_dump import Pine  # noqa: E402
+import swing_capture as SW  # noqa: E402
+from swing_capture import BUILDS as FIGHTERS, F_COUNTER, Batch, read  # noqa: E402
+
+DATA_SHIFT = {'A10': 0, 'B03': -0x600}
+FIGHTER_RANGES = [(0x0000, 0x0ba0), (0x1940, 0x1d60), (0x1f30, 0x20b0), (0x22c0, 0x3c30), (0x4000, 0x41b0),
+                  (0x4250, 0x4540), (0x5250, 0x5370), (0x54d0, 0x56d0), (0x94d0, 0x96d0), (0xd4d0, 0xd6d0)]
+GLOBAL_RANGES = [(0x399540, 0x3995a0), (0x3db600, 0x3db700), (0x419c80, 0x41a800), (0x41ad00, 0x41ad10), (0x423980, 0x424a90), (0x522600, 0x523080), (0x5239c0, 0x523a40)]
+# --world (06-combat-logic.md 8.0): the whole matrix arrays (32 slots), the collision owner +0x3df0 (lists +0x200 / +0x210, body
+# radius / mass +0x40c..), the pose object's size scales +0x1540 (+0x3c0 / +0x3c4) and the stage push's tables and state
+WORLD_FIGHTER = [(0x0000, 0x0ba0), (0x1540, 0x1560), (0x1940, 0x20b0), (0x22c0, 0x3c30), (0x3df0, 0x41b0),
+                 (0x4250, 0x4640), (0x5250, 0x5370), (0x54d0, 0x5cd0), (0x94d0, 0x9cd0), (0xd4d0, 0xdcd0)]
+# (the pose object's leg chains and plants +0x1d60 .. +0x1f30 and the feet's plant state +0x4540 .. +0x4640 since motion_world3:
+# 06-combat-logic.md 8.0.6)
+WORLD_GLOBAL = GLOBAL_RANGES + [(0x424a90, 0x424e00), (0x425be0, 0x426a60)]
+# --ai (A10 addresses like GLOBAL_RANGES): the AI generators' indices 0x44c300 / 0x44c304 and both brains 0x44c328 + side x
+# 0x1ad8; the pad histories 0x452d40 + side x 0xd0, the per-side fighter words 0x452ee8 + side x 0x14, the move memory 0x452f30
+# (2 sides x 0x180 + 0x18); the libc rand state 0x4b0b90 (07-fighter-state-and-move-system.md 1.6)
+AI_GLOBAL = [(0x44c300, 0x44f8e0), (0x452d40, 0x453280), (0x4b0b90, 0x4b0b98)]
+AI_FIGHTER = [(0x3de0, 0x3df0), (0x46c8, 0x4e9c)]    # the command file's pointer and flag; the battle statistics block
+AI_INDEX, BRAIN, BRAIN_SIZE = 0x44c300, 0x44c328, 0x1ad8
+# --joints: the spring context head (chain lists, the joint springs' mode / weight) and the reset request; the floor / pause words
+JOINT_FIGHTER = [(0x0bc0, 0x0bf0), (0x22a0, 0x22c0)]
+JOINT_GLOBAL = [(0x4e50f8, 0x4e5108)]
+F_WEAPON_LIST = SW.F_CTX + SW.CTX_WEAPON_CHAINS          # the weapon chain list's head (the joint springs hang there)
+JOINT_RETRY = 30                                         # frames between two walks of a list that failed
+LIBC_RAND = 0x4b0b90
+F_CMD, F_READY, F_SIDE, F_TYPE, F_INPUT = 0x3de0, 0x3de4, 0x22c0, 0x2318, 0x238e
+F_RESOURCE, CMD_SLOT = 0x2322, 8          # the resource id (s16); its command file is a1 slot id x 8
+B_ACTION, B_KEY, B_LEVEL, B_LEVEL2, B_TACTIC = 0x151c, 0x1a24, 0x15fc, 0x1604, 0x160c
+CMD_SECTIONS, CMD_MAX = 7, 0x40000      # a1 command file: u32 7, u32 offsets[8] (the last = the size), formats/root-a1-data-tables.md 3.1
+AI_TYPES = (2,) + tuple(range(0x2e, 0x41))   # control types the AI step FUN_00231650 serves (07 3.3)
+OWNER, LISTS = 0x3df0, (0x200, 0x210)       # collision owner and its shape lists (next +0x10)
+SHAPE_SIZE, SHAPE_CAP = 0x90, 64
+SHAPE_CENTRES = 0x30                       # a sphere's world centre (+0x30, 16 bytes) and the last one (+0x40) the shape update keeps
+F_KH11, F_PACKS = 0x4274, 0x427c          # motion table (KH11 chunk 0), clip pack per bank (id >> 12)
+VOLATILE = (0x54d0, 0x94d0, 0xd4d0)        # the matrix arrays change after the tick too (not part of the stability test)
+LOOSE = (0x399540, 0x3db600, 0x522600, LIBC_RAND)  # frame-rate / vsync counters and the random generators: other threads draw at any time
+BANKS = 4
+MATCH = 0x400                             # bytes compared to identify a KH11 table / clip pack among the a5 files
+PAD_MARGIN = 240                          # frames captured past a scenario's longest script (the intro phase is ~120)
+DEFAULT_FRAMES = 600
+STEP_DELAY = 0.001                        # s after both counters moved before the first read (PINE reads race the EE)
+SETTLE = 0.012                            # s the reads may take to agree: the tick's remaining tasks (world step, feet, AI) ran
+
+
+def u32(b, o):
+    return struct.unpack_from('<I', b, o)[0]
+
+
+def fighter_ranges(world: bool = False, ai: bool = False, joints: bool = False) -> list[tuple[int, int]]:
+    """The fighter ranges a capture reads (the --ai / --joints ones appended: older captures keep their layout)."""
+    return (WORLD_FIGHTER if world else FIGHTER_RANGES) + (AI_FIGHTER if ai else []) + (JOINT_FIGHTER if joints else [])
+
+
+def global_ranges(world: bool = False, ai: bool = False, joints: bool = False) -> list[tuple[int, int]]:
+    return (WORLD_GLOBAL if world else GLOBAL_RANGES) + (AI_GLOBAL if ai else []) + (JOINT_GLOBAL if joints else [])
+
+
+def joint_layout(pine, build) -> list[list[int]] | None:
+    """Both fighters' joint-spring objects (swing_capture.discover: their chain lists walked), or None when a walk failed (an
+    object of another class: a list read while the context is being built)."""
+    try:
+        return [SW.discover(pine, build, k, poll=0)['joints'] for k in (1, 2)]
+    except RuntimeError as e:
+        print('joint springs not read: %s' % e, file=sys.stderr)
+        return None
+
+
+def pack(b):
+    return base64.b64encode(zlib.compress(b, 6)).decode('ascii')
+
+
+def unpack(s):
+    return zlib.decompress(base64.b64decode(s))
+
+
+def a5_index(a5dir):
+    """{(chunk, first MATCH bytes): a5 slot} of every a5 file's chunks 0 (KH11) and 1 (clip packs)."""
+    out = {}
+    for name in sorted(os.listdir(a5dir)):
+        if not name.endswith('.bin'):
+            continue
+        with open(os.path.join(a5dir, name), 'rb') as f:
+            try:
+                ch = split(f.read(), strict=False)
+            except ValueError:
+                continue
+        for k in (0, 1):
+            if len(ch) > k and len(ch[k]) >= MATCH:
+                out.setdefault((k, ch[k][:MATCH]), int(name[:-4]))
+    return out
+
+
+def a1_index(a1dir: str) -> dict[str, int]:
+    """{sha1 of the file: a1 slot} of every command file of the a1 files (slot = fighter id x 8)."""
+    out = {}
+    for name in sorted(os.listdir(a1dir)):
+        if name.endswith('.bin') and name[:-4].isdigit() and int(name[:-4]) % 8 == 0:
+            with open(os.path.join(a1dir, name), 'rb') as f:
+                out.setdefault(hashlib.sha1(f.read()).hexdigest(), int(name[:-4]))
+    return out
+
+
+def cmd_file(pine, fighter: int, index: dict[str, int]) -> dict[str, Any]:
+    """The fighter's command file (+0x3de0) matched against the a1 files: {addr, size, a1 slot or None, exact}.  `exact` is
+    False when the container header is not a command file's (not loaded yet, or another buffer)."""
+    a = u32(read(pine, fighter + F_CMD, 4), 0)
+    out: dict[str, Any] = dict(addr=a, size=0, a1=None, exact=False)
+    if not a:
+        return out
+    head = read(pine, a, 4 + 4 * (CMD_SECTIONS + 1))
+    size = u32(head, 4 + 4 * CMD_SECTIONS)
+    if u32(head, 0) != CMD_SECTIONS or not 0 < size <= CMD_MAX:
+        return out
+    slot = index.get(hashlib.sha1(read(pine, a, size)).hexdigest())
+    out.update(size=size, a1=slot, exact=slot is not None)
+    return out
+
+
+def tables(pine, fighter, index) -> dict[str, Any]:
+    """The fighter's motion table and bank packs: {kh11: [address, a5 slot], packs: [[address, a5 slot], ...]}."""
+    head = read(pine, fighter + F_KH11, 4) + read(pine, fighter + F_PACKS, 4 * BANKS)
+    kh = u32(head, 0)
+    out = dict(kh11=[kh, index.get((0, read(pine, kh, MATCH))) if kh else None], packs=[])
+    for b in range(BANKS):
+        p = u32(head, 4 + 4 * b)
+        out['packs'].append([p, index.get((1, read(pine, p, MATCH))) if p else None])
+    return out
+
+
+def shapes(pine, fighter):
+    """The fighter's collision shape objects (CHAR chunk 1, formats/model.md 7.1) along the owner's lists +0x200 and +0x210:
+    {list offset: [[address, base64 0x90 bytes], ...]} (the chain follows +0x10)."""
+    out = {}
+    for lst in LISTS:
+        a, chain = u32(read(pine, fighter + OWNER + lst, 4), 0), []
+        while a and len(chain) < SHAPE_CAP:
+            b = read(pine, a, SHAPE_SIZE)
+            chain.append([a, base64.b64encode(b).decode('ascii')])
+            a = u32(b, 0x10)
+        out['0x%x' % lst] = chain
+    return out
+
+
+def shape_state(pine, bout, p1, counter):
+    """(act, body) of the frame just read: `act` = the words +0xc..+0xf (u16 active, u8 type, u8 layer) of every shape of both
+    fighters' lists +0x210 (in the set's order), as hex per fighter (06-combat-logic.md 8.0.5: the activity changes per motion);
+    `body` = the 32 bytes at +0x30 of every shape of the lists +0x200 (the world centre and the previous one the shape update
+    keeps): only the body push updates these, so they hold the spheres as it saw them, before its shift and the leg IK
+    (docs/08 5.1, the ankles' push at set 15 frame 253).  None when the next tick started meanwhile."""
+    b = Batch()
+    for k, t in enumerate(bout):
+        for i, (a, _) in enumerate(t['shapes'].get('0x%x' % LISTS[1], [])):
+            b.add((k, i), a + 0xc, 4)
+        for i, (a, _) in enumerate(t['shapes'].get('0x%x' % LISTS[0], [])):
+            b.add((k, 'b', i), a + SHAPE_CENTRES, 0x20)
+    b.add('c', p1 + F_COUNTER, 4)
+    r = b.run(pine)
+    if u32(r['c'], 0) != counter:
+        return None
+    act = [b''.join(r[(k, i)] for i in range(len(t['shapes'].get('0x%x' % LISTS[1], [])))).hex() for k, t in enumerate(bout)]
+    body = [b''.join(r[(k, 'b', i)] for i in range(len(t['shapes'].get('0x%x' % LISTS[0], [])))).hex() for k, t in enumerate(bout)]
+    return act, body
+
+
+def settle(pine, b: Batch, counter: int) -> dict[Any, bytes] | None:
+    """Reads batch `b` (its key 'c' = P1's counter) until two reads in a row agree with the counter still `counter`: that read,
+    or None when the next tick started first or SETTLE passed.  The second read always runs (regression: a first read slower
+    than SETTLE gave up without comparing)."""
+    t0 = time.time()
+    r1 = b.run(pine)
+    while True:
+        r2 = b.run(pine)
+        if u32(r2['c'], 0) != counter:
+            return None
+        if r2 == r1:
+            return r2
+        if time.time() - t0 >= SETTLE:
+            return None
+        r1 = r2
+
+
+def capture(pine, build, frames, timeout, index, world=False, on_frame=None, ai_index: dict[str, int] | None = None,
+            joints=False) -> dict[str, Any]:
+    """`on_frame(blocks)`: called with each kept frame's blocks {'p1', 'p2', 'g'} (tools/pad_script.py keeps the life scale);
+    `ai_index` (a1_index): capture the AI state too (--ai); `joints`: the joint springs (--joints)."""
+    s = DATA_SHIFT[build]
+    ai = ai_index is not None
+    franges = fighter_ranges(world, ai, joints)
+    granges = global_ranges(world, ai, joints)
+    p1, p2 = FIGHTERS[build]['fighters']
+    sets, key = [], None
+    jlays, jcur, jheads, jnext = [], None, None, 0       # joint layouts, the current one's index, the heads it was walked at
+    out, unstable, missed, last, t0 = [], 0, 0, None, time.time()
+    while len(out) < frames and time.time() - t0 < timeout:
+        c = Batch()
+        c.add(1, p1 + F_COUNTER, 4)
+        c.add(2, p2 + F_COUNTER, 4)
+        if joints:
+            c.add(3, p1 + F_WEAPON_LIST, 4)
+            c.add(4, p2 + F_WEAPON_LIST, 4)
+        r = c.run(pine)
+        n1, n2 = u32(r[1], 0), u32(r[2], 0)
+        if n1 != n2 or n1 == last:
+            continue
+        if last is not None and n1 > last + 1:
+            missed += n1 - last - 1
+        last = n1
+        if joints and (r[3], r[4]) != jheads and n1 >= jnext:   # a list moved (or the last walk failed): walk them again
+            lay = joint_layout(pine, build)
+            if lay is None:
+                jcur, jheads, jnext = None, None, n1 + JOINT_RETRY
+            else:
+                jheads = (r[3], r[4])
+                if lay not in jlays:
+                    jlays.append(lay)
+                jcur = jlays.index(lay)
+            continue                                 # the walk took the frame's time
+        time.sleep(STEP_DELAY)
+        b = Batch()
+        b.add('c', p1 + F_COUNTER, 4)
+        jaddrs = [a for side in jlays[jcur] for a in side] if joints and jcur is not None else []
+        for a in jaddrs:
+            b.add(('j', a), a, SW.JOINT_SIZE)
+        v = Batch()
+        for k, f in (('p1', p1), ('p2', p2)):
+            for lo, hi in franges:
+                (v if lo in VOLATILE else b).add((k, lo), f + lo, hi - lo)
+        for lo, hi in granges:
+            (v if lo in LOOSE else b).add(('g', lo), lo + s, hi - lo)
+        r1 = settle(pine, b, n1)
+        if r1 is None:
+            unstable += 1
+            continue
+        r1.update(v.run(pine))
+        blk = {k: b''.join(r1[(k, lo)] for lo, _ in (granges if k == 'g' else franges)) for k in ('p1', 'p2', 'g')}
+        now = tuple(r1[(k, 0x4250)][F_KH11 - 0x4250:F_PACKS - 0x4250 + 4 * BANKS] + r1[(k, 0x22c0)][0x60:0x64]
+                    for k in ('p1', 'p2'))
+        if now != key:                               # another bout: the tables moved or other fighters were loaded
+            key = now
+            sets.append([dict(tables(pine, f, index), **({'shapes': shapes(pine, f)} if world else {}),
+                              **({'cmd': cmd_file(pine, f, ai_index)} if ai_index is not None else {})) for f in (p1, p2)])
+        if ai_index is not None:
+            for k, f in enumerate((p1, p2)):         # the file came in after the set started: match it once more
+                t, fb = sets[-1][k], blk['p%d' % (k + 1)]
+                own = CMD_SLOT * word(fb, franges, F_RESOURCE, '<h')
+                if gword(fb, franges, F_READY) and not t.get('cmd_retried') and (not t['cmd']['exact'] or t['cmd']['a1'] != own):
+                    t['cmd'], t['cmd_retried'] = cmd_file(pine, f, ai_index), True
+        if on_frame:
+            on_frame(blk)
+        fr: dict[str, Any] = dict(counter=n1, set=len(sets) - 1, **{k: pack(v) for k, v in blk.items()})
+        if jaddrs:
+            fr['joints'], fr['j'] = jcur, pack(b''.join(r1[('j', a)] for a in jaddrs))
+        if world:
+            got = shape_state(pine, sets[-1], p1, n1)
+            if got is not None:
+                fr['act'], fr['body'] = got
+        out.append(fr)
+    return dict(build=build, fighters=[p1, p2], fighter_ranges=franges, global_ranges=granges, data_shift=s,
+                tables=sets, unstable=unstable, missed=missed, frames=out,
+                **(dict(ai=dict(brain=BRAIN, brain_size=BRAIN_SIZE, index=AI_INDEX, libc_rand=LIBC_RAND)) if ai else {}),
+                **(dict(joint_layouts=jlays, joint_size=SW.JOINT_SIZE) if joints else {}))
+
+
+def expand(blob, ranges, base=0, size=None):
+    """The ranges of a captured block at their offsets in a zero-filled buffer (`base` = the address of offset 0)."""
+    size = size or max(hi for _, hi in ranges) - base
+    out, pos = bytearray(size), 0
+    for lo, hi in ranges:
+        out[lo - base:hi - base] = blob[pos:pos + hi - lo]
+        pos += hi - lo
+    return bytes(out)
+
+
+def word(blob, ranges, addr, fmt='<i'):
+    """A value of a captured block by its address (A10 for the globals, an offset for a fighter); KeyError when not captured."""
+    return struct.unpack_from(fmt, blob, _pos(ranges, addr))[0]
+
+
+def gword(blob, ranges, addr, fmt='<i'):
+    """word, None when not captured."""
+    try:
+        return word(blob, ranges, addr, fmt)
+    except KeyError:
+        return None
+
+
+def pad_summary(cap):
+    """Per scenario and scripted side: frames of the fight phase inside the script whose hold word is the table's entry at the
+    captured phase timer (`same`) or at the timer - 1 (`before`: the timer moved on after the input step)."""
+    s, out = cap['data_shift'], []
+    for p in cap['pads']:
+        frames = [fr for fr in cap['frames'] if p['sets'][0] <= fr['set'] <= p['sets'][1]]
+        for k, t in enumerate(p['tables']):
+            if not t:
+                continue
+            n = same = before = 0
+            for fr in frames:
+                g = unpack(fr['g'])
+                ph, tm = (gword(g, cap['global_ranges'], a - s) for a in (P.B03['phase'], P.B03['timer']))
+                if ph != P.FIGHT_PHASE or tm is None or not 0 <= tm < len(t):
+                    continue
+                hold = struct.unpack_from('<I', expand(unpack(fr['p%d' % (k + 1)]), cap['fighter_ranges']), P.F_HOLD)[0]
+                n += 1
+                same += hold == t[tm]
+                before += tm > 0 and hold == t[tm - 1]
+            out.append('%s P%d: %d scripted frames captured, hold = table[timer] %d, = table[timer - 1] %d' % (
+                p['scenario'], k + 1, n, same, before))
+    return out
+
+
+def ai_summary(cap: dict[str, Any]) -> list[str]:
+    """Per fighter: the frames the AI step ran on (control type served by FUN_00231650, ready flag, input flag 0x1e), the
+    actions (brain +0x151c) and keys (+0x1a24) by frames, the actions started (changes of the action / key pair) and the
+    levels (+0x15fc, +0x1604) seen."""
+    franges, granges, out = cap['fighter_ranges'], cap['global_ranges'], []
+    for k in (0, 1):
+        n = served = 0
+        actions, keys, levels, starts = Counter(), Counter(), Counter(), Counter()
+        last = None
+        for fr in cap['frames']:
+            f, g = unpack(fr['p%d' % (k + 1)]), unpack(fr['g'])
+            side = struct.unpack_from('<b', f, _pos(franges, F_SIDE))[0]
+            typ = struct.unpack_from('<I', f, _pos(franges, F_TYPE))[0]
+            n += 1
+            if typ not in AI_TYPES or not gword(f, franges, F_READY) or not f[_pos(franges, F_INPUT)] or side not in (0, 1):
+                last = None
+                continue
+            served += 1
+            b = BRAIN + side * BRAIN_SIZE
+            act, key = gword(g, granges, b + B_ACTION), gword(g, granges, b + B_KEY, '<h')
+            actions[act] += 1
+            keys[key] += 1
+            levels[(gword(g, granges, b + B_LEVEL), gword(g, granges, b + B_LEVEL2))] += 1
+            if last is not None and (act, key) != last:
+                starts[act] += 1
+            last = (act, key)
+        out.append('P%d: AI step on %d of %d frames; levels %s' % (k + 1, served, n, ', '.join(
+            '%d/%d x%d' % (a, b, c) for (a, b), c in sorted(levels.items()))))
+        out.append('    actions by frames: %s' % ', '.join('%#x x%d' % (a, c) for a, c in sorted(actions.items())))
+        out.append('    actions started: %s' % ', '.join('%#x x%d' % (a, c) for a, c in sorted(starts.items())))
+        out.append('    keys by frames: %s' % ', '.join('%#x x%d' % (a, c) for a, c in sorted(keys.items())))
+    return out
+
+
+def _pos(ranges: list, addr: int) -> int:
+    """The offset of `addr` in a block captured over `ranges`."""
+    pos = 0
+    for lo, hi in ranges:
+        if lo <= addr < hi:
+            return pos + addr - lo
+        pos += hi - lo
+    raise KeyError('%#x not captured' % addr)
+
+
+def merge(caps) -> dict[str, Any]:
+    """Captures of consecutive bouts -> one capture, their sets renumbered (`pads` entries keep their sets)."""
+    out = caps[0]
+    for c in caps[1:]:
+        base = len(out['tables'])
+        jbase = len(out.get('joint_layouts', []))     # each bout walked its own lists: its frames index past the ones before
+        out['tables'] += c['tables']
+        out['frames'] += [dict(fr, set=fr['set'] + base, **({'joints': fr['joints'] + jbase} if 'joints' in fr else {}))
+                          for fr in c['frames']]
+        out['unstable'] += c['unstable']
+        out['missed'] += c['missed']
+        if 'joint_layouts' in c:
+            out.setdefault('joint_layouts', []).extend(c['joint_layouts'])
+            out['joint_size'] = c['joint_size']
+        out.setdefault('pads', []).extend(dict(p, sets=[p['sets'][0] + base, p['sets'][1] + base]) for p in c.get('pads', []))
+    return out
+
+
+def scripted_bout(pine, a, sc, index, a1=None):
+    """Load a scenario, force its stage / fighters, fix the life scale, capture the bout, clear the script."""
+    print(P.describe(sc))
+    try:
+        P.load(pine, sc)                             # inside the try: a load cut short by PINE must not leave its script armed
+        stage, layout = (a.force, a.layout) if a.force is not None else (sc.get('stage'), sc.get('layout', 0))
+        if 'fighters' in sc and not P.force_fighters_early(pine, sc, a.timeout):
+            raise P.PadScriptError('no attract bout picked within %g s' % a.timeout)
+        if stage is not None:
+            from stage_capture import force_stage
+            print('forced stage %d over %d' % (stage, force_stage(pine, a.build, stage, a.timeout, layout)))
+        armed = P.arm(pine, a.timeout)
+        loaded = P.loaded_pair(pine)
+        if not P.forced_loaded(sc, loaded):
+            print('warning: the attract loaded its own pair (resources %#x / %#x): the forced ids %s run on its models and packs'
+                  % (loaded[0], loaded[1], sc['fighters']))
+        P.place_fighters(pine, sc)
+        franges = fighter_ranges(a.world, a.ai, a.joints)
+        granges = global_ranges(a.world, a.ai, a.joints)
+        s = DATA_SHIFT[a.build]
+
+        def keep_life(blk):
+            """A later intro phase (a scene before the bout runs one too) wrote the 1e6 maximum again: fix it again; the scenario's
+            poke at its fight frame."""
+            if any(word(blk[k], franges, P.F_SCALE + 8, '<f') >= P.INFINITE_LIFE for k in ('p1', 'p2')):
+                P.fix_life(pine)
+                P.place_fighters(pine, sc)
+            if P.poke(pine, sc, *(gword(blk['g'], granges, x - s) for x in (P.B03['phase'], P.B03['timer']))):
+                print('poked at fight frame %d' % sc['poked'])
+
+        frames = a.frames or sc.get('frames') or max(len(t) for t in sc['tables']) + PAD_MARGIN
+        cap = capture(pine, a.build, frames, a.timeout, index, a.world, keep_life, a1, a.joints)
+        st = P.status(pine)
+        cap['pads'] = [dict(scenario=sc['name'], sets=[0, len(cap['tables']) - 1], tables=sc['tables'], armed=armed, poked=sc.get('poked'), loaded=loaded,
+                            slots=st['slots'], intact=st['installed'] and st['intact'] and P.check_tables(pine, sc))]
+    finally:
+        P.clear(pine)
+    return cap
+
+
+# --training: the CPU modes captured in turn: (name, the computer's control type +0x2318, its brain's level +0x15fc or None,
+# frames); the human's pads meanwhile, repeated: (frames, raw pad word) - a walk in, then attacks A, B, down + A, K
+TRAINING_MODES = (('EASY', 2, 1, 500), ('NORMAL', 2, 2, 300), ('HARD', 2, 4, 300), ('STAND', 5, None, 800),
+                  ('RANDOM GUARD', 0x60, None, 1500), ('EASY', 2, 1, 300))
+TRAINING_PADS = ((24, 0x0400), (4, 0x0200), (14, 0), (4, 0x0100), (20, 0), (4, 0x1200), (14, 0), (4, 0x0020), (20, 0))
+PAD_START, PAD_RIGHT = 0x8000, 0x0400
+MODE_TRIES = 40
+
+
+def training_pad(n: int) -> int:
+    """The human's pad word on captured frame `n` of a training mode (TRAINING_PADS, repeated)."""
+    n %= sum(k for k, _ in TRAINING_PADS)
+    for frames, bits in TRAINING_PADS:
+        if n < frames:
+            return bits
+        n -= frames
+    return 0
+
+
+def training_is(typ: int, level: int | None, got_type: int, got_level: int) -> bool:
+    """Whether the computer's control type and level are a training mode's (the dummies keep the last AI level)."""
+    return got_type == typ and (level is None or got_level == level)
+
+
+def training_mode(d, name: str, typ: int, level: int | None) -> None:
+    """Start + right on the human's pad until the computer's type and level are the mode's (FUN_002f9dc8)."""
+    computer = FIGHTERS['B03']['fighters'][1]
+    for _ in range(MODE_TRIES):
+        got = (u32(d.read(computer + F_TYPE, 4), 0), u32(d.read(BRAIN + DATA_SHIFT['B03'] + BRAIN_SIZE + B_LEVEL, 4), 0))
+        if training_is(typ, level, *got):
+            return
+        d.hold(PAD_START, 0.15, 'mode')
+        d.hold(PAD_START | PAD_RIGHT, 0.05, 'mode')
+        d.hold(PAD_START, 0.1, 'mode')
+        d.hold(0, 0.3, 'mode')
+    raise SystemExit('the training did not reach CPU %s' % name)
+
+
+def training_capture(pine, a, index, a1) -> dict[str, Any]:
+    """Start a training bout and capture it mode by mode (TRAINING_MODES), the human pressing TRAINING_PADS."""
+    import legend_capture as L
+    from results_capture import Driver
+
+    class TrainingDriver(Driver):
+        ENTRY, MODE, NAME = L.MENU_TRAINING, L.MODE_TRAINING, 'Training'
+
+        def sample(self, part, with_run=False):               # nothing of the menus is kept
+            return None
+
+    d = TrainingDriver(pine)
+    d.start()
+    caps = []
+    for name, typ, level, frames in TRAINING_MODES:
+        training_mode(d, name, typ, level)
+        n = 0
+
+        def pads(_blk):
+            nonlocal n
+            d.pad(training_pad(n))
+            d.free()
+            n += 1
+
+        caps.append(capture(pine, a.build, frames, a.timeout, index, a.world, pads, a1))
+        d.pad(0)
+        print('CPU %s: %d frames' % (name, len(caps[-1]['frames'])))
+    return merge(caps)
+
+
+def summary(cap):
+    fr = cap['frames']
+    runs, run = [], 1
+    for a, b in zip(fr, fr[1:]):
+        if b['counter'] == a['counter'] + 1:
+            run += 1
+        else:
+            runs.append(run)
+            run = 1
+    runs.append(run)
+    print('build %s, %d frames (%d unstable, %d missed), longest run of consecutive frames %d' % (
+        cap['build'], len(fr), cap['unstable'], cap['missed'], max(runs) if fr else 0))
+    for n, ts in enumerate(cap['tables']):
+        k = sum(1 for f in fr if f['set'] == n)
+        for i, t in enumerate(ts):
+            print('set %d (%d frames) P%d: KH11 %#x (a5 %s), packs %s' % (n, k, i + 1, t['kh11'][0], t['kh11'][1],
+                  ', '.join('%#x (a5 %s)' % (a, s) for a, s in t['packs'])))
+    if fr:
+        for k in ('p1', 'p2'):
+            f = expand(unpack(fr[0][k]), cap['fighter_ranges'])
+            ids = struct.unpack_from('<hh', f, 0x2320)
+            ch = [struct.unpack_from('<h', f, 0x08 + 0x408 * c + 2)[0] for c in range(2)]
+            print('%s: fighter id %#x resource %#x, channel motions %s' % (k, ids[0], ids[1], ['%#x' % m for m in ch]))
+    for p in cap.get('pads', []):
+        print('pads %s (sets %d..%d): stub %s, life scale set at phase %d timer %d, counters %s' % (
+            p['scenario'], p['sets'][0], p['sets'][1], 'intact' if p['intact'] else 'CHANGED', p['armed'][0], p['armed'][1],
+            ', '.join('P%d calls %d last %d' % (i + 1, c['calls'], c['last']) for i, c in enumerate(p['slots']))))
+    if cap.get('pads'):
+        for line in pad_summary(cap):
+            print(line)
+    if 'joint_layouts' in cap:
+        with_j = [f for f in fr if 'j' in f]
+        print('joint springs: %d frames of %d, layouts %s' % (len(with_j), len(fr), '; '.join(
+            'P1 %d / P2 %d objects' % (len(lay[0]), len(lay[1])) for lay in cap['joint_layouts'])))
+        if with_j:
+            for k in ('p1', 'p2'):
+                ctl = [expand(unpack(f[k]), cap['fighter_ranges'])[0xbdc:0xbe8] for f in with_j]
+                ws = [struct.unpack_from('<f', c, 8)[0] for c in ctl]
+                print('%s: joint mode %s, weight %.3f .. %.3f (%d frames above 0)' % (
+                    k, sorted({u32(c, 0) for c in ctl}), min(ws), max(ws), sum(1 for w in ws if w > 1e-6)))
+    if cap.get('ai'):
+        for n, ts in enumerate(cap['tables']):
+            print('set %d command files: %s' % (n, ', '.join('P%d %#x a1 %s%s' % (
+                i + 1, t['cmd']['addr'], t['cmd']['a1'], '' if t['cmd']['exact'] else ' (no match)') for i, t in enumerate(ts))))
+        for line in ai_summary(cap):
+            print(line)
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest='cmd', required=True)
+    c = sub.add_parser('capture')
+    c.add_argument('--a5', required=True, help='extracted a5 files (work/dvd/ex/a5): the tables are matched against them')
+    c.add_argument('--frames', type=int, help='frames per bout (default %d, with --pads the scripts\' length + %d)' % (
+        DEFAULT_FRAMES, PAD_MARGIN))
+    c.add_argument('--timeout', type=float, default=180.0)
+    c.add_argument('--build', default='B03', choices=sorted(DATA_SHIFT))
+    c.add_argument('--out', required=True)
+    c.add_argument('--force', type=int, help='STAGE: put the next attract bout on this stage id (tools/stage_capture.py)')
+    c.add_argument('--layout', type=int, default=0)
+    c.add_argument('--settle', type=float, default=8.0, help='seconds to wait after forcing before the capture starts')
+    c.add_argument('--world', action='store_true', help='also the world step state: whole matrix arrays, collision owner and shapes')
+    c.add_argument('--pads', help='FILE:NAME[,NAME...]: scenarios of tools/pad_script.py (B03), one bout each')
+    c.add_argument('--ai', action='store_true', help='also the computer players\' state: brains, AI globals, libc rand (needs --a1)')
+    c.add_argument('--a1', help='extracted a1 files (work/dvd/ex/a1): the command files are matched against them')
+    c.add_argument('--standard', action='store_true', help='start a Standard run first (tools/results_capture.py) and capture its bouts')
+    c.add_argument('--training', action='store_true', help='start a training bout and capture it CPU mode by CPU mode (needs --ai)')
+    c.add_argument('--joints', action='store_true', help='also the chained weapons\' joint springs (Maxi, Ivy, Aurelia, Li Long)')
+    s = sub.add_parser('summary')
+    s.add_argument('path')
+    a = ap.parse_args(argv[1:])
+    if a.cmd == 'summary':
+        with open(a.path) as f:
+            summary(json.load(f))
+        return 0
+    if a.ai and not a.a1:
+        ap.error('--ai needs --a1')
+    scs = P.load_scenarios(a.pads) if a.pads else []
+    if scs and a.build != 'B03':
+        ap.error('--pads patches the B03 code')
+    if a.standard and (scs or a.force is not None or a.build != 'B03'):
+        ap.error('--standard runs on B03 without --pads / --force')
+    if a.training and (a.standard or scs or a.force is not None or a.build != 'B03' or not a.ai):
+        ap.error('--training runs on B03 with --ai, without --standard / --pads / --force')
+
+    def indexes():
+        return a5_index(a.a5), (a1_index(a.a1) if a.ai else None)
+
+    # the indexes take seconds: built before a run starts its first bout (with --pads once the scenarios are installed)
+    index, a1 = (None, None) if scs else indexes()
+    if a.standard or a.training:
+        from legend_capture import connect
+        pine = connect()
+    else:
+        pine = Pine()
+    try:
+        if scs:
+            P.install(pine, a.timeout)               # before the a5 index (seconds): the first bout must not have run yet
+            index, a1 = indexes()
+            cap = merge([scripted_bout(pine, a, sc, index, a1) for sc in scs])
+        elif a.training:
+            cap = training_capture(pine, a, index, a1)
+        else:
+            if a.standard:
+                from results_capture import Driver
+                Driver(pine).start()
+            if a.force is not None:
+                from stage_capture import force_stage
+                print('forced stage %d over %d' % (a.force, force_stage(pine, a.build, a.force, a.timeout, a.layout)))
+                time.sleep(a.settle)
+            cap = capture(pine, a.build, a.frames or DEFAULT_FRAMES, a.timeout, index, a.world, ai_index=a1, joints=a.joints)
+    finally:
+        pine.close()
+    with open(a.out, 'w') as f:
+        json.dump(cap, f)
+    summary(cap)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

@@ -1,0 +1,187 @@
+# tools/
+
+Python 3 (stdlib + numpy + Pillow). Always run with isolated mode: `python3 -I tools/<script>.py ...`. Each script has `--help`/usage text.
+Large data (the 1.1 GB `root.olk`, extracted slots) is never stored in this repository.
+
+## Asset pipeline (remake phase 0)
+
+```bash
+make extract ISO=pcsx2x6/NM00031/NM00031.iso   # root.olk (+ bgm/voice.afs) -> work/dvd/ex/a1..a5
+make assets                                    # whole DVD -> work/dvd/assets/{stages,fighters,weapons,motions,effects}/*.glb + manifest.json
+make verify                                    # SHA-256 of every output vs docs/data/golden_assets.json (756 files)
+make import                                    # copy the converted files to remake/assets and import them in Godot
+make test                                      # all tools/test_*.py (set SC3_A5_DIR / SC3_A4_DIR for the real-data checks)
+pyright                                        # type check of tools/ (pyrightconfig.json: tools/ on the import path), 0 errors
+```
+`convert.py all` runs in parallel (about 50 s for the DVD on an M1 Pro, 1.7 GB of glb), fails on any conversion error and lists skipped inputs (116 a4
+camera tracks / tables, 4 old-format weapons) in the manifest. `--audio <dir with bgm.afs>` adds the BGM streams as WAV, the voice lines and the battle load's jingle (a2/0005 chunk 11 ->
+`audio/jingle.wav`; off by default: GBs).
+The golden hashes are reproducible run to run; they depend on the numpy / Pillow versions (PNG encoding of the textures); the current file (2026-12-12) equals a DVD converted with Python 3.15, numpy 2.5.5, Pillow 13.0.0 on all 756 files (numpy 2.4.3 gave other bytes for the same code, 2026-10-17).
+
+## Reproduction recipe
+
+```bash
+ROOT="$PWD"; W=/tmp/sc3work; mkdir -p $W
+chdman extracthd -i sc31001-na-dvd0-b.chd -o $W/NM00031.raw     # CHD -> raw/ISO (or use pcsx2x6/NM00031/NM00031.iso)
+7z e $W/NM00031.iso root.olk bgm.afs voice.afs se.afs -o$W/iso   # extract archives from the ISO
+python3 -I tools/olk.py extract $W/iso/root.olk $W/ex           # -> $W/ex/a1..a5/<slot>.bin
+python3 -I tools/ps2mc.py extract soulclb3/sc31001-na-a.ic002 $W/dongle
+python3 -I tools/nlz.py sc3game $W/dongle/SC3GAME $W/sc3game_A10.bin
+# derived tables
+python3 -I tools/kh11_cmds.py $W/ex/a5 docs/data/mscript_usage.csv                  # command / query / SCHEDULE usage in all KH11 scripts
+python3 -I tools/kh11_cmds.py --flags $W/ex/a5 docs/data/mscript_flags.csv          # status flag / value usage
+python3 -I tools/joint_walks.py $W/ex/a5 $W/ex/a3 $W/ex/a2                         # clips that walk any fighter's drawn weapon joints
+python3 -I tools/mscript_commands.py docs/data/mscript_usage.csv docs/data/mscript_commands.csv
+python3 -I tools/mscript_commands.py --queries docs/data/mscript_usage.csv docs/data/mscript_queries.csv
+python3 -I tools/bgm_map.py $W/sc3game_A10.bin docs/data                           # docs/data/stage_bgm.csv
+python3 -I tools/hand_shapes.py work/ghidra/b03/sc3game_B03.bin docs/data/hand_shapes.csv   # the hand-shape tables (animation.md 2.5)
+# build B03 (DVD): fully offline, no emulator
+7z e $W/NM00031.iso SC3AC10.BIN SC3AC11.BIN -o$W/b03enc
+mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $W/b03/sc3game_B03.bin   # decrypt + NLZ -> flat EE image (base 0x100000)
+# (optional cross-check from a running emulator: EnablePINE = true, then tools/pine_dump.py dump 100000 4e5080 ram.bin)
+# the emulator's paths: PINE's socket $TMPDIR/pcsx2.sock (pine_dump.sock_path); the save states that state_capture.py /
+# glow_capture.py take from a slot in PCSX2x6's ~/Library/Application Support/PCSX2x6/sstates, SC3_SSTATES=<folder> elsewhere
+# spring physics ground truth (back up pcsx2x6/NM00031.ps2 first; attract mode is enough):
+#   tools/swing_capture.py capture --player 1 --frames 900 --out work/captures/swing_p1.json [--fighter-struct]
+#   tools/swing_capture.py summary work/captures/swing_p1.json --char work/dvd/ex/a5/0158.bin
+#   tools/sprite_capture.py capture --frames 2400 --out work/captures/sprite_attract3.json   (the fighter sprite system: every
+#                                                     particle array / group / emitter task, the particle pools, the 1010 points,
+#                                                     both fighters' matrices and ids, dt; replay: SC3_SPRITE_CAPTURE make test-godot)
+#   tools/sprite_capture.py capture --build B03 --frames 3000 --out work/captures/effect_attract1.json --shots work/captures/effect_shots
+#                                                     (the same plus the hit effects' tasks, dimming and factors, window shots of
+#                                                     new waves / lights; replay: SC3_EFFECT_CAPTURE on tests/test_effect_capture.gd)
+#   tools/sprite_capture.py capture --build B03 --frames 900 --out work/captures/aura_training1.json   (while P1 charges in
+#                                                     the training: the frames also keep the stun aura's words; replay:
+#                                                     SC3_AURA_CAPTURE on tests/test_fighter_fx.gd.  The 2026-11-26 capture
+#                                                     was driven by a scratch script that joined the training through
+#                                                     legend_capture.py's driver and wrote P1's A + B + K before each batch)
+#   tools/wind_capture.py capture --frames 600 --out work/captures/wind.json   (wind root + every emitter + both fighters' wind / position,
+#                                                     root position / facing, battle phase and round: the start placement, 06 2.3)
+#   tools/stage_capture.py capture work/dvd/ex/a4 --force 0 --slot 0 --out 'work/captures/stage_{slot:04d}.json'   (--force: the next
+#                                                     attract bout loads that stage id, written through PINE; --layout N picks
+#                                                     its layout: --force 1 --layout 1 --slot 21 for 0021)
+#   tools/stage_capture.py capture work/dvd/ex/a4 --frames 600 --out work/captures/stage.json   (stage node streams of the bout
+#                                                     on screen, saved as stage_NNNN.json; replay: SC3_STAGE_CAPTURE + SC3_STAGE_GLB make test-godot)
+#   tools/smoke_capture.py capture --free-play --seconds 70 --press 0:0x8000:0.3:1,@3:0x0400:0.05:1 --out work/captures/smoke_select5.json
+#                                                     (the select's smoke, docs/04 2.2.2; --free-play writes u32 1 to 0x528d98, so
+#                                                     sc3_credit_mode reads 'F' (the credit word 0x457350 is rewritten every frame);
+#                                                     --press writes a player's device pad block
+#                                                     0x398490 + 0xd0 player (+0 held, +4 pressed, +0xc repeat: the select moves its
+#                                                     cursor on +0xc); Start on player 1 during player 2's bout (or the reverse)
+#                                                     opens the versus select with the joining player picking; presses without '@'
+#                                                     stop once smoke appears; scene id 0x41a708
+#                                                     (8 battle, 16 ranking); one PINE client at a time: killing a second one mid-reply
+#                                                     killed PCSX2x6 with SIGPIPE; check: smoke_capture.py check FILE --image
+#                                                     work/ghidra/b03/sc3game_B03.bin, or SC3_SMOKE_CAPTURE + SC3_B03_IMAGE tools/test_smoke_capture.py)
+#   tools/glare_capture.py capture --seconds 37 --goto 0x11:20,0x05:13 --image work/ghidra/b03/sc3game_B03.bin --out work/captures/glare_select2.json
+#                                                     (the weapons' glare on the select's previews, model.md 5.10: GlareMan, its
+#                                                     STRIP / FOLLOW / SET / SET_PART tasks and flashes, their vertex buffers and
+#                                                     bone matrices, the fighters' id / variant / weapon words; start it on the
+#                                                     select (glare_select1: --seconds 34 with --press cursor moves); --goto walks
+#                                                     P1's cursor to each fighter id on the grid B03 0x4d2c40 and stays; repeated
+#                                                     polls of one frame are dropped, `compact FILE` drops them from older files;
+#                                                     replay: SC3_GLARE_CAPTURE tests/test_weapon_glare.gd)
+#   tools/trail_capture.py capture --fighters 0xb,0xe --seconds 720 --out work/captures/trail_attract1.json
+#                                                     (the weapon trails' samplers, motion-commands.md 5: of both fighters the
+#                                                     sampler table +0x3c24, each live sampler task's head (slots, vectors, ring
+#                                                     head) and rings, the slots' matrices of all three matrix arrays and +0xb90;
+#                                                     each attract bout's pick is forced to the --fighters pair (pad_script
+#                                                     force_fighters; Ivy's two-matrix samplers, Lizardman's slot 9); start it on
+#                                                     the attract, no pad is written; `summary FILE`; replay: SC3_TRAIL_CAPTURE
+#                                                     tests/test_trail_capture.gd)
+#   tools/legend_capture.py capture --seconds 1000 --out work/captures/legend_screens2.json   (from the attract: free play, the
+#                                                     mode select's LEGEND, a Legend run whose bouts the human wins (the computer's
+#                                                     life set to 1); per frame the battle globals, the load's intro, the help window,
+#                                                     BATTLE RESULT and its change screen, the run block, the Legend table and bytes;
+#                                                     `summary FILE` lists the screens; replay: SC3_LEGEND_SCREENS_CAPTURE make test-godot;
+#                                                     `--karma --fight SECONDS`: the human fights SECONDS before the computer's life
+#                                                     is set to 1, and KARMANBO's tasks, queue and the fighters' statistics words are
+#                                                     added per frame, with the scoring inputs `score` (the round result, the clock's
+#                                                     seconds, the human fighter, both fighters' life scale and life) (`legend_karma2.json`,
+#                                                     `legend_karma1.json` without `score`; replay: SC3_KARMA_CAPTURE=<absolute path>
+#                                                     test_legend_karma.gd, docs/06 12.2)
+#   tools/motion_capture.py capture --a5 work/dvd/ex/a5 --a1 work/dvd/ex/a1 --ai --world --frames 5000 --timeout 1500 \
+#       --out work/captures/ai_attract3.json         (the attract's bouts with the computer players' state: both brains, the AI
+#                                                     generators' indices, the pad histories and move memory, the libc rand
+#                                                     state, each fighter's command file matched against a1; `summary FILE`
+#                                                     lists the AI frames, actions, keys and levels; 07 section 1.6; a free
+#                                                     run of its sets 5 / 10 / 15 with both sides driven by the ported
+#                                                     computer players: SC3_FREE=<set> SC3_FREE_AI=1 with
+#                                                     SC3_MOTION_CAPTURE on test_motion_vm.gd, the viewer assets of
+#                                                     `make import`; SC3_FREE_AI_RNG=1 starts every
+#                                                     tick from the captured generator states of the
+#                                                     frame before, a diagnostic; 08 section 5.1, phase 6)
+#   tools/motion_capture.py capture --a5 work/dvd/ex/a5 --a1 work/dvd/ex/a1 --ai --world --frames 6000 --timeout 1500 \
+#       --out work/captures/ai_stats1.json           (the same with each fighter's battle statistics +0x46c8 .. +0x4e9b, which
+#                                                     --ai captures hold since 2026-11-26; replay: SC3_STATS_CAPTURE on
+#                                                     remake/tests/test_battle_stats.gd, 06 section 12)
+#   ability event captures (ai_ability2.json / ai_ability3.json, 2026-11-26): the same capture of attract bouts while a
+#       scratch script writes both fighters' ability fields (+0x26f0) after every frame - the chance fields 1.0 (the game
+#       draws up to ~2000 MRG numbers a tick, so the one-step cannot follow a roll below 1), the others 0.1; ability3 also
+#       +0x20 = 1.5 and once a life of 230 (the attract deals no damage at full life) -> SC3_WORLD=1 SC3_REACT=1 on
+#       test_motion_vm.gd compares the event words (06 section 12.1)
+#   tools/motion_capture.py capture --a5 work/dvd/ex/a5 --a1 work/dvd/ex/a1 --ai --standard --frames 6000 --timeout 900 \
+#       --out work/captures/ai_standard1.json        (start it right after the emulator: joins from the attract, starts a
+#                                                     Standard run and captures its first bout, the human side idle)
+#   tools/motion_capture.py capture --a5 work/dvd/ex/a5 --a1 work/dvd/ex/a1 --ai --training --timeout 900 \
+#       --out work/captures/ai_training1.json        (start it right after the emulator: joins from the attract, starts the
+#                                                     training bout and cycles the computer's CPU mode with Start + right,
+#                                                     EASY, NORMAL, HARD, STAND, RANDOM GUARD, EASY, while the player's side
+#                                                     walks forward and attacks; one set per mode; 07 section 1.14.
+#                                                     ai_training2.json (2026-11-26) adds the battle statistics: replay with
+#                                                     SC3_STATS_CAPTURE, 06 section 12, and SC3_AI_CAPTURE, 07 section 1.14)
+#   tools/ranking_capture.py capture --pages 6 --out work/captures/ranking_attract1.json   (no pad: the attract's ranking
+#                                                     scenes (0x0a), each with the rankings block and usage counts, per
+#                                                     frame the page words, the page task's frame count and the sprite
+#                                                     tasks under it; `summary FILE`; replay: SC3_RANKING_CAPTURE make test-godot)
+#   tools/results_capture.py capture --out work/captures/results_standard1.json   (plays a Standard run to its clear on
+#                                                     free play, the computer's life cut to 1.0 in each fight; per frame of
+#                                                     scene 0x36 the frame time, the stage records and RankStan; `summary
+#                                                     FILE`; replay: SC3_RESULTS_CAPTURE make test-godot)
+#   tools/credit_capture.py capture --lose-first --shots work/captures/credit_shots --out work/captures/credit_standard1.json
+#                                                     (the attract without a pad, then a Standard run on free play, its
+#                                                     first battle lost and continued; per frame the vsync count, the
+#                                                     scene, the battle globals, the HUD flag, the overlay's layout word
+#                                                     and the sides' +0x22c6; window shots of the overlay's states at a
+#                                                     known blink; `summary FILE`; replay: SC3_CREDIT_CAPTURE make test-godot;
+#                                                     a menu scene's shot waits SETTLE vsyncs, a bout's its fight, since the
+#                                                     window shows the last scene's frame through a load; `--attract-only`)
+#   tools/xfade_capture.py capture --out work/captures/xfade_attract1.json --pictures work/captures/xfade_pictures1
+#                                                     (the attract without a pad: per poll the vsync count, the scene, the
+#                                                     battle phase and frame, the X-Fade's busy flag, the display hold, the
+#                                                     renderer's copy words (+0xef the copy state) and the X-Fade tasks'
+#                                                     alpha, elapsed frames and frames; the copied pictures as PNGs; `summary
+#                                                     FILE`; replay: SC3_XFADE_CAPTURE make test-godot; docs/05 3.3)
+#   tools/staff_capture.py capture --out work/captures/staff_roll1.json [--shots 20,700,5380] [--shot-dir work/captures/staff_shots1]
+#                                                     (waits for the title, then sends the game to the staff roll (scene 0x2f)
+#                                                     by data writes; per poll the roll's clock and schedule, the two slide
+#                                                     tasks, the sprites and the logo; window shots at given clocks; `summary
+#                                                     FILE`; replay: SC3_STAFF_CAPTURE make test-godot; docs/03 2.4.1)
+#   tools/ending_capture.py capture --out work/captures/ending_standard1.json [--shots 5,200,390,500,600,735] [--shot-dir work/captures/ending_shots1]
+#                                                     (plays a Standard run to its last battle on free play, then records every
+#                                                     frame of battle phase 0x19, the ending's a3 scene 0x4b / 0x4c: the event
+#                                                     block (clock, bytes, per-side words), the screen fade, both fighters' clip
+#                                                     players, draw flags, position, the views' sub-cameras; window shots at given
+#                                                     event clocks; `summary FILE`; replay: SC3_ENDING_CAPTURE make test-godot,
+#                                                     docs/03 2.4.1 "The ending's scene")
+SC3_SETUP_ARGS='38c460 4e4a80 77310 4ec8f0 100000,100250,3228e8' tools/ee_ghidra.sh import $W/b03/sc3game_B03.bin $W/b03   # Ghidra project, B03 layout
+tools/ee_ghidra.sh import $W/sc3game_A10.bin $W/a10                                  # same for A10 (default layout)
+tools/ee_ghidra.sh addfn $W/a10 107700 1078b8 1078f0 227780                          # entry points auto-analysis misses (reached via run-time-relocated tables)
+tools/ee_ghidra.sh addfn $W/b03 107700 1078b8 1078f0 227298
+python3 -I tools/fn_align.py align $W/a10/sc3game_A10.bin $W/a10/out/functions.csv $W/b03/sc3game_B03.bin $W/b03/out/functions.csv docs/data/b03_function_map.csv $W/data_map.csv
+python3 -I tools/fn_align.py port docs/data/b03_function_map.csv $W/data_map.csv docs/data/ee_symbols_b03.csv docs/data/ee_symbols_engine.csv docs/data/ee_symbols_combat.csv
+tools/ee_ghidra.sh apply $W/b03 docs/data/ee_symbols_b03.csv 1                      # names into the B03 project (col 0 = A10 addresses for the A10 project)
+```
+
+## Index
+
+| Area | Tools |
+|---|---|
+| Media / boot | `iso_list.py`, `ps2mc.py` (PS2 memory-card images), `nlz.py` (Namco LZ), `romdir.py` (IOP ROMDIR), `proverb_unpack.py`, `entropy_map.py`, `ee_ram_compare.py`, `pine_dump.py` (PINE client: status, EE RAM dump, save state, u32 writes), `wind_capture.py` (per-frame PINE capture of the stage wind root, its emitter list and the fighters' wind, model.md 5.6), `stage_capture.py` (per-frame PINE capture of the stage node streams: animation and instance-motion records, world matrices and weights of every draw node, occluder values, camera, clip rows, targets, the words / matrix arrays other systems write and the kind-3 mover registry; `--force` puts the next attract bout on a chosen stage, `--savestate N` saves an emulator state the moment a wanted stage is captured (the `.p2s` members are zstd: `eeMemory.bin`, `vu1Memory.bin`, `GS.bin`, whose GS local memory starts at its byte 425 and holds the frame, docs/05 3 "Shadows"); `remake/tests/test_stage_anim.gd` replays them, stage-geometry.md 3.2), `motion_capture.py` (`--ai --a1 DIR` adds the computer players' state: the AI generators' indices and both brains (B03 0x44bd00 .. 0x44f2e0), the pad histories, per-side fighter words and move memory (B03 0x452740 .. 0x452c80), the libc `rand` state (B03 0x4b0590, read once after the frame), each fighter's command-file pointer and ready flag +0x3de0 / +0x3de4, its battle statistics +0x46c8 .. +0x4e9b and per set the command file matched against the a1 files (`cmd`: address, size, a1 slot, exact); the summary lists per side the frames the AI step ran, the actions (+0x151c) and keys (+0x1a24) by frames, the actions started and the levels; `--standard` first starts a Standard run with `results_capture.py`'s driver (Start until the mode select, STANDARD, A until the bout loads) and leaves the human side idle (the a5 / a1 indexes are built before the run starts; `ai_standard1.json` was taken with them built after it and misses its first bout's match reset); `--training` (not with `--standard` / `--pads` / `--force`) starts a training bout through the same driver (the mode select's third entry, game mode 0x1a) and captures each CPU mode for a fixed number of frames while the player's side plays a script (`ai_training1.json`, 07 section 1.14; the connection waits while the emulator's VM boots and fails its first reads); the drivers' pad writes (`legend_capture.py` `Driver.pad`: the held, pressed and repeat words 0x398490 + 0 / 4 / 0xc at each poll, the frames between reading the hardware pad 0) make a held button a press every 1 .. 3 frames, so no pure hold can be driven this way (the Soul Charge's re-presses, 09 section 3.1); `tools/test_motion_capture.py`; 07 section 1.6; `remake/tests/test_ai_vm.gd` replays the command VM's steps on them, 07 section 1.7: the VSync counter is read 0 or 1 vblank after the tick (always 1 in `ai_attract3.json`, mostly 0 in `ai_standard1.json`), and two equal reads can still catch a tick half done (`ai_standard1.json` frame 1142: the brain's text half rewritten); every motion capture reads a frame until two reads in a row agree with the fighter counter unchanged (1 ms after the counters moved, at most 12 ms; the fixed 3 ms wait of earlier captures kept 118 of 300 frames when the emulator ran its ticks in bursts, the settle loop 299); `--world` adds the whole matrix arrays, the collision owner, the pose scales, the stage push tables, per bout the shape objects of the owner's lists +0x200 / +0x210 and per frame the hit shapes' activity words `act` and the body spheres' world centres `body` (the pose as the body push saw it, before the leg IK): `motion_world1.json` (without `act`), `motion_world2.json` (without `body`), `motion_world5.json` / `motion_world6.json` (with); `--joints` adds the chained weapons' joint springs (Maxi, Ivy, Aurelia, Li Long: every object of both fighters' weapon chain lists of class B03 0x4b27b8, walked again when a list head changes, 0x270 bytes each frame, the mode / weight words, `motion_joints6.json`, model.md 5.6 "Chained weapons"); per-frame PINE capture of both fighter objects' motion parts - channels, clip players, pose layers, pad, position / facing, flags and values - plus the VM registers, argument buffer and the battle globals; tables once per bout; `summary`; `remake/tests/test_motion_vm.gd` replays them, 07 section 6.7; `--pads FILE:NAME` runs a scenario of `pad_script.py` and keeps its tables and counters as `pads`, the summary compares the scripted hold words with them), `pad_script.py` (scripted pads for the attract bouts, B03: a stub in free EE RAM 0x1f00000 behind the CPU input step's `jal` at 0x237a30 feeds `sc3_set_fighter_pad` from a u16 table per side, indexed by the fight phase's timer, and leaves the other frames to the AI; scenarios are JSON segments in numpad notation (`"1 6A"`, `"30 2G"`, `"20 AI"`) with an optional stage, forced when the attract leaves its intro scene, optional fighters (their ids and costumes, written in the frame the title asks for scene 8, before its battle load reads them: `force_fighters_early`; the tool warns when the loaded resource ids, kept as `pads[].loaded`, are not theirs, docs/09 9.2; corrected 2026-11-24: earlier written with the stage, after the load), a `place` of x / z positions that moves the fighters to an edge or a wall (`motion_pads3.json`, docs/09 9.3) and a `poke` that writes one byte of a fighter at a fight frame (`nt_forced`: the ring-out flag, docs/06 2); it also gives the bout plain damage (max life 240 and lives one float step below 240, past the attract's two no-damage rules); `install` waits through the boot (PINE fails its reads while the emulator's VM starts) and must run before the first bout (`motion_capture.py` installs before it indexes the a5 files), because PCSX2x6 dies (SIGBUS) on a PINE write into compiled code, and the patch stays until the emulator quits; `load` / `clear` / `status` / `show`; 07 section 3.3), `hit_log.py` (the hit log of a motion capture: per frame and fighter the applied hit type `+0x3acc` or a life change, with 20 combat fields; `summary` per set and type, `list [--set N] [--round N]`; `remake/engine/hit_log.gd` records the same table from the bout, 09 section 9.1), `sprite_capture.py` (per-frame PINE capture of the fighters' sprite system FUN_0020c588: its tasks found in the task pool by their update functions, the particle pools read twice, the 1010 points, the fighters' matrices and ids, dt; `summary`; `remake/tests/test_fighter_fx.gd` replays the array steps, motion-commands.md 5; the hit effects' own tasks ride along (`effects`: the effect lights, the shock wave and its pieces with their ten vertices, the spark mesh and its pieces with their sprite records, found by their vtables +0x4c), per frame the light dimming's two entries, the light list's channel factors, the hold words, the render context's +0x410 and the fighters' hit-stop and model draw bytes; `--shots DIR --max-shots N` shoots the emulator's window when a new shock wave or effect light appears; `remake/tests/test_effect_capture.gd` replays them, `SC3_EFFECT_CAPTURE`, motion-commands.md 5 "Hit effects"), `se_export.py` (SE / voice banks of `mmp` containers -> PCM + JSON index (the global, weapon, stage and voice banks and each fighter's own bank, CHAR chunk 2), the SE table a2/0005 chunk 14 -> CSV, the voice package's tables; `convert.py` writes `sounds/` and, with `--audio`, the narrator lines 0x10 .. 0x7f; 05-rendering-audio-ui.md 5.3 / 5.4), `camera_capture.py` (per-frame PINE capture of the camera views 0x445820: the root, its 8 sub-cameras and weights, the director mode, both fighters' blocks and the globals the GameCamera reads; `--only-game` keeps the frames where the GameCamera has weight; `remake/tests/test_bout_camera.gd` replays them, 05-rendering-audio-ui.md 3.1; `--director` keeps the frames where another sub-camera has weight, with the whole slot table, every sub-camera, the slot records, the showcase request and both fighters' current matrix arrays; `remake/tests/test_camera_director.gd` replays them, 05 3.2; `--throw` keeps only the frames where the director's throw camera (slot 3, type 12) is on: none in the attract), `intro_capture.py` (per-frame PINE capture of a Standard run's battle start: free play, Start, STANDARD, the select's A, A, then from the battle load the profile, mode, phase and its time, the director's mode and the views object's 8 sub-cameras with their weights, sub-camera 3's angles, target and distance (`cam3`), slot 3's count and variant (`slot3`) and both fighters' body and camera points until the fight has run `--fight` frames; `remake/tests/test_throw_camera.gd` replays the round intro's weights and the great camera, `SC3_INTRO_CAPTURE`, 05-rendering-audio-ui.md 3), `eye_capture.py` (per-frame PINE capture of both fighters' current matrix array slots 0 .. 88, the face context +0xc50 .. +0x1180, the flags and the eye target; `remake/tests/test_face_pose.gd` replays the eyes' look, model.md 5.7), `swing_capture.py` (per-frame PINE capture of a fighter's spring physics objects (the chained weapons' joint springs too, held to P = N, apart from the plain springs' checks, with the joint springs' mode / weight and the fighter id +0x2324 they are built by), all three bone-matrix arrays, its pause / reset flags and optionally the whole fighter object, one run of counters per round (the counter +0x4388 restarts every round, `runs`; under the fighter pause it stands still, so no sample is added); a read is kept only when every spring is committed and the current matrix array is that pass's, else the counter is read again (`reject`; the reasons by reads, counters and battle phase in the file's `dropped`), and the capture ends once the spring objects are gone (`LOST_LIMIT`); `--poke OFFSET:SIZE:VALUE` writes into the fighter object before every read (data only; `0x257c:2:8` forces Ivy's joint mode 2); `summary` checks them against the decoded records and lists the samples whose matrix array was read before or during the joints' commit (`joints_off`); `remake/tests/test_swing.gd` replays them, a chained weapon's joint springs where the matrices after the pass give their clip pose back, model.md 5.6), `console_capture.py` (the console's exhibitions on stock PCSX2: `patch` a clone of the Deluxe disc image (`cp -c`, the ELF's words patched in the file, as a PINE write into compiled code kills PCSX2) so that every attract step plays a given scene with given fighters, `capture` per frame of battle phase 0x16 the battle block, stage, scene slot and both fighters' motion channel, clip player and words through PINE, with window shots at given record frames, `summary`; a3-scene-package.md 3.3 "Checked on the console"), `sc3ac_crypt.py` (offline decryption of `SC3AC10.BIN` = build B03, key files), `fn_align.py` (A10 <-> B03 function alignment, symbol porting), `ghidra/Disasm.java` (instruction listing of the functions containing given addresses: `tools/ee_ghidra.sh run work/ghidra/a10 Disasm.java out.s 1c4eb8`, for VU-macro code the decompiler garbles), `vu_disasm.py` (VU micro-program disassembler over the VIF MPG uploads of an EE image: `dis work/ghidra/a10/sc3game_A10.bin 38ca90 933 990`, 05-rendering-audio-ui.md 2) |
+| Save states and render checks | `state_capture.py` (emulator save states at the strong hit's light and what the port needs to draw their frame), `light_packets.py` (the fighters' light blocks in a state's VU1 packets), `model_list.py` (the model lists and GS state of a saved frame), `draw_records.py` (the effect tasks' draw records and a reference rasterizer of them), `glow_capture.py` (the stage glow's packet model and pairs), `light_capture.py` (per-frame PINE capture of the light evaluation, root-a4.md 4.1) |
+| Containers | `olk.py` (olnk), `chunks.py` (chunk container), `afs.py` |
+| Textures / audio | `gsmem.py` + `a2_gstx.py` (GS textures), `mmp_vag.py` (SPU2 banks), `adx2wav.py`, `lpb.py`, `audio_inventory.py` (`docs/data/audio_inventory.csv`, git-ignored) |
+| Archive decoders | `a1_parse.py` (cpudata), `a2_parse.py` (cdata), `a3_parse.py` (event), `a4_parse.py` (stage -> OBJ/PNG), `a5_parse.py` (human: models, clips, catalog, `bind_pose` / `rest_rotations` / `node_bone`, `pose_frames` = body pose + helper-bone rules, clip `parents` of the weapon bones) |
+| Remake assets | `gltf.py` (minimal glTF 2.0 .glb writer), `sc3_gltf.py` (fighter / weapon / motions / stage / effect texture set a2/0000 -> glb), `convert.py` (whole-DVD pipeline, manifest, golden hashes), `text_bank.py` (the executable's system text banks -> `select/text_bank.glb`, docs/04 4.1), `kanji_font.py` (the second text engine's font a2/0017 -> `select/kanji_font.glb`, docs/05 4.3), `shadow_volumes.py` (the fighters' shadow-volume records of the executable, docs/05 3), `viewer_assets.py` (the files `make import` copies for the viewer; the AI command files, MODE DATA and fighter-info records), `phone_heat.py` (the heat line of `make android-bench-run`), `sys_font.py` (the system fonts of the executable `SC3AC10.BIN`: its texture package at B03 0x3a1010 as 16 palette pages and the six font records -> `select/sys_font.glb`, docs/05 4.1), `import_pins.py` (the imported textures of `remake/assets` kept lossless: pins every texture `.import` against Godot's Detect 3D, which re-imports a texture an editor 3D view draws VRAM-compressed, Godot then imports the rewritten files again, a later run removes the compressed products left behind; `--check` lists the files off the pins; `make import` runs it, new files take `remake/project.godot`'s `importer_defaults`), `../Makefile`, `../remake/` (Godot viewer) |
+| Game code | `kh11_cmds.py` (usage statistics of commands/queries/flags in KH11 scripts), `joint_walks.py` (the clips every fighter (Olcadan under every pick) can play in a bout, the select, the VS screen and the ending, walked through the weapon joints it draws under its style's table, `formats/animation.md` 2.2), `mscript_commands.py` (semantic tables -> `docs/data/mscript_*.csv` and the Markdown tables), `bgm_map.py` (stage -> BGM, `docs/data/stage_bgm.csv`), `ee_tables.py` (regenerates `docs/data/characters.csv`/`stages.csv`), `ee_glyphs.py`, `ee_movevm.py` (AI VM), `ee_motionvm.py` (motion-script VM), `ee_ghidra.sh` + `ghidra/*.java` (headless Ghidra import/analysis) |
+| Tests | `make test` (runs `make test-godot` too: `remake/tests/test_*.gd`, headless Godot, by `godot_tests.py`: `TEST_JOBS` at a time, each in a user data dir of its own and under a time limit, `TEST_TIMEOUT`, `test_godot_tests.py`): `test_chunks.py`, `test_closed_files.py` (every `open()` of the tools is a `with` item, files are read and written whole by pathlib), `test_afs.py`, `test_a4_parse.py`, `test_a5_parse.py`, `test_bgm_map.py`, `test_kh11_cmds.py`, `test_pine_dump.py`, `test_fn_align.py`, `test_sc3ac_crypt.py`, `test_gltf.py`, `test_sc3_gltf.py`, `test_convert.py`, `test_wind_capture.py`, `test_eye_capture.py`, `test_intro_capture.py`, `test_motion_capture.py`, `test_se_export.py`, `test_stage_capture.py`, `test_swing_capture.py`, `test_sprite_capture.py`, `test_vu_disasm.py`, `test_console_capture.py`, `test_import_pins.py` (the pins, the repair, `project.godot`'s defaults and, when `remake/assets` exists, its state) and the other `tools/test_*.py` (`python3 -I tools/test_chunks.py`; set `SC3_A5_DIR` / `SC3_DEC` to also validate against the real extracted data; `test_sc3ac_crypt.py` takes `SC3_AC10` / `SC3_AC11` / `SC3_KEY`, `test_vu_disasm.py` `SC3_A10_IMAGE`, `test_convert.py` `SC3_ISO_DIR`) |

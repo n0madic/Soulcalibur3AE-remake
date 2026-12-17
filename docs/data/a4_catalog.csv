@@ -1,0 +1,182 @@
+slot,size,type,stage_slot,variant_group,chunk0_md5,chunk1_md5,chunk2_md5,chunk10_md5,model_version,build_time,draw_packets,vertices,draw_cmds,textures,coll_tris,coll_cell,sound_entries,track_frames,track_blocks,track_md5,role
+0,2806656,stage_container,0,0,c75bb612,57f9c436,5488e427,d5e938f5,0x5,2005-08-25 16:43:53,353,14072,390,40,240,1.0,217,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 0)
+1,14560,camera_track,0,0,,,,,,,,,,,,,,601,2,e84815a1,camera path (eye,target) for stage 0, slot offset +1
+3,57704,camera_track,0,0,,,,,,,,,,,,,,2400,1,a0da67ae,camera path (eye,target) for stage 0, slot offset +3
+14,4097024,stage_container,14,14,dba79a90,610291f3,d28410fc,99cf426e,0x5,2005-08-17 00:07:25,1018,43470,1617,146,130,3.200000047683716,215,,,,stage geometry+textures+collision+lighting+sfx (3 variant(s) in group 14)
+15,9128,camera_track,14,14,,,,,,,,,,,,,,376,1,05fac618,camera path (eye,target) for stage 14, slot offset +1
+17,48080,camera_track,14,14,,,,,,,,,,,,,,1999,1,20767bf7,camera path (eye,target) for stage 14, slot offset +3
+21,4049152,stage_container,21,14,82bb0978,f1d18317,3b88d463,99cf426e,0x5,2005-08-17 00:10:02,1001,42586,1600,146,130,3.200000047683716,215,,,,stage geometry+textures+collision+lighting+sfx (3 variant(s) in group 14)
+22,14504,camera_track,21,14,,,,,,,,,,,,,,600,1,3aa2c8d6,camera path (eye,target) for stage 21, slot offset +1
+24,48080,camera_track,21,14,,,,,,,,,,,,,,1999,1,20767bf7,camera path (eye,target) for stage 21, slot offset +3
+28,3892096,stage_container,28,14,0307a5b4,78813f4e,12dea5a2,99cf426e,0x5,2005-08-17 00:11:30,964,40951,1581,144,70,3.200000047683716,215,,,,stage geometry+textures+collision+lighting+sfx (3 variant(s) in group 14)
+29,14584,camera_track,28,14,,,,,,,,,,,,,,602,2,baadeb9d,camera path (eye,target) for stage 28, slot offset +1
+31,48080,camera_track,28,14,,,,,,,,,,,,,,1999,1,20767bf7,camera path (eye,target) for stage 28, slot offset +3
+40,4452736,stage_container,40,40,bd0e9e8e,544662ef,0c20b0c0,f3f335e9,0x3,2005-07-02 18:20:10,1384,63607,2473,44,402,2.0,216,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 40)
+41,16664,camera_track,40,40,,,,,,,,,,,,,,690,1,bf16dd48,camera path (eye,target) for stage 40, slot offset +1
+43,57704,camera_track,40,40,,,,,,,,,,,,,,2400,1,494b62f9,camera path (eye,target) for stage 40, slot offset +3
+54,4365824,stage_container,54,54,f57e455e,fb742f10,e3871ae7,cd1970b7,0x3,2005-09-12 21:38:12,1403,57039,2428,104,210,2.0,217,,,,stage geometry+textures+collision+lighting+sfx (2 variant(s) in group 54)
+55,14504,camera_track,54,54,,,,,,,,,,,,,,600,1,520e431d,camera path (eye,target) for stage 54, slot offset +1
+57,43304,camera_track,54,54,,,,,,,,,,,,,,1800,1,87339e98,camera path (eye,target) for stage 54, slot offset +3
+61,4161920,stage_container,61,54,d11d1e67,fb742f10,e3871ae7,cd1970b7,0x3,2005-09-12 21:36:38,1340,54759,2365,102,210,2.0,217,,,,stage geometry+textures+collision+lighting+sfx (2 variant(s) in group 54)
+62,14504,camera_track,61,54,,,,,,,,,,,,,,600,1,520e431d,camera path (eye,target) for stage 61, slot offset +1
+64,43304,camera_track,61,54,,,,,,,,,,,,,,1800,1,87339e98,camera path (eye,target) for stage 61, slot offset +3
+74,4392832,stage_container,74,74,8391a5d8,3d15dd29,ca223d1f,c4776c0a,0x5,2005-09-06 15:01:17,1546,53032,2160,144,124,1.2999999523162842,215,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 74)
+75,14528,camera_track,74,74,,,,,,,,,,,,,,601,1,4f3dc492,camera path (eye,target) for stage 74, slot offset +1
+77,48080,camera_track,74,74,,,,,,,,,,,,,,1999,1,20767bf7,camera path (eye,target) for stage 74, slot offset +3
+88,4458240,stage_container,88,88,342b4845,135713b9,26d88550,e137449b,0x5,2005-08-16 20:44:55,1227,48171,1388,133,118,1.7777777910232544,217,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 88)
+89,14504,camera_track,88,88,,,,,,,,,,,,,,600,1,44d6747f,camera path (eye,target) for stage 88, slot offset +1
+91,57704,camera_track,88,88,,,,,,,,,,,,,,2400,1,a655c9ad,camera path (eye,target) for stage 88, slot offset +3
+102,4426112,stage_container,102,102,06d83622,a0c53ca3,c4254464,ceeabe4f,0x5,2005-08-15 16:14:52,1012,38862,1124,152,263,1.7000000476837158,218,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 102)
+103,14528,camera_track,102,102,,,,,,,,,,,,,,601,1,f03aaf97,camera path (eye,target) for stage 102, slot offset +1
+105,57704,camera_track,102,102,,,,,,,,,,,,,,2400,1,7bab4fe9,camera path (eye,target) for stage 102, slot offset +3
+116,4464640,stage_container,116,116,a73cdb93,f7e00bef,9cd7ddee,8c65cf12,0x5,2005-09-22 19:23:02,992,41218,1957,109,212,1.1587620973587036,216,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 116)
+117,14504,camera_track,116,116,,,,,,,,,,,,,,600,1,d6c175a4,camera path (eye,target) for stage 116, slot offset +1
+119,57680,camera_track,116,116,,,,,,,,,,,,,,2399,1,9293e96a,camera path (eye,target) for stage 116, slot offset +3
+130,4393856,stage_container,130,130,a4e4b66e,51b385a6,344beda5,1b559ced,0x4,2005-08-12 16:08:33,979,39789,1099,99,475,1.0666667222976685,226,,,,stage geometry+textures+collision+lighting+sfx (2 variant(s) in group 130)
+131,14560,camera_track,130,130,,,,,,,,,,,,,,601,2,b50dda11,camera path (eye,target) for stage 130, slot offset +1
+133,57704,camera_track,130,130,,,,,,,,,,,,,,2400,1,5d1a3c76,camera path (eye,target) for stage 130, slot offset +3
+137,4388736,stage_container,137,130,8ced3bfb,51b385a6,1c35c6cd,1b559ced,0x4,2005-08-12 16:09:40,979,39789,1099,98,475,1.0666667222976685,226,,,,stage geometry+textures+collision+lighting+sfx (2 variant(s) in group 130)
+138,14560,camera_track,137,130,,,,,,,,,,,,,,601,2,b50dda11,camera path (eye,target) for stage 137, slot offset +1
+140,57704,camera_track,137,130,,,,,,,,,,,,,,2400,1,5d1a3c76,camera path (eye,target) for stage 137, slot offset +3
+150,4448512,stage_container,150,150,df5160f1,18aacceb,db3ed7d7,5e35bc88,0x4,2005-09-17 14:19:59,1224,50865,1848,121,136,1.5,216,,,,stage geometry+textures+collision+lighting+sfx (3 variant(s) in group 150)
+151,14584,camera_track,150,150,,,,,,,,,,,,,,602,2,11e417ac,camera path (eye,target) for stage 150, slot offset +1
+153,48080,camera_track,150,150,,,,,,,,,,,,,,1999,1,b0b13057,camera path (eye,target) for stage 150, slot offset +3
+157,4398976,stage_container,157,150,34776025,a30afd06,d83224b1,5e35bc88,0x4,2005-09-15 21:44:06,1135,46230,1786,126,158,1.0,216,,,,stage geometry+textures+collision+lighting+sfx (3 variant(s) in group 150)
+158,14584,camera_track,157,150,,,,,,,,,,,,,,602,2,cfeb7f91,camera path (eye,target) for stage 157, slot offset +1
+160,48080,camera_track,157,150,,,,,,,,,,,,,,1999,1,b0b13057,camera path (eye,target) for stage 157, slot offset +3
+164,4419584,stage_container,164,150,a463d659,381834c3,7acedc93,5e35bc88,0x4,2006-01-18 14:59:32,1185,48187,1749,134,160,1.0,216,,,,stage geometry+textures+collision+lighting+sfx (3 variant(s) in group 150)
+165,14584,camera_track,164,150,,,,,,,,,,,,,,602,2,cfeb7f91,camera path (eye,target) for stage 164, slot offset +1
+167,48080,camera_track,164,150,,,,,,,,,,,,,,1999,1,b0b13057,camera path (eye,target) for stage 164, slot offset +3
+176,4405376,stage_container,176,176,3840c1a2,93e99d2e,930c40bb,72e38be9,0x4,2005-09-12 20:40:49,1275,51407,1592,139,316,1.4221148490905762,215,,,,stage geometry+textures+collision+lighting+sfx (3 variant(s) in group 176)
+177,14560,camera_track,176,176,,,,,,,,,,,,,,601,2,7b586a01,camera path (eye,target) for stage 176, slot offset +1
+179,57704,camera_track,176,176,,,,,,,,,,,,,,2400,1,961aa932,camera path (eye,target) for stage 176, slot offset +3
+183,3227008,stage_container,183,176,00aeac91,93e99d2e,4716c223,72e38be9,0x3,2005-09-12 20:44:11,774,30759,1055,89,316,1.4221148490905762,215,,,,stage geometry+textures+collision+lighting+sfx (3 variant(s) in group 176)
+184,14560,camera_track,183,176,,,,,,,,,,,,,,601,2,7b586a01,camera path (eye,target) for stage 183, slot offset +1
+186,57704,camera_track,183,176,,,,,,,,,,,,,,2400,1,961aa932,camera path (eye,target) for stage 183, slot offset +3
+190,3230080,stage_container,190,176,6ed98cf5,93e99d2e,8a2e7601,72e38be9,0x3,2005-12-28 13:22:29,775,30829,1056,89,316,1.4221148490905762,215,,,,stage geometry+textures+collision+lighting+sfx (3 variant(s) in group 176)
+191,14560,camera_track,190,176,,,,,,,,,,,,,,601,2,7b586a01,camera path (eye,target) for stage 190, slot offset +1
+193,57704,camera_track,190,176,,,,,,,,,,,,,,2400,1,961aa932,camera path (eye,target) for stage 190, slot offset +3
+202,4359680,stage_container,202,202,470d3c3b,4ca0fb2f,23eaf539,fbb160cf,0x3,2005-08-22 14:13:08,1255,45841,1360,225,658,1.0,216,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 202)
+203,14528,camera_track,202,202,,,,,,,,,,,,,,601,1,04f5fe67,camera path (eye,target) for stage 202, slot offset +1
+205,57704,camera_track,202,202,,,,,,,,,,,,,,2400,1,c7e8f82f,camera path (eye,target) for stage 202, slot offset +3
+216,4456064,stage_container,216,216,515f85fb,1935e5eb,333129da,1b8b323a,0x5,2005-08-10 20:13:44,775,31183,1292,100,161,1.281373381614685,215,,,,stage geometry+textures+collision+lighting+sfx (2 variant(s) in group 216)
+217,14504,camera_track,216,216,,,,,,,,,,,,,,600,1,1a010aa0,camera path (eye,target) for stage 216, slot offset +1
+219,57704,camera_track,216,216,,,,,,,,,,,,,,2400,1,c7e8f82f,camera path (eye,target) for stage 216, slot offset +3
+223,4417792,stage_container,223,216,86ce5f14,1935e5eb,bb47125c,1b8b323a,0x5,2005-08-10 20:14:55,772,31108,1289,98,161,1.281373381614685,215,,,,stage geometry+textures+collision+lighting+sfx (2 variant(s) in group 216)
+224,14504,camera_track,223,216,,,,,,,,,,,,,,600,1,1a010aa0,camera path (eye,target) for stage 223, slot offset +1
+226,57704,camera_track,223,216,,,,,,,,,,,,,,2400,1,c7e8f82f,camera path (eye,target) for stage 223, slot offset +3
+236,4417920,stage_container,236,236,2e413205,ff7ea932,bb1304f2,9423f154,0x3,2005-09-20 16:21:43,1143,46975,1350,60,293,0.5699539184570312,216,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 236)
+237,14584,camera_track,236,236,,,,,,,,,,,,,,602,2,70836888,camera path (eye,target) for stage 236, slot offset +1
+239,46208,camera_track,236,236,,,,,,,,,,,,,,1921,1,f649823e,camera path (eye,target) for stage 236, slot offset +3
+250,4098688,stage_container,250,250,2e6b1b6c,4547ee22,bc6d5109,186740db,0x3,2005-07-29 14:42:42,1067,46253,1849,75,206,1.899999976158142,215,,,,stage geometry+textures+collision+lighting+sfx (2 variant(s) in group 250)
+251,14584,camera_track,250,250,,,,,,,,,,,,,,602,2,b5750193,camera path (eye,target) for stage 250, slot offset +1
+253,46184,camera_track,250,250,,,,,,,,,,,,,,1920,1,6057ce99,camera path (eye,target) for stage 250, slot offset +3
+257,4098688,stage_container,257,250,1d4b1411,4547ee22,be24c307,186740db,0x3,2005-08-02 16:40:58,1067,46253,1849,75,206,1.899999976158142,215,,,,stage geometry+textures+collision+lighting+sfx (2 variant(s) in group 250)
+258,15248,camera_track,257,250,,,,,,,,,,,,,,631,1,58e8e8aa,camera path (eye,target) for stage 257, slot offset +1
+260,15248,camera_track,257,250,,,,,,,,,,,,,,631,1,58e8e8aa,camera path (eye,target) for stage 257, slot offset +3
+270,4448896,stage_container,270,270,a37c200b,b6d4f566,0223e7ff,4b4c766c,0x5,2005-08-18 18:52:43,902,38930,1074,110,337,1.7775815725326538,215,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 270)
+271,28904,camera_track,270,270,,,,,,,,,,,,,,1200,1,11bd37f6,camera path (eye,target) for stage 270, slot offset +1
+273,57704,camera_track,270,270,,,,,,,,,,,,,,2400,1,a655c9ad,camera path (eye,target) for stage 270, slot offset +3
+284,4280064,stage_container,284,284,f6b41e42,620550e8,3df793eb,dad81081,0x6,2005-07-20 20:29:10,1025,45799,1351,49,214,1.0,216,,,,stage geometry+textures+collision+lighting+sfx (3 variant(s) in group 284)
+285,15248,camera_track,284,284,,,,,,,,,,,,,,631,1,58e8e8aa,camera path (eye,target) for stage 284, slot offset +1
+287,57704,camera_track,284,284,,,,,,,,,,,,,,2400,1,cb30f079,camera path (eye,target) for stage 284, slot offset +3
+291,3612544,stage_container,291,284,81973980,62836fb7,a250bb1e,dad81081,0x4,2005-08-01 15:48:05,882,39605,965,34,212,1.0,216,,,,stage geometry+textures+collision+lighting+sfx (3 variant(s) in group 284)
+292,15248,camera_track,291,284,,,,,,,,,,,,,,631,1,58e8e8aa,camera path (eye,target) for stage 291, slot offset +1
+294,57704,camera_track,291,284,,,,,,,,,,,,,,2400,1,ef7e365d,camera path (eye,target) for stage 291, slot offset +3
+298,4321152,stage_container,298,284,8c6c3455,f0f19099,b1c71978,dad81081,0x5,2005-08-01 15:42:51,993,44208,1127,53,162,1.0,216,,,,stage geometry+textures+collision+lighting+sfx (3 variant(s) in group 284)
+299,16664,camera_track,298,284,,,,,,,,,,,,,,690,1,d1da60e9,camera path (eye,target) for stage 298, slot offset +1
+301,57704,camera_track,298,284,,,,,,,,,,,,,,2400,1,b0db693a,camera path (eye,target) for stage 298, slot offset +3
+310,4463488,stage_container,310,310,9c8c7085,2d470a2b,bfa86109,51627406,0x5,2005-08-22 15:11:55,1124,44078,1869,87,331,2.148468494415283,215,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 310)
+311,14528,camera_track,310,310,,,,,,,,,,,,,,601,1,70509e51,camera path (eye,target) for stage 310, slot offset +1
+313,57728,camera_track,310,310,,,,,,,,,,,,,,2401,1,37580c26,camera path (eye,target) for stage 310, slot offset +3
+324,3988224,stage_container,324,324,4ca2c2f5,75c772e2,203204b5,775da634,0x5,2005-08-24 11:08:09,699,27017,927,105,190,1.6306676864624023,216,,,,stage geometry+textures+collision+lighting+sfx (2 variant(s) in group 324)
+325,14504,camera_track,324,324,,,,,,,,,,,,,,600,1,b1306b1e,camera path (eye,target) for stage 324, slot offset +1
+327,57704,camera_track,324,324,,,,,,,,,,,,,,2400,1,c7e8f82f,camera path (eye,target) for stage 324, slot offset +3
+331,3981824,stage_container,331,324,1689b133,75c772e2,58f6b9f3,775da634,0x5,2006-02-01 18:27:22,699,27013,927,104,190,1.6306676864624023,216,,,,stage geometry+textures+collision+lighting+sfx (2 variant(s) in group 324)
+332,14504,camera_track,331,324,,,,,,,,,,,,,,600,1,b1306b1e,camera path (eye,target) for stage 331, slot offset +1
+334,57704,camera_track,331,324,,,,,,,,,,,,,,2400,1,c7e8f82f,camera path (eye,target) for stage 331, slot offset +3
+344,4303104,stage_container,344,344,d1ba7a92,953c87c9,45c68b6d,e84c2bf7,0x3,2005-09-02 15:42:14,1029,38987,1324,177,501,1.100000023841858,215,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 344)
+345,14528,camera_track,344,344,,,,,,,,,,,,,,601,1,40a115b7,camera path (eye,target) for stage 344, slot offset +1
+347,57704,camera_track,344,344,,,,,,,,,,,,,,2400,1,c7e8f82f,camera path (eye,target) for stage 344, slot offset +3
+358,3761664,stage_container,358,358,cb40a0b4,313b7499,c0904066,8ff0241d,0x4,2005-08-05 17:05:34,973,39909,1411,99,264,1.0160562992095947,215,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 358)
+359,14560,camera_track,358,358,,,,,,,,,,,,,,601,2,52098a7b,camera path (eye,target) for stage 358, slot offset +1
+361,57704,camera_track,358,358,,,,,,,,,,,,,,2400,1,773fc482,camera path (eye,target) for stage 358, slot offset +3
+372,4384256,stage_container,372,372,16b356ca,57f8d1df,bd2f217b,d721effc,0x6,2005-08-22 16:49:39,1077,42943,1347,122,316,0.9096218347549438,215,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 372)
+373,14504,camera_track,372,372,,,,,,,,,,,,,,600,1,e2f06e5d,camera path (eye,target) for stage 372, slot offset +1
+375,48080,camera_track,372,372,,,,,,,,,,,,,,1999,1,20767bf7,camera path (eye,target) for stage 372, slot offset +3
+386,4402560,stage_container,386,386,de305644,a9b67146,3d5a591d,e7664db8,0x4,2006-01-31 18:55:36,1234,49365,1842,90,212,2.0,215,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 386)
+387,14504,camera_track,386,386,,,,,,,,,,,,,,600,1,172a68c4,camera path (eye,target) for stage 386, slot offset +1
+389,57704,camera_track,386,386,,,,,,,,,,,,,,2400,1,38f32747,camera path (eye,target) for stage 386, slot offset +3
+400,4363904,stage_container,400,400,69cd5647,6058bd45,84f97031,19d64812,0x5,2005-08-22 14:49:28,1042,41185,1247,105,156,1.0,215,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 400)
+401,14504,camera_track,400,400,,,,,,,,,,,,,,600,1,fad7c7d7,camera path (eye,target) for stage 400, slot offset +1
+403,46184,camera_track,400,400,,,,,,,,,,,,,,1920,1,e532cd39,camera path (eye,target) for stage 400, slot offset +3
+414,4228096,stage_container,414,414,071ade5b,9e38c2eb,892c2b4d,0d8ad76e,0x4,2005-08-22 11:32:03,901,37917,1231,67,301,0.9126434326171875,215,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 414)
+415,14528,camera_track,414,414,,,,,,,,,,,,,,601,1,5b0a73e8,camera path (eye,target) for stage 414, slot offset +1
+417,43280,camera_track,414,414,,,,,,,,,,,,,,1799,1,85ca0889,camera path (eye,target) for stage 414, slot offset +3
+428,1962112,stage_container,428,428,b0e6a1e9,31ae7c30,b3969bda,1cfb03df,0x3,2005-08-22 14:54:02,402,13503,1139,49,312,1.0317500829696655,221,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 428)
+429,14504,camera_track,428,428,,,,,,,,,,,,,,600,1,af92b0e2,camera path (eye,target) for stage 428, slot offset +1
+431,57704,camera_track,428,428,,,,,,,,,,,,,,2400,1,c7e8f82f,camera path (eye,target) for stage 428, slot offset +3
+442,4179584,stage_container,442,442,70e148d7,8c67ca19,1cefb566,dec87dee,0x4,2005-08-10 17:31:51,1032,39584,1719,242,202,0.8999999761581421,219,,,,stage geometry+textures+collision+lighting+sfx (4 variant(s) in group 442)
+443,16664,camera_track,442,442,,,,,,,,,,,,,,690,1,fd0a333b,camera path (eye,target) for stage 442, slot offset +1
+445,15248,camera_track,442,442,,,,,,,,,,,,,,631,1,58e8e8aa,camera path (eye,target) for stage 442, slot offset +3
+449,1335936,stage_container,449,442,b33bde3b,8c67ca19,dac3a260,dec87dee,0x2,2005-08-12 10:26:12,311,10939,469,104,202,0.8999999761581421,219,,,,stage geometry+textures+collision+lighting+sfx (4 variant(s) in group 442)
+456,1921152,stage_container,456,442,7399eb82,8c67ca19,3ad9a04f,dec87dee,0x2,2005-08-12 10:28:04,454,19148,489,64,202,0.8999999761581421,219,,,,stage geometry+textures+collision+lighting+sfx (4 variant(s) in group 442)
+463,662656,stage_container,463,442,f057afee,8c67ca19,016a8580,dec87dee,0x2,2005-08-12 10:33:54,105,3401,130,20,202,0.8999999761581421,219,,,,stage geometry+textures+collision+lighting+sfx (4 variant(s) in group 442)
+474,4163200,stage_container,474,474,62b5b090,55c77dfb,727829d0,055136a0,0x4,2005-08-10 13:53:01,910,40181,1530,83,155,1.720529556274414,215,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 474)
+475,14504,camera_track,474,474,,,,,,,,,,,,,,600,1,6281273c,camera path (eye,target) for stage 474, slot offset +1
+477,57704,camera_track,474,474,,,,,,,,,,,,,,2400,1,2095762e,camera path (eye,target) for stage 474, slot offset +3
+488,3989504,stage_container,488,488,d6841c8f,85a5e7e6,78aae819,ce52c067,0x4,2005-08-03 16:14:23,623,27473,623,90,62,2.1024889945983887,215,,,,stage geometry+textures+collision+lighting+sfx (2 variant(s) in group 488)
+489,14504,camera_track,488,488,,,,,,,,,,,,,,600,1,6281273c,camera path (eye,target) for stage 488, slot offset +1
+491,57704,camera_track,488,488,,,,,,,,,,,,,,2400,1,2095762e,camera path (eye,target) for stage 488, slot offset +3
+495,3410816,stage_container,495,488,80554c3b,85a5e7e6,0ba44295,ce52c067,0x4,2005-08-05 15:37:40,583,26807,659,69,62,2.1024889945983887,215,,,,stage geometry+textures+collision+lighting+sfx (2 variant(s) in group 488)
+508,3263232,stage_container,508,508,d30027ff,e29d7c40,f6627a48,6890300c,0x4,2005-08-19 14:02:41,672,30294,789,51,509,1.0027930736541748,215,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 508)
+509,14504,camera_track,508,508,,,,,,,,,,,,,,600,1,6281273c,camera path (eye,target) for stage 508, slot offset +1
+511,57704,camera_track,508,508,,,,,,,,,,,,,,2400,1,2095762e,camera path (eye,target) for stage 508, slot offset +3
+522,3099904,stage_container,522,522,dba6114f,a25012dd,36779a8d,ff17d9eb,0x4,2005-08-03 13:00:53,508,19992,642,87,274,1.677099585533142,215,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 522)
+523,14504,camera_track,522,522,,,,,,,,,,,,,,600,1,6281273c,camera path (eye,target) for stage 522, slot offset +1
+525,57704,camera_track,522,522,,,,,,,,,,,,,,2400,1,2095762e,camera path (eye,target) for stage 522, slot offset +3
+536,3083520,stage_container,536,536,9e0351e6,3c89624b,3e74665c,c6ea819f,0x3,2005-07-19 15:13:04,838,34247,1902,48,2,1.25,215,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 536)
+537,14504,camera_track,536,536,,,,,,,,,,,,,,600,1,6281273c,camera path (eye,target) for stage 536, slot offset +1
+539,57704,camera_track,536,536,,,,,,,,,,,,,,2400,1,2095762e,camera path (eye,target) for stage 536, slot offset +3
+550,3682560,stage_container,550,550,df69128d,b020058a,4c6beb02,94576f9f,0x3,2005-08-02 14:33:04,962,42605,1109,60,102,0.6096644997596741,215,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 550)
+551,14504,camera_track,550,550,,,,,,,,,,,,,,600,1,6281273c,camera path (eye,target) for stage 550, slot offset +1
+553,57704,camera_track,550,550,,,,,,,,,,,,,,2400,1,2095762e,camera path (eye,target) for stage 550, slot offset +3
+564,4050176,stage_container,564,564,2d2db16c,eb1e1f52,7b979ee3,1e505b61,0x4,2005-08-23 16:31:06,1090,50928,1090,39,20,1.0073400735855103,215,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 564)
+565,16664,camera_track,564,564,,,,,,,,,,,,,,690,1,bf16dd48,camera path (eye,target) for stage 564, slot offset +1
+567,57704,camera_track,564,564,,,,,,,,,,,,,,2400,1,494b62f9,camera path (eye,target) for stage 564, slot offset +3
+578,3493376,stage_container,578,578,66e33195,8907182f,a0fa6cf4,9220da8b,0x4,2005-08-02 16:35:53,787,36744,882,40,716,1.9375,215,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 578)
+579,16664,camera_track,578,578,,,,,,,,,,,,,,690,1,bf16dd48,camera path (eye,target) for stage 578, slot offset +1
+581,57704,camera_track,578,578,,,,,,,,,,,,,,2400,1,494b62f9,camera path (eye,target) for stage 578, slot offset +3
+592,3847168,stage_container,592,592,6b7b1ff8,7879db13,cc735ee4,e9479f1e,0x3,2005-08-23 17:29:09,1124,50683,1334,81,223,0.6575315594673157,215,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 592)
+593,16664,camera_track,592,592,,,,,,,,,,,,,,690,1,bf16dd48,camera path (eye,target) for stage 592, slot offset +1
+595,57704,camera_track,592,592,,,,,,,,,,,,,,2400,1,494b62f9,camera path (eye,target) for stage 592, slot offset +3
+606,1789440,stage_container,606,606,f7c548fa,033820ef,b69ceb22,66b6baed,0x2,2005-07-14 17:46:51,436,18271,555,45,4,0.5976631045341492,215,,,,stage geometry+textures+collision+lighting+sfx (2 variant(s) in group 606)
+607,16664,camera_track,606,606,,,,,,,,,,,,,,690,1,bf16dd48,camera path (eye,target) for stage 606, slot offset +1
+609,57704,camera_track,606,606,,,,,,,,,,,,,,2400,1,494b62f9,camera path (eye,target) for stage 606, slot offset +3
+613,1637632,stage_container,613,606,0e9f804b,033820ef,60d8a67a,66b6baed,0x2,2005-06-16 15:40:33,558,24418,664,35,4,0.5976631045341492,215,,,,stage geometry+textures+collision+lighting+sfx (2 variant(s) in group 606)
+614,16664,camera_track,613,606,,,,,,,,,,,,,,690,1,bf16dd48,camera path (eye,target) for stage 613, slot offset +1
+616,57704,camera_track,613,606,,,,,,,,,,,,,,2400,1,494b62f9,camera path (eye,target) for stage 613, slot offset +3
+626,3074304,stage_container,626,626,f3857232,9300bed3,3c244e1b,bda8bddf,0x3,2005-08-08 13:46:33,797,35207,1756,58,274,0.9972122311592102,215,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 626)
+627,16664,camera_track,626,626,,,,,,,,,,,,,,690,1,bf16dd48,camera path (eye,target) for stage 626, slot offset +1
+629,57704,camera_track,626,626,,,,,,,,,,,,,,2400,1,494b62f9,camera path (eye,target) for stage 626, slot offset +3
+640,4062464,stage_container,640,640,d3406c7d,69b23254,e617de58,8cfd03cd,0x6,2005-08-23 16:36:29,821,33689,1003,125,6,0.9923622012138367,215,,,,stage geometry+textures+collision+lighting+sfx (2 variant(s) in group 640)
+641,16664,camera_track,640,640,,,,,,,,,,,,,,690,1,bf16dd48,camera path (eye,target) for stage 640, slot offset +1
+643,57704,camera_track,640,640,,,,,,,,,,,,,,2400,1,494b62f9,camera path (eye,target) for stage 640, slot offset +3
+647,3200128,stage_container,647,640,0f9fad78,69b23254,41eb0829,8cfd03cd,0x5,2005-07-28 17:11:19,607,26917,675,80,6,0.9923622012138367,215,,,,stage geometry+textures+collision+lighting+sfx (2 variant(s) in group 640)
+648,16664,camera_track,647,640,,,,,,,,,,,,,,690,1,bf16dd48,camera path (eye,target) for stage 647, slot offset +1
+650,57704,camera_track,647,640,,,,,,,,,,,,,,2400,1,494b62f9,camera path (eye,target) for stage 647, slot offset +3
+660,3455360,stage_container,660,660,dcb07870,946cb361,fb371730,97070f13,0x5,2005-08-23 10:41:10,635,23801,820,87,4,0.40016117691993713,215,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 660)
+674,3484672,stage_container,674,674,c3de3b29,abccb9a2,6dca6a86,7dd2bf96,0x3,2005-07-27 20:23:49,949,35801,1138,211,528,1.0,215,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 674)
+688,3911552,stage_container,688,688,d918bede,fb704b7a,358d643d,3328adca,0x4,2005-07-11 10:52:15,1103,45961,1608,116,74,0.835645318031311,196,,,,stage geometry+textures+collision+lighting+sfx (1 variant(s) in group 688)
+750,807296,stage_container,750,750,6a6b4f0e,3b110248,e8b3892a,,0x2,2005-08-25 15:19:41,34,1069,34,21,490,1.0,,,,,stage geometry+textures+collision+lighting+sfx (2 variant(s) in group 750)
+751,16664,camera_track,750,750,,,,,,,,,,,,,,690,1,bf16dd48,camera path (eye,target) for stage 750, slot offset +1
+753,57704,camera_track,750,750,,,,,,,,,,,,,,2400,1,494b62f9,camera path (eye,target) for stage 750, slot offset +3
+764,1419392,stage_container,764,750,7878755f,3b110248,f7e5eb77,,0x2,2005-07-13 11:59:24,29,1308,29,3,490,1.0,,,,,stage geometry+textures+collision+lighting+sfx (2 variant(s) in group 750)
+765,16664,camera_track,764,750,,,,,,,,,,,,,,690,1,bf16dd48,camera path (eye,target) for stage 764, slot offset +1
+767,57704,camera_track,764,750,,,,,,,,,,,,,,2400,1,494b62f9,camera path (eye,target) for stage 764, slot offset +3
+778,1271168,stage_container,778,778,94a392de,972fb367,bb19d4f0,,0x3,2006-02-08 21:47:49,110,4324,2008,25,132,16.0,,,,,stage geometry+textures+collision+lighting+sfx (2 variant(s) in group 778)
+779,14504,camera_track,778,778,,,,,,,,,,,,,,600,1,95aa0db8,camera path (eye,target) for stage 778, slot offset +1
+781,48200,camera_track,778,778,,,,,,,,,,,,,,2000,4,b90e01d2,camera path (eye,target) for stage 778, slot offset +3
+792,377600,stage_container,792,778,f85e2037,972fb367,0240049e,2a4edbb5,0x2,2005-08-02 16:12:53,19,622,1823,10,132,16.0,196,,,,stage geometry+textures+collision+lighting+sfx (2 variant(s) in group 778)
+793,16664,camera_track,792,778,,,,,,,,,,,,,,690,1,bf16dd48,camera path (eye,target) for stage 792, slot offset +1
+795,48200,camera_track,792,778,,,,,,,,,,,,,,2000,4,b90e01d2,camera path (eye,target) for stage 792, slot offset +3

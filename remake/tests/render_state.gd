@@ -1,0 +1,507 @@
+extends SceneTree
+## The port's picture of a moment the game saved (tools/state_capture.py extract: a PCSX2x6 save state's fighters, matrix arrays,
+## render context and light evaluator; docs/formats/motion-commands.md 5 "The strong hit's light"): both fighters' glb files
+## with their weapons, every bone on its matrix-array slot (bone index k at slot k + 2, the weapon bones at their engine numbers,
+## WeaponAttach.engine_ids), the camera from the view the context's view-projection (+0x448) was made of (the extract's
+## `picture_view`: the view word +0x44c can already hold the next frame's) and its projection (+0x454), and each fighter's materials
+## lit by FighterLight with the block of its channel (P1 channel 1, P2 channel 2) the picture's frame drew it with (the
+## extract's `picture_light`, tools/light_packets.py: from that frame's VU1 packets; the state's evaluation is the next frame's)
+## and program 2's half vectors at the drawn array's body (slot 1) and buki_1 (slot 0x17).  Writes <state>_port_<age>.png
+## (RGBA: alpha = where a fighter or its weapon was drawn) for each age of the matrix arrays (0: each fighter's current array
+## +0xb94, 1: its previous one +0xb98, 2: the one before; the picture may show an earlier frame's pose, and each fighter's ring
+## turns on its own, so the two fighters' current arrays differ in most states), <state>_nored_<age>.png without the
+## strong hit's light (_without_strong) and <state>_side_<age>.png (each fighter unlit in its side's colour, SIDE_COLOURS: which
+## fighter each pixel shows, for fitting and comparing the fighters one by one; the state's stage drawn in STAGE_COLOUR in
+## front of them where the game's stage hides them, _stage), <state>_depth_<age>.png (each fighter pixel's view depth w in
+## 16 bits, R high and G low byte over 0 .. DEPTH_RANGE, B 255: the depth the game's effects are tested against,
+## tools/draw_records.py); the port and nored pictures carry the fighters' shadows
+## (ShadowPass on the state's volumes as that age's frame drew them, its eased values taken back from the saved ones,
+## ShadowState.volumes, without those the GS drops, ShadowVolumes.gs_kept);
+## A state outside the bout (the extract's `flow_scene`: the title) draws its stage alone.
+## With a glow whose AREF is not 0 on the state's stage (StageGlow `mark`, extras.sc3_glow_mask; a low AREF marks every alpha
+## write, the fighters' too: StageGlow `mark_model`) also <state>_glow_<age>.png
+## (the port picture over the state's stage in its own materials, lit by channel 0's block, through StageGlow) and
+## <state>_glowmask_<age>.png (8-bit grey, 640 x 448: the GS alpha StageGlow's scene grid reads for each pixel, the alpha test's
+## input; tools/glow_capture.py `compare --mask`, the pairs of tools/test_glow_capture.py).
+## `tools/state_capture.py compare` aligns them with the game's picture.  The env passes (program 3) are bound as the viewer
+## binds them (FighterRig.env_passes).  It renders, so it runs with a display, not headless:
+##   SC3_STATE_CAPTURE=<abs json>[,...] godot --path remake --script res://tests/render_state.gd
+
+const W := 640                            # the game's frame (FRAME FBW 10, SCISSOR 640 x 448)
+const H := 448
+const SS := 3                             # supersampling of the render
+const CENTRE := Vector2(320, 224)         # 2048 - XYOFFSET (0x6c00 / 0x7200 in 1/16 pixels)
+const ASSETS := "res://assets"
+const ARRAYS := [0x54d0, 0x94d0, 0xd4d0]  # the three matrix arrays (test_fighter_pose.gd)
+const AGES := 3                           # the current array, the previous one and the one before
+const STRONG_SLOT := 1 + EffectLights.GROUP  # the strong hit's light's slot colour in StageLights.block's cols (0: specular)
+const SIDE_COLOURS := [Color(1, 0, 0), Color(0, 1, 0)]   # the side pictures: P1 red, P2 green (state_capture.py SIDE_CHANNELS)
+const STAGE_COLOUR := Color(0, 0, 1)      # the stage in the side pictures: neither side's pixel
+const COLLAPSED := 1e-4                   # a bone scaled below this on an axis is drawn collapsed (its rotation undefined)
+const BODY_SLOT := 1                      # the body node: program 2's half vector point of the body (FUN_001041f8)
+const BUKI_SLOT := 0x17                   # buki_1: the weapon's skinned part's (FighterLight.AT_WEAPON)
+const EE_HUGE := 1e30                     # matrix elements this large are the EE's largest float (_huge)
+const DEPTH_RANGE := 32.0                 # the depth pictures' w at 0xffff (tools/draw_records.py DEPTH_RANGE)
+# the view depth w (engine view z = -Godot's view z) in 16 bits: the bytes as frame-buffer values (GammaFrame)
+const DEPTH_SHADER := """
+shader_type spatial;
+render_mode unshaded;
+uniform float range = 32.0;
+void fragment() {
+	float v = floor(clamp(-VERTEX.z / range, 0.0, 1.0) * 65535.0 + 0.5);
+	float hi = floor(v / 256.0);
+	ALBEDO = vec3(hi / 255.0, (v - hi * 256.0) / 255.0, 1.0);
+}
+"""
+
+var failures := 0
+var _lit_tex: StageTex                    # the lit stage's env passes (_stage with flat false): StageGlow.mark_env
+
+
+func _initialize() -> void:
+	if DisplayServer.get_name() == "headless":
+		print("render_state: needs a display (run without --headless)")
+		quit(0)
+		return
+	var paths := OS.get_environment("SC3_STATE_CAPTURE").split(",", false)
+	if paths.is_empty():
+		print("render_state: set SC3_STATE_CAPTURE")
+		quit(0)
+		return
+	_run(paths)
+
+
+func _run(paths: PackedStringArray) -> void:
+	await process_frame                              # the root takes children once the loop runs
+	for p in paths:
+		await _render(p)
+	quit(1 if failures else 0)
+
+
+func _mat(b: PackedByteArray, o: int) -> Transform3D:
+	var r := func(i: int) -> Vector3: return Vector3(b.decode_float(o + 16 * i), b.decode_float(o + 16 * i + 4), b.decode_float(o + 16 * i + 8))
+	return Transform3D(Basis(r.call(0), r.call(1), r.call(2)), r.call(3))
+
+
+func _render(path: String) -> void:
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not parsed is Dictionary:
+		push_error("render_state: cannot read %s (an absolute path?)" % path)
+		failures += 1
+		return
+	var data: Dictionary = parsed
+	var proj := Marshalls.base64_to_raw(data.proj)
+	var fx := -proj.decode_float(0)                  # x' = -fx x + 2048 z, y' = -fy y + 2048 z, w = z
+	var fy := -proj.decode_float(20)
+	var vw := roundi(W * fy / fx * SS)               # square pixels at fy: the width that keeps the game's horizontal field
+	var vp := SubViewport.new()
+	vp.size = Vector2i(vw, H * SS)
+	vp.mesh_lod_threshold = 0.0                      # every model whole, as the root viewport (project.godot)
+	vp.transparent_bg = true
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(vp)
+	var cam := Camera3D.new()
+	vp.add_child(cam)
+	cam.near = 0.05
+	cam.far = 500.0
+	BoutCamera.set_gs_fov(cam, rad_to_deg(2.0 * atan(CENTRE.y / fy)), fx / fy)   # the GS's pixel grid
+	GammaFrame.attach(cam)                           # the shaders write the frame buffer's values
+	# engine view space: x left, y up, z forward (screen x = 320 - fx x / z); Godot's camera looks down -z with x right
+	var view := _mat(Marshalls.base64_to_raw(data.picture_view), 0)
+	cam.global_transform = (Transform3D(Basis(Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3(0, 0, -1))) * view).affine_inverse()
+	cam.current = true
+	if data.get("scene") != null:
+		print("render_state: %s has an instance motion; the fighters are drawn without it" % path)
+	var ev := Marshalls.base64_to_raw(data.eval)
+	var sl := StageLights.new()
+	sl.ev = ev
+	var stage := _stage(vp, data.get("stage", []), data.get("stage_nodes"))
+	var lit := _stage(vp, data.get("stage", []), data.get("stage_nodes"), false)
+	var glow: StageGlow = null
+	if lit != null:
+		var lex := _extras(lit)
+		var shade := StageShade.new(lex.get("sc3_light", {}))
+		shade.bind(lit)
+		if not shade.states.is_empty():
+			shade.update(sl.block(0))
+		glow = StageGlow.from_filters(lex.get("sc3_stage_filter", []))
+		if glow and glow.aref == 0:
+			glow = null                                  # AREF 0 copies the whole frame: no mask to picture
+		if glow:
+			glow.mark(lit, lex.get("sc3_glow_mask", {}))
+			glow.mark_env(_lit_tex)
+	var rigs := []
+	# a state outside the bout (the title's, its stage 0778: tools/glow_capture.py pair --title) has no fighters, its fighter
+	# records the last bout's (the extract's `flow_scene`, the game flow's scene; older extracts are the bouts')
+	var bout := int(data.get("flow_scene", GameFlow.BATTLE)) == GameFlow.BATTLE
+	if not bout:
+		print("render_state: %s is in scene 0x%x: the stage alone" % [path, int(data.flow_scene)])
+	for side in (2 if bout else 0):
+		var f: Dictionary = data.fighters[side]
+		var rig := _fighter(vp, f, sl, side + 1, data.get("picture_light", {}))
+		if rig.is_empty():
+			failures += 1
+			continue
+		rigs.append(rig)
+		if glow:
+			glow.mark_model(rig.node, rig.light, side)   # a low AREF: every alpha write of the fighter (StageGlow.mark_model)
+			glow.mark_env(rig.env)                       # the fighters' env passes over AREF (StageGlow.mark_env)
+	var strong_chs := {}                             # the channels whose lists hold a strong hit's light (_without_strong)
+	for s in data.get("strong", []):
+		strong_chs[int(s.ch)] = true
+	var shadows := ShadowState.of(data)              # the fighters' shadow volumes on each age's arrays (ShadowPass)
+	var view_floats := Marshalls.base64_to_raw(data.picture_view).to_float32_array()   # the engine view (ShadowVolumes.gs_kept)
+	var shadow_pass := ShadowPass.new()
+	vp.add_child(shadow_pass)
+	if shadows == null:
+		print("render_state: %s has no shadow block: no shadows" % path)
+	await process_frame
+	for rig in rigs:
+		if _array_at(rig.f, 1) != int(rig.f.prev):
+			push_error("render_state: P%d's previous array 0x%x is not the one before its current 0x%x" % [rig.ch, int(rig.f.prev),
+					int(rig.f.cur)])
+			failures += 1
+	for variant in ["port", "nored", "side", "depth"] + (["glow"] if glow else []):
+		for rig in rigs:
+			if variant == "depth":
+				_depth(rig)
+			else:
+				_flat(rig, variant == "side")
+			_glow_passes(rig, variant == "glow")
+		if stage != null:
+			stage.visible = variant == "side"
+		if lit != null:
+			lit.visible = variant == "glow"
+		if variant == "glow":
+			GammaFrame.add_before(cam, glow)
+		for age in AGES:
+			var used := []
+			for rig in rigs:
+				var array := _array_at(rig.f, age)
+				used.append("P%d 0x%x" % [rig.ch, array])
+				(rig.node as Node3D).position = _origin(rig.f, array, 0)   # the fighter's point (slot 0): its layers sort from
+				# there as the viewer's do (DrawLayers); _pose places the bones in the world whatever the node's place
+				var blk: Dictionary = rig.block if variant != "nored" else _without_strong(rig.block, rig.ch, strong_chs.has(rig.ch))
+				(rig.light as FighterLight).update(blk, rig.bright, _origin(rig.f, array, BODY_SLOT), _origin(rig.f, array, BUKI_SLOT))
+				var collapsed := _pose(rig, array)
+				if variant == "port" and not collapsed.is_empty():
+					print("render_state: P%d 0x%x collapses %s" % [rig.ch, array, collapsed])
+			shadow_pass.hide_volumes()
+			if shadows != null and variant in ["port", "nored", "glow"]:
+				shadow_pass.show_volumes(ShadowVolumes.gs_kept(shadows.volumes(age), view_floats, fy), shadows.colour())
+			for i in 3:
+				await RenderingServer.frame_post_draw
+			var img := vp.get_texture().get_image()
+			img.convert(Image.FORMAT_RGBA8)
+			img.resize(W, H, Image.INTERPOLATE_NEAREST if variant == "depth" else Image.INTERPOLATE_CUBIC)
+			var out := path.get_basename() + "_%s_%d.png" % [variant, age]
+			img.save_png(out)
+			print("render_state: %s (%s)" % [out, ", ".join(used)])
+			if variant == "glow":
+				var mask := _glow_mask(glow)
+				var mout := path.get_basename() + "_glowmask_%d.png" % age
+				if mask == null or mask.save_png(mout) != OK:
+					push_error("render_state: no glow mask for %s" % mout)
+					failures += 1
+				else:
+					print("render_state: %s" % mout)
+		if variant == "glow":
+			GammaFrame.remove(cam, glow)
+	for rig in rigs:                                 # the side colour off while its material lives (a freed override's RID
+		_flat(rig, false)                            # was still drawn: "Parameter material is null")
+	if stage != null:
+		stage.visible = false
+	if lit != null:
+		lit.visible = false
+	await RenderingServer.frame_post_draw
+	vp.queue_free()
+	await process_frame
+
+
+## The fighter glb of (id, k) with the weapon the game draws on it (`WeaponAttach.drawn_path`), lit by `ch`'s block.
+func _fighter(vp: Node, f: Dictionary, sl: StageLights, ch: int, pl: Dictionary) -> Dictionary:
+	var id := int(f.id)
+	var fpath := "%s/fighter_%04d.glb" % [ASSETS, Roster.char_slot(id, int(f.k))]
+	if not ResourceLoader.exists(fpath):
+		push_error("render_state: no %s (id 0x%x, k %d)" % [fpath, id, int(f.k)])
+		return {}
+	var node := (load(fpath) as PackedScene).instantiate()
+	var wpath := WeaponAttach.drawn_path(id, int(f.res), int(f.w), fpath, ASSETS)
+	if Roster.is_random(id) and wpath == "":
+		push_error("render_state: no weapon file of the pick 0x%x, w %d" % [int(f.res), int(f.w)])
+		failures += 1
+	var armed := wpath != "" and WeaponAttach.attach(node, wpath)
+	DrawLayers.split(node)                           # the blended layers in the game's draw order (FighterRig)
+	vp.add_child(node)
+	var froot: Node = node if node.has_meta("extras") else node.find_child("fighter", true, false)
+	var ex: Dictionary = froot.get_meta("extras", {})
+	var skel := node.find_child("Skeleton3D", true, false) as Skeleton3D
+	var slots := {}                                  # Skeleton3D bone -> matrix-array slot
+	var names: Array = ex.get("sc3_bone_index", [])
+	for k in names.size():
+		if names[k] != null and skel.find_bone(String(names[k])) >= 0:
+			slots[skel.find_bone(String(names[k]))] = k + 2
+	if armed:
+		var ws := (load(wpath) as PackedScene).instantiate()
+		var wroot: Node = ws if ws.has_meta("extras") else ws.find_child("*", true, false)
+		var wx: Dictionary = {}
+		for n in [ws] + ws.find_children("*", "", true, false):
+			if (n as Node).has_meta("extras") and (n as Node).get_meta("extras").has("sc3_weapon"):
+				wx = (n as Node).get_meta("extras").sc3_weapon
+		var ids := WeaponAttach.engine_ids(wx.get("bones", []), int(ex.sc3_mount.base))
+		for b in wx.get("bones", []):
+			var bi := skel.find_bone(String(b.name))
+			if bi >= 0:
+				slots[bi] = int(ids[int(b.i)]) + 2
+		ws.free()
+	var fl := FighterLight.new()
+	fl.bind(node, ex.get("sc3_light", {}).get("materials", {}), ch - 1)   # the layers in the game's draw order of the sides
+	# TODO: the op-8 UV animations (FighterLight.anims) draw at their offset 0; the state's draw lists hold each op 8's
+	# current floats (FUN_00108bc8 steps them in place), which the extract does not read yet
+	var env := FighterRig.env_passes(node, ex, ch - 1)   # the viewer's _setup_fighter_env / FighterRig.bind_env
+	var unbound := FighterRig.env_unbound(node, ex)
+	if not unbound.is_empty():
+		push_error("render_state: env passes drawn without the env shader: %s" % [unbound])
+		failures += 1
+	print("render_state: P%d %s + %s, %d of %d bones on slots, %d env passes, brightness %.3f" % [ch, fpath.get_file(),
+			wpath.get_file(), slots.size(), skel.get_bone_count(), ex.get("sc3_env", []).size(), FighterLight.brightness(sl.ev, ch)])
+	return {node = node, skel = skel, slots = slots, f = f, light = fl, env = env, ch = ch, block = _picture_block(sl, ch, pl),
+			bright = FighterLight.brightness(sl.ev, ch)}
+
+
+## The block of channel `ch` the picture's frame drew with (`pl`: the extract's picture_light), in StageLights.block's form.
+func _picture_block(sl: StageLights, ch: int, pl: Dictionary) -> Dictionary:
+	if not pl.has(str(ch)):
+		push_error("render_state: no picture_light for channel %d (re-extract the state): the state's block instead" % ch)
+		failures += 1
+		return sl.block(ch)
+	var tmp := StageLights.new()
+	tmp.ev = sl.ev.duplicate()
+	var raw := Marshalls.base64_to_raw(pl[str(ch)].block)
+	for i in raw.size():
+		tmp.ev[StageLights.BLOCK + StageLights.BLOCK_SIZE * ch + i] = raw[i]
+	return tmp.block(ch)
+
+
+## The state's stage (`stage` = [id, layout], the game's 0x419c8c) on the state's own node matrices, weights and matrix arrays
+## (`nodes`: the extract's stage_nodes, StageAnim.apply; at its node rest matrices, every node drawn, without them), every mesh
+## unlit and opaque in STAGE_COLOUR and hidden until the side pictures: the fighter pixels the game's stage covers (feet below a
+## raised floor, a weapon behind a pillar) drop out of the side pictures and so out of the comparison.  Null without its glb
+## (logged).  At rest 0102's hidden nodes (weight 0) covered the whole picture of states 198 and 370.
+func _stage(vp: Node, stage: Array, nodes: Variant, flat := true) -> Node3D:
+	var path := SelectModel.new().stage_path(Vector2i(int(stage[0]), int(stage[1]))) if stage.size() >= 2 else ""
+	if path == "":
+		print("render_state: no stage glb for %s: the side pictures leave the stage's cover out" % [stage])
+		return null
+	var node := (load(path) as PackedScene).instantiate() as Node3D
+	var root: Node = node if node.name == "stage" else node.find_child("stage", true, false)
+	if not flat:                                     # its own materials (`lit`: the glow variant), as the viewer draws them
+		BoutViewer.apply_gs_blend(node)
+		if root:                                     # the blended layers in the game's draw order (the alpha writes' last)
+			BoutViewer.order_stage_nodes(root, _extras(node).get("sc3_stage_anim", {}))
+		_lit_tex = StageTex.new(_extras(node).get("sc3_stage_tex", {}))
+		_lit_tex.bind(root)
+	if nodes is Dictionary:
+		var anim := StageAnim.new(root.get_meta("extras", {}).get("sc3_stage_anim", {}) if root else {})
+		anim.bind(root)
+		state_stage(anim, nodes)
+		anim.apply()
+		print("render_state: stage on the state's node matrices (%d hidden, %d at the picture's frame's)" % [
+				range(anim.nodes.size()).filter(func(i: int) -> bool: return not anim.node_drawn(i)).size(),
+				nodes.get("picture", {}).get("world", {}).size()])
+	else:
+		print("render_state: no stage_nodes (extract with --a4-dir): the stage at its node rest matrices")
+	if not flat:
+		node.visible = false
+		vp.add_child(node)
+		return node
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = STAGE_COLOUR
+	for n in node.find_children("*", "GeometryInstance3D", true, false):
+		(n as GeometryInstance3D).material_override = mat
+	node.visible = false
+	vp.add_child(node)
+	print("render_state: stage %s in the side pictures" % path.get_file())
+	return node
+
+
+## The stage root's extras of a stage glb's scene.
+func _extras(node: Node) -> Dictionary:
+	var root: Node = node if node.name == "stage" else node.find_child("stage", true, false)
+	return root.get_meta("extras", {}) if root else {}
+
+
+## StageGlow's scene grid as the last frame left it: the GS alpha of each pixel (its last alpha write, else the full alpha).
+func _glow_mask(glow: StageGlow) -> Image:
+	var raw: PackedByteArray = glow.buffers().get("scene", PackedByteArray())
+	if raw.size() != StageGlow.SCENE.x * StageGlow.SCENE.y * 8:
+		return null
+	var grey := PackedByteArray()
+	grey.resize(StageGlow.SCENE.x * StageGlow.SCENE.y)
+	for i in grey.size():
+		grey[i] = clampi(int(raw.decode_half(8 * i + 6)), 0, 255)
+	return Image.create_from_data(StageGlow.SCENE.x, StageGlow.SCENE.y, false, Image.FORMAT_L8, grey)
+
+
+## Fill `anim`'s node-stream outputs from a state (`nodes`: the extract's stage_nodes, offsets as strings): the world matrices,
+## those of the nodes the state's frame moved at the picture's frame's (`picture`, tools/light_packets.py picture_nodes: the
+## picture is the frame before the state's; 0102's rocking ships, 0020's turning nodes), the weight words, the arrays' current
+## elements and their elements (the skinned packets' palettes).
+static func state_stage(anim: StageAnim, nodes: Dictionary) -> void:
+	for off in nodes.get("world", {}):
+		anim.world[int(off)] = StageAnim.engine_matrix(Array(Marshalls.base64_to_raw(nodes.world[off]).to_float32_array()))
+	var pic: Dictionary = nodes.get("picture", {}).get("world", {})
+	for off in pic:
+		anim.world[int(off)] = StageAnim.engine_matrix(Array(Marshalls.base64_to_raw(pic[off]).to_float32_array()))
+	for off in nodes.get("weight", {}):
+		anim.weights[int(off)] = float(nodes.weight[off])
+	for pp in nodes.get("arrays", {}):
+		anim.arrays[int(pp)] = int(nodes.arrays[pp])
+	for lo in nodes.get("mem", {}):
+		var f := Marshalls.base64_to_raw(nodes.mem[lo]).to_float32_array()
+		for k in f.size() / 16:
+			anim.mem[int(lo) + 0x40 * k] = StageAnim.engine_matrix(Array(f.slice(16 * k, 16 * k + 16)))
+
+
+## The block without the strong hit's light: on a channel whose list holds one (`strong`, the extract's lights of HSV 0.015, 1, 1)
+## the colour of the slot of its group (EffectLights.GROUP 2: slot 2, `cols[3]`, +0x80) and any other colour of its hue (RGB 1,
+## 0.09, 0 times its level: the specular +0x50 when it is the dominant light) turned black; the "nored" pictures, whose
+## difference from the "port" ones shows where that slot lights the fighter.  The slot also holds the other lights of group 2
+## the evaluation adds to the slot's main light (StageLights._slots): state 891's slot 2 is orange, (4.59, 2.81, 0) on P1, and
+## its hue alone found no slot there (docs/formats/motion-commands.md 5 "The strong hit's light").
+func _without_strong(block: Dictionary, ch: int, has_strong: bool) -> Dictionary:
+	var out := block.duplicate(true)
+	for i in (out.cols as Array).size():
+		var c: Color = out.cols[i]
+		if _is_strong(c) or (has_strong and i == STRONG_SLOT):
+			out.cols[i] = Color(0, 0, 0)
+			print("render_state: channel %d colour %d %s is the strong hit's light%s" % [ch, i, c,
+					"" if _is_strong(c) else "'s slot, shared with another light of its group"])
+	return out
+
+
+## Every mesh of the fighter and its weapon drawn unlit and opaque in its side's colour (`on`), or with its own materials again.
+static func _flat(rig: Dictionary, on: bool) -> void:
+	var mat: StandardMaterial3D = null
+	if on:
+		mat = StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_color = SIDE_COLOURS[int(rig.ch) - 1]
+	for n in _meshes(rig):
+		n.material_override = mat
+
+
+## Every mesh of the fighter and its weapon drawn as its view depth (DEPTH_SHADER).
+static func _depth(rig: Dictionary) -> void:
+	var mat := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = DEPTH_SHADER
+	mat.shader = sh
+	mat.set_shader_parameter("range", DEPTH_RANGE)
+	for n in _meshes(rig):
+		n.material_override = mat
+
+
+## The fighter's and weapon's drawn meshes, without StageGlow's alpha passes, whose override is their material (regression:
+## the variants took it away, so a pass drew its surface again in the default material).
+static func _meshes(rig: Dictionary) -> Array:
+	return (rig.node as Node).find_children("*", "GeometryInstance3D", true, false) \
+			.filter(func(n: Node) -> bool: return not n.has_meta(StageGlow.PASS_META))
+
+
+## StageGlow's alpha passes of the fighter and weapon shown in the glow picture alone (they write the frame's alpha).
+static func _glow_passes(rig: Dictionary, on: bool) -> void:
+	for n in (rig.node as Node).find_children("*", "GeometryInstance3D", true, false):
+		if n.has_meta(StageGlow.PASS_META):
+			(n as GeometryInstance3D).visible = on
+
+
+static func _is_strong(c: Color) -> bool:
+	return c.r > 0.2 and c.g < 0.15 * c.r and c.b < 0.05 * c.r
+
+
+## The matrix array of `age` frames before a fighter's current one: the ring steps up by 0x4000 and wraps (the array before
+## 0x54d0 is 0xd4d0; every saved state's +0xb98 says so).
+static func _array_at(f: Dictionary, age: int) -> int:
+	return ARRAYS[posmod(ARRAYS.find(int(f.cur)) - age, ARRAYS.size())]
+
+
+## A basis with an element of the EE's float range's end (0x7f7fffff, what its FPU gives for 0 / 0).
+static func _huge(b: Basis) -> bool:
+	for v in [b.x, b.y, b.z]:
+		if absf(v.x) >= EE_HUGE or absf(v.y) >= EE_HUGE or absf(v.z) >= EE_HUGE:
+			return true
+	return false
+
+
+## The origin of slot `slot` of matrix array `array` of a fighter (Vector3.ZERO without that array).
+func _origin(f: Dictionary, array: int, slot: int) -> Vector3:
+	for i in (f.arrays as Array).size():
+		if int(f.arrays[i]) == array:
+			return _mat(Marshalls.base64_to_raw(f.matrices[i]), 0x40 * slot).origin
+	return Vector3.ZERO
+
+
+## Every bone with a slot on the game's world matrix of array `array`, the others on their parent by their rest; a slot
+## beyond the saved array fails.
+func _pose(rig: Dictionary, array: int) -> Array[String]:
+	var f: Dictionary = rig.f
+	var k := -1
+	for i in (f.arrays as Array).size():
+		if int(f.arrays[i]) == array:                # JSON numbers are floats
+			k = i
+	if k < 0:
+		push_error("render_state: no matrix array 0x%x in the state" % array)
+		failures += 1
+		return []
+	var raw := Marshalls.base64_to_raw(f.matrices[k])
+	var sk: Skeleton3D = rig.skel
+	var to_sk := sk.global_transform.affine_inverse()
+	var n := sk.get_bone_count()
+	var glob: Array[Transform3D] = []
+	glob.resize(n)
+	var missing := []
+	var collapsed: Array[String] = []
+	for i in n:
+		var parent := sk.get_bone_parent(i)
+		var slot := int(rig.slots.get(i, -1))
+		if slot >= 0 and 0x40 * slot + 0x40 <= raw.size():
+			var m := _mat(raw, 0x40 * slot)
+			if _huge(m.basis):                       # the EE's largest float (a 0 / 0 on its FPU): no drawable pose
+				m.basis = Basis.from_scale(Vector3.ZERO)
+			glob[i] = to_sk * m
+		else:
+			if slot >= 0:
+				missing.append(sk.get_bone_name(i))
+			glob[i] = (glob[parent] if parent >= 0 else Transform3D.IDENTITY) * sk.get_bone_rest(i)
+	for i in n:
+		var parent := sk.get_bone_parent(i)
+		if parent >= 0 and is_zero_approx(glob[parent].basis.determinant()):
+			push_error("render_state: P%d's bone %s hangs on the collapsed %s" % [rig.ch, sk.get_bone_name(i), sk.get_bone_name(parent)])
+			failures += 1
+			continue
+		var local := (glob[parent].affine_inverse() if parent >= 0 else Transform3D.IDENTITY) * glob[i]
+		if not local.is_finite():
+			push_error("render_state: P%d's bone %s (slot %s) has no finite local pose: %s on %s" % [rig.ch, sk.get_bone_name(i),
+					rig.slots.get(i, -1), glob[i], glob[parent] if parent >= 0 else null])
+			failures += 1
+			continue
+		sk.set_bone_pose_position(i, local.origin)
+		var sc := local.basis.get_scale()
+		if minf(sc.x, minf(sc.y, sc.z)) < COLLAPSED:
+			# the game collapses a bone to its point (rows 0: Siegfried's SIRI_r01__SHIT / SIRI_l01__SHIT; rows of the largest
+			# float, _huge: Amy's hit08__SHIT), and what it skins is not drawn
+			sk.set_bone_pose_rotation(i, Quaternion.IDENTITY)
+			sk.set_bone_pose_scale(i, sc)
+			collapsed.append(sk.get_bone_name(i))
+			continue
+		sk.set_bone_pose_rotation(i, local.basis.get_rotation_quaternion())
+		sk.set_bone_pose_scale(i, local.basis.get_scale())
+	# regression: the states saved 128 of the 256 slots, and the helper and spring bones above slot 127 (skirts, thighs,
+	# ribbons) stood on their rest
+	if not missing.is_empty():
+		push_error("render_state: P%d's bones %s have slots beyond the state's %d (re-extract the state)" % [rig.ch, missing,
+				raw.size() / 0x40])
+		failures += 1
+	return collapsed

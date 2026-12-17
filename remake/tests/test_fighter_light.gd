@@ -1,0 +1,713 @@
+extends SceneTree
+## Tests of remake/engine/fighter_light.gd (the fighters' VU1 lighting, docs/formats/root-a4.md 4.1): the constants of
+## FUN_00109100, the vertex colour of the set-A programs 0 / 1 / 2, the channel brightness of FUN_00115d70, the shader, and
+## the binding to res://assets/fighter_0008.glb when it is there (extras.sc3_light).
+##
+##   godot --headless --path remake --script res://tests/test_fighter_light.gd
+
+var failures := 0
+
+
+func _init() -> void:
+	_constants()
+	_programs()
+	_fog_less()
+	_modulate()
+	_brightness()
+	_shader()
+	_kinds()
+	_culled()
+	_shaded()
+	_sections()
+	_bind()
+	_rock_cull()
+	_untextured()
+	_mips()
+	_uv_animation()
+	_unlit()
+	print("FAILED (%d)" % failures if failures else "OK")
+	quit(1 if failures else 0)
+
+
+func check(cond: bool, what: String) -> void:
+	if not cond:
+		failures += 1
+		print("FAIL: ", what)
+
+
+func near(a: Vector3, b: Vector3) -> bool:
+	return a.distance_to(b) < 1e-5
+
+
+## A block as StageLights.block gives it: index 0 the specular light, 1..4 the diffuse lights.
+static func _block() -> Dictionary:
+	return {dirs = [Vector3(0, 0, 1), Vector3(0, 1, 0), Vector3(1, 0, 0), Vector3(0, 0, -1), Vector3(-1, 0, 0)],
+			cols = [Color(1, 1, 1), Color(0.5, 0.4, 0.3), Color(0.2, 0.2, 0.2), Color(0.1, 0.0, 0.0), Color(0.0, 0.3, 0.0)],
+			ambient = Color(0.3, 0.3, 0.4), constant = Color(0, 0, 0)}
+
+
+const SPEC := [0.3, 0.1915, 0.1389, -0.8363, -0.6156, 0.1674, 5.0869, 0.7583]   # 0008's first specular entry
+
+
+func _constants() -> void:
+	var k := FighterLight.constants({program = 1, mode = 0, ambient = [0.1, 0.2, 0.9, 1], diffuse = [0.8, 0.8, 0.8, 1]}, _block(), 1.0)
+	check(near(k.ambient, Vector3(0.4, 0.5, 1.0)), "ambient = min(material + block, 1) (%s)" % k.ambient)
+	check(near((k.colours as PackedVector3Array)[0], Vector3(0.4, 0.32, 0.24)), "diffuse = block x material")
+	check(near((k.dirs as PackedVector3Array)[3], Vector3(-1, 0, 0)), "the diffuse directions are block +0x10..+0x40")
+	var d := FighterLight.constants({program = 1, mode = 3, ambient = [0.1, 0.2, 0.3, 1], diffuse = [1, 1, 1, 1]}, _block(), 0.5)
+	check(near(d.ambient, Vector3(0.1, 0.2, 0.3) * 1.99 * 0.5), "mode 3: no block ambient, doubled, times the brightness")
+	var s := FighterLight.constants({program = 2, mode = 0, ambient = [0, 0, 0, 1], diffuse = [1, 1, 1, 1], spec = SPEC}, _block(), 1.0)
+	check(near(s.spec_colour, Vector3(0.3, 0.1915, 0.1389)), "specular colour = block +0x50 x the entry's colour")
+	check(near(s.spec_base, Vector3(0, 0, 1)), "the highlight's base direction is block +0x00")
+
+
+func _programs() -> void:
+	var b := _block()
+	var op := {program = 1, mode = 0, ambient = [0, 0, 0, 1], diffuse = [1, 1, 1, 1]}
+	var k := FighterLight.constants(op, b, 1.0)
+	# up-facing normal: ambient + light 1 (0, 1, 0) only
+	var c := FighterLight.vertex_colour(k, Vector3.UP, Vector3.ONE)
+	check(near(c, Vector3(0.8, 0.7, 0.7)), "program 1: ambient + max(0, n.L) C (%s)" % c)
+	check(near(FighterLight.vertex_colour(k, Vector3.UP, Vector3(0.5, 0.5, 0.5)), c * 0.5), "the packet colour scales it")
+	var big := FighterLight.constants({program = 1, mode = 1, ambient = [1, 1, 1, 1], diffuse = [1, 1, 1, 1]}, b, 1.0)
+	var cl := FighterLight.vertex_colour(big, Vector3.UP, Vector3.ONE)
+	check(absf(cl.x - FighterLight.CLAMP) < 1e-6, "the colour clamps at 255 / 128 (%s)" % cl)
+	var p0 := FighterLight.constants({program = 0, mode = 0, ambient = [0.2, 0.2, 0.2, 1]}, b, 1.0)
+	check(near(FighterLight.vertex_colour(p0, Vector3.UP, Vector3.ONE), Vector3(0.5, 0.5, 0.6)), "program 0: the ambient only")
+	# program 2: three lights, the fourth replaced by the highlight
+	var p2 := FighterLight.constants({program = 2, mode = 0, ambient = [0, 0, 0, 1], diffuse = [1, 1, 1, 1], spec = SPEC}, b, 1.0)
+	var eye := Vector3(0, 0, 5)                      # the eye along +0x00 from the model's point: the half vector is +0x00
+	var back := FighterLight.vertex_colour(p2, Vector3(-1, 0, 0), Vector3.ONE, eye)
+	check(near(back, Vector3(0.3, 0.3, 0.4)), "program 2 drops the fourth diffuse light (%s)" % back)
+	var front := FighterLight.vertex_colour(p2, Vector3(0, 0, 1), Vector3.ONE, eye)
+	var s := maxf(0.0, 1.0 - 0.8363) * 5.0869 + minf(maxf(0.0, 1.0 - 0.6156) * 0.7583, 0.1674)
+	check(near(front, Vector3(0.3, 0.3, 0.4) + Vector3(0.3, 0.1915, 0.1389) * s), "program 2: the highlight at n = Ls (%s)" % front)
+	var side := FighterLight.vertex_colour(p2, Vector3(0, 0.6, 0.8), Vector3.ONE, eye)
+	var s2 := maxf(0.0, 0.8 - 0.8363) * 5.0869 + minf(maxf(0.0, 0.8 - 0.6156) * 0.7583, 0.1674)
+	check(absf(s2 - 0.1398) < 1e-3, "the highlight's broad term below the sharp one (%f)" % s2)
+	check(near(side, Vector3(0.3, 0.3, 0.4) + Vector3(0.5, 0.4, 0.3) * 0.6 + Vector3(0.3, 0.1915, 0.1389) * s2), "program 2 off the peak")
+	_half_vector(p2)
+
+
+## Programs 6 / 7 / 8 (op 1 arg bit 0x80) are 0 / 1 / 2 without the fog word (VU1 set A 387 / 86 / 855).  Regression: the shader
+## knew 0 and 2 only, so program 8 (Tira's ring blade, weapon_0560's `_l1`, state strong_000891_d10: the game's packets carry the
+## highlight colour in the fourth column) took the fourth diffuse light of program 1 and the blade showed green.
+func _fog_less() -> void:
+	var b := _block()
+	var eye := Vector3(1, 2, 5)
+	for k in 3:
+		var op := {program = k, mode = 4, ambient = [0.1, 0.1, 0.1, 1], diffuse = [1, 1, 1, 1], spec = SPEC}
+		var plain := FighterLight.constants(op, b, 1.0)
+		op.program = k + FighterLight.NO_FOG
+		var fogless := FighterLight.constants(op, b, 1.0)
+		check(fogless.program == k, "program %d lights as %d (%d)" % [k + FighterLight.NO_FOG, k, fogless.program])
+		for n in [Vector3.UP, Vector3(0, 0, 1), Vector3(0.6, 0, 0.8), Vector3(-1, 0, 0)]:
+			check(near(FighterLight.vertex_colour(fogless, n, Vector3.ONE, eye), FighterLight.vertex_colour(plain, n, Vector3.ONE, eye)),
+					"program %d's colour at %s" % [k + FighterLight.NO_FOG, n])
+	check(FighterLight.lighting(9) == 3, "program 9 is the fog-less env pass")
+
+
+## FUN_001041f8: program 2's highlight direction is the half vector of block +0x00 and the eye seen from the model's point
+## (regression: the port took block +0x00 itself, so the fighters' highlights did not move with the camera).
+func _half_vector(p2: Dictionary) -> void:
+	var h := FighterLight.half_vector(Vector3(0, 0, 1), Vector3(5, 0, 0), Vector3.ZERO)
+	check(near(h, Vector3(1, 0, 1).normalized()), "the half vector of +0x00 and the eye's direction (%s)" % h)
+	check(near(FighterLight.half_vector(Vector3(0, 0, 1), Vector3(0, 0, -3), Vector3.ZERO), Vector3(0, 0, 1)),
+			"opposite directions keep +0x00")
+	# state strong_000307_d2, P2's body: block +0x00 of channel 2, the newest frame's eye and slot 1; the packet's fourth light
+	# column in world space (tools/light_packets.py) is (0.7040777, 0.6396614, 0.3083957)
+	var g := FighterLight.half_vector(Vector3(0.6411369, 0.7080227, -0.2960528), Vector3(3.8771054, 2.3339077, 3.2365164),
+			Vector3(1.7998846, 0.9644659, -0.05235004))
+	check(g.distance_to(Vector3(0.7040777, 0.6396614, 0.3083957)) < 1e-5, "the game's packet: %s" % g)
+	# the eye at the side: the highlight peaks where the normal is the half vector, not +0x00
+	var at := FighterLight.vertex_colour(p2, Vector3(1, 0, 1).normalized(), Vector3.ONE, Vector3(5, 0, 0))
+	var off := FighterLight.vertex_colour(p2, Vector3(0, 0, 1), Vector3.ONE, Vector3(5, 0, 0))
+	check(at.x > off.x, "the highlight follows the eye (%s / %s)" % [at, off])
+
+
+func _modulate() -> void:
+	check(FighterLight.gs_modulate(Vector3(0.5, 0.5, 0.5), Vector3(1.5, 0.5, 4.0)) == Vector3(0.75, 0.25, 1.0),
+			"the GS modulates the texel's stored value and clamps at 255")
+	check(not "source_color" in FighterLight.SHADER.get_slice("tex :", 1).get_slice(";", 0), "the texture is read undecoded")
+
+
+func _brightness() -> void:
+	var sl := StageLights.new()
+	sl.reset()
+	check(absf(FighterLight.brightness(sl.ev, 1) - 1.0) < 1e-6, "the factors at 1 give brightness 1")
+	sl.ev.encode_float(0x10c + 4, 0.0)
+	check(absf(FighterLight.brightness(sl.ev, 1)) < 1e-6, "+0x10c = 0 darkens the channel")
+	sl.ev.encode_float(0x10c + 4, 1.0)
+	sl.ev.encode_float(0x8c + 4, 0.5)
+	check(absf(FighterLight.brightness(sl.ev, 1) - 0.5) < 1e-6, "+0x8c scales it")
+
+
+func _shader() -> void:
+	var sh := FighterLight.shader()
+	var names := sh.get_shader_uniform_list().map(func(u): return u.name)
+	for n in ["tex", "program", "ambient", "colours", "dirs", "spec_colour", "spec_base", "spec_point", "spec_at_node", "spec_words",
+			"spec_last", "clamp_max"]:
+		check(n in names, "the shader has uniform %s" % n)
+	# regression: the sampler took Godot's mipmaps, where TEX1_1 0x61 samples the base level alone (a distant fighter's detail blurred):
+	# the level is the GS's (StageMips), the base one for a material without the game's levels (`mip` NONE: MXL 0)
+	check("textureLod(tex, UV, gs_lod(-VERTEX.z, mip))" in sh.code and "texture(tex, UV)" not in sh.code and StageMips.GLSL in sh.code,
+			"the texture is sampled at the GS's level")
+	check(sh.get_shader_uniform_list().any(func(u): return u.name == "mip"), "the shader has uniform mip")
+	check(StageMips.lod(1e6, StageMips.NONE) == 0.0, "NONE samples the base level at any depth")
+
+
+## The shader of a material follows its GS state (tools/sc3_gltf.py gs_material_params): regression, the alpha-blended eyebrows and
+## lashes were drawn by the colour-only shader as solid wedges.
+func _kinds() -> void:
+	var m := StandardMaterial3D.new()
+	check(FighterLight.kind_of(m) == FighterLight.OPAQUE, "an opaque material")
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	check(FighterLight.kind_of(m) == FighterLight.MASK, "alpha scissor = the alpha test")
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+	check(FighterLight.kind_of(m) == FighterLight.BLEND, "the importer's BLEND (alpha with a depth pre-pass)")
+	for suffix in FighterLight.SUFFIXES:
+		m.resource_name = "body_tex_2590%s_l1" % suffix
+		check(FighterLight.kind_of(m) == FighterLight.SUFFIXES[suffix], "the name's %s wins, a lighting copy `_l1` too" % suffix)
+	var want := {FighterLight.OPAQUE: [], FighterLight.MASK: ["discard"], FighterLight.BLEND: ["ALPHA = a;", "depth_draw_always"],
+			FighterLight.ADD: ["ALPHA = a;", "blend_add"], FighterLight.SUB: ["blend_sub"], FighterLight.MUL: ["blend_mul"]}
+	for kind in want:
+		var code := FighterLight.shader(kind).code
+		for frag in want[kind]:
+			check(frag in code, "kind %d: the shader has `%s`" % [kind, frag])
+		check(("ALPHA = a;" in code) == (kind in [FighterLight.BLEND, FighterLight.ADD, FighterLight.SUB, FighterLight.MUL]),
+				"kind %d: only the blends write the alpha" % kind)
+		check("float a = t.a * alpha_scale * va;" in code and "va = COLOR.a;" in code,
+				"kind %d: the alpha is the texel's x the vertex's (As = At x Av, docs/formats/model.md 2.2 \"Untextured draws\")" % kind)
+		check((FighterLight.MUL_COLOUR in code) == (kind == FighterLight.MUL), "kind %d: only Cd x As drops the lit colour" % kind)
+		check(FighterLight.shader(kind) == FighterLight.shader(kind), "kind %d: the shader is shared" % kind)
+		check("cutoff" in FighterLight.shader(kind).get_shader_uniform_list().map(func(u): return u.name), "kind %d: the cutoff uniform" % kind)
+
+
+## Back-face culling (model.md 2.2 "Back-face culling"): regression, every material drew both sides, so the back of an open part
+## (Siegfried's apron in a saved state of the attract) showed lit red by the strong hit's light where the game's picture shows the
+## part behind it (docs/formats/motion-commands.md 5 "The strong hit's light"); then the port culled op 1's table bit 0x40 (the
+## skinned program set B, both sides in the game) and drew table 1's culled programs on both sides (Rock's fur shells, a5/0050
+## 0x21, lit red from behind in save state 750).  The flag is the exported `culled` (tools/a5_parse.culled_program), not the table.
+func _culled() -> void:
+	check(not FighterLight.culled({}) and not FighterLight.culled({table = 2}) and not FighterLight.culled({table = 3}),
+			"the table alone culls nothing")
+	check(FighterLight.culled({table = 1, culled = true}) and not FighterLight.culled({table = 3, culled = false}),
+			"the exported flag decides")
+	for kind in [FighterLight.OPAQUE, FighterLight.MASK, FighterLight.BLEND]:
+		var both := FighterLight.shader(kind).code
+		var one := FighterLight.shader(kind, true).code
+		check("cull_disabled" in both and not "cull_back" in both, "kind %d: both sides" % kind)
+		check("cull_back" in one and not "cull_disabled" in one, "kind %d culled: the back faces are not drawn" % kind)
+		check(FighterLight.shader(kind, true) == FighterLight.shader(kind, true), "kind %d culled: the shader is shared" % kind)
+
+
+## The shadow mask on the blended kinds (ShadowPass.mask_glsl): regression, Astaroth's fur fringe (BLEND) was drawn after the
+## shadow pass and never darkened, where the game's End sprite darkens it (save state 532, docs/05 3 "Shadows"); a late blended
+## fragment follows the mask of the opaque scene behind it, not its own point (Rock's fur fringes, save state 750), a
+## section-0 one its own point's (it wrote its z, formats/model.md 2.2 "Draw sections").
+func _shaded() -> void:
+	var glsl := ShadowPass.mask_glsl()
+	for kind in [FighterLight.OPAQUE, FighterLight.MASK, FighterLight.BLEND, FighterLight.ADD, FighterLight.SUB, FighterLight.MUL]:
+		for cut in [false, true]:
+			var code := FighterLight.shader(kind, cut).code
+			var shaded := FighterLight.SHADED.has(kind)
+			check((glsl in code) == shaded, "kind %d: the mask's GLSL %s" % [kind, "in" if shaded else "left out"])
+			var own := "sdw_level((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz)"
+			var where := own if kind == FighterLight.BLEND else "sdw_masked(SCREEN_UV"
+			check((where in code and FighterLight.SHADED[kind] in code) if shaded else not "sdw_" in code,
+					"kind %d: its fragment %s" % [kind, "shaded under the mask" if shaded else "left to the pass"])
+			if shaded:
+				var late := FighterLight.shader(kind, cut, true).code
+				check("sdw_masked(SCREEN_UV" in late and not own in late, "kind %d late: the mask of the opaque scene behind" % kind)
+	check(FighterLight.SHADED.has(FighterLight.BLEND) and FighterLight.SHADED.has(FighterLight.ADD)
+			and FighterLight.SHADED.has(FighterLight.SUB), "the blend, add and sub kinds shade themselves")
+	check("sdw_masked(SCREEN_UV" in ShadowPass.shader().code and glsl in ShadowPass.shader().code, "the pass tests the same mask")
+	check("global uniform int sdw_count;" in glsl and "global uniform float sdw_alpha;" in glsl,
+			"a shaded material reads the pass's volumes and A / 128 from the globals the pass sets (test_shadow_volumes _pass)")
+
+
+## Whether `sm` shades itself under the shadow pass's mask (its own point's or the opaque scene's behind it).
+static func _under_mask(sm: ShaderMaterial) -> bool:
+	return sm != null and ("sdw_masked(SCREEN_UV" in sm.shader.code or "sdw_level((INV_VIEW_MATRIX" in sm.shader.code)
+
+
+## The draw stream's sections (docs/formats/model.md 2.2 "Draw sections", save states 532 / 750): a section-0 blend goes with the
+## opaque scene and writes z (Rock's face), a late one (1 / 2: the fur fringes) writes none and draws after the stage's blended
+## layers, the four models of buffer set 1 in the game's order (P1's weapon, P2's weapon, P1's body, P2's body), the effects
+## after them; regression: every blend wrote depth (depth_prepass_alpha) and sorted with the stage's layers by depth alone;
+## then a section-0 blend wrote the depth of its texels of alpha 1 alone (depth_prepass_alpha), where the game's (ZMSK 0, no
+## alpha test) writes every fragment's.
+func _sections() -> void:
+	check(FighterLight.priority(0, true, 1) == FighterLight.SECTION0_PRIORITY and FighterLight.SECTION0_PRIORITY < 0
+			and FighterLight.SECTION0_PRIORITY > Material.RENDER_PRIORITY_MIN, "section 0: after the shadow pass, before the stage's layers")
+	# regression: the section-0 blends of the four models shared one priority, so the depth sort ordered them, not set 0: a later
+	# model's blend behind an earlier one's showed through it, where the game's earlier blend wrote its z first
+	var set0 := [FighterLight.priority(0, false, 0), FighterLight.priority(0, false, 1), FighterLight.priority(0, true, 0),
+			FighterLight.priority(0, true, 1)]
+	var redraws := [FighterLight.redraw_priority(false, 0), FighterLight.redraw_priority(false, 1), FighterLight.redraw_priority(true, 0),
+			FighterLight.redraw_priority(true, 1)]
+	check(set0 == [-7, -5, -3, -1] and redraws == [-8, -6, -4, -2], "set 0: P1 weapon, P2 weapon, P1 body, P2 body, each model's "
+			+ "redraw before its blends: %s %s" % [set0, redraws])
+	check(FighterLight.MARK_PRIORITY < FighterLight.RESET_PRIORITY and FighterLight.RESET_PRIORITY < redraws.min()
+			and FighterLight.MARK_PRIORITY > Material.RENDER_PRIORITY_MIN, "the marks, then the reset, after the shadow pass")
+	var order := [FighterLight.priority(1, false, 0), FighterLight.priority(1, false, 1), FighterLight.priority(1, true, 0),
+			FighterLight.priority(1, true, 1)]
+	check(order == [1, 2, 3, 4] and order.max() < StageFx.EFFECT_PRIORITY, "set 1: P1 weapon, P2 weapon, P1 body, P2 body, then the effects: %s" % [order])
+	# regression: section 2 went to set 1 with section 1; its op-2 packets are drawn on the EE, every triangle in the effects'
+	# ordering table (FUN_0010db58), so its layers go out with the effects, sorted with them by depth
+	var table := [FighterLight.priority(2, false, 0), FighterLight.priority(2, true, 1)]
+	check(table == [StageFx.EFFECT_PRIORITY, StageFx.EFFECT_PRIORITY], "section 2: the effects' ordering table: %s" % [table])
+	check(SelectSmoke.RENDER_PRIORITY == StageFx.EFFECT_PRIORITY, "the select's smoke goes out with the effects")
+	var early := FighterLight.shader(FighterLight.BLEND).code
+	var late := FighterLight.shader(FighterLight.BLEND, false, true).code
+	check("depth_draw_always" in early and not "depth_draw_opaque" in early and not "depth_prepass_alpha" in early,
+			"a section-0 blend writes every fragment's depth")
+	check(not "depth_draw_always" in late and not "depth_prepass_alpha" in late and "blend_mix" in late, "a late blend writes no depth")
+	check(FighterLight.shader(FighterLight.BLEND, true, true) == FighterLight.shader(FighterLight.BLEND, true, true)
+			and FighterLight.shader(FighterLight.BLEND, true, true) != FighterLight.shader(FighterLight.BLEND, true), "the late shaders are shared, apart")
+	check("blend_add" in FighterLight.shader(FighterLight.ADD, false, true).code, "a late add keeps its blend")
+	_set0_redraw()
+	# a made-up mesh: a late blend, an early blend, an opaque surface of section 1 and one of section 0 of P2's body
+	var mesh := ArrayMesh.new()
+	var names := ["fur", "face", "skin", "eye"]
+	for k in names.size():
+		var a := []
+		a.resize(Mesh.ARRAY_MAX)
+		a[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(k, 0, 0), Vector3(k, 1, 0), Vector3(k + 1, 0, 0)])
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+		var m := StandardMaterial3D.new()
+		m.resource_name = names[k]
+		m.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED if k >= 2 else BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+		mesh.surface_set_material(k, m)
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	var fl := FighterLight.new()
+	fl.bind(mi, {fur = {section = 1}, face = {section = 0}, skin = {section = 1}, eye = {section = 0}}, 1)
+	var fur := mi.get_surface_override_material(0) as ShaderMaterial
+	var face := mi.get_surface_override_material(1) as ShaderMaterial
+	var skin := mi.get_surface_override_material(2) as ShaderMaterial
+	var eye := mi.get_surface_override_material(3) as ShaderMaterial
+	check(fur.render_priority == FighterLight.priority(1, true, 1) and fur.shader == FighterLight.shader(FighterLight.BLEND, false, true)
+			and fur.next_pass == null, "the fur: P2's body in set 1, no depth, no mark")
+	check(face.render_priority == FighterLight.SECTION0_PRIORITY and face.shader == FighterLight.shader(FighterLight.BLEND),
+			"the face: with the opaque scene, its depth written, last of set 0 (P2's body)")
+	var mark := face.next_pass as ShaderMaterial
+	check(mark != null and mark.render_priority == FighterLight.MARK_PRIORITY
+			and mark.shader == FighterLight.shader(FighterLight.BLEND, false, false, FighterLight.MARK), "the face's mark pass: before the reset")
+	check(skin.render_priority == 0 and not "stencil_mode" in skin.shader.code and skin.next_pass == null,
+			"an opaque surface of set 1 keeps the default priority, no stencil, no redraw")
+	var redraw := eye.next_pass as ShaderMaterial
+	check(eye.render_priority == 0 and eye.shader == FighterLight.shader(FighterLight.OPAQUE) and not "stencil_mode" in eye.shader.code
+			and redraw != null and redraw.shader == FighterLight.shader(FighterLight.OPAQUE, false, false, FighterLight.REDRAW)
+			and redraw.render_priority == FighterLight.redraw_priority(true, 1), "an opaque surface of set 0: drawn again on the marks")
+	var marks := fl.mats.filter(func(m: Dictionary) -> bool: return m.role == FighterLight.MARK)
+	check(marks.size() == 1 and marks[0].sm == mark and _under_mask(mark), "the mark pass is bound and shaded (%d)" % marks.size())
+	var again := fl.mats.filter(func(m: Dictionary) -> bool: return m.role == FighterLight.REDRAW)
+	check(again.size() == 1 and again[0].sm == redraw and _under_mask(redraw), "the redraw is bound and shaded (%d)" % again.size())
+	var sl := StageLights.new()
+	sl.reset()
+	fl.update(sl.block(1), 1.0, Vector3.ZERO, Vector3.ZERO)
+	check(mark.get_shader_parameter("bg_on") == false, "no background: the mark writes the stencil alone")
+	var t := PackedByteArray()
+	t.resize(StageBackground.FLAG + 4)
+	for i in 3:
+		t.encode_float(StageBackground.ABOVE + 4 * i, [4.11, 0.74, 0.14][i])
+	fl.background = StageBackground.new(t)
+	fl.update(sl.block(1), 1.0, Vector3.ZERO, Vector3.ZERO)
+	var bg := fl.background.uniforms()
+	check(mark.get_shader_parameter("bg_on") == true and mark.get_shader_parameter("bg_above") == bg.bg_above
+			and mark.get_shader_parameter("bg_split") == false and face.get_shader_parameter("bg_on") == null,
+			"the background's colours go to the mark pass alone")
+	mi.free()
+	# the env passes: an additive weapon pass of section 1, a body pass of section 0 and a body pass blended Cd x As
+	# (FighterRig.env_passes)
+	var env_mesh := ArrayMesh.new()
+	var env_names := ["weapon_env_9_none_s1", "fighter_env_7_none", "fighter_env_8_none_s1"]
+	for k in env_names.size():
+		var a := []
+		a.resize(Mesh.ARRAY_MAX)
+		a[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(k, 0, 0), Vector3(k, 1, 0), Vector3(k + 1, 0, 0)])
+		env_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+		var m := StandardMaterial3D.new()
+		m.resource_name = env_names[k]
+		env_mesh.surface_set_material(k, m)
+	var env_mi := MeshInstance3D.new()
+	env_mi.mesh = env_mesh
+	var ex := {sc3_env = [{material = env_names[0], base = null, dest_alpha = false, scale = [1.0, 1.0], add = true, section = 1},
+			{material = env_names[1], base = null, dest_alpha = false, scale = [1.0, 1.0], add = true},
+			{material = env_names[2], base = null, dest_alpha = false, scale = [1.0, 1.0], add = false, mul = true,
+			alpha_scale = 255.0 / 128.0, section = 1}]}
+	FighterRig.env_passes(env_mi, ex, 0)
+	# model.md 2.2 "The env pass's blend": a Cd x As pass (Night Terror's 0x89) is blended too and keeps its section's order
+	check((env_mi.get_surface_override_material(2) as ShaderMaterial).render_priority == FighterLight.priority(1, true, 0),
+			"a body's Cd x As env pass: P1's body in set 1")
+	check((env_mi.get_surface_override_material(0) as ShaderMaterial).render_priority == FighterLight.priority(1, false, 0),
+			"a weapon's late env pass: P1's weapon in set 1")
+	check((env_mi.get_surface_override_material(1) as ShaderMaterial).render_priority == FighterLight.priority(0, true, 0)
+			and FighterLight.priority(0, true, 0) < 0, "a body's env pass of section 0 (no section in old extras): with the opaque scene, P1's body in set 0")
+	for k in env_names.size():
+		env_mi.set_surface_override_material(k, null)   # the headless dummy renderer has no instance parameters of the env shader
+	env_mi.free()
+
+
+## Section 0 under the stage (model.md 2.2 "Draw sections"): the game draws buffer set 0 right after sc3_frame's background fill
+## and before the stage, every section-0 draw writing z, so a section-0 blend lies over the background or the surfaces set 0 drew
+## before it and hides the stage behind it.  FighterLight's SET0 redraw: a blend's mark pass writes the background's colour and
+## the mark, the reset clears the marked pixels' z, each model draws its opaque section-0 surfaces again there before its blends.
+## Regressions: the port blended over the stage (the transparent edges of hair and lashes showed the stage where the game shows the
+## background); then over the background where a stage surface stood between the blend and an earlier model's surface
+## (tests/render_section0.gd draws both).
+func _set0_redraw() -> void:
+	check([FighterLight.order(false, 0), FighterLight.order(false, 1), FighterLight.order(true, 0), FighterLight.order(true, 1)]
+			== [4, 3, 2, 1], "set 0's order from the end: P1 weapon, P2 weapon, P1 body, P2 body")
+	var blend := FighterLight.shader(FighterLight.BLEND).code
+	var mark := FighterLight.shader(FighterLight.BLEND, false, false, FighterLight.MARK).code
+	check(not "stencil_mode" in blend and "depth_draw_always" in blend and "ALPHA = a;" in blend and not "frame_background(" in blend,
+			"the blend draws wherever its depth passes, writing its z")
+	check("stencil_mode write, compare_always, 1;" in mark and "depth_draw_never" in mark and not "depth_draw_always" in mark
+			and "c = frame_background(ray" in mark and "ALPHA = bg_on ? 1.0 : 0.0;" in mark and "discard" in mark
+			and "sdw_level(" in mark and "blend_mix" in mark, "the mark writes the stencil and the background's colour, shaded, no z")
+	var names := FighterLight.shader(FighterLight.BLEND, false, false, FighterLight.MARK).get_shader_uniform_list().map(func(u): return u.name)
+	check(["bg_on", "bg_above", "bg_below", "bg_split", "bg_height", "cutoff"].all(func(n): return n in names),
+			"the mark's uniforms: the background's and the alpha test (%s)" % [names])
+	for kind in [FighterLight.OPAQUE, FighterLight.MASK]:
+		var redraw := FighterLight.shader(kind, true, false, FighterLight.REDRAW).code
+		check("stencil_mode read, compare_equal, 1;" in redraw and "depth_draw_always, blend_mix" in redraw and "ALPHA = 1.0;" in redraw
+				and "cull_back" in redraw and "sdw_level((INV_VIEW_MATRIX" in redraw and ("discard" in redraw) == (kind == FighterLight.MASK),
+				"kind %d's redraw: on the marks, its colour whole and its z, shaded at its point" % kind)
+		check(not "stencil_mode" in FighterLight.shader(kind).code, "kind %d draws no stencil" % kind)
+	var reset := FighterLight.RESET_SHADER
+	check("stencil_mode read, compare_equal, 1;" in reset and "depth_test_inverted" in reset and "depth_draw_always" in reset
+			and "DEPTH = 0.0;" in reset and "ALPHA = 0.0;" in reset, "the reset: the marked pixels' z back to nothing, the colour kept")
+	var rp := FighterLight.reset_pass()
+	check((rp.material_override as ShaderMaterial).render_priority == FighterLight.RESET_PRIORITY and rp.extra_cull_margin > 1000.0,
+			"the reset quad covers the screen at its priority")
+	rp.free()
+	for k in [FighterLight.ADD, FighterLight.SUB, FighterLight.MUL]:
+		check(FighterLight.shader(k, false, false, FighterLight.MARK) == FighterLight.shader(k)
+				and FighterLight.shader(k, false, false, FighterLight.REDRAW) == FighterLight.shader(k), "kind %d: no mark, no redraw" % k)
+	check(FighterLight.shader(FighterLight.BLEND, false, true, FighterLight.MARK) == FighterLight.shader(FighterLight.BLEND, false, true)
+			and FighterLight.shader(FighterLight.OPAQUE, false, true, FighterLight.REDRAW) == FighterLight.shader(FighterLight.OPAQUE, false, true)
+			and FighterLight.shader(FighterLight.BLEND, false, false, FighterLight.REDRAW) == FighterLight.shader(FighterLight.BLEND),
+			"a late draw has no mark and no redraw, a blend no redraw")
+
+
+func _bind() -> void:
+	var path := "res://assets/fighter_0008.glb"
+	if not ResourceLoader.exists(path):
+		print("binding test skipped (no %s)" % path)
+		return
+	var f := (load(path) as PackedScene).instantiate()
+	var armed := WeaponAttach.default_path(path) != "" and WeaponAttach.attach_default(f, path)
+	var root: Node = f if f.name == "fighter" else f.find_child("fighter", true, false)
+	var ops: Dictionary = root.get_meta("extras", {}).get("sc3_light", {}).get("materials", {})
+	check(not ops.is_empty(), "the fighter glb carries extras.sc3_light")
+	var fl := FighterLight.new()
+	var n := fl.bind(f, ops)
+	check(n > 0, "lit materials bound (%d)" % n)
+	var blends := 0
+	var late := 0
+	var culled := 0
+	var marks := 0
+	var redraws := 0
+	for lit in fl.mats:
+		var sm := lit.sm as ShaderMaterial
+		var sh := sm.shader
+		for c in [false, true]:
+			if sh == FighterLight.shader(FighterLight.BLEND, c):
+				blends += 1
+				check(sm.next_pass != null and (sm.next_pass as ShaderMaterial).shader == FighterLight.shader(FighterLight.BLEND, c, false, FighterLight.MARK),
+						"a section-0 blend marks its pixels")
+			elif sh == FighterLight.shader(FighterLight.BLEND, c, true):
+				blends += 1
+				late += 1
+		marks += int(lit.role == FighterLight.MARK)
+		redraws += int(lit.role == FighterLight.REDRAW)
+		if lit.role == FighterLight.REDRAW:
+			check(sm.render_priority == FighterLight.redraw_priority(lit.at == FighterLight.AT_BODY, 0), "a redraw at its model's place")
+		var cut := "cull_back" in (lit.sm as ShaderMaterial).shader.code
+		check(cut == FighterLight.culled(lit.op), "a material is culled as its flag says")
+		culled += int(cut)
+	check(blends > 0, "the alpha-blended textures (eyebrows, lashes, hair) keep their blend (%d)" % blends)
+	var late_ops := 0
+	for lit in fl.mats:
+		if int(lit.op.get("section", 0)) != 0 and int(lit.kind) == FighterLight.BLEND:
+			late_ops += 1
+	check(late > 0 and late == late_ops, "the blends of the draw sections 1 / 2 take the late shader (%d of %d)" % [late, late_ops])
+	check(marks == blends - late, "every section-0 blend has its mark (%d of %d; 0008 has none)" % [marks, blends - late])
+	var early_solid := fl.mats.filter(func(m: Dictionary) -> bool:
+		return m.role == FighterLight.DRAW and int(m.op.get("section", 0)) == 0 and int(m.kind) in [FighterLight.OPAQUE, FighterLight.MASK]).size()
+	check(redraws == early_solid and redraws > 0, "the opaque surfaces of set 0 are drawn again on the marks (%d of %d)" % [redraws, early_solid])
+	# model.md 2.2 "Back-face culling": 0008's draws use the tables 0 / 2 alone (op 1 args 0x01 .. 0x03, 0x41 .. 0x43)
+	check(culled == 0, "none of 0008's materials is culled (%d of %d)" % [culled, fl.mats.size()])
+	var shaded := fl.mats.filter(func(m: Dictionary) -> bool:
+		return FighterLight.SHADED.has(int(m.kind)) or m.role == FighterLight.REDRAW)
+	var masked := fl.mats.filter(func(m: Dictionary) -> bool: return _under_mask(m.sm))
+	check(shaded.size() > 0 and masked == shaded,
+			"the blended materials and the redraws shade themselves under the shadow mask, no other (%d of %d)" % [masked.size(), shaded.size()])
+	# the half vector's point (FUN_001041f8): the body at its slot 1, a weapon's rigid part at its own node
+	var at := {}
+	for lit in fl.mats:
+		at[lit.at] = int(at.get(lit.at, 0)) + 1
+		check(bool((lit.sm as ShaderMaterial).get_shader_parameter("spec_at_node")) == (lit.at == FighterLight.AT_NODE),
+				"spec_at_node follows the material's point")
+	check(at.get(FighterLight.AT_BODY, 0) > 0, "the body's materials take the body's point (%s)" % at)
+	if armed:
+		check(at.get(FighterLight.AT_NODE, 0) > 0, "the weapon's rigid parts take their own node (%s)" % at)
+	var sl := StageLights.new()
+	sl.reset()
+	fl.update(sl.block(1), 1.0, Vector3(0, 1, 0), Vector3(0.3, 1.2, 0))
+	for lit in fl.mats:
+		var want := Vector3(0.3, 1.2, 0) if lit.at == FighterLight.AT_WEAPON else Vector3(0, 1, 0)
+		check((lit.sm as ShaderMaterial).get_shader_parameter("spec_point") == want, "update gives each material its point")
+	# regression: update computes the constants once per op (the draw and its mark / redraw passes share it); every material
+	# must still take its own op's, not another's
+	var sets := {}
+	var uses := {}
+	for lit in fl.mats:
+		var k := FighterLight.constants(lit.op, sl.block(1), 1.0)
+		sets[k] = true
+		uses[lit.op] = int(uses.get(lit.op, 0)) + 1
+		for p in k:
+			check((lit.sm as ShaderMaterial).get_shader_parameter(p) == k[p], "update gives each material its own op's %s" % p)
+	check(sets.size() >= 2 and uses.values().max() >= 2, "the materials hold several ops, one shared (%d sets, %d uses at most)"
+			% [sets.size(), uses.values().max()])
+	f.free()
+
+
+## model.md 2.2 "Back-face culling": regression, the port culled every draw with op 1's arg bit 0x40 (tables 2 and 3) and none of
+## table 1's.  Rock (a5 0050) culls his fur alone: +0x2410's draws 53 / 54 / 57 / 58 (arg 0x21, table 1) and 56 (0x61, table 3);
+## his cape fringe +0x2290 (0x41, table 2) is drawn on both sides.
+func _rock_cull() -> void:
+	var path := "res://assets/fighter_0050.glb"
+	if not ResourceLoader.exists(path):
+		print("Rock's cull test skipped (no %s)" % path)
+		return
+	var f := (load(path) as PackedScene).instantiate()
+	var root: Node = f if f.name == "fighter" else f.find_child("fighter", true, false)
+	var ops: Dictionary = root.get_meta("extras", {}).get("sc3_light", {}).get("materials", {})
+	var got := []
+	for name in ops:
+		if FighterLight.culled(ops[name]):
+			got.append(name)
+	got.sort()
+	check(got == ["body_tex_2410", "body_tex_2410_l1"], "Rock's culled materials are his fur's: %s" % [got])
+	check(ops.has("body_tex_2290") and not FighterLight.culled(ops["body_tex_2290"]), "his cape fringe keeps both sides")
+	# two of his blends are drawn in section 0 (of the viewer's 168 fighter files only Rock's 0050 .. 0055 and 0176 have such)
+	var fl := FighterLight.new()
+	fl.bind(f, ops, 1)
+	var marks := 0
+	for m in fl.mats:
+		if m.role == FighterLight.MARK:
+			marks += 1
+			check(int(m.op.get("section", 0)) == 0 and (m.sm as ShaderMaterial).render_priority == FighterLight.MARK_PRIORITY,
+					"a mark pass of section 0, before the reset")
+	check(marks == 2, "Rock's two section-0 blends mark their pixels (%d)" % marks)
+	f.free()
+
+
+## The untextured draws (docs/formats/model.md 2.2 "Untextured draws": a texture pointer with ALPHA_1 / TEST_1 and no TEX0, TME off):
+## regression, they had no material and Godot drew its default one, a pale opaque sheet over Siegfried's shins.
+func _untextured() -> void:
+	var w := FighterLight.white()
+	check(w == FighterLight.white() and w.get_width() == 1 and w.get_image().get_pixel(0, 0) == Color.WHITE, "one shared white texel")
+	var mat := StandardMaterial3D.new()
+	mat.resource_name = "body_state_2890"
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+	var am := ArrayMesh.new()
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	am.surface_set_material(0, mat)
+	var mi := MeshInstance3D.new()
+	mi.mesh = am
+	var fl := FighterLight.new()
+	check(fl.bind(mi, {"body_state_2890": {program = 1, section = 0}}) == 1, "the untextured material is bound")
+	var sm := mi.get_surface_override_material(0) as ShaderMaterial
+	check(sm != null and sm.get_shader_parameter("tex") == w, "it samples the white texel")
+	check(int(fl.mats[0].kind) == FighterLight.BLEND and "ALPHA = a;" in sm.shader.code, "ALPHA 0x44 blends by the vertex alpha")
+	mi.free()
+	var path := "res://assets/fighter_0044.glb"
+	if not ResourceLoader.exists(path):
+		print("untextured glb test skipped (no %s)" % path)
+		return
+	var f := (load(path) as PackedScene).instantiate()
+	var root: Node = f if f.name == "fighter" else f.find_child("fighter", true, false)
+	var ops: Dictionary = root.get_meta("extras", {}).get("sc3_light", {}).get("materials", {})
+	var states := 0
+	var bare := 0
+	for node in f.find_children("*", "MeshInstance3D", true, false):
+		var m := (node as MeshInstance3D).mesh
+		for k in m.get_surface_count():
+			var sm3 := m.surface_get_material(k) as BaseMaterial3D
+			bare += int(sm3 == null)
+			if sm3 and sm3.resource_name.begins_with("body_state_"):
+				states += 1
+				check(ops.has(sm3.resource_name) and sm3.albedo_texture == null, "%s is lit and has no texture" % sm3.resource_name)
+	check(states > 0 and bare == 0, "fighter_0044's shin layers have their state materials (%d), no surface is bare" % states)
+	f.free()
+
+
+## The two mip-mapped fighter descriptors (a5/0086 and 0266 +0x2b10, TEX1 0xfe700000124): regression, their level 1 (MIPTBP1_1) was
+## not converted and they sampled the base level at every depth.  A material whose op carries `mip` gets a texture whose level 1 is
+## the game's and the TEX1 fields; another keeps its texture and NONE; two meshes of one material share the chain.
+func _mips() -> void:
+	var base := Image.create_empty(8, 8, false, Image.FORMAT_RGBA8)
+	base.fill(Color.RED)
+	var lv := Image.create_empty(4, 4, false, Image.FORMAT_RGBA8)
+	lv.fill(Color.GREEN)
+	var png := Marshalls.raw_to_base64(lv.save_png_to_buffer())
+	var root := Node3D.new()
+	var mats := {}
+	for name in ["body_tex_2b10", "body_tex_2b20"]:
+		var mat := StandardMaterial3D.new()
+		mat.resource_name = name
+		mat.albedo_texture = ImageTexture.create_from_image(base)
+		mats[name] = mat
+	for name in ["body_tex_2b10", "body_tex_2b10", "body_tex_2b20"]:
+		var am := ArrayMesh.new()
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		am.surface_set_material(0, mats[name])
+		var mi := MeshInstance3D.new()
+		mi.mesh = am
+		root.add_child(mi)
+	var fl := FighterLight.new()
+	var ops := {"body_tex_2b10": {program = 1, section = 0, mip = {k = -1.5625, lcm = 0, mmin = 4, l = 0, levels = [png]}},
+			"body_tex_2b20": {program = 1, section = 0}}
+	check(fl.bind(root, ops) == 2, "two lit materials")
+	var sm: Array = root.get_children().map(func(m: MeshInstance3D) -> ShaderMaterial: return m.get_surface_override_material(0))
+	check(sm[0] == sm[1], "one material for its two meshes")
+	var tex := sm[0].get_shader_parameter("tex") as Texture2D
+	var img := tex.get_image() if tex else null
+	var at := img.get_mipmap_offset(1) if img and img.has_mipmaps() else -1
+	check(at > 0 and img.get_data().slice(at, at + 4) == PackedByteArray([0, 255, 0, 255]), "level 1 is the game's (green)")
+	check(sm[0].get_shader_parameter("mip") == Vector4(-1.5625, 1, 1, 1), "the TEX1 fields: K -1.5625, MXL 1, rounded, L 0")
+	check(sm[2].get_shader_parameter("tex") == mats["body_tex_2b20"].albedo_texture and sm[2].get_shader_parameter("mip") == StageMips.NONE,
+			"a material without levels keeps its texture and the base level")
+	# the material itself takes them (the env passes over it read its base level as drawn, FighterRig.env_passes), once
+	check(mats["body_tex_2b10"].albedo_texture == tex and StageMips.of(mats["body_tex_2b10"]) == Vector4(-1.5625, 1, 1, 1),
+			"the material carries the chain and the TEX1 fields")
+	check(StageMips.apply_ops(root, ops) == 0 and mats["body_tex_2b10"].albedo_texture == tex, "a second bind keeps the chain")
+	root.free()
+	var path := "res://assets/fighter_0086.glb"
+	if not ResourceLoader.exists(path):
+		print("0086's mip test skipped (no %s)" % path)
+		return
+	var f := (load(path) as PackedScene).instantiate()
+	var froot: Node = f if f.name == "fighter" else f.find_child("fighter", true, false)
+	var fops: Dictionary = froot.get_meta("extras", {}).get("sc3_light", {}).get("materials", {})
+	var fl2 := FighterLight.new()
+	fl2.bind(f, fops)
+	var mipped := fl2.mats.filter(func(m: Dictionary) -> bool: return m.op.has("mip"))
+	var owners := fops.keys().filter(func(n: String) -> bool: return (fops[n] as Dictionary).get("mip") is Dictionary)
+	check(owners.size() == 1, "0086's levels ride once, in one material's op (%d)" % owners.size())
+	check(mipped.size() > 0 and mipped.all(func(m: Dictionary) -> bool:
+			return (m.sm as ShaderMaterial).get_shader_parameter("mip") == Vector4(-1.5625, 1, 1, 1)),
+			"0086's +0x2b10 samples its own level 1 (%d materials)" % mipped.size())
+	for m in mipped:
+		var img2 := ((m.sm as ShaderMaterial).get_shader_parameter("tex") as Texture2D).get_image()
+		var want := StageMips.decode(fops[owners[0]].mip)[0].get_data()
+		var off := img2.get_mipmap_offset(1)
+		check(img2.get_data().slice(off, off + want.size()) == want, "its level 1 is the game's")
+	f.free()
+
+
+## The draws after an op 8 (program 5: program 0's micro-code with the UV offset kept, the run-time tables) light as program 0,
+## and their material's `uv_offset` steps as FUN_00108bc8 (StageTex.uv_step) x the UV scale: regression, program 5 was lit as
+## program 1 and Night Terror's wing flames (a5/0592 .. 0597, an 8 x 8 sprite sheet at 16 frames a second) showed cell 0 alone.
+func _uv_animation() -> void:
+	for p in [FighterLight.UV_PROGRAM, FighterLight.UV_PROGRAM + FighterLight.NO_FOG]:
+		check(FighterLight.lighting(p) == 0, "program %d lights as program 0 (%d)" % [p, FighterLight.lighting(p)])
+	var mat := StandardMaterial3D.new()
+	mat.resource_name = "weapon_tex_790__add"
+	var am := ArrayMesh.new()
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	am.surface_set_material(0, mat)
+	var mi := MeshInstance3D.new()
+	mi.mesh = am
+	var fl := FighterLight.new()
+	var uv := {mode = StageTex.UV_SHEET, cols = 8, values = [0.0, 64.0, 16.0], scale = [0.125, 0.125]}
+	check(fl.bind(mi, {"weapon_tex_790__add": {program = 5, section = 1, uv = uv}}) == 1 and fl.anims.size() == 1,
+			"the animated material is bound with its animation")
+	var sm := mi.get_surface_override_material(0) as ShaderMaterial
+	check(sm != null and "UV += uv_offset;" in sm.shader.code, "the shader adds the offset")
+	check(float(sm.get_shader_parameter("alpha_scale")) == 1.0, "a texture of the 0x80 scaling keeps its alpha")
+	var wide := MeshInstance3D.new()
+	wide.mesh = am.duplicate()
+	(wide.mesh as ArrayMesh).surface_set_material(0, mat.duplicate())
+	wide.mesh.surface_get_material(0).resource_name = "weapon_tex_690__add"
+	var fw := FighterLight.new()
+	fw.bind(wide, {"weapon_tex_690__add": {program = 5, section = 1, alpha_scale = 255.0 / 128.0}})
+	var wsm := wide.get_surface_override_material(0) as ShaderMaterial
+	check(is_equal_approx(float(wsm.get_shader_parameter("alpha_scale")), 255.0 / 128.0)
+			and "t.a * alpha_scale * va" in wsm.shader.code, "a wide texture's alpha is scaled by 255 / 128 (As up to 1.99)")
+	wide.free()
+	var dt := 1.0 / 60.0
+	var want := {0: Vector2.ZERO, 4: Vector2(0.125, 0.0), 8: Vector2(0.25, 0.0), 28: Vector2(0.875, 0.0), 34: Vector2(0.125, 0.125)}
+	for f in 35:
+		fl.step_uv(dt)                            # frame f shows cell int(16 f dt) (t steps after the offset is taken)
+		if want.has(f):
+			var got: Vector2 = sm.get_shader_parameter("uv_offset")
+			check(got.is_equal_approx(want[f]), "frame %d: offset %s, want %s" % [f, got, want[f]])
+	mi.free()
+
+
+## The viewer's --light=off (Godot's shading, no lit shader): the glb materials take the lit shader's blend and depth on
+## per-instance copies: a GS blend its blend mode with plain alpha, a late blend plain alpha without z (a section-0 blend keeps the
+## importer's depth pre-pass), a wide texture its albedo alpha x 255 / 128 and a culled draw its back faces dropped; regression:
+## Night Terror's wings drew their flames (weapon_tex_690__add, culled) in the importer's blend (a depth pre-pass, MIX) at half
+## their alpha, both sides, behind the depth pre-pass of the section-1 sheet over them (weapon_tex_610).
+func _unlit() -> void:
+	var pre := BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS     # the importer's glTF BLEND
+	var surfaces := [["weapon_tex_690__add", pre], ["body_tex_30", BaseMaterial3D.TRANSPARENCY_DISABLED],
+			["weapon_tex_610__sub_l1", pre], ["body_tex_40", BaseMaterial3D.TRANSPARENCY_DISABLED], ["weapon_tex_610", pre],
+			["body_tex_50", pre], ["weapon_env_910_710", pre]]
+	var am := ArrayMesh.new()
+	for k in surfaces.size():
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		var mat := StandardMaterial3D.new()
+		mat.resource_name = surfaces[k][0]
+		mat.transparency = surfaces[k][1]
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED                # the exporter's double-sided materials
+		am.surface_set_material(k, mat)
+	var mi := MeshInstance3D.new()
+	mi.mesh = am
+	var ops := {"weapon_tex_690__add": {program = 1, section = 1, culled = true, alpha_scale = 255.0 / 128.0},
+			"body_tex_30": {program = 1, section = 0, culled = false}, "body_tex_40": {program = 1, section = 0, culled = true},
+			"weapon_tex_610": {program = 5, section = 1, culled = true}, "body_tex_50": {program = 2, section = 0}}
+	check(FighterLight.unlit(mi, ops) == 4, "the add, the sub, the culled opaque and the late blend surface get a copy")
+	var got := func(k: int) -> StandardMaterial3D: return mi.get_surface_override_material(k) as StandardMaterial3D
+	var add: StandardMaterial3D = got.call(0)
+	check(add != null and add.blend_mode == BaseMaterial3D.BLEND_MODE_ADD and add.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA
+			and add.depth_draw_mode == BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY, "Cs x As + Cd: Godot's ADD with plain alpha, no z")
+	check(add != null and is_equal_approx(add.albedo_color.a, 255.0 / 128.0), "a wide texture's alpha x 255 / 128 (As up to 1.99)")
+	check(add != null and add.cull_mode == BaseMaterial3D.CULL_BACK, "a culled draw drops its back faces as the lit shader's cull_back")
+	var sub: StandardMaterial3D = got.call(2)
+	check(sub != null and sub.blend_mode == BaseMaterial3D.BLEND_MODE_SUB and sub.albedo_color.a == 1.0
+			and sub.cull_mode == BaseMaterial3D.CULL_DISABLED, "a layer copy's suffix (_l1 after __sub) blends too, at its own alpha")
+	check(got.call(1) == null, "an opaque material without a scale or culling is left alone")
+	var body: StandardMaterial3D = got.call(3)
+	check(body != null and body.cull_mode == BaseMaterial3D.CULL_BACK and body.blend_mode == BaseMaterial3D.BLEND_MODE_MIX
+			and body.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED, "an opaque culled draw stays opaque, its back faces dropped")
+	var late: StandardMaterial3D = got.call(4)
+	check(late != null and late.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA and late.blend_mode == BaseMaterial3D.BLEND_MODE_MIX
+			and late.depth_draw_mode == BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY, "a section-1 blend writes no z (no depth pre-pass)")
+	check(got.call(5) == null, "a section-0 blend keeps the importer's depth pre-pass (no mark or redraw pass to pair its z with)")
+	check(got.call(6) == null, "a blend without an op (no lit material) keeps the importer's")
+	var own := am.surface_get_material(0) as StandardMaterial3D
+	check(own.blend_mode == BaseMaterial3D.BLEND_MODE_MIX and own.albedo_color.a == 1.0 and own.cull_mode == BaseMaterial3D.CULL_DISABLED
+			and own.transparency == pre, "the glb's shared material stays")
+	check(FighterLight.unlit(mi, ops) == 0 and is_equal_approx(add.albedo_color.a, 255.0 / 128.0),
+			"a second call changes nothing (the scale is not applied twice)")
+	check(not FighterLight.gs_blend(am.surface_get_material(1)), "gs_blend leaves a material without a GS blend")
+	mi.free()

@@ -1,0 +1,467 @@
+extends SceneTree
+## Tests of the training mode (game mode 0x1a, docs/03 2.4.1 "Training"): remake/engine/training.gd (Training: the time, the
+## statistics block 0x4821b0, the task FUN_002fa430), its rules in remake/engine/round.gd (the carried clock, the time-up draw 0xc
+## that ends the match, the human's record), remake/engine/bout.gd (set_match / set_training, the damage pool's hook, the run
+## clocks of the boot) and the game flow's training game (GameFlow: its select, bout, challenge and resumption, RankTrai;
+## game/arcade.gd's results text).
+##
+##   godot --headless --path remake --script res://tests/test_training.gd
+
+const P1 := MotionVM.P1
+const P2 := MotionVM.P2
+const START := Training.PAD_START
+const RIGHT := Training.PAD_RIGHT
+const LEFT := Training.PAD_LEFT
+
+var failures := 0
+
+
+func _initialize() -> void:
+	_setting()
+	_set_up()
+	_time_up()
+	_match_end()
+	_record()
+	_cpu_modes()
+	_ko_time()
+	_damage()
+	_score()
+	_labels()
+	_flow_bout()
+	_flow_challenge()
+	_flow_results()
+	BoutHarness.dispose_all()
+	print("FAILED (%d)" % failures if failures else "OK")
+	quit(1 if failures else 0)
+
+
+func check(cond: bool, what: String) -> void:
+	if not cond:
+		failures += 1
+		print("FAIL: ", what)
+
+
+## Both fighters' slots and opponents on a bare Bout.
+func _pair(b: Bout) -> void:
+	for k in 2:
+		var f: int = [P1, P2][k]
+		b.m.w32(f + MotionVM.F_OPP, [P2, P1][k])
+		b.m.w8(f + MotionVM.F_SLOT, k)
+		b.m.w8(f + 0x2358, 1 - k)
+
+
+## A bare training bout: P1 the human (unless `human` is 1), `seconds` left.
+func _bout(seconds := 300, human := 0) -> Bout:
+	var b := BoutHarness.new_bout()
+	_pair(b)
+	b.set_mode(Training.MODE)
+	b.set_humans([human == 0, human == 1])
+	var t := Training.new()
+	t.seconds = seconds
+	b.set_training(t)
+	return b
+
+
+func _setting() -> void:
+	check(Training.new(150).seconds == 300 and Training.new(250).seconds == 250, "a setting below 200 is 300")
+	var t := Training.new()
+	t.seconds = 20
+	t.resume()
+	check(t.seconds == 60, "a resumed game has 60 s at least")
+	t.seconds = 120
+	t.resume()
+	check(t.seconds == 120, "or what it had")
+	check(t.ko == Training.KO_NONE and t.ko_text() == "--'--\"--", "no K.O. time yet")
+
+
+func _set_up() -> void:
+	var b := _bout(250)
+	var vm := b.vm
+	check(vm.gs32(RoundFlow.G_LIMIT) == 250 and b.round.seconds() == 250, "the round time is the time left")
+	check(b.m.s32(P1 + RoundFlow.NEEDED) == Training.ROUNDS and b.m.s32(P2 + RoundFlow.NEEDED) == Training.ROUNDS, "999999 rounds")
+	check(vm.gs32(Training.G_TIME) == 250, "DAT_0041a0c0")
+	check(b.training.cpu_mode == Training.CPU_EASY and vm.on_damage.is_valid(), "the task: EASY, the damage hook")
+
+
+func _time_up() -> void:
+	var b := _bout(2)
+	var r := b.round
+	var vm := b.vm
+	r.set_phase(2)
+	for _i in 60:
+		r.step()
+	check(vm.gs32(RoundFlow.G_LIMIT) == 1 and vm.gs32(Training.G_TIME) == 1, "the seconds left carry every frame (%d)" % vm.gs32(RoundFlow.G_LIMIT))
+	for _i in 59:
+		r.step()
+	check(r.phase() == 2 and vm.gs32(RoundFlow.G_LIMIT) == 0, "the last second")
+	b.m.w32(P2 + RoundFlow.RESULT, 1)                  # a K.O. on the run-out's frame is time up too
+	r.step()
+	check(vm.gs16(RoundFlow.G_RESULT) == RoundFlow.DRAW and r.phase() == 3, "time up: the draw 0xc (%d)" % vm.gs16(RoundFlow.G_RESULT))
+	check(b.m.s32(P1 + RoundFlow.RESULT) == 0 and b.m.s32(P2 + RoundFlow.RESULT) == 0, "no one keeps a result")
+	check(b.m.s16(P1 + RoundFlow.WINS) == 0 and b.m.s16(P2 + RoundFlow.WINS) == 0 and vm.gs8(RoundFlow.G_WINNER) == -1, "no round won")
+	# outside training a time up compares the life
+	var o := BoutHarness.new_bout()
+	_pair(o)
+	o.set_mode(GameFlow.MODE_STANDARD)
+	o.set_match(1, 2)
+	o.round.set_phase(2)
+	for f in [P1, P2]:
+		o.m.wf(f + RoundFlow.LIFE_SCALE, 1.0)
+	o.m.wf(P1 + RoundFlow.LIFE, 100.0)
+	o.m.wf(P2 + RoundFlow.LIFE, 200.0)
+	for _i in 120:
+		o.round.step()
+	check(o.vm.gs16(RoundFlow.G_RESULT) == 4 and o.m.s16(P2 + RoundFlow.WINS) == 1, "Standard: the time-up round to the healthier")
+
+
+func _match_end() -> void:
+	var b := _bout(1)
+	var r := b.round
+	r.set_phase(2)
+	var n := 0
+	while not r.match_over and n < 1000:
+		r.step()
+		n += 1
+	check(r.match_over and r.winner == -1, "the time-up draw ends the match without a winner (%d frames)" % n)
+	check(n == 60 + RoundFlow.HOLD + 2 and r.phase() == 3, "at phase 3's end, without phase 5 (sc3_phase3_round_end: scene 0x36) (%d)" % n)
+
+
+func _record() -> void:
+	var b := _bout(300, 1)                             # P2 the human
+	var r := b.round
+	var t := b.training
+	r.set_phase(2)
+	b.m.w32(P1 + RoundFlow.RESULT, 1)                  # the computer knocked out
+	r.step()
+	check(b.m.s16(P2 + RoundFlow.RECORD_WINS) == 1 and b.m.s16(P2 + RoundFlow.WINS) == 1, "the human's round: +0x51c0")
+	t.step(PackedInt32Array([0, 0]))
+	check(t.wins == 1 and t.losses == 0, "the block's win (%d / %d)" % [t.wins, t.losses])
+	t.step(PackedInt32Array([0, 0]))
+	check(t.wins == 1, "counted once a round")
+	var c := _bout(300, 1)
+	c.round.set_phase(2)
+	c.m.w32(P2 + RoundFlow.RESULT, 1)
+	c.round.step()
+	c.training.step(PackedInt32Array([0, 0]))
+	check(c.m.s16(P2 + RoundFlow.RECORD_LOSSES) == 1 and c.training.losses == 1, "the human knocked out: a loss")
+	var d := _bout()
+	d.round.set_phase(2)
+	d.m.w32(P1 + RoundFlow.RESULT, 1)
+	d.m.w32(P2 + RoundFlow.RESULT, 1)
+	d.round.step()
+	d.training.step(PackedInt32Array([0, 0]))
+	check(d.vm.gs16(RoundFlow.G_RESULT) == 0xa and d.m.s16(P1 + RoundFlow.RECORD_DRAWS) == 1 and d.training.draws == 1,
+		"a double K.O.: a draw")
+
+
+func _cpu_modes() -> void:
+	var b := _bout()
+	var t := b.training
+	b.round.set_phase(2)
+	b.m.w32(MotionVM.g(RoundFlow.G_PHASE_TIME), 50)
+	var out := t.step(PackedInt32Array([START | RIGHT | 0x200, 0]))
+	check(t.cpu_mode == Training.CPU_NORMAL and t.flash == Training.FLASH, "Start + right: NORMAL, the flash")
+	check(out[0] == START | 0x200, "the lever is taken out while Start is held (%x)" % out[0])
+	t.step(PackedInt32Array([START | RIGHT, 0]))
+	check(t.cpu_mode == Training.CPU_NORMAL, "a held lever steps once")
+	t.step(PackedInt32Array([START, 0]))
+	t.step(PackedInt32Array([START | LEFT, 0]))
+	t.step(PackedInt32Array([START, 0]))
+	t.step(PackedInt32Array([START | LEFT, 0]))
+	check(t.cpu_mode == Training.CPU_RANDOM_GUARD, "left from EASY: RANDOM GUARD")
+	out = t.step(PackedInt32Array([RIGHT, 0]))
+	check(t.cpu_mode == Training.CPU_RANDOM_GUARD and out[0] == RIGHT, "without Start the lever moves the fighter")
+	var seen := {}
+	for _i in 40:
+		t.step(PackedInt32Array([0, 0]))
+		seen[b.m.s32(P2 + 0x3db0)] = true
+	check(seen.has(1) and seen.has(6) and seen.size() == 2, "RANDOM GUARD: the computer's hit class 6 or none at random %s" % [seen.keys()])
+	seen.clear()
+	for _i in 40:
+		t.combo = 5.0                                    # a running combo: FUN_002f9bf0 draws no class
+		t.step(PackedInt32Array([0, 0]))
+		seen[b.m.s32(P2 + 0x3db0)] = true
+	check(seen.keys() == [1], "no draw while the human's combo runs %s" % [seen.keys()])
+	t.change_mode(1)
+	t.step(PackedInt32Array([0, 0]))
+	check(b.m.s32(P2 + 0x3db0) == 1, "else none")
+	var frames := t.frames
+	t.step(PackedInt32Array([0, 0]))
+	check(t.frames == frames + 1 and t.mode_frames[Training.CPU_EASY] > 0, "phase 2 counts the frames per mode")
+	b.round.set_phase(1)
+	b.m.w32(MotionVM.g(RoundFlow.G_PHASE_TIME), 10)
+	t.step(PackedInt32Array([START | RIGHT, 0]))
+	check(t.cpu_mode == Training.CPU_EASY and t.frames == frames + 1, "not in the intro's first 31 frames, no count")
+	b.round.set_phase(2)
+	b.m.w32(MotionVM.g(RoundFlow.G_RESULT_LOCK), 1)
+	t.step(PackedInt32Array([START, 0]))
+	t.step(PackedInt32Array([START | RIGHT, 0]))
+	check(t.cpu_mode == Training.CPU_EASY, "nor during a challenger's stop")
+	var f0 := t.flash
+	t.step(PackedInt32Array([0, 0]))
+	check(t.flash == maxi(f0 - 1, 0), "the flash runs down")
+
+
+func _ko_time() -> void:
+	var b := _bout()
+	var t := b.training
+	var m := b.m
+	m.w32(P1 + RoundFlow.RUN_CLOCK, 60)
+	m.w32(P1 + 0x5184, 1)
+	m.w32(P1 + 0x5188, 12)
+	m.w32(P1 + 0x518c, 30)
+	m.w32(P2 + RoundFlow.RESULT, 1)
+	b.round.set_phase(3)
+	m.w32(MotionVM.g(RoundFlow.G_PHASE_TIME), 0)
+	t.step(PackedInt32Array([0, 0]))
+	check(t.ko == [1, 12, 50] and t.ko_text() == "01'12\"50", "the quickest K.O. time %s" % [t.ko])
+	m.w32(P1 + 0x5184, 0)
+	m.w32(MotionVM.g(RoundFlow.G_PHASE_TIME), 1)
+	t.step(PackedInt32Array([0, 0]))
+	check(t.ko == [1, 12, 50], "only at phase 3's frame 0")
+	m.w32(P1 + 0x5184, 2)
+	m.w32(MotionVM.g(RoundFlow.G_PHASE_TIME), 0)
+	t.step(PackedInt32Array([0, 0]))
+	check(t.ko == [1, 12, 50], "a slower one does not replace it")
+	m.w32(P1 + 0x5184, 0)
+	m.w32(P1 + 0x5190, 1)
+	t.step(PackedInt32Array([0, 0]))
+	check(t.ko == [0, 12, 99], "the overflow word: 99 hundredths %s" % [t.ko])
+	b.round.set_phase(1)
+	m.w32(MotionVM.g(RoundFlow.G_PHASE_TIME), 0)
+	t.step(PackedInt32Array([0, 0]))
+	check(m.s32(P1 + 0x5188) == 0 and m.s32(P1 + 0x5190) == 0 and m.s32(P1 + RoundFlow.RUN_CLOCK) == 60, "a round's intro clears the clock")
+
+
+func _damage() -> void:
+	var b := _bout()
+	var t := b.training
+	var m := b.m
+	b.round.set_phase(2)
+	m.wf(P2 + 0x3a04, 1.0)
+	m.wf(P2 + 0x3a0c, 240.0)
+	m.wf(P2 + 0x3a20, 100.0)
+	m.wf(P2 + 0x3a24, 10.4)
+	var hr := HitReact.new(b.vm)
+	hr.damage_pool(P2, 100)
+	m.wf(P2 + 0x3a24, 20.3)
+	hr.damage_pool(P2, 100)
+	check(t.damage == 31 and is_equal_approx(t.combo, 30.7), "the computer's damage: Total Damage 31, the combo (%d, %f)" % [t.damage, t.combo])
+	m.wf(P1 + 0x3a04, 1.0)
+	m.wf(P1 + 0x3a0c, 240.0)
+	m.wf(P1 + 0x3a20, 10.0)
+	m.wf(P1 + 0x3a24, 5.6)
+	hr.damage_pool(P1, 100)
+	check(t.received == 6, "the human's: Damage Received (%d)" % t.received)
+	b.m.w32(MotionVM.g(RoundFlow.G_PHASE_TIME), 5)
+	m.w32(P1 + BattleStats.DAMAGE_KIND, 0)             # FUN_001ddba8's clear (BattleStats.frame_start) after the task
+	t.step(PackedInt32Array([0, 0]))
+	check(t.max_combo == 31 and t.combo == 0.0, "the combo over: its damage the maximum (%d)" % t.max_combo)
+	t.on_damage(4.0, 1)
+	t.step(PackedInt32Array([0, 0]))
+	check(t.max_combo == 31 and t.damage == 35, "a smaller combo keeps it")
+	var s := BoutHarness.new_bout()
+	s.set_mode(GameFlow.MODE_STANDARD)
+	_pair(s)
+	var u := Training.new()
+	u.begin_bout(s.vm)
+	s.vm.on_damage = u.on_damage
+	s.m.wf(P2 + 0x3a04, 1.0)
+	s.m.wf(P2 + 0x3a20, 30.0)
+	s.m.wf(P2 + 0x3a24, 10.0)
+	HitReact.new(s.vm).damage_pool(P2, 100)
+	check(u.damage == 0, "not outside mode 0x1a")
+
+
+func _score() -> void:
+	var t := Training.new()
+	t.frames = 100
+	t.mode_frames = PackedInt32Array([100, 0, 0, 0, 0])
+	t.damage = 1000
+	t.wins = 2
+	check(t.compute_score(0) == 107, "(120 + 20) x (2/3 + 0.1): %d" % t.compute_score(0))
+	t.mode_frames = PackedInt32Array([0, 0, 100, 0, 0])
+	t.impacts = 3
+	t.just = 1
+	check(t.compute_score(0) == mini(int((120 + 20 + 45) * (5.0 / 3.0 + 0.1)), 9999), "HARD x 5/3, impacts x 9: %d" % t.compute_score(0))
+	t.mode_frames = PackedInt32Array([0, 0, 0, 100, 0])
+	check(t.compute_score(0) == int(185 * 0.1), "STAND counts nothing: %d" % t.compute_score(0))
+	t.setting = 600
+	check(t.compute_score(0) == int(185 * 0.1 * 0.5), "x 300 / the setting")
+	t.damage = 99999
+	t.mode_frames = PackedInt32Array([0, 0, 100, 0, 0])
+	check(t.compute_score(0) == Training.SCORE_MAX, "at most 9999")
+	check(Training.new().compute_score(0) == 0, "no frames: 0")
+	var b := _bout(1)
+	b.round.set_phase(2)
+	b.m.w32(P1 + BattleStats.TOTAL + BattleStats.R_GUARDS, 7)     # the human's guards of the game
+	var n := 0
+	while not (b.round.phase() == 3 and b.vm.gs32(RoundFlow.G_PHASE_TIME) == 0) and n < 200:
+		b.training.step(PackedInt32Array([0, 0]))
+		b.round.step()
+		n += 1
+	b.training.damage = 500
+	b.training.step(PackedInt32Array([0, 0]))
+	check(b.training.score == b.training.compute_score(7) and b.training.score > b.training.compute_score(0),
+			"the time-up's phase 3 scores with the guards (%d)" % b.training.score)
+
+
+func _labels() -> void:
+	var b := _bout()
+	var t := b.training
+	b.round.set_phase(2)
+	b.m.w32(P1 + 0x46ec, 2)
+	t.step(PackedInt32Array([0, 0]))
+	check(t.impacts == 1 and t.just == 1, "a just impact counts both")
+	check(t.labels.size() == 1 and t.labels[0].label == 7 and Training.label_text(t.labels[0]) == "JUST IMPACT", "its label")
+	b.m.w32(P1 + 0x46ec, 1 | 0x10)
+	t.step(PackedInt32Array([0, 0]))
+	check(t.impacts == 2 and t.just == 1 and t.queue.size() == 2, "a guard impact and a counter queued")
+	b.m.w32(P1 + 0x46ec, 0)
+	for _i in Training.LABEL_GAP:
+		t.step(PackedInt32Array([0, 0]))
+	check(t.labels.size() == 2 and t.labels[1].label == 6, "the next one 30 frames later")
+	for _i in 12:
+		t.step(PackedInt32Array([0, 0]))
+	check(t.labels.size() == 1 and t.labels[0].label == 6, "and it ends the older one, which fades out")
+	check(Training.label_text({"label": 0, "value": 42}) == "COMBO DAMAGE  42", "COMBO DAMAGE %3d")
+	_label_motion()
+
+
+## FUN_002faee0's motion: a label is drawn where it was, then eases from off screen to its side's x; fading on the right side it
+## moves left by its text's growth; a challenger's stop draws nothing; the labels run in every phase.
+func _label_motion() -> void:
+	var k: float = Training.LABEL_EASE
+	for side in 2:
+		var b := _bout(300, side)
+		var t := b.training
+		t.measure = func(_s: String, scale: float) -> float: return 10.0 * scale
+		t.queue = [[7, 0]]
+		t._messages(false)
+		var l: Dictionary = t.labels[0]
+		check(l.draw == {"x": Training.LABEL_START[side], "alpha": 1.0, "scale": 1.0}, "side %d: drawn at its start" % side)
+		check(l.x == EeMem.f((2.0 * Training.LABEL_START[side] + Training.LABEL_TARGET[side]) * k),
+				"side %d: and eases to its x (%f)" % [side, l.x])
+		l.left = 1
+		t._messages(false)
+		check(l.fading and l.target == Training.LABEL_FADE_TARGET[side] and l.alpha == 1.0, "its life over, it fades")
+		var x: float = l.x
+		t._messages(false)
+		var eased := EeMem.f(EeMem.f(EeMem.f(x + x) + Training.LABEL_FADE_TARGET[side]) * k)
+		var shift := EeMem.f(EeMem.f(10.0 * l.scale) - 10.0) if side == 1 else 0.0
+		check(l.x == EeMem.f(eased - shift) and l.draw.x == x, "side %d: the right side keeps its edge (%f)" % [side, l.x])
+		check(l.alpha == EeMem.f(Training.LABEL_FADE) and l.scale == EeMem.f(1.0 + Training.LABEL_GROW), "dimmer and larger")
+		t._messages(true)
+		check(l.draw.is_empty() and l.alpha == EeMem.f(Training.LABEL_FADE), "a stop: not drawn, not moved")
+		b.round.set_phase(4)
+		x = l.x
+		t.step(PackedInt32Array([0, 0]))
+		check(l.x != x, "the labels move outside the fight's phases")
+
+
+const IDLE := [0, 0]
+
+
+func _fstep(f: GameFlow, pads := IDLE, n := 1) -> void:
+	for _i in n:
+		f.step(PackedInt32Array(pads))
+
+
+## A training game of side `side` in its bout (free play).
+func _training(side := 0) -> GameFlow:
+	var r := GameRng.new()
+	r.seed_all(0x31)
+	var f := GameFlow.new(r)
+	f.training_time = 240
+	f.player = side
+	f.in_game = true
+	f.start_mode(GameFlow.MODE_TRAINING)
+	_fstep(f, IDLE, GameFlow.FADE + 1)
+	var l := f.take_launch()
+	check(l.kind == "select" and l.mode == GameFlow.MODE_TRAINING and l.side == side, "the training's select")
+	f.select_done({"picked": BoutSetup.files("s", "", ""), "sides": [{"id": 1, "k": 0}, {"id": 6, "k": 2}]})
+	_fstep(f, IDLE, Curtain.CLOSE_STEPS + 2)   # the select's exit closes the curtain
+	return f
+
+
+func _flow_bout() -> void:
+	var f := _training(1)
+	check(f.training != null and f.training.seconds == 240 and f.training.setting == 240, "the game's time from the setting")
+	var l := f.take_launch()
+	check(l.kind == "bout" and l.mode == GameFlow.MODE_TRAINING and l.humans == [false, true] and l.training == f.training,
+		"the player against the computer, the Training passed on %s" % [l.get("humans")])
+	check(f.human_pick.id == 6 and l.picked.stage == "s", "the player's pick")
+	var b := BoutHarness.new_bout()
+	_pair(b)
+	b.set_mode(l.mode)
+	b.set_humans(l.humans)
+	b.set_training(l.training)
+	check(b.vm.gs32(RoundFlow.G_LIMIT) == 240 and b.training.human() == P2, "the bout's clock and human")
+	b.round.set_phase(2)
+	for _i in 150:
+		b.round.step()
+	check(f.training.seconds == 237, "the time the bout left (%d)" % f.training.seconds)
+	f.bout_done({"winner": -1})
+	check(f.next_scene == GameFlow.RESULTS, "the match's end: the results")
+	var g := GameFlow.new(GameRng.new())
+	g.training_time = 100
+	g.player = 0
+	g.in_game = true
+	g.start_mode(GameFlow.MODE_TRAINING)
+	check(g.training.seconds == 300, "a setting below 200 gives 300")
+	g.start_mode(GameFlow.MODE_STANDARD)
+	check(g.training == null, "no Training outside the mode")
+
+
+func _flow_challenge() -> void:
+	var f := _training(0)
+	f.take_launch()
+	check(f.can_challenge(1) and not f.can_challenge(0), "CHALLENGER AT TRAINING: the other side may challenge")
+	f.training.seconds = 25
+	_fstep(f, [0, GameFlow.PAD_START])
+	check(f.challenger == 1, "side 1's start stops the bout")
+	f.bout_done({"winner": -1})
+	check(f.scene == GameFlow.BATTLE and f.next_scene < 0, "the stopped bout's end changes nothing")
+	_fstep(f, IDLE, GameFlow.CHALLENGE_FRAMES + GameFlow.FADE + 2)
+	check(f.mode == GameFlow.MODE_VERSUS and f.saved.mode == GameFlow.MODE_TRAINING and f.saved.training != null, "the game kept")
+	check(f.picks[0].id == 1, "the player keeps its fighter")
+	f.select_done({"picked": BoutSetup.files("x", "", ""), "humans": [true, true], "sides": [{"id": 1, "k": 0}, {"id": 9, "k": 0}]})
+	_fstep(f, IDLE, Curtain.CLOSE_STEPS + 2)   # the select's exit closes the curtain
+	f.take_launch()
+	f.bout_done({"winner": 0})
+	check(f.mode == GameFlow.MODE_TRAINING and f.training != null and f.training.seconds == 60, "resumed with 60 s at least")
+	var l := f.take_launch()
+	check(l.kind == "bout" and l.training == f.training and l.picked.stage == "s" and l.humans == [true, false],
+		"the same bout again %s" % [(l.get("picked") as BoutSetup).stage])
+	var g := _training(0)
+	g.challenge_training = false
+	check(not g.can_challenge(1), "CHALLENGER AT TRAINING off")
+
+
+func _flow_results() -> void:
+	var f := _training(0)
+	f.take_launch()
+	f.versus[0].wins = 1
+	f.training.damage = 1234
+	f.training.wins = 3
+	f.training.ko = [0, 41, 7]
+	f.bout_done({"winner": -1})
+	_fstep(f, IDLE, GameFlow.FADE)
+	check(f.scene == GameFlow.RESULTS and f.ranked_results() and f.rank_state == 0 and f.entry == null, "RankTrai's state 0")
+	var arc: GDScript = load("res://game/arcade.gd")
+	var text: String = arc.results_text(f)
+	check(text.contains("Total Damage") and text.contains("1234") and text.contains("00'41\"07") and text.contains("3/0/0"),
+		"the six rows: %s" % text)
+	for _i in GameFlow.TRAIN_TIMERS[0][0]:
+		_fstep(f)
+	check(f.rank_state == 0, "state 0: 50 frames")
+	_fstep(f)
+	check(f.rank_state == GameFlow.TRAIN_ENTRY and f.entry != null and f.entry.mask == NameEntry.MASK_VS, "state 1 arms the VS name entry")
+	check(f.entry_record.id == 1 and f.entry_record.wins == 1, "for the player's fighter and wins")
+	f.entry = null
+	_fstep(f, [GameFlow.PAD_START, 0])
+	check(f.rank_state == GameFlow.TRAIN_ENTRY, "Start is locked for 120 frames")
+	_fstep(f, IDLE, GameFlow.TRAIN_TIMERS[1][1])
+	_fstep(f, [GameFlow.PAD_START, 0])
+	_fstep(f)
+	check(f.rank_state == 2 and f.next_scene == GameFlow.PASSWORD, "then Start cuts it: done in state 2, scene 0x10")
