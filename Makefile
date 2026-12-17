@@ -13,7 +13,8 @@
 #                                   costumes, colours, weapons, motion pack), the select's files, the SE / voice banks, the roster's
 #                                   AI command files (a1, raw); links the streamed audio of `make audio` as remake/assets/audio
 #   make run-release                the game on Godot's release export template (remake/README.md "Speed": less time a game frame
-#                                   than on the editor binary); SCENE=res://viewer/viewer.tscn ARGS="--stage=..." another scene and
+#                                   than on the editor binary), of this machine (macOS, Linux, Windows; TEMPLATES=<the export
+#                                   templates' folder>); SCENE=res://viewer/viewer.tscn ARGS="--stage=..." another scene and
 #                                   its flags, RENDER_THREAD=separate Godot's experimental render thread
 #   make bench / bench-release      a bout's frame times (remake/viewer/frame_bench.gd) on $(GODOT) / on the release template;
 #                                   BENCH_FRAMES, BENCH_SCENE (the viewer's flags), RENDER_THREAD=separate
@@ -37,17 +38,19 @@ AUDIO  ?= $(WORK)/audio_out
 PY     ?= python3 -I
 # this machine's system and its platform name of PLATFORM, for the defaults below
 HOST_OS       := $(shell uname -s)
+HOST_ARCH     := $(shell uname -m)
 HOST_PLATFORM  = $(if $(filter Darwin,$(HOST_OS)),macos,$(if $(filter Linux,$(HOST_OS)),linux,windows))
 GODOT  ?= $(if $(filter Darwin,$(HOST_OS)),/Applications/Godot.app/Contents/MacOS/Godot,godot)
 TEST_JOBS ?=
 TEST_TIMEOUT ?=
 GOLDEN := docs/data/golden_assets.json
 # the release engine: the export template of $(GODOT)'s version (the editor's "Manage Export Templates" installs them), its
-# binary put with links to the project in $(RELEASE)
+# binary put with links to the project in $(RELEASE) (tools/release_engine.py)
 RELEASE       ?= work/release
 GODOT_VERSION  = $(shell $(GODOT) --version | sed -E 's/\.(official|custom_build).*//')
-TEMPLATE_ZIP  ?= $(HOME)/Library/Application Support/Godot/export_templates/$(GODOT_VERSION)/macos.zip
-TEMPLATE_BIN  ?= macos_template.app/Contents/MacOS/godot_macos_release.universal
+TEMPLATES     ?= $(GODOT_DATA)/export_templates/$(GODOT_VERSION)
+# the program in $(RELEASE); on Windows the console wrapper, which prints to the terminal
+RELEASE_BIN    = godot_release$(if $(filter windows,$(HOST_PLATFORM)),.console.exe)
 RENDER_THREAD ?=
 THREAD_ARGS    = $(if $(RENDER_THREAD),--render-thread $(RENDER_THREAD))
 VIEWER_SCENE  := res://viewer/viewer.tscn
@@ -81,7 +84,11 @@ BENCH_UNLOCK  ?= 120
 BENCH_INSTALL ?= 1
 ADB           ?= adb
 # the APK's signature: the keystore of the environment, else the editor's debug keystore (a private build)
-GODOT_DATA      = $(HOME)/$(if $(filter Darwin,$(HOST_OS)),Library/Application Support/Godot,.local/share/godot)
+# Godot's data folder (the export templates, the editor's debug keystore)
+GODOT_DATA_macos   = $(HOME)/Library/Application Support/Godot
+GODOT_DATA_linux   = $(HOME)/.local/share/godot
+GODOT_DATA_windows = $(APPDATA)/Godot
+GODOT_DATA      = $(GODOT_DATA_$(HOST_PLATFORM))
 DEBUG_KEYSTORE ?= $(GODOT_DATA)/keystores/debug.keystore
 ANDROID_SIGN   = GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$${GODOT_ANDROID_KEYSTORE_RELEASE_PATH:-$(DEBUG_KEYSTORE)}" \
                  GODOT_ANDROID_KEYSTORE_RELEASE_USER="$${GODOT_ANDROID_KEYSTORE_RELEASE_USER:-androiddebugkey}" \
@@ -163,21 +170,15 @@ import:
 	$(GODOT) --headless --path remake --import
 
 # The export template takes no --path and no scene argument and looks for the project beside its own file: $(RELEASE) holds
-# the binary and a link to each entry of remake/ (the generated .godot too: run `make import` first).  Another main scene
-# goes through the override.cfg there (empty without SCENE), never in remake/.
+# the binary and a link to each entry of remake/ (the generated .godot too: run `make import` first), on Windows junctions
+# and copies (tools/release_engine.py).  Another main scene goes through the override.cfg there (empty without SCENE), never
+# in remake/.
 release-engine:
-	@test -f "$(TEMPLATE_ZIP)" || { echo "no export template $(TEMPLATE_ZIP): install the export templates of Godot" \
-	  "$(GODOT_VERSION) (the editor: Editor > Manage Export Templates), or set TEMPLATE_ZIP / TEMPLATE_BIN"; exit 1; }
-	@test -d remake/.godot || { echo "remake/.godot is missing: run make import first"; exit 1; }
-	@mkdir -p $(RELEASE)
-	@if [ ! -x $(RELEASE)/godot_release ] || [ "$(TEMPLATE_ZIP)" -nt $(RELEASE)/godot_release ]; then \
-	  unzip -p "$(TEMPLATE_ZIP)" "$(TEMPLATE_BIN)" > $(RELEASE)/godot_release.tmp && chmod +x $(RELEASE)/godot_release.tmp \
-	    && mv $(RELEASE)/godot_release.tmp $(RELEASE)/godot_release; fi
-	@for f in remake/* remake/.godot; do ln -sfn "$$PWD/$$f" "$(RELEASE)/$$(basename $$f)"; done
+	$(PY) tools/release_engine.py --platform $(HOST_PLATFORM) --arch $(HOST_ARCH) --templates "$(TEMPLATES)" remake "$(RELEASE)"
 
 run-release: release-engine
 	@{ [ -z "$(SCENE)" ] || printf '[application]\n\nrun/main_scene="%s"\n' "$(SCENE)"; } > $(RELEASE)/override.cfg
-	cd $(RELEASE) && ./godot_release $(THREAD_ARGS) -- $(ARGS)
+	cd $(RELEASE) && ./$(RELEASE_BIN) $(THREAD_ARGS) -- $(ARGS)
 
 # The export writes the whole package again each time; the streamed audio's QOA copies are cached (work/mobile/audio_cache).
 # The old package is removed first: a failed export leaves no file, which the check reports.
@@ -271,4 +272,4 @@ bench:
 
 bench-release: release-engine
 	@printf '[application]\n\nrun/main_scene="%s"\n' "$(VIEWER_SCENE)" > $(RELEASE)/override.cfg
-	cd $(RELEASE) && SC3_BENCH=$(BENCH_FRAMES) ./godot_release $(THREAD_ARGS) -- $(BENCH_SCENE)
+	cd $(RELEASE) && SC3_BENCH=$(BENCH_FRAMES) ./$(RELEASE_BIN) $(THREAD_ARGS) -- $(BENCH_SCENE)

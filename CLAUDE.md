@@ -30,7 +30,7 @@ make verify                                 # manifest SHA-256 vs docs/data/gold
 make import                                 # copy the converted files (every stage, fighter, weapon and motion pack, the select's, the sounds, the AI command files) into remake/assets and import them in Godot, the textures lossless and pinned (tools/import_pins.py)
 make audio                                  # voice.afs / bgm.afs -> work/dvd/audio_out/audio (WAV); `make import` then links it as remake/assets/audio (the BGM, the voice lines, the jingle)
 make convert                                # make assets + make audio
-make run-release                            # the arcade on Godot's release export template (work/release; SCENE= / ARGS= another scene, RENDER_THREAD=separate the experimental render thread)
+make run-release                            # the arcade on Godot's release export template of this system (macOS, Linux, Windows; work/release, tools/release_engine.py; SCENE= / ARGS= another scene, RENDER_THREAD=separate the experimental render thread)
 make bench                                  # a bout's frame times (remake/viewer/frame_bench.gd, env SC3_BENCH=<frames>); `make bench-release` on the release template; check speed work with both
 make pack                                   # a desktop package in work/pack/<platform> (PLATFORM="macos linux windows", default this system; `make run-pack ARGS=...` runs it); the streamed audio as QOA copies (addons/sc3_export, AudioFile)
 make android                                # the APK (work/mobile/android; `make android-install`); `make android-bench` / `android-bench-run`: a training bout's frame times on the phone

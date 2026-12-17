@@ -31,16 +31,22 @@ make bench             # a bout's frame times on the editor binary; `make bench-
 
 The lines above name the macOS editor binary of Godot 4.7, which is also the Makefile's default.  Another binary or
 system: run that binary the same way, and give it to make as `GODOT=<path>` (`make import GODOT=/usr/local/bin/godot`;
-every target that runs Godot reads it: `import`, `test-godot`, `release-engine`, `bench`, `pack`, `android`, `ios`).  The release template
-of `release-engine` / `run-release` is macOS's (`TEMPLATE_ZIP`, the export templates' `macos.zip`, and `TEMPLATE_BIN`, the
-binary in it); on another system `make pack` / `run-pack` run the release engine ("Exports" below).
+every target that runs Godot reads it: `import`, `test-godot`, `release-engine`, `bench`, `pack`, `android`, `ios`).
+`release-engine` / `run-release` / `bench-release` take the release template of the system they run on (macOS, Linux,
+Windows) from `TEMPLATES=<folder>`, by default Godot's own export templates of the version `GODOT` reports.
 
 ### Speed
 
 The release engine: the editor binary above is Godot's debug build, and the export template of the same version (the editor's
 "Manage Export Templates" installs them) runs the port's GDScript faster.  `make release-engine` puts the template's binary into
 `work/release` beside links to the entries of `remake/` (the template takes no `--path` and no scene argument, and finds the
-project beside its own file; a `SCENE=` goes through an `override.cfg` there), `make run-release` runs it.
+project beside its own file; a `SCENE=` goes through an `override.cfg` there), `make run-release` runs it
+(`tools/release_engine.py`).  On Windows (`make` in Git Bash or MSYS2, `PY="python -I"` if there is no `python3`) the folders
+are junctions and the files copies, and the console wrapper starts the engine, so that its output reaches the terminal.
+Checked: macOS (the picture at a fixed frame rate is the same from a new folder and from one the older `ln` recipe linked);
+the Linux template headless in an x86_64 Debian container (the arcade and the viewer load, no script errors); the Windows
+template under Wine, with Wine's junctions (the arcade loads, `SC3_BENCH` prints its report).  Not run on a Linux or Windows
+machine: the junctions are made by Python's `_winapi.CreateJunction`, which has never run here.
 `RENDER_THREAD=separate` on `run-release`, `bench` and `bench-release` passes `--render-thread separate`: Godot draws on a
 thread of its own, which takes the renderer's draw out of a frame.  It is opt-in, as Godot 4.7 calls that mode experimental
 ("it can lead to project crashes or instability") and prints errors of its own in it: one at the exit (`finalize`), and

@@ -112,8 +112,9 @@ The game starts in **free play**: press **Start** to join. A second player joins
 middle of a match as a challenger. With `-- --coins` after the command, free play is off and the coin keys add credits.
 
 For better speed, `make run-release` runs the game on Godot's release engine instead of the editor's. It needs Godot's
-export templates, which the editor installs from **Editor → Manage Export Templates**, and it is set up for macOS. On
-other systems, [build a package](#building-packages): it runs on the same release engine.
+export templates, which the editor installs from **Editor → Manage Export Templates**. It is tested on macOS; the Linux
+engine only without a screen, in a container. Under WSL it runs the Linux engine; for Windows' own engine, tried only
+under Wine, see [remake/README.md](remake/README.md#speed).
 
 ### Controls
 
@@ -271,9 +272,8 @@ If you built [packages](#building-packages), build them again.
 ## Troubleshooting
 
 * **No music or voices.** The audio was not converted: run `make audio`, then `make import`.
-* **The game runs slowly.** Try `make run-release` (macOS) or a [package](#building-packages), and close other heavy
-  programs. The game logic is limited by the
-  speed of one processor core.
+* **The game runs slowly.** Try `make run-release` or a [package](#building-packages), and close other heavy
+  programs. The game logic is limited by the speed of one processor core.
 * **A screen says the renderer is not supported.** The remake needs Godot's Forward+ renderer, that is a graphics card with
   Vulkan or Metal; update your graphics drivers.
 * **`No module named 'numpy'`** (or `'PIL'`). The virtual environment is not active: run `source .venv/bin/activate`.
