@@ -695,7 +695,10 @@ Phase 0xa's reload starts it when the colour's share is 0, with the word -1 when
 
 Ported: `remake/engine/curtain.gd` (`Curtain`), `GameFlow.curtain` stepped after the scene's update (the select's exit
 `select_done` / `select_closed`, the Legend battle load `legend_intro`),
-`ScreenFade.stop_curtain` from the battle load, `game/curtain_view.gd` draws it in the arcade's layer under the fades.
+`ScreenFade.stop_curtain` from the battle load, `game/curtain_view.gd` draws it in the arcade's layer under the fades; in a
+window wider than 4:3 (the remake's own) each row beside the frame takes the cover of the frame's column on its side, so the
+closed curtain hides the whole picture (`CurtainView.quads`; a port fix of 2026-12-17: it covered the 4:3 frame alone, and the
+select's 3D showed beside it at the select's exit).
 `tests/test_curtain.gd`, `tests/test_game_flow.gd` (`_select_curtain`), `tests/test_battle_load.gd`, `tests/test_legend_flow.gd`.
 The port's select sees the curtain closed the frame after it closes, since the scene's update runs before the tasks (the
 game's task order is not read) [L]. Not ported: the context-2 rectangles, the select's last-frame sprite and FUN_001f1080's end

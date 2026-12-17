@@ -409,12 +409,13 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
 
 * The game's frame is 4:3 and every 2D layer fits it; the 3D keeps the game's vertical angle and its readers take the
   viewport's height for the game's 448 lines. A window wider than 4:3 (a phone held sideways, a desktop) shows more of the 3D
-  beside the frame. A narrower one (a foldable's inner screen, a tablet held upright) gets a 4:3 viewport at its own width,
-  letterboxed at 1:1 between black bars (the root window's content scale, `ScreenFit.content_size`): the 2D frame and the 3D
-  stay one picture, the touch controls stand over its lower corners, the pause button in the top bar's right corner (drawn
-  inside the bar where it has room, at the screen's top edge where it has not), START in the bottom bar's middle (where the
-  bar holds it, else over the diamond); each bar drawn by a viewport of its own on the window (`TouchView.bar_rect`); a touch
-  elsewhere in a bar reaches no control.
+  beside the frame; the screen's covers hide it too (the fades and the cross-fade over the whole window, the curtain's rows
+  beside the frame as the frame's edge columns, `CurtainView.quads`). A narrower one (a foldable's inner screen, a tablet
+  held upright) gets a 4:3 viewport at its own width, letterboxed at 1:1 between black bars (the root window's content scale,
+  `ScreenFit.content_size`): the 2D frame and the 3D stay one picture, the touch controls stand over its lower corners, the
+  pause button in the top bar's right corner (drawn inside the bar where it has room, at the screen's top edge where it has
+  not), START in the bottom bar's middle (where the bar holds it, else over the diamond); each bar drawn by a viewport of its
+  own on the window (`TouchView.bar_rect`); a touch elsewhere in a bar reaches no control.
 * DEVICE OPTIONS' SCREEN group: FRAME WIDE / 4:3 (4:3 blacks out the 3D beside the frame: over the arcade's screens, fades and
   the scenes, under the menus, whose options are wider than the frame, and the touch controls, which keep their places beside
   it) and 3D SCALE 50 .. 100 % of the width and height (`Viewport.scaling_3d_scale`: the 3D drawn on fewer pixels and
