@@ -22,9 +22,11 @@
 #                                   bout's frame times, viewer/frame_bench.gd), installed, run and its report taken from the log
 #   make ios                        the Xcode project ("iOS") in $(MOBILE)/ios, built unsigned (IOS_SDK: iphoneos, the link checked;
 #                                   iphonesimulator needs a template with an arm64 simulator library, remake/README.md "Exports")
-#   make pack / run-pack            the project exported into one pck as the phones get it (work/pack: the imported assets, the raw
-#                                   files, the streamed audio in QOA, remake/export_presets.cfg "Desktop pack"), run on the release
-#                                   template (ARGS= the arcade's flags)
+#   make pack / run-pack            a ready-to-run desktop package (the release engine and the game's files: the imported assets,
+#                                   the raw files, the streamed audio in QOA) in work/pack/<platform>, of PLATFORM: macos, linux
+#                                   or windows, one or several; default: this machine's.  The presets "macOS" (universal),
+#                                   "Linux" and "Windows Desktop" (x86_64) of remake/export_presets.cfg; each needs Godot's export
+#                                   templates.  run-pack runs this machine's package (ARGS= the arcade's flags)
 
 WORK   ?= work/dvd
 OUT    ?= $(WORK)/assets
@@ -33,7 +35,10 @@ A2     ?= $(WORK)/ex/a2
 EXE    ?= $(WORK)/iso/SC3AC10.BIN
 AUDIO  ?= $(WORK)/audio_out
 PY     ?= python3 -I
-GODOT  ?= /Applications/Godot.app/Contents/MacOS/Godot
+# this machine's system and its platform name of PLATFORM, for the defaults below
+HOST_OS       := $(shell uname -s)
+HOST_PLATFORM  = $(if $(filter Darwin,$(HOST_OS)),macos,$(if $(filter Linux,$(HOST_OS)),linux,windows))
+GODOT  ?= $(if $(filter Darwin,$(HOST_OS)),/Applications/Godot.app/Contents/MacOS/Godot,godot)
 TEST_JOBS ?=
 TEST_TIMEOUT ?=
 GOLDEN := docs/data/golden_assets.json
@@ -49,7 +54,16 @@ VIEWER_SCENE  := res://viewer/viewer.tscn
 BENCH_FRAMES  ?= 900
 BENCH_SCENE   ?= --training --camera=bout
 PACK_DIR      ?= work/pack
-PACK           = $(PACK_DIR)/sc3.pck
+PLATFORM      ?= $(HOST_PLATFORM)
+PACK_UNKNOWN   = $(filter-out macos linux windows,$(PLATFORM))
+# a .app on macOS, elsewhere a zip: it keeps the program's executable flag whatever system wrote it
+MACOS_PACKAGE    = $(PACK_DIR)/macos/sc3.$(if $(filter Darwin,$(HOST_OS)),app,zip)
+LINUX_PACKAGE    = $(PACK_DIR)/linux/sc3.x86_64
+WINDOWS_PACKAGE  = $(PACK_DIR)/windows/sc3.exe
+# the program of this machine's package (in the .app, one file named after the project)
+RUN_PACK_macos   = "$(PACK_DIR)/macos/sc3.app/Contents/MacOS/"*
+RUN_PACK_linux   = "$(LINUX_PACKAGE)"
+RUN_PACK_windows = "$(WINDOWS_PACKAGE)"
 MOBILE        ?= work/mobile
 APK            = $(MOBILE)/android/sc3.apk
 # BENCH_NOGAME=1: the bench as no game (export_presets.cfg "Android bench, no game": the manifest's android:isGame false, its
@@ -67,7 +81,8 @@ BENCH_UNLOCK  ?= 120
 BENCH_INSTALL ?= 1
 ADB           ?= adb
 # the APK's signature: the keystore of the environment, else the editor's debug keystore (a private build)
-DEBUG_KEYSTORE ?= $(HOME)/Library/Application Support/Godot/keystores/debug.keystore
+GODOT_DATA      = $(HOME)/$(if $(filter Darwin,$(HOST_OS)),Library/Application Support/Godot,.local/share/godot)
+DEBUG_KEYSTORE ?= $(GODOT_DATA)/keystores/debug.keystore
 ANDROID_SIGN   = GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$${GODOT_ANDROID_KEYSTORE_RELEASE_PATH:-$(DEBUG_KEYSTORE)}" \
                  GODOT_ANDROID_KEYSTORE_RELEASE_USER="$${GODOT_ANDROID_KEYSTORE_RELEASE_USER:-androiddebugkey}" \
                  GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD="$${GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD:-android}"
@@ -75,7 +90,7 @@ IOS_SDK       ?= iphoneos
 TESTS  := $(sort $(wildcard tools/test_*.py))
 
 .PHONY: test test-godot extract assets audio convert verify import release-engine run-release bench bench-release pack run-pack \
-        android android-install android-bench android-bench-run ios
+        pack-macos pack-linux pack-windows pack-unknown android android-install android-bench android-bench-run ios
 
 test: test-godot
 	@set -e; for t in $(TESTS); do echo "== $$t"; $(PY) -W error $$t; done
@@ -164,16 +179,34 @@ run-release: release-engine
 	@{ [ -z "$(SCENE)" ] || printf '[application]\n\nrun/main_scene="%s"\n' "$(SCENE)"; } > $(RELEASE)/override.cfg
 	cd $(RELEASE) && ./godot_release $(THREAD_ARGS) -- $(ARGS)
 
-# The export writes the whole pck again each time; the streamed audio's QOA copies are cached (work/mobile/audio_cache).  The
-# release template takes no --main-pack: it runs the pck of its own name beside it, so run-pack links it there as sc3.
-pack:
-	@mkdir -p $(PACK_DIR)
-	$(GODOT) --headless --path remake --export-pack "Desktop pack" "$(abspath $(PACK))"
+# The export writes the whole package again each time; the streamed audio's QOA copies are cached (work/mobile/audio_cache).
+# The old package is removed first: a failed export leaves no file, which the check reports.
+# $(call export_desktop,preset,package)
+define export_desktop
+	@mkdir -p "$(dir $(2))"
+	@rm -rf "$(2)" "$(basename $(2)).pck"
+	$(GODOT) --headless --path remake --export-release "$(1)" "$(abspath $(2))"
+	@test -e "$(2)" || { echo "the export of $(1) failed: no $(2)"; exit 1; }
+endef
 
-run-pack: release-engine
-	@test -f $(PACK) || { echo "no $(PACK): make pack first"; exit 1; }
-	@ln -f $(RELEASE)/godot_release $(PACK_DIR)/sc3
-	cd $(PACK_DIR) && ./sc3 $(THREAD_ARGS) -- $(ARGS)
+# an unknown PLATFORM stops before the first export
+pack: $(if $(PACK_UNKNOWN),pack-unknown,$(addprefix pack-,$(PLATFORM)))
+
+pack-unknown:
+	@echo "make pack: no desktop platform $(PACK_UNKNOWN) (macos, linux, windows); Android: make android, iOS: make ios"; exit 2
+
+pack-macos:
+	$(call export_desktop,macOS,$(MACOS_PACKAGE))
+
+pack-linux:
+	$(call export_desktop,Linux,$(LINUX_PACKAGE))
+
+pack-windows:
+	$(call export_desktop,Windows Desktop,$(WINDOWS_PACKAGE))
+
+run-pack:
+	@test -e $(RUN_PACK_$(HOST_PLATFORM)) || { echo "no package of this machine: make pack first"; exit 1; }
+	$(RUN_PACK_$(HOST_PLATFORM)) $(THREAD_ARGS) -- $(ARGS)
 
 # The APK holds every file (the pck's content) one by one; its .idsig (APK signature v4) would make `adb install` stream the
 # install, which a phone without incremental installs refuses: removed.

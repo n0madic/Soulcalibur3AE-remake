@@ -33,7 +33,7 @@ The lines above name the macOS editor binary of Godot 4.7, which is also the Mak
 system: run that binary the same way, and give it to make as `GODOT=<path>` (`make import GODOT=/usr/local/bin/godot`;
 every target that runs Godot reads it: `import`, `test-godot`, `release-engine`, `bench`, `pack`, `android`, `ios`).  The release template
 of `release-engine` / `run-release` is macOS's (`TEMPLATE_ZIP`, the export templates' `macos.zip`, and `TEMPLATE_BIN`, the
-binary in it); on another system set both to the template of that system.
+binary in it); on another system `make pack` / `run-pack` run the release engine ("Exports" below).
 
 ### Speed
 
@@ -239,7 +239,8 @@ Viewer tests must stop their audio players and wait for the audio server's next 
 ## Exports: the pack, Android, iOS
 
 ```bash
-make pack              # the project in one pck as the phones get it (work/pack/sc3.pck), `make run-pack ARGS="..."` runs it on the release template
+make pack              # this system's desktop package (work/pack/<platform>), `make run-pack ARGS="..."` runs it
+make pack PLATFORM="macos linux windows"   # other systems' packages, one or several, from any system
 make android           # the APK (work/mobile/android/sc3.apk, arm64, release template), `make android-install` puts it on the phone adb sees
 make android-bench     # the bench APK: a minute of a training bout's frame times instead of the arcade; `make android-bench-run` installs it, runs it
                        # BENCH_RUNS (3) times back to back and prints each report and the log's errors (logs, a shot and the memory from 60 s,
@@ -254,7 +255,12 @@ imported assets as their imported products and, by its include filter, the files
 `assets/audio` (2.7 GB of WAV, kept out of the editor's scan by its `.gdignore`) goes in through `addons/sc3_export` as QOA
 copies, `<name>.res` beside each line, about a fifth of the size, the BGM's loop end already set (`engine/audio_file.gd`,
 `AudioFile`: every reader takes the copy first; the copies are cached in `work/mobile/audio_cache`).  The pck is about 2 GB.
-The release template takes no `--main-pack`: `run-pack` links it beside the pck under the pck's name.  The viewer's
+The desktop presets are "macOS" (universal, signed ad hoc, not notarized; a `.app` on a Mac, a `.zip` elsewhere), "Linux"
+and "Windows Desktop" (x86_64, the pck beside the binary; the exe's resources are left as the template's,
+`application/modify_resources` off).  Checked from a Mac: the macOS app and, under Wine, the Windows package draw the title
+screen; in an x86_64 Debian container the Linux package's engine starts headless, reads the pck and loads the game's scripts
+and assets without script errors (no Vulkan there, so nothing drawn; without `libfontconfig` Godot logs an error and has no
+system fonts).  Not run on a Linux or Windows machine.  The viewer's
 `--track=res://assets/track_NNNN.csv` reads the CSV file itself, which the exports import as a translation: in an export it
 finds no track.
 

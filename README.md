@@ -94,8 +94,8 @@ silent apart from its sound effects.
 make import
 ```
 
-The Makefile expects Godot at `/Applications/Godot.app/Contents/MacOS/Godot`, the usual macOS location. If yours is
-somewhere else (or you are on Linux), add its path to every `make` command that runs Godot, for example
+On macOS the Makefile expects Godot at `/Applications/Godot.app/Contents/MacOS/Godot`, the usual location; on Linux it runs
+`godot` from your `PATH`. If yours is somewhere else, add its path to every `make` command that runs Godot, for example
 `make import GODOT=$HOME/bin/Godot_v4.7.2-stable_linux.x86_64`.
 
 ## Playing
@@ -112,7 +112,8 @@ The game starts in **free play**: press **Start** to join. A second player joins
 middle of a match as a challenger. With `-- --coins` after the command, free play is off and the coin keys add credits.
 
 For better speed, `make run-release` runs the game on Godot's release engine instead of the editor's. It needs Godot's
-export templates, which the editor installs from **Editor → Manage Export Templates**, and it is set up for macOS.
+export templates, which the editor installs from **Editor → Manage Export Templates**, and it is set up for macOS. On
+other systems, [build a package](#building-packages): it runs on the same release engine.
 
 ### Controls
 
@@ -158,8 +159,8 @@ restores them:
 * **Solo demos** (演武): one fighter performs their kata alone. The disc has them for 25 fighters; the console shows three
   (Zasalamel, Tira, Setsuka), the remake all 25.
 
-**In the attract loop.** `make run-release` plays them between the attract bouts, each followed by the NAMCO logo. The
-editor's binary leaves them out; add an option after `--`:
+**In the attract loop.** `make run-release` and the [packages](#building-packages) play them between the attract bouts,
+each followed by the NAMCO logo. The editor's binary leaves them out; add an option after `--`:
 
 | Option | What it does |
 | --- | --- |
@@ -167,6 +168,91 @@ editor's binary leaves them out; add an option after `--`:
 | `--console-attract=all` | The exhibition and all 25 solo demos (the release build's default). |
 | `--console-attract=off` | None of them. |
 | `--demo-reel` | Only these scenes, back to back (about 16 minutes a lap). **Left** / **Right** skip to the previous / next one. |
+
+## Building packages
+
+The Makefile can also build the game as a ready-to-run package. Go through steps 1–5 of [Building](#building) first: every
+package is made from the imported project and holds the converted game data, with the music and voices if you converted
+them.
+
+| Platform | Command | Result | Tested |
+| --- | --- | --- | --- |
+| macOS (Apple silicon and Intel) | `make pack PLATFORM=macos` | `work/pack/macos/sc3.app` | On Apple silicon |
+| Linux (x86_64) | `make pack PLATFORM=linux` | `work/pack/linux/`: `sc3.x86_64` and `sc3.pck` | Starts in a container; never on screen |
+| Windows (x86_64) | `make pack PLATFORM=windows` | `work/pack/windows/`: `sc3.exe` and `sc3.pck` | Under Wine on a Mac only |
+| Android (arm64) | `make android` | `work/mobile/android/sc3.apk` | On a Galaxy Z Fold7 |
+| iOS | `make ios` | An Xcode project in `work/mobile/ios` | Build and link only |
+
+First install Godot's export templates, of the same version as Godot itself: in the editor, **Editor → Manage Export
+Templates**. A desktop package and the APK are about 2 GB each, the iOS folder about 4.5 GB, so leave room for them.
+
+### macOS, Linux and Windows
+
+Without `PLATFORM=`, `make pack` builds for the system you are on:
+
+```bash
+make pack
+```
+
+```bash
+make run-pack
+```
+
+`run-pack` starts your system's package. The [game's options](#useful-options) go into `ARGS`, for example
+`make run-pack ARGS="--title"`.
+
+You can also build for the other systems, one or several at once:
+
+```bash
+make pack PLATFORM="macos linux windows"
+```
+
+The music and voices go into a package compressed; the first export converts them, which takes longer. On Linux and Windows
+keep `sc3.pck` beside the program. The macOS app is signed ad hoc and not notarized, so another Mac may ask you to allow it
+first; built on Linux or Windows it comes as `sc3.zip`.
+
+Under WSL, `make pack` builds the Linux package. For Windows itself, build with `PLATFORM=windows` and start
+`work/pack/windows/sc3.exe` from Windows.
+
+### Android
+
+You also need a JDK (17 or newer) and the Android SDK, with both paths set in Godot's editor settings, as
+[Godot's Android export guide](https://docs.godotengine.org/en/stable/tutorials/export/exporting_for_android.html)
+describes. To install from the computer, you need `adb` and a phone with USB debugging turned on.
+
+```bash
+make android
+```
+
+```bash
+make android-install
+```
+
+The APK is signed with the Godot editor's debug key. To use your own, set `GODOT_ANDROID_KEYSTORE_RELEASE_PATH`,
+`GODOT_ANDROID_KEYSTORE_RELEASE_USER` and `GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD`. The phone needs Vulkan. The game
+shows its own [touch controls](remake/README.md#touch-controls) for player 1. On the tested phone it runs below its normal
+speed.
+
+### iOS
+
+You need a Mac with Xcode.
+
+```bash
+make ios
+```
+
+This exports the Xcode project and builds it unsigned, which checks the build but gives nothing you can install. To play on
+a device, open `work/mobile/ios/sc3.xcodeproj` in Xcode, choose your team and a bundle identifier of your own under
+**Signing & Capabilities**, select the device and press **Run**. `make ios` exports the project again, so check these
+settings after a rebuild. The iOS simulator does not work with Godot's official export templates on Apple silicon.
+
+### Output folders and details
+
+Add `PACK_DIR=` or `MOBILE=` to change the output folders (`work/pack`, `work/mobile`), `ADB=` to point at another `adb`,
+`DEBUG_KEYSTORE=` if the Godot editor's debug keystore is not in its usual place, and `GODOT=` as in
+[Building](#building). The packages contain the game's data: keep them for yourself (see [Legal](#legal)). How the exports
+are put together, and the phone benchmark targets, are described in
+[remake/README.md](remake/README.md#exports-the-pack-android-ios).
 
 ## Updating
 
@@ -180,10 +266,13 @@ make convert
 make import
 ```
 
+If you built [packages](#building-packages), build them again.
+
 ## Troubleshooting
 
 * **No music or voices.** The audio was not converted: run `make audio`, then `make import`.
-* **The game runs slowly.** Try `make run-release`, and close other heavy programs. The game logic is limited by the
+* **The game runs slowly.** Try `make run-release` (macOS) or a [package](#building-packages), and close other heavy
+  programs. The game logic is limited by the
   speed of one processor core.
 * **A screen says the renderer is not supported.** The remake needs Godot's Forward+ renderer, that is a graphics card with
   Vulkan or Metal; update your graphics drivers.
