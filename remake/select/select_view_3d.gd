@@ -48,6 +48,14 @@ const FADE_STEP := 0.016666666
 const VOICE_LINE := 2001                  # the motion command PLAY_VOICE_LINE (FUN_0027bc90 [B03 0x27b6d8]): voice id, [variant]
 const CURTAIN_UP := 0.08333333
 const CURTAIN_DOWN := 0.041666664
+## The backdrop's mirror (remake-own: the game draws the 4:3 frame alone, a wider window shows more 3D at the sides, ScreenFit):
+## the Standard background's far layers (0038: node 0's sky plane, node 4's sky layer and bands at z -2966 .. -3004 over
+## x -1877 .. 1801) end inside a 16:9 window, 5 px from its left edge and 29 from its right at 720 lines, over the black of the
+## frame background.  `mirror_backdrop` puts each far layer's mirror image beyond the layers' common left and right edges, so the
+## far picture goes on as its own reflection up to a 5:1 window; seen along -z the images lie beyond the 4:3 frame's edges (its
+## half width 0.47 of the depth, the edges 0.60 / 0.62), and the turned camera of the stage select could see them in the frame,
+## so they show only while the stage select is off (`_backdrop_frame`).
+const BACKDROP_DEPTH := 1000.0             # m: a far layer's every vertex lies beyond it (0038's other draws within 162 m)
 
 var ok := false
 var viewport: SubViewport
@@ -63,6 +71,7 @@ var stage_shade: StageShade
 var lights: StageLights
 var background: StageBackground
 var background_run: StageRun               # the background's own systems (its effect objects and wind; StageRun)
+var backdrop: Array[MeshInstance3D] = []   # the far layers' mirror images (mirror_backdrop)
 var moya: Texture2D                       # select_ui.glb sc3_select.moya[0]: the smoke's 8 x 8 sheet
 var smoke := SelectSmoke.new()
 var bout: Bout = null                     # both previews' fighters (sides 0 / 1, each the other's opponent)
@@ -192,6 +201,97 @@ func _load_background(path: String) -> void:
 	background = st.bg
 	if background:
 		background.bind(world_env.environment)
+	backdrop = mirror_backdrop(st.root)
+
+
+## The far layers' mirror images under `root` (an instanced background whose systems are bound: StageShade's materials, the
+## layers DrawLayers split off): for each surface whose vertices all lie beyond BACKDROP_DEPTH along -z, a child instance of its
+## node holding it reflected about the far layers' common left and right edges (`_mirrored`), with the node's material of that
+## surface, sorting offset and shadow mode.  None for a background without far layers (0039, 0040).
+static func mirror_backdrop(root: Node) -> Array[MeshInstance3D]:
+	var far := []                                   # [node, surface]
+	var lo := INF
+	var hi := -INF
+	for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh == null or mi.has_meta(StageGlow.PASS_META):
+			continue
+		for s in mi.mesh.get_surface_count():
+			if mi.mesh.surface_get_primitive_type(s) != Mesh.PRIMITIVE_TRIANGLES:
+				continue
+			var v: PackedVector3Array = mi.mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX]
+			if v.is_empty() or Array(v).any(func(p: Vector3) -> bool: return p.z > -BACKDROP_DEPTH):
+				continue
+			far.append([mi, s])
+			for p in v:
+				lo = minf(lo, p.x)
+				hi = maxf(hi, p.x)
+	var made: Array[MeshInstance3D] = []
+	for f in far:
+		var mi: MeshInstance3D = f[0]
+		var s: int = f[1]
+		var src := mi.mesh as ArrayMesh
+		var m := ArrayMesh.new()
+		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _mirrored(src.surface_get_arrays(s), [lo, hi]), [], {},
+				src.surface_get_format(s) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS)
+		var w := MeshInstance3D.new()
+		w.name = "%s_mirror_%d" % [mi.name, s]
+		w.mesh = m
+		w.set_surface_override_material(0, mi.get_active_material(s))
+		w.cast_shadow = mi.cast_shadow
+		w.layers = mi.layers
+		w.sorting_use_aabb_center = mi.sorting_use_aabb_center
+		w.sorting_offset = mi.sorting_offset            # the node's slot among the blended layers (its origin, DrawLayers)
+		mi.add_child(w)
+		made.append(w)
+	return made
+
+
+## Surface arrays `a` (triangles) once for each x of `edges`, reflected about the plane x = it: the vertices' x and the normals'
+## and tangents' x (the tangents' sign with them) mirrored, the other attributes as they are, every triangle turned back to face
+## the way it faced.
+static func _mirrored(a: Array, edges: Array) -> Array:
+	var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+	var n := v.size()
+	var normals: Variant = a[Mesh.ARRAY_NORMAL]
+	var tangents: Variant = a[Mesh.ARRAY_TANGENT]
+	var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX] if a[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(n))
+	var out := []
+	out.resize(Mesh.ARRAY_MAX)
+	for k in Mesh.ARRAY_MAX:
+		if a[k] != null and k not in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL, Mesh.ARRAY_TANGENT, Mesh.ARRAY_INDEX]:
+			var copies: Variant = a[k].duplicate()
+			for c in edges.size() - 1:
+				copies.append_array(a[k])
+			out[k] = copies
+	var verts := PackedVector3Array()
+	var nrm := PackedVector3Array()
+	var tng := PackedFloat32Array()
+	var tri := PackedInt32Array()
+	for c in edges.size():
+		var e: float = edges[c]
+		for p in v:
+			verts.append(Vector3(2.0 * e - p.x, p.y, p.z))
+		if normals != null:
+			for q: Vector3 in normals:
+				nrm.append(Vector3(-q.x, q.y, q.z))
+		if tangents != null:
+			for i in n:
+				tng.append_array([-tangents[4 * i], tangents[4 * i + 1], tangents[4 * i + 2], -tangents[4 * i + 3]])
+		for t in range(0, idx.size(), 3):
+			tri.append_array([c * n + idx[t], c * n + idx[t + 2], c * n + idx[t + 1]])
+	out[Mesh.ARRAY_VERTEX] = verts
+	out[Mesh.ARRAY_NORMAL] = nrm if normals != null else null
+	out[Mesh.ARRAY_TANGENT] = tng if tangents != null else null
+	out[Mesh.ARRAY_INDEX] = tri
+	return out
+
+
+## The mirror images show while the stage select is off (the camera looks along -z: they lie beside the 4:3 frame), with their
+## nodes' fade (StageAnim `_fade` writes the nodes' and their layers' transparency, which a child does not inherit).
+func _backdrop_frame() -> void:
+	for w in backdrop:
+		w.visible = not stage_on
+		w.transparency = (w.get_parent() as GeometryInstance3D).transparency
 
 
 ## An arena scene put under `parent` (a view's SubViewport) with its systems (StageAnim, StageTex, StageShade; StageLights and
@@ -627,6 +727,7 @@ func tick() -> void:
 	smoke.draw(camera)
 	var cam := camera.global_transform
 	background_run.frame(stage_anim, camera, SelectPreview.TARGET)
+	_backdrop_frame()
 	stage_tex.step(TICK, camera)
 	for d in sides:                                  # the drawn previews' op-8 UV animations (FighterLight.step_uv)
 		var rig: FighterRig = d.rig

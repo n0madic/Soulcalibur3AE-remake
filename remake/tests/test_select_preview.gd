@@ -65,6 +65,7 @@ func _initialize() -> void:
 	_banks()
 	_motions()
 	_backgrounds()
+	_backdrop()
 	var errors := ErrorCount.new()
 	OS.add_logger(errors)
 	_stage_sky()
@@ -356,6 +357,129 @@ func _backgrounds() -> void:
 				far = maxf(far, (SelectPreview.EYE - box.get_endpoint(i)).z)
 		n.free()
 		check(far > 0.0 and far < SelectView3D.FAR, "background %d: farthest point %.1f m along the view, the far plane %.0f" % [bg, far, SelectView3D.FAR])
+
+
+## Regression: the Standard background's far layers (0038: the sky plane and node 4's layers 3 000 m off) ended inside a 16:9
+## window (a window wider than 4:3 shows more 3D at the sides, ScreenFit): the sky stopped 5 px from its left edge and 29 from its
+## right over the black frame background.  SelectView3D.mirror_backdrop gives each far layer its mirror image beside the
+## layers' common edges: the opaque sky plane reaches the edges of a 16:9, 21:9 and 32:9 window on every row of it, the images
+## keep their layers' attributes, face the camera as their layers do and lie beyond the 4:3 frame's edges, and they show only
+## while the stage select is off (its turned camera could see them in the frame).  The other backgrounds have no far layer.
+const BACKDROP_LAYERS := 4                 # 0038: node 0's sky plane, node 4's layers 0 .. 2
+const WIDE := [16.0 / 9.0, 21.0 / 9.0, 32.0 / 9.0]
+const BACKDROP_ROWS := 10
+const MIRROR_TOL := 1e-3                  # m: a float32's rounding of the reflected x (up to 5 554 m)
+
+
+func _backdrop() -> void:
+	if not ResourceLoader.exists(SelectView3D.SELECT_UI) or not ResourceLoader.exists(SelectView3D.SELECT_MOTIONS):
+		print("select backdrop skipped (run make import)")
+		return
+	var eye := SelectPreview.EYE
+	var t := tan(deg_to_rad(SelectPreview.fov_degrees()) * 0.5)
+	for bg in [38, 39, 40]:
+		if not ResourceLoader.exists(SelectView3D._bg_path(bg)):
+			continue
+		var view := SelectView3D.new(bg)
+		root.add_child(view)
+		var copies := view.backdrop
+		check(copies.size() == (BACKDROP_LAYERS if bg == SelectView3D.BG_STANDARD else 0),
+				"background %d: %d mirrored far layers" % [bg, copies.size()])
+		var lo := INF
+		var hi := -INF
+		for w in copies:
+			for p: Vector3 in _source(w)[Mesh.ARRAY_VERTEX]:
+				lo = minf(lo, p.x)
+				hi = maxf(hi, p.x)
+		for w in copies:
+			var a := _source(w)
+			var b := w.mesh.surface_get_arrays(0)
+			var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+			var m: PackedVector3Array = b[Mesh.ARRAY_VERTEX]
+			var n := v.size()
+			var placed := m.size() == 2 * n
+			for i in n if placed else 0:
+				placed = placed and absf(m[i].x - (2.0 * lo - v[i].x)) < MIRROR_TOL and absf(m[n + i].x - (2.0 * hi - v[i].x)) < MIRROR_TOL \
+						and m[i].y == v[i].y and m[i].z == v[i].z and m[n + i].y == v[i].y and m[n + i].z == v[i].z
+			var uv: PackedVector2Array = a[Mesh.ARRAY_TEX_UV] + a[Mesh.ARRAY_TEX_UV]
+			var col: PackedColorArray = a[Mesh.ARRAY_COLOR] + a[Mesh.ARRAY_COLOR]
+			check(placed and b[Mesh.ARRAY_TEX_UV] == uv and b[Mesh.ARRAY_COLOR] == col,
+					"%s: its layer reflected about x %.2f and %.2f, UVs and colours kept" % [w.name, lo, hi])
+			var outside := true
+			for p in m:
+				outside = outside and absf(p.x - eye.x) >= (eye.z - p.z) * t * 4.0 / 3.0
+			check(outside, "%s lies beyond the 4:3 frame's edges" % w.name)
+			var facing := true
+			var ia: PackedInt32Array = a[Mesh.ARRAY_INDEX]
+			var ib: PackedInt32Array = b[Mesh.ARRAY_INDEX]
+			for k in range(0, ib.size(), 3):
+				var j := k % ia.size()
+				facing = facing and signf(_facing(m[ib[k]], m[ib[k + 1]], m[ib[k + 2]])) == signf(_facing(v[ia[j]], v[ia[j + 1]], v[ia[j + 2]]))
+			check(facing and ib.size() == 2 * ia.size(), "%s faces the camera as its layer does" % w.name)
+		var opaque := 0                                   # the opaque far layers reach the window's edges
+		for mi: MeshInstance3D in view.viewport.find_children("*", "MeshInstance3D", true, false):
+			if mi.mesh == null or copies.has(mi):
+				continue
+			for s in mi.mesh.get_surface_count():
+				var a := mi.mesh.surface_get_arrays(s)
+				var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+				if DrawLayers.layered(mi.mesh.surface_get_material(s)) \
+						or Array(v).any(func(p: Vector3) -> bool: return p.z > -SelectView3D.BACKDROP_DEPTH):
+					continue
+				opaque += 1
+				var tris := _triangles(a)
+				var w := mi.get_node_or_null("%s_mirror_%d" % [mi.name, s]) as MeshInstance3D
+				if w:
+					tris += _triangles(w.mesh.surface_get_arrays(0))
+				var y0 := INF
+				var y1 := -INF
+				for p in v:
+					y0 = minf(y0, p.y)
+					y1 = maxf(y1, p.y)
+				for aspect: float in WIDE:
+					var half := (eye.z - v[0].z) * t * aspect
+					var missed := []
+					for r in BACKDROP_ROWS:
+						var y := y0 + (r + 0.5) / BACKDROP_ROWS * (y1 - y0)
+						for x in [eye.x - half, eye.x + half]:
+							if not tris.any(func(q: Array) -> bool: return Geometry2D.point_is_inside_triangle(Vector2(x, y), q[0], q[1], q[2])):
+								missed.append(Vector2(x, y))
+					check(missed.is_empty(), "background %d %s: the sky covers the edges of a %.2f:1 window (missed %s)" % [
+							bg, mi.name, aspect, missed.slice(0, 3)])
+		check(opaque == (1 if bg == SelectView3D.BG_STANDARD else 0), "background %d: %d opaque far layers" % [bg, opaque])
+		view.stage_on = true
+		view._backdrop_frame()
+		check(copies.all(func(w: MeshInstance3D) -> bool: return not w.visible), "background %d: the images hide in the stage select" % bg)
+		view.stage_on = false
+		view._backdrop_frame()
+		check(copies.all(func(w: MeshInstance3D) -> bool: return w.visible), "background %d: the images show in the fighter select" % bg)
+		view.close()
+		root.remove_child(view)
+		view.free()
+
+
+## A mirror image's layer surface: its index (the image's name) and arrays.
+static func _surface(w: MeshInstance3D) -> int:
+	return String(w.name).get_slice("_mirror_", 1).to_int()
+
+
+static func _source(w: MeshInstance3D) -> Array:
+	return ((w.get_parent() as MeshInstance3D).mesh as ArrayMesh).surface_get_arrays(_surface(w))
+
+
+## The z of a triangle's normal (its facing along the view axis).
+static func _facing(a: Vector3, b: Vector3, c: Vector3) -> float:
+	return (b - a).cross(c - a).z
+
+
+## A surface's triangles in the xy plane.
+static func _triangles(a: Array) -> Array:
+	var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+	var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX]
+	var out := []
+	for k in range(0, idx.size(), 3):
+		out.append([Vector2(v[idx[k]].x, v[idx[k]].y), Vector2(v[idx[k + 1]].x, v[idx[k + 1]].y), Vector2(v[idx[k + 2]].x, v[idx[k + 2]].y)])
+	return out
 
 
 ## Regression: the previews' threaded loads (SelectView3D).  A preview the cursor left before its files came in never fetched its
