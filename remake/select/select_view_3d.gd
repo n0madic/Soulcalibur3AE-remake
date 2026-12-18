@@ -21,7 +21,7 @@ extends SubViewportContainer
 const ASSETS := "res://assets"
 const SELECT_MOTIONS := ASSETS + "/select_motions.glb"
 const SELECT_UI := ASSETS + "/select_ui.glb"
-const BG_STANDARD := 38                   # a2 0038 (modes 1, 0xd), 0039 Legend (0x1b), 0040 training (0x1a): FUN_0026a650
+const BG_STANDARD := 38                   # a2 0038: the select's background in the Standard and versus modes (background_of)
 const NEAR := 0.05
 const FAR := 30000.0                      # the viewer's; the backgrounds' sky planes stand 3 000 m off (z -3004 in 0038)
 const TICK := 1.0 / 59.94
@@ -48,14 +48,25 @@ const FADE_STEP := 0.016666666
 const VOICE_LINE := 2001                  # the motion command PLAY_VOICE_LINE (FUN_0027bc90 [B03 0x27b6d8]): voice id, [variant]
 const CURTAIN_UP := 0.08333333
 const CURTAIN_DOWN := 0.041666664
-## The backdrop's mirror (remake-own: the game draws the 4:3 frame alone, a wider window shows more 3D at the sides, ScreenFit):
-## the Standard background's far layers (0038: node 0's sky plane, node 4's sky layer and bands at z -2966 .. -3004 over
-## x -1877 .. 1801) end inside a 16:9 window, 5 px from its left edge and 29 from its right at 720 lines, over the black of the
-## frame background.  `mirror_backdrop` puts each far layer's mirror image beyond the layers' common left and right edges, so the
-## far picture goes on as its own reflection up to a 5:1 window; seen along -z the images lie beyond the 4:3 frame's edges (its
-## half width 0.47 of the depth, the edges 0.60 / 0.62), and the turned camera of the stage select could see them in the frame,
-## so they show only while the stage select is off (`_backdrop_frame`).
-const BACKDROP_DEPTH := 1000.0             # m: a far layer's every vertex lies beyond it (0038's other draws within 162 m)
+## The backdrops' mirrors (remake-own: the game draws the 4:3 frame alone, a wider window shows more 3D at the sides, ScreenFit):
+## the sheets a background spans the 4:3 frame with end at its sides, which a wider window shows over the black frame background.
+## 0038's far layers (node 0's sky plane, node 4's sky layer and bands at z -2966 .. -3004 over x -1877 .. 1801) end 5 px from a
+## 16:9 window's left edge and 29 from its right at 720 lines; 0039's fog band on the horizon (x -32.8 .. 33.1 at z -38) ends at x
+## 52 and 2522 of a 2560 x 1080 window; 0040's sky, one sheet sloping up towards the eye (y -6.9 at z -56.7, 0.296 per metre: its
+## base, band and cloud layers over x -39.5 .. 39.3, the base narrowing from 35.2 to 22.8 towards the eye), shows its sides rising
+## off the horizon from 16:9 on (the base's far corners at 0.59 of the depth, the clouds' at 0.67).  `mirror_backdrop` puts each
+## such sheet's mirror image beyond its left and right ends, so it goes on as its own reflection; seen along -z the images lie
+## beyond the 4:3 frame's edges (its half width 0.47 of the depth), and the turned camera of the stage select could see them in
+## the frame, so they show only while the stage select is off (`_backdrop_frame`).  BACKDROPS: per background, node name -> groups
+## of its glb surfaces (their indices before DrawLayers' split), each group mirrored as one picture about its ends: 0038's node 4
+## about its sky layer's (its bands, pieces of sky, keep their places beside it, as node 0's plane), 0040's layers each about its
+## own (they end centimetres apart).  0040's glow (surface 4) fades out before its ends; 0039's cloud dome closes over the frame
+## background, its beams end as beams and its multiplying side layers (nodes 38 / 40) draw white.
+const BACKDROPS := {
+	38: {"node_0000": [[0]], "node_0004": [[0, 1, 2]]},
+	39: {"node_0000": [[0]]},
+	40: {"node_0001": [[0], [1], [2], [3], [5]]},
+}
 
 var ok := false
 var viewport: SubViewport
@@ -71,7 +82,8 @@ var stage_shade: StageShade
 var lights: StageLights
 var background: StageBackground
 var background_run: StageRun               # the background's own systems (its effect objects and wind; StageRun)
-var backdrop: Array[MeshInstance3D] = []   # the far layers' mirror images (mirror_backdrop)
+var background_id := BG_STANDARD          # the a2 slot of the background (background_of)
+var backdrop: Array[MeshInstance3D] = []   # the sheets' mirror images (mirror_backdrop)
 var moya: Texture2D                       # select_ui.glb sc3_select.moya[0]: the smoke's 8 x 8 sheet
 var smoke := SelectSmoke.new()
 var bout: Bout = null                     # both previews' fighters (sides 0 / 1, each the other's opponent)
@@ -94,8 +106,9 @@ var sound: SoundSE                        # the previews' voice banks (sides 0 /
 var voice_players: Array[AudioStreamPlayer] = []   # per side: its voice lines, centred (the key-on's pan 0)
 
 
-## The view for game mode background `bg` (38 / 39 / 40).
+## The view on the background of a2 slot `bg` (background_of: 38 / 39 / 40 in the arcade's modes).
 func _init(bg := BG_STANDARD) -> void:
+	background_id = bg
 	stretch = true
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -110,7 +123,7 @@ func _init(bg := BG_STANDARD) -> void:
 			return
 	_load_select()
 	_setup_world()
-	_load_background(_bg_path(bg))
+	_load_background(bg)
 	if moya:
 		smoke.bind(viewport, moya)
 	if GameFlow.current:                                # the game's one state of each generator: the flow's
@@ -135,6 +148,27 @@ func _init(bg := BG_STANDARD) -> void:
 	curtain_rect.color = Color(0, 0, 0, 0)
 	add_child(curtain_rect)
 	ok = true
+
+
+## FUN_0026a650 [B03 0x26a650] + 0x26: the a2 slot of the select's 3D background in game mode `mode` (DAT_0041971e), which
+## sc3_scene0b_init_battle_load loads: 0039 in the modes 0x15, 0x19 and 0x1b (Legend), 0040 in 3, 0xb and 0x1a (training), 0041
+## in 0x18, 0042 in 0x16, 0043 in 7 and 8, 0038 in the others (Standard, versus); in mode 0x14 by its sub-mode `sub`
+## (DAT_00419724): 0042 for 1, 0039 for 2 and 3, else 0038.  [C code]
+static func background_of(mode: int, sub := 0) -> int:
+	match mode:
+		3, 0xb, 0x1a:
+			return BG_STANDARD + 2
+		7, 8:
+			return BG_STANDARD + 5
+		0x14:
+			return BG_STANDARD + (4 if sub == 1 else 1 if sub == 2 or sub == 3 else 0)
+		0x15, 0x19, 0x1b:
+			return BG_STANDARD + 1
+		0x16:
+			return BG_STANDARD + 4
+		0x18:
+			return BG_STANDARD + 3
+	return BG_STANDARD
 
 
 static func _bg_path(bg: int) -> String:
@@ -187,11 +221,11 @@ func _setup_world() -> void:
 	camera.look_at_from_position(SelectPreview.EYE, SelectPreview.TARGET, Vector3.UP)
 
 
-func _load_background(path: String) -> void:
+func _load_background(bg: int) -> void:
 	var root := StageRun.arcade_root()
 	if root:
 		root.scale = StageWind.SCALE_SELECT     # the select's init (sc3_scene0b_init_battle_load) blows at 1 before any battle
-	var st := instance_stage(load(path) as PackedScene, viewport, -1, root)
+	var st := instance_stage(load(_bg_path(bg)) as PackedScene, viewport, -1, root)
 	background_run = st.run
 	background_run.view(camera)
 	stage_anim = st.anim
@@ -201,55 +235,120 @@ func _load_background(path: String) -> void:
 	background = st.bg
 	if background:
 		background.bind(world_env.environment)
-	backdrop = mirror_backdrop(st.root)
+	backdrop = mirror_backdrop(st.root, BACKDROPS.get(bg, {}))
 
 
-## The far layers' mirror images under `root` (an instanced background whose systems are bound: StageShade's materials, the
-## layers DrawLayers split off): for each surface whose vertices all lie beyond BACKDROP_DEPTH along -z, a child instance of its
-## node holding it reflected about the far layers' common left and right edges (`_mirrored`), with the node's material of that
-## surface, sorting offset and shadow mode.  None for a background without far layers (0039, 0040).
-static func mirror_backdrop(root: Node) -> Array[MeshInstance3D]:
-	var far := []                                   # [node, surface]
-	var lo := INF
-	var hi := -INF
-	for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
-		if mi.mesh == null or mi.has_meta(StageGlow.PASS_META):
-			continue
-		for s in mi.mesh.get_surface_count():
-			if mi.mesh.surface_get_primitive_type(s) != Mesh.PRIMITIVE_TRIANGLES:
-				continue
-			var v: PackedVector3Array = mi.mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX]
-			if v.is_empty() or Array(v).any(func(p: Vector3) -> bool: return p.z > -BACKDROP_DEPTH):
-				continue
-			far.append([mi, s])
-			for p in v:
-				lo = minf(lo, p.x)
-				hi = maxf(hi, p.x)
+## The sheets' mirror images under `root` (an instanced background whose systems are bound: StageShade's materials, the layers
+## DrawLayers split off): for each surface of `sheets` (BACKDROPS' entry) a child instance of the node or layer that draws it
+## (`_drawn_at`), holding the surface reflected about its group's left and right ends (`_ends`, `_mirrored`), with that
+## instance's material of the surface, sorting offset and shadow mode.
+static func mirror_backdrop(root: Node, sheets: Dictionary) -> Array[MeshInstance3D]:
 	var made: Array[MeshInstance3D] = []
-	for f in far:
-		var mi: MeshInstance3D = f[0]
-		var s: int = f[1]
-		var src := mi.mesh as ArrayMesh
-		var m := ArrayMesh.new()
-		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _mirrored(src.surface_get_arrays(s), [lo, hi]), [], {},
-				src.surface_get_format(s) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS)
-		var w := MeshInstance3D.new()
-		w.name = "%s_mirror_%d" % [mi.name, s]
-		w.mesh = m
-		w.set_surface_override_material(0, mi.get_active_material(s))
-		w.cast_shadow = mi.cast_shadow
-		w.layers = mi.layers
-		w.sorting_use_aabb_center = mi.sorting_use_aabb_center
-		w.sorting_offset = mi.sorting_offset            # the node's slot among the blended layers (its origin, DrawLayers)
-		mi.add_child(w)
-		made.append(w)
+	for node_name: String in sheets:
+		var node := root.find_child(node_name, true, false) as MeshInstance3D
+		for group: Array in (sheets[node_name] if node else []):
+			var parts := group.map(func(k: int) -> Array: return _drawn_at(node, k))
+			var ends := _ends(parts.map(func(at: Array) -> Array: return (at[0].mesh as ArrayMesh).surface_get_arrays(at[1])))
+			for i in parts.size():
+				var mi: MeshInstance3D = parts[i][0]
+				var s: int = parts[i][1]
+				var src := mi.mesh as ArrayMesh
+				var m := ArrayMesh.new()
+				m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _mirrored(src.surface_get_arrays(s), ends[i]), [], {},
+						src.surface_get_format(s) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS)
+				var w := MeshInstance3D.new()
+				w.name = "%s_mirror_%d" % [mi.name, s]
+				w.mesh = m
+				w.set_surface_override_material(0, mi.get_active_material(s))
+				w.cast_shadow = mi.cast_shadow
+				w.layers = mi.layers
+				w.sorting_use_aabb_center = mi.sorting_use_aabb_center
+				w.sorting_offset = mi.sorting_offset    # the surface's slot among the blended layers (DrawLayers)
+				mi.add_child(w)
+				made.append(w)
 	return made
 
 
-## Surface arrays `a` (triangles) once for each x of `edges`, reflected about the plane x = it: the vertices' x and the normals'
-## and tangents' x (the tangents' sign with them) mirrored, the other attributes as they are, every triangle turned back to face
-## the way it faced.
-static func _mirrored(a: Array, edges: Array) -> Array:
+## The instance that draws glb surface `s` of mesh node `node` after DrawLayers' split, and the surface's index in its mesh: the
+## layer it went to (SURFACE_META), else the node, whose mesh kept its other surfaces in their order.
+static func _drawn_at(node: MeshInstance3D, s: int) -> Array:
+	var moved := 0
+	for c in node.get_children():
+		if c is MeshInstance3D and c.has_meta(DrawLayers.SURFACE_META):
+			var k: int = c.get_meta(DrawLayers.SURFACE_META)
+			if k == s:
+				return [c, 0]
+			if k < s:
+				moved += 1
+	return [node, s - moved]
+
+
+## Per vertex of each of the surface arrays `parts` (triangles: a group mirrored as one picture), the group's left and right ends
+## where the vertex lies across x: the least and greatest x of the group's triangles' cuts by the plane through the vertex that
+## holds the x axis and runs along the group (`_along`).  A sheet at one depth ends at one x on each side, 0040's sloping layers
+## along the lines of their ends (its base narrows towards the eye).  Per part [left ends, right ends].
+static func _ends(parts: Array) -> Array:
+	var verts := PackedVector3Array()
+	for a: Array in parts:
+		verts.append_array(a[Mesh.ARRAY_VERTEX])
+	var along := _along(verts)
+	var edges := []                                 # every triangle edge of the group: [x, place] at both ends
+	for a: Array in parts:
+		var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+		var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX] if a[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(v.size()))
+		for t in range(0, idx.size(), 3):
+			for e in 3:
+				var p := v[idx[t + e]]
+				var q := v[idx[t + (e + 1) % 3]]
+				edges.append([p.x, along.dot(Vector2(p.y, p.z)), q.x, along.dot(Vector2(q.y, q.z))])
+	var at := {}                                    # place across x -> Vector2(left end, right end) there
+	var out := []
+	for a: Array in parts:
+		var left := PackedFloat64Array()
+		var right := PackedFloat64Array()
+		for p: Vector3 in a[Mesh.ARRAY_VERTEX]:
+			var k := along.dot(Vector2(p.y, p.z))
+			if not at.has(k):
+				var lo := INF
+				var hi := -INF
+				for e: Array in edges:
+					var dj: float = e[1] - k
+					var dk: float = e[3] - k
+					if dj * dk > 0.0:
+						continue                        # the edge lies on one side of the plane
+					var xs: Array = [e[0], e[2]] if dj == dk else [lerpf(e[0], e[2], dj / (dj - dk))]
+					for x: float in xs:
+						lo = minf(lo, x)
+						hi = maxf(hi, x)
+				at[k] = Vector2(lo, hi)
+			left.append(at[k].x)
+			right.append(at[k].y)
+		out.append([left, right])
+	return out
+
+
+## The way a group of vertices `v` runs across x: the principal direction of their (y, z) (a sheet at one depth: y; 0040's
+## sloping one: up its slope).
+static func _along(v: PackedVector3Array) -> Vector2:
+	var mean := Vector2.ZERO
+	for p in v:
+		mean += Vector2(p.y, p.z)
+	mean /= maxf(v.size(), 1)
+	var cyy := 0.0
+	var czz := 0.0
+	var cyz := 0.0
+	for p in v:
+		var q := Vector2(p.y, p.z) - mean
+		cyy += q.x * q.x
+		czz += q.y * q.y
+		cyz += q.x * q.y
+	return Vector2.from_angle(0.5 * atan2(2.0 * cyz, cyy - czz))
+
+
+## Surface arrays `a` (triangles) once for each of `ends` (per vertex the x it is reflected about, `_ends`), reflected about
+## them: the vertices' x and the normals' and tangents' x (the tangents' sign with them) mirrored, the other attributes as they
+## are, every triangle turned back to face the way it faced.
+static func _mirrored(a: Array, ends: Array) -> Array:
 	var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
 	var n := v.size()
 	var normals: Variant = a[Mesh.ARRAY_NORMAL]
@@ -260,17 +359,17 @@ static func _mirrored(a: Array, edges: Array) -> Array:
 	for k in Mesh.ARRAY_MAX:
 		if a[k] != null and k not in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL, Mesh.ARRAY_TANGENT, Mesh.ARRAY_INDEX]:
 			var copies: Variant = a[k].duplicate()
-			for c in edges.size() - 1:
+			for c in ends.size() - 1:
 				copies.append_array(a[k])
 			out[k] = copies
 	var verts := PackedVector3Array()
 	var nrm := PackedVector3Array()
 	var tng := PackedFloat32Array()
 	var tri := PackedInt32Array()
-	for c in edges.size():
-		var e: float = edges[c]
-		for p in v:
-			verts.append(Vector3(2.0 * e - p.x, p.y, p.z))
+	for c in ends.size():
+		var e: PackedFloat64Array = ends[c]
+		for i in n:
+			verts.append(Vector3(2.0 * e[i] - v[i].x, v[i].y, v[i].z))
 		if normals != null:
 			for q: Vector3 in normals:
 				nrm.append(Vector3(-q.x, q.y, q.z))

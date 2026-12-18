@@ -359,16 +359,20 @@ func _backgrounds() -> void:
 		check(far > 0.0 and far < SelectView3D.FAR, "background %d: farthest point %.1f m along the view, the far plane %.0f" % [bg, far, SelectView3D.FAR])
 
 
-## Regression: the Standard background's far layers (0038: the sky plane and node 4's layers 3 000 m off) ended inside a 16:9
-## window (a window wider than 4:3 shows more 3D at the sides, ScreenFit): the sky stopped 5 px from its left edge and 29 from its
-## right over the black frame background.  SelectView3D.mirror_backdrop gives each far layer its mirror image beside the
-## layers' common edges: the opaque sky plane reaches the edges of a 16:9, 21:9 and 32:9 window on every row of it, the images
-## keep their layers' attributes, face the camera as their layers do and lie beyond the 4:3 frame's edges, and they show only
-## while the stage select is off (its turned camera could see them in the frame).  The other backgrounds have no far layer.
-const BACKDROP_LAYERS := 4                 # 0038: node 0's sky plane, node 4's layers 0 .. 2
+## Regression: the backgrounds' sheets ended inside windows wider than 4:3 (which show more 3D at the sides, ScreenFit) over the
+## black frame background: 0038's far layers (the sky plane and node 4's layers 3 000 m off) 5 px from a 16:9 window's left edge
+## and 29 from its right, 0039's fog band on the horizon at x 52 and 2522 of a 2560 x 1080 window, and 0040's sloping sky's
+## sides rose off the horizon from 16:9 on.  SelectView3D.mirror_backdrop gives each sheet of BACKDROPS its mirror image beyond
+## its group's ends: a sheet mirrored about its own ends goes on from them without a gap up to a 32:9 window's edges on every
+## row of the screen it shows, 0038's node 4 mirrors about its sky layer's ends, the images keep their layers' attributes, face
+## the camera as their layers do and lie beyond the 4:3 frame's edges, and they show only while the stage select is off (its
+## turned camera could see them in the frame).
+const BACKDROP_COPIES := {38: 4, 39: 1, 40: 5}
 const WIDE := [16.0 / 9.0, 21.0 / 9.0, 32.0 / 9.0]
-const BACKDROP_ROWS := 10
+const BACKDROP_ROWS := 24                 # the screen rows a sheet's continuation is checked on
 const MIRROR_TOL := 1e-3                  # m: a float32's rounding of the reflected x (up to 5 554 m)
+const SPAN_TOL := 1e-5                    # the screen's u: two triangles' cuts of a row that meet
+const NEAR_DEPTH := 0.05                  # m: a triangle with a vertex nearer the eye's plane is left out (0040's sheet runs over it)
 
 
 func _backdrop() -> void:
@@ -377,20 +381,14 @@ func _backdrop() -> void:
 		return
 	var eye := SelectPreview.EYE
 	var t := tan(deg_to_rad(SelectPreview.fov_degrees()) * 0.5)
+	var edge: float = t * WIDE.max()                   # the widest window's half width on the screen (u = x / depth)
 	for bg in [38, 39, 40]:
 		if not ResourceLoader.exists(SelectView3D._bg_path(bg)):
 			continue
 		var view := SelectView3D.new(bg)
 		root.add_child(view)
 		var copies := view.backdrop
-		check(copies.size() == (BACKDROP_LAYERS if bg == SelectView3D.BG_STANDARD else 0),
-				"background %d: %d mirrored far layers" % [bg, copies.size()])
-		var lo := INF
-		var hi := -INF
-		for w in copies:
-			for p: Vector3 in _source(w)[Mesh.ARRAY_VERTEX]:
-				lo = minf(lo, p.x)
-				hi = maxf(hi, p.x)
+		check(copies.size() == BACKDROP_COPIES[bg], "background %d: %d mirrored sheets" % [bg, copies.size()])
 		for w in copies:
 			var a := _source(w)
 			var b := w.mesh.surface_get_arrays(0)
@@ -399,12 +397,12 @@ func _backdrop() -> void:
 			var n := v.size()
 			var placed := m.size() == 2 * n
 			for i in n if placed else 0:
-				placed = placed and absf(m[i].x - (2.0 * lo - v[i].x)) < MIRROR_TOL and absf(m[n + i].x - (2.0 * hi - v[i].x)) < MIRROR_TOL \
+				placed = placed and m[i].x <= v[i].x and m[n + i].x >= v[i].x \
 						and m[i].y == v[i].y and m[i].z == v[i].z and m[n + i].y == v[i].y and m[n + i].z == v[i].z
 			var uv: PackedVector2Array = a[Mesh.ARRAY_TEX_UV] + a[Mesh.ARRAY_TEX_UV]
 			var col: PackedColorArray = a[Mesh.ARRAY_COLOR] + a[Mesh.ARRAY_COLOR]
 			check(placed and b[Mesh.ARRAY_TEX_UV] == uv and b[Mesh.ARRAY_COLOR] == col,
-					"%s: its layer reflected about x %.2f and %.2f, UVs and colours kept" % [w.name, lo, hi])
+					"%s: its layer reflected to its left and right, y and z, UVs and colours kept" % w.name)
 			var outside := true
 			for p in m:
 				outside = outside and absf(p.x - eye.x) >= (eye.z - p.z) * t * 4.0 / 3.0
@@ -416,37 +414,15 @@ func _backdrop() -> void:
 				var j := k % ia.size()
 				facing = facing and signf(_facing(m[ib[k]], m[ib[k + 1]], m[ib[k + 2]])) == signf(_facing(v[ia[j]], v[ia[j + 1]], v[ia[j + 2]]))
 			check(facing and ib.size() == 2 * ia.size(), "%s faces the camera as its layer does" % w.name)
-		var opaque := 0                                   # the opaque far layers reach the window's edges
-		for mi: MeshInstance3D in view.viewport.find_children("*", "MeshInstance3D", true, false):
-			if mi.mesh == null or copies.has(mi):
-				continue
-			for s in mi.mesh.get_surface_count():
-				var a := mi.mesh.surface_get_arrays(s)
-				var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
-				if DrawLayers.layered(mi.mesh.surface_get_material(s)) \
-						or Array(v).any(func(p: Vector3) -> bool: return p.z > -SelectView3D.BACKDROP_DEPTH):
-					continue
-				opaque += 1
-				var tris := _triangles(a)
-				var w := mi.get_node_or_null("%s_mirror_%d" % [mi.name, s]) as MeshInstance3D
-				if w:
-					tris += _triangles(w.mesh.surface_get_arrays(0))
-				var y0 := INF
-				var y1 := -INF
-				for p in v:
-					y0 = minf(y0, p.y)
-					y1 = maxf(y1, p.y)
-				for aspect: float in WIDE:
-					var half := (eye.z - v[0].z) * t * aspect
-					var missed := []
-					for r in BACKDROP_ROWS:
-						var y := y0 + (r + 0.5) / BACKDROP_ROWS * (y1 - y0)
-						for x in [eye.x - half, eye.x + half]:
-							if not tris.any(func(q: Array) -> bool: return Geometry2D.point_is_inside_triangle(Vector2(x, y), q[0], q[1], q[2])):
-								missed.append(Vector2(x, y))
-					check(missed.is_empty(), "background %d %s: the sky covers the edges of a %.2f:1 window (missed %s)" % [
-							bg, mi.name, aspect, missed.slice(0, 3)])
-		check(opaque == (1 if bg == SelectView3D.BG_STANDARD else 0), "background %d: %d opaque far layers" % [bg, opaque])
+		var sheets: Dictionary = SelectView3D.BACKDROPS.get(bg, {})
+		for node_name: String in sheets:
+			var node := view.viewport.find_child(node_name, true, false) as MeshInstance3D
+			for group: Array in sheets[node_name]:
+				var parts := group.map(func(k: int) -> Array: return SelectView3D._drawn_at(node, k))
+				if parts.size() > 1:
+					_group_ends(parts, bg, node_name)
+				else:
+					_goes_on(parts[0], bg, eye, edge)
 		view.stage_on = true
 		view._backdrop_frame()
 		check(copies.all(func(w: MeshInstance3D) -> bool: return not w.visible), "background %d: the images hide in the stage select" % bg)
@@ -456,6 +432,102 @@ func _backdrop() -> void:
 		view.close()
 		root.remove_child(view)
 		view.free()
+
+
+## A group mirrored as one picture at one depth (0038's node 4): each of its layers' images reflected about the group's least and
+## greatest x.
+func _group_ends(parts: Array, bg: int, node_name: String) -> void:
+	var lo := INF
+	var hi := -INF
+	for at: Array in parts:
+		for p: Vector3 in (at[0].mesh as ArrayMesh).surface_get_arrays(at[1])[Mesh.ARRAY_VERTEX]:
+			lo = minf(lo, p.x)
+			hi = maxf(hi, p.x)
+	for at: Array in parts:
+		var w := _image(at)
+		var v: PackedVector3Array = (at[0].mesh as ArrayMesh).surface_get_arrays(at[1])[Mesh.ARRAY_VERTEX]
+		var m: PackedVector3Array = w.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] if w else PackedVector3Array()
+		var n := v.size()
+		var about := m.size() == 2 * n
+		for i in n if about else 0:
+			about = about and absf(m[i].x - (2.0 * lo - v[i].x)) < MIRROR_TOL and absf(m[n + i].x - (2.0 * hi - v[i].x)) < MIRROR_TOL
+		check(about, "background %d %s: %s reflected about its group's ends x %.2f and %.2f" % [bg, node_name, at[0].name, lo, hi])
+
+
+## A sheet mirrored about its own ends goes on from them: on every row of the screen it crosses, its image and it cover the
+## screen from where it ends out to the widest window's edges (`edge`), with no gap at the seam.
+func _goes_on(at: Array, bg: int, eye: Vector3, edge: float) -> void:
+	var w := _image(at)
+	if w == null:
+		check(false, "background %d: %s has its mirror image" % [bg, at[0].name])
+		return
+	var xf := _global(at[0])
+	var own := _screen((at[0].mesh as ArrayMesh).surface_get_arrays(at[1]), xf, eye)
+	var both := own + _screen(w.mesh.surface_get_arrays(0), xf, eye)
+	var t := tan(deg_to_rad(SelectPreview.fov_degrees()) * 0.5)
+	var missed := []
+	var rows := 0
+	for r in BACKDROP_ROWS:
+		var v := t * (2.0 * (r + 0.5) / BACKDROP_ROWS - 1.0)
+		var spans := _row(own, v)
+		if spans.is_empty():
+			continue
+		rows += 1
+		var cover := _row(both, v)
+		for gap in [[-edge, spans[0][0]], [spans[-1][1], edge]]:
+			if gap[0] < gap[1] and not cover.any(func(c: Array) -> bool: return c[0] <= gap[0] + SPAN_TOL and c[1] >= gap[1] - SPAN_TOL):
+				missed.append("v %.3f u %.3f .. %.3f" % [v, gap[0], gap[1]])
+	check(rows > 0 and missed.is_empty(), "background %d %s: the sheet goes on to a %.2f:1 window's edges on its %d rows (missed %s)" % [
+			bg, at[0].name, WIDE.max(), rows, missed.slice(0, 3)])
+
+
+## The mirror image of the surface `at` draws ([instance, surface], SelectView3D._drawn_at), null without one.
+static func _image(at: Array) -> MeshInstance3D:
+	return (at[0] as Node).get_node_or_null("%s_mirror_%d" % [at[0].name, at[1]]) as MeshInstance3D
+
+
+## A surface's triangles on the select camera's screen (it looks along -z from `eye`): u = x / depth, v = y / depth from the eye,
+## through the node's placement `xf`; the triangles reaching the eye's plane left out.
+static func _screen(a: Array, xf: Transform3D, eye: Vector3) -> Array:
+	var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+	var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX]
+	var out := []
+	for k in range(0, idx.size(), 3):
+		var q := []
+		for e in 3:
+			var p := xf * v[idx[k + e]] - eye
+			if -p.z < NEAR_DEPTH:
+				break
+			q.append(Vector2(p.x, p.y) / -p.z)
+		if q.size() == 3:
+			out.append(q)
+	return out
+
+
+## The u ranges where screen row `v` crosses the screen triangles `tris`, merged where they meet: [[u0, u1], ...] in order.
+static func _row(tris: Array, v: float) -> Array:
+	var spans := []
+	for q: Array in tris:
+		var us := []
+		for e in 3:
+			var a: Vector2 = q[e]
+			var b: Vector2 = q[(e + 1) % 3]
+			if (a.y - v) * (b.y - v) > 0.0:
+				continue
+			if a.y == b.y:
+				us.append_array([a.x, b.x])
+			else:
+				us.append(lerpf(a.x, b.x, (v - a.y) / (b.y - a.y)))
+		if not us.is_empty():
+			spans.append([us.min(), us.max()])
+	spans.sort_custom(func(p: Array, q: Array) -> bool: return p[0] < q[0])
+	var out := []
+	for sp: Array in spans:
+		if not out.is_empty() and sp[0] <= out[-1][1] + SPAN_TOL:
+			out[-1][1] = maxf(out[-1][1], sp[1])
+		else:
+			out.append(sp.duplicate())
+	return out
 
 
 ## A mirror image's layer surface: its index (the image's name) and arrays.
@@ -470,16 +542,6 @@ static func _source(w: MeshInstance3D) -> Array:
 ## The z of a triangle's normal (its facing along the view axis).
 static func _facing(a: Vector3, b: Vector3, c: Vector3) -> float:
 	return (b - a).cross(c - a).z
-
-
-## A surface's triangles in the xy plane.
-static func _triangles(a: Array) -> Array:
-	var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
-	var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX]
-	var out := []
-	for k in range(0, idx.size(), 3):
-		out.append([Vector2(v[idx[k]].x, v[idx[k]].y), Vector2(v[idx[k + 1]].x, v[idx[k + 1]].y), Vector2(v[idx[k + 2]].x, v[idx[k + 2]].y)])
-	return out
 
 
 ## Regression: the previews' threaded loads (SelectView3D).  A preview the cursor left before its files came in never fetched its

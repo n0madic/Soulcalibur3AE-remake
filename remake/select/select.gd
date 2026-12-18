@@ -85,11 +85,6 @@ func _ready() -> void:
 		if _sound.bgm_player:                          # a select after a bout: the player follows this Bgm from its start
 			_sound.stop_all(_bgm)
 		GameFlow.select_music(_bgm)
-	view = SelectView3D.new()
-	add_child(view)
-	if not view.ok:
-		view.queue_free()
-		view = null
 	view2d = SelectView2D.new(model)
 	add_child(view2d)
 	if not view2d.ok:
@@ -131,13 +126,46 @@ func _ready() -> void:
 		var c: Dictionary = gf.picks[gf.champion]
 		if not c.is_empty():
 			model.keep(gf.champion, int(c.id), int(c.k))   # the champion keeps its fighter
-	var music := _music()
-	if view:                                           # the previews' voice lines: the voice set's language, the buses' gains
-		view.english = gf.settings.english() if gf else TextBank.shared().english
-		view.buses = music.buses if music else null
-		view.allowed = music.allowed if music else Callable()   # the gate (FUN_00277b38), as the interface sounds'
-		view.music = _bgm                              # on its own the previewed stage's loops follow the select's Bgm
+	_set_view()
 	_refresh()
+
+
+## The 3D half (SelectView3D) on the background of the select's mode (SelectView3D.background_of: the Legend mode's 0039,
+## training's 0040, else 0038), behind the 2D half; built anew when M switches the select on its own to or from the Legend mode.
+## Without its files the select keeps the 2D half or the grid.
+func _set_view() -> void:
+	var bg := SelectView3D.background_of(_mode())
+	if not ResourceLoader.exists(SelectView3D._bg_path(bg)):   # the arcade's modes reach 0038 .. 0040, which make import exports
+		bg = SelectView3D.BG_STANDARD
+	if view and view.background_id == bg:
+		return
+	if view:
+		remove_child(view)                             # its _exit_tree closes it
+		view.queue_free()
+	view = SelectView3D.new(bg)
+	add_child(view)
+	move_child(view, 0)
+	if not view.ok:
+		view.queue_free()
+		view = null
+		return
+	var gf := _flow()
+	var music := _music()                              # the previews' voice lines: the voice set's language, the buses' gains
+	view.english = gf.settings.english() if gf else TextBank.shared().english
+	view.buses = music.buses if music else null
+	view.allowed = music.allowed if music else Callable()   # the gate (FUN_00277b38), as the interface sounds'
+	view.music = _bgm                                  # on its own the previewed stage's loops follow the select's Bgm
+
+
+## The game mode the select runs in: the flow's (its mode select's); on its own the Legend mode, training (the one player's two
+## picks) or else versus (both sides pick).
+func _mode() -> int:
+	var gf := _flow()
+	if gf:
+		return gf.mode
+	if not model.legend.is_empty():
+		return GameFlow.MODE_LEGEND
+	return GameFlow.MODE_TRAINING if model.second >= 0 else GameFlow.MODE_VERSUS
 
 
 ## The sound engine's state the select's music and sounds follow: the flow's Bgm while the flow runs the select's scene, the
@@ -497,12 +525,15 @@ func stage_select() -> void:
 	_refresh()
 
 
-## The Legend mode on or off (only before a pick): side 1 becomes the second pick, its variants the saved table's records'.
+## The Legend mode on or off (only before a pick): side 1 becomes the second pick, its variants the saved table's records', and
+## the 3D half takes the mode's background.
 func _toggle_legend() -> void:
 	if model.legend.is_empty():
 		model.legend_mode(LegendFlow.load_table())
 	else:
 		model.normal_mode()
+	if view:                                           # M on the select on its own: the mode's background
+		_set_view()
 	_refresh()
 
 

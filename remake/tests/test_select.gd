@@ -26,6 +26,7 @@ func _initialize() -> void:
 	_steps_once()
 	_flow_guards()
 	_training_flag()
+	_backgrounds()
 	var probe := SelectModel.new()
 	if probe.available_cells().size() < 3 or probe.available_stage_cells().size() < 3:
 		print("select scene checks skipped (run make import)" if failures == 0 else "FAILED (%d)" % failures)
@@ -54,6 +55,31 @@ func _training_flag() -> void:
 	check(sc.model.second == -1, "the viewer's --training=300 leaves the select as it is")
 	sc._args(PackedStringArray(["--training-side=1"]))
 	check(sc.model.second == 0, "--training-side=1: side 1 the player, side 0 the computer's pick (second %d)" % sc.model.second)
+	sc.free()
+
+
+## Regression (no assets): the select drew the Standard background 0038 in every mode; the game loads the mode's
+## (sc3_scene0b_init_battle_load's slot 0x26 + FUN_0026a650): 0039 in the Legend mode, 0040 in training.  The flow's mode, or on
+## its own the Legend mode and training's picks, choose it.
+func _backgrounds() -> void:
+	var modes := {GameFlow.MODE_STANDARD: 38, GameFlow.MODE_VERSUS: 38, GameFlow.MODE_ATTRACT: 38, GameFlow.MODE_LEGEND: 39,
+			GameFlow.MODE_TRAINING: 40, 3: 40, 0xb: 40, 0x15: 39, 0x19: 39, 0x18: 41, 0x16: 42, 7: 43, 8: 43}
+	for m: int in modes:
+		check(SelectView3D.background_of(m) == modes[m], "mode 0x%x: background %d (%d)" % [m, modes[m], SelectView3D.background_of(m)])
+	for sub: Array in [[0, 38], [1, 42], [2, 39], [3, 39], [4, 38]]:
+		check(SelectView3D.background_of(0x14, sub[0]) == sub[1], "mode 0x14 sub-mode %d: background %d" % sub)
+	var sc: Control = load(SELECT).instantiate()
+	check(sc._mode() == GameFlow.MODE_VERSUS, "on its own both sides pick: versus")
+	sc.model.training_mode(0)
+	check(sc._mode() == GameFlow.MODE_TRAINING, "on its own training's picks: training")
+	sc.model.legend_mode(LegendFlow.load_table())
+	check(sc._mode() == GameFlow.MODE_LEGEND, "on its own the Legend mode")
+	var gf := GameFlow.new()
+	gf.scene = GameFlow.LOAD
+	gf.mode = GameFlow.MODE_TRAINING
+	GameFlow.current = gf
+	check(sc._mode() == GameFlow.MODE_TRAINING, "under the flow its mode")
+	GameFlow.current = null
 	sc.free()
 
 
@@ -227,6 +253,23 @@ func _process(_d: float) -> bool:
 		first = current_scene
 		check(first.cells.size() == Roster.GRID.size(), "a cell per grid cell (the 30 of the game's grid)")
 		check(first.help.visible == DeviceSettings.keyboard, "the key help shows where there is a keyboard only")
+		if first.view:                                          # the mode's background; M switches it with the mode
+			check(first.view.background_id == 38 and first.get_child(0) == first.view, "versus: background 0038 behind the rest")
+			var cur: Array = first.model.cursor.duplicate()
+			var ks: Array = first.model.k.duplicate()
+			first.model.cursor[0] = Roster.cell_of(1)       # a fighter's cell: its preview's requests (none on RANDOM)
+			first._refresh()
+			var want: Dictionary = (first.view.sides[0].want as Dictionary).duplicate()
+			_key(KEY_M)
+			check(first.view != null and first.view.background_id == 39 and first.get_child(0) == first.view,
+					"M (the Legend mode): background 0039 behind the rest")
+			check(first.view != null and not want.is_empty() and first.view.sides[0].want == want,
+					"the new view previews side 0's fighter as the old one did (%s)" % [want])
+			_key(KEY_M)
+			check(first.view != null and first.view.background_id == 38, "M again: background 0038")
+			first.model.cursor = cur
+			first.model.k = ks
+			first._refresh()
 		# regression: a hidden hole let the GridContainer close the gap, so every later cell of the first row moved two columns left
 		check(first.cells[4].visible and first.stage_cells[4].visible and first.cells[4].modulate.a == 0.0, "the holes keep their place, unseen")
 		check(is_equal_approx(first.cells[Roster.GRID_COLUMNS].position.x, first.cells[0].position.x), "cell 10 starts the second row (x %.0f / %.0f)" % [first.cells[Roster.GRID_COLUMNS].position.x, first.cells[0].position.x])
