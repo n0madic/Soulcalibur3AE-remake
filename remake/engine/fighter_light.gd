@@ -115,6 +115,27 @@ const BLEND_MODES := {ADD: BaseMaterial3D.BLEND_MODE_ADD, SUB: BaseMaterial3D.BL
 ## mipmaps (Godot's generated ones blurred a distant fighter's texture detail): `mip` NONE samples the base level.  The two
 ## mip-mapped descriptors (a5/0086 and 0266 +0x2b10, TEX1 0xfe700000124: MXL 1, MMIN linear-mipmap-nearest, K -1.5625) carry
 ## their level 1 (MIPTBP1_1) in their op's `mip` and sample the level the GS picks from the view depth (StageMips).
+## The billboard nodes (the modifier op 0xc0 of their transform record, FUN_00106af8; docs/formats/model.md 3.2 "Modifier
+## programs"): the engine replaces the rows 0..2 of the node's matrix (its bone's) by unit rows facing the camera of the frame
+## (StageAnim.billboard_basis), keeps its translation and draws the node's rigid packets under it: Abyss's dark aura, a bowl
+## 0.7 .. 1.8 m behind his chest away from the eye (a5/0170 .. 0173, 0350 .. 0353), Inferno's flames (0104) and Night Terror's
+## wing flames (0592 .. 0597).  Their materials' ops carry `billboard`; tools/sc3_gltf.py `billboard_packet` puts each vertex at
+## the node's origin (the skin or the bone attachment carries it to the bone's) and its own position in the node's frame in
+## CUSTOM0.xyz, and `billboard_vertex` places it under the rows from the camera that draws it (every viewport its own, as each
+## frame of the game its camera).  The normals keep the bone's rotation: every billboard draw of the DVD is unlit (program 5).
+## Regression: the aura hung on the chest bone's own rotation, a bowl beside Abyss that swung with his chest.
+const BILLBOARD_TOKEN := "//BILLBOARD_GLSL"
+## Its tokens: none of the alpha passes' (StageGlow `_alpha_shader` replaces its words in the code it is put into).
+const BILLBOARD_GLSL := """
+uniform bool billboard = false;           // the node's modifier op 0xc0: VERTEX the node's origin, CUSTOM0.xyz the vertex's own place
+vec3 billboard_vertex(vec3 at, vec3 own, mat4 model, mat4 inv_view) {
+	vec3 o = (model * vec4(at, 1.0)).xyz;
+	vec3 z = normalize(inv_view[3].xyz - o);
+	vec3 x = normalize(cross(inv_view[1].xyz, z));
+	vec3 y = normalize(cross(z, x));
+	return (inverse(model) * vec4(o + mat3(x, y, z) * own, 1.0)).xyz;
+}
+"""
 const SHADER := """
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_opaque;//STENCIL
@@ -136,8 +157,12 @@ uniform vec2 uv_offset = vec2(0.0);       // program 5: op 8's offset x the UV s
 uniform float alpha_scale = 1.0;          // a wide texture's (`alpha_scale` of its op): its glb alpha is the GS's byte, At = a x 255 / 128
 varying vec3 lit;
 varying float va;                         // the vertex alpha (128 = 1): programs 0 / 1 / 2 send the packet's alpha x the node weight
+//BILLBOARD_GLSL
 
 void vertex() {
+	if (billboard) {
+		VERTEX = billboard_vertex(VERTEX, CUSTOM0.xyz, MODEL_MATRIX, INV_VIEW_MATRIX);
+	}
 	UV += uv_offset;
 	va = COLOR.a;
 	vec3 n = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
@@ -210,7 +235,7 @@ static func shader(kind: int = OPAQUE, back_culled := false, late := false, pass
 		pass_kind = DRAW
 	var key := [kind, back_culled, late, pass_kind]
 	if not _shaders.has(key):
-		var code := SHADER.replace("//LOD_GLSL", StageMips.GLSL)
+		var code := SHADER.replace("//LOD_GLSL", StageMips.GLSL).replace(BILLBOARD_TOKEN, BILLBOARD_GLSL)
 		if pass_kind == REDRAW:
 			code = code.replace("//ALPHA", (ALPHA_TEST if kind == MASK else "") + REDRAW_ALPHA)
 		elif kind != OPAQUE:
@@ -322,6 +347,8 @@ static func gs_blend(mat: BaseMaterial3D) -> bool:
 ## Regression: Night Terror's wings (a5/0592 .. 0597) drew their flames (`__add`, culled) as opaque sheets in the importer's blend
 ## at half their alpha, both sides, behind the depth pre-pass of the section-1 sheet over them.  Returns the surfaces given a copy.
 ## TODO: the op-8 UV animations (`step_uv`) and the game's mip levels (StageMips) run on the lit materials only.
+## TODO: the billboard nodes (`billboard`) are drawn by the lit shader alone: here their vertices stay at their node's origin
+## (tools/sc3_gltf.py `billboard_packet`), so Abyss's aura and the flames of Inferno and Night Terror's wings are not seen.
 static func unlit(root: Node, ops: Dictionary) -> int:
 	var made := {}
 	var n := 0
@@ -398,6 +425,8 @@ func _bind(node: Node, ops: Dictionary, made: Dictionary, side: int, uv: Diction
 					mats.append({sm = extra, op = op, at = at, kind = kind, role = pass_kind})
 				if op.has("uv"):
 					_animate(uv, mat.resource_name, op.uv, [sm] + ([sm.next_pass] if sm.next_pass else []))
+			if billboard(ops[mat.resource_name]):
+				mi.extra_cull_margin = maxf(mi.extra_cull_margin, billboard_reach(mi.mesh, s))
 			mi.set_surface_override_material(s, made[key])
 	for c in node.get_children():
 		_bind(c, ops, made, side, uv)
@@ -434,7 +463,27 @@ static func _material(mat: BaseMaterial3D, sh: Shader, kind: int, at: int, op: D
 	if kind == MASK:
 		sm.set_shader_parameter("cutoff", mat.alpha_scissor_threshold)
 	sm.set_shader_parameter("spec_at_node", at == AT_NODE)
+	sm.set_shader_parameter("billboard", billboard(op))
 	return sm
+
+
+## True for a material of a billboard node's draws (extras.sc3_light's `billboard`, tools/sc3_gltf.py `light_keys`: the modifier
+## op 0xc0, BILLBOARD_GLSL).
+static func billboard(op: Dictionary) -> bool:
+	return bool(op.get("billboard", false))
+
+
+## The farthest a billboard surface's vertices lie from their node's origin (their CUSTOM0.xyz), 0 for another surface: the
+## instance's cull margin, since its box holds the origins alone (every vertex of the surface stands there in the mesh).
+static func billboard_reach(mesh: Mesh, s: int) -> float:
+	var own: Variant = mesh.surface_get_arrays(s)[Mesh.ARRAY_CUSTOM0]
+	if not own is PackedFloat32Array:
+		return 0.0
+	var reach := 0.0
+	var f: PackedFloat32Array = own
+	for i in range(0, f.size() - 3, 4):
+		reach = maxf(reach, Vector3(f[i], f[i + 1], f[i + 2]).length())
+	return reach
 
 
 ## Where a mesh's half vector is taken (AT_BODY ..): WeaponAttach marks the weapon's meshes, the rigid ones hang on a

@@ -7,7 +7,7 @@ Coordinate frames (docs/formats/animation.md 5, root-a4.md):
     already Y up (animation.md 5: feet on the floor for 93 % of the sampled frames), so node `body` has no rotation and
     the bone nodes hang below it.
 Skinning is exact (model.md 5.4): joints = all named bones, inverse bind = the recovered authoring pose (`a5_parse.bind_pose`).
-Rigid packets (armour pieces) are bound to their node's bone (`a5_parse.node_bone`).
+Rigid packets (armour pieces) are bound to their node's bone (`a5_parse.node_record`).
 Helper bones (model.md 5.3, kinds 4/5/7/9) follow engine rules of the body pose; the motion files carry them as baked tracks.
 Weapons (model.md 5.5, animation.md 2.2): the WEAP kind-1 bones (`buki_1`..`buki_9` = extra bones 21..29) are joints below
 `body` with the fighter's weapon scale (`a5_parse.weapon_scale`); every clip names their parent bone in its header and stores their local transform in slots 25+2k/26+2k, so the motion
@@ -101,6 +101,22 @@ def packet_triangles(entry, pk):
     return a5.strip_triangles(adc), False
 
 
+def billboard_packet(local, nrm, tris, wound, origin):
+    """A rigid packet of a billboard node (`a5_parse.is_billboard`, the modifier op 0xc0, model.md 3.2) as the runtime draws it:
+    every vertex at the node's origin `origin` (its bone's origin in the mesh's frame: the skin or the bone attachment moves it
+    with the bone), the packet's own position in the node's frame `local` as the custom channel (x, y, z, 0), from which
+    remake/engine/fighter_light.gd's vertex shader places it under the basis that faces the camera (`BILLBOARD_GLSL`).  The
+    triangles are wound on the packet's own positions first (`orient_triangles` cannot on the collapsed ones).  Returns (pos,
+    tris, wound, custom) for `_Batches.add`."""
+    local = np.asarray(local, float).reshape(-1, 3)
+    tris = np.asarray(tris, int).reshape(-1, 3)
+    if not wound:
+        tris = orient_triangles(local, np.asarray(nrm, float).reshape(-1, 3), tris)
+    custom = np.zeros((len(local), 4))
+    custom[:, :3] = local
+    return np.tile(np.asarray(origin, float), (len(local), 1)), tris, True, custom
+
+
 class _Batches:
     """Per-material vertex/index accumulation.  `in_order`: the primitives follow the first use of their key (the draw order of
     a stage node, a fighter or a weapon, which decides how their blended layers stack, `layer_keys`), else the keys sorted."""
@@ -113,8 +129,12 @@ class _Batches:
     def keys(self):
         return list(self.data) if self.in_order else sorted(self.data, key=str)
 
-    def add(self, key, pos, nrm, uv, tris, joints=None, weights=None, col=None, uv2=None, wound=False):
-        d = self.data.setdefault(key, dict(pos=[], nrm=[], uv=[], tris=[], joints=[], weights=[], col=[], uv2=[], n=0))
+    def add(self, key, pos, nrm, uv, tris, joints=None, weights=None, col=None, uv2=None, wound=False, custom=None):
+        """`custom` (N x 4): the billboard packets' own positions (`billboard_packet`), written as TEXCOORD_2 / TEXCOORD_3 (Godot's
+        CUSTOM0); a key's draws all have it or none."""
+        d = self.data.setdefault(key, dict(pos=[], nrm=[], uv=[], tris=[], joints=[], weights=[], col=[], uv2=[], custom=[], n=0))
+        if custom is not None:
+            d['custom'].append(np.asarray(custom, float).reshape(-1, 4))
         base = d['n']
         d['pos'].append(np.asarray(pos, float).reshape(-1, 3))
         d['nrm'].append(np.asarray(nrm, float).reshape(-1, 3))
@@ -149,6 +169,11 @@ class _Batches:
                 attrs['COLOR_0'] = np.concatenate(d['col'])
             if d['uv2'] and len(d['uv2']) == len(d['pos']):
                 attrs['TEXCOORD_1'] = np.concatenate(d['uv2'])
+            if d['custom']:
+                if len(d['custom']) != len(d['pos']):
+                    raise ValueError('batch %r mixes billboard and other draws' % (key,))
+                C = np.concatenate(d['custom'])
+                attrs.update(TEXCOORD_2=C[:, :2], TEXCOORD_3=C[:, 2:])
             out.append(dict(attributes=attrs, indices=np.concatenate(d['tris']), material=materials.get(key)))
         return out
 
@@ -357,7 +382,8 @@ def light_keys(g, model, keys, mats, mips=None, wide=()):
     blended section without writing z), so a texture drawn in two sections gets a material for each.  A mip-mapped texture's
     materials carry its `mip_extras` as `mip` (`mips`: descriptor pos -> entry, `_materials`): the first of them the entry, the
     others that material's name (one copy of the levels per descriptor; StageMips.entry resolves it).  A draw after an op 8
-    carries its animation and UV scale as `uv` (FighterLight.step_uv), a draw of a `wide` texture (`_materials`) `alpha_scale`."""
+    carries its animation and UV scale as `uv` (FighterLight.step_uv), a draw of a `wide` texture (`_materials`) `alpha_scale`,
+    a draw of a billboard node (`a5_parse.is_billboard`) `billboard` (its vertices `billboard_packet`'s)."""
     tables = a5.shading_tables(model.blob)
     first, variants, out, new, owner = {}, {}, {}, dict(keys), {}
     for i, d in enumerate(model.draws):
@@ -367,6 +393,8 @@ def light_keys(g, model, keys, mats, mips=None, wide=()):
         op = dict(a5.light_op(model.blob, d['entry'], tables), section=d['section'] or 0)
         if d['entry'].get('uv_anim'):     # op 8 (model.md 2.2 "UV animation"): its own material, the runtime steps its offset
             op['uv'] = dict(d['entry']['uv_anim'], scale=[float(x) for x in a5.draw_uv_scale(model, d['entry'])])
+        if a5.is_billboard(d):            # its node faces the camera (op 0xc0): its own material, the vertex shader turns it
+            op['billboard'] = True
         if k in wide:                     # its glb alpha is the GS's byte: As = alpha x 255 / 128 (`wide_alpha`)
             op['alpha_scale'] = WIDE_ALPHA_SCALE
         sig = repr(sorted(op.items()))
@@ -495,11 +523,16 @@ def _weapon_batches(w, keys):
         bone = d['bone'] if d['bone'] is not None and d['bone'] < len(w.bones) else first
         bt = out.setdefault(bone, _Batches(False, in_order=True))
         sc = a5.draw_uv_scale(w, d['entry'])
+        billboard = a5.is_billboard(d)
         for pk in d['rigid']:
             m = len(pk['pos'])
+            nrm = pk.get('nrm', np.zeros((m, 3)))
             tris, wound = packet_triangles(d['entry'], pk)
-            bt.add(keys[di], pk['pos'], pk.get('nrm', np.zeros((m, 3))), a5.packet_uv(pk, sc),
-                   tris, uv2=np.tile([1.0, 0.0], (m, 1)), col=_packet_colour(pk), wound=wound)
+            pos, custom = pk['pos'], None
+            if billboard:                 # the bone's origin is the node frame's: (0, 0, 0)
+                pos, tris, wound, custom = billboard_packet(pk['pos'], nrm, tris, wound, np.zeros(3))
+            bt.add(keys[di], pos, nrm, a5.packet_uv(pk, sc), tris, uv2=np.tile([1.0, 0.0], (m, 1)), col=_packet_colour(pk),
+                   wound=wound, custom=custom)
     return out
 
 
@@ -723,17 +756,23 @@ def fighter_gltf(char_bytes, name='fighter', voice_alt=None):
             nv += len(P)
         if d['rigid'] and d['bone'] in jidx:
             M = B[d['bone']]
+            billboard = a5.is_billboard(d)
             for pk in d['rigid']:
                 k = len(pk['pos'])
-                pos = np.asarray(pk['pos'], float) @ M[:3, :3].T + M[:3, 3]
-                nrm = (np.asarray(pk['nrm'], float) if 'nrm' in pk else np.zeros((k, 3))) @ M[:3, :3].T
+                local = np.asarray(pk['pos'], float)
+                lnrm = np.asarray(pk['nrm'], float) if 'nrm' in pk else np.zeros((k, 3))
+                pos = local @ M[:3, :3].T + M[:3, 3]
+                nrm = lnrm @ M[:3, :3].T
                 J = np.zeros((k, 8), int)
                 J[:, 0] = jidx[d['bone']]
                 W = np.zeros((k, 8))
                 W[:, 0] = 1.0
                 T, wound = packet_triangles(d['entry'], pk)
+                custom = None
+                if billboard:             # at the bone's bind origin, which the skin carries to its posed one
+                    pos, T, wound, custom = billboard_packet(local, lnrm, T, wound, M[:3, 3])
                 bt.add(key, pos, nrm, a5.packet_uv(pk, sc), T, J, W,
-                       col=_packet_colour(pk), uv2=np.tile([1.0, 0.0], (k, 1)), wound=wound)
+                       col=_packet_colour(pk), uv2=np.tile([1.0, 0.0], (k, 1)), wound=wound, custom=custom)
                 nv += k
     skin = g.skin([bnodes[b] for b in joint_bones], [np.linalg.inv(B[b]) for b in joint_bones], name=name + '_skin')
     g.node(name + '_mesh', parent=root, mesh=g.mesh(name + '_mesh', bt.primitives(mats)), skin=skin)

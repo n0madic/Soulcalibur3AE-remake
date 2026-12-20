@@ -78,6 +78,7 @@ Inputs used (not included in the docs): MAME CHD of the DVD (`sc31001-na-dvd0-b.
 | `formats/chunk-container.md` section 3.3 | a5 file counts/slot meanings | `formats/root-a5.md` section 7 |
 | `formats/chunk-container.md`, `a3-scene-package.md` | track files store `eye + target`; a3 clip payload now decoded | `formats/root-a4.md` section 7, `formats/animation.md` |
 | `formats/stage-geometry.md` 2.1 | "animated packets" are the skinned format | `formats/model.md` |
+| `formats/model.md` 3.2 (2026-12-20) | the `(0x13, ptr)` of a rigid node's sub-record is its modifier program; op 0xc0 turns the node to the camera (a billboard), so Abyss's aura lies behind him, not on his chest bone's frame as the export baked it | `formats/model.md` 3.2 "Modifier programs of the rigid nodes" |
 | a3 texture exports | CLUT rule fixed (re-exported) | `formats/gs-texture-pack.md` |
 | `07` section 3.2 | `fighter+0x2320` is the **fighter id** (not an action state); `+0x2322` the resource id; the attack record `+0x32` is a flag field, not a hit-type id | `09-hit-resolution-and-stun.md` section 2 |
 | `06` section 7 | the A10 balance patches do not match the DVD data (dead code); `06` section 4 is superseded by doc 09 | `09`, `06` section 7 |

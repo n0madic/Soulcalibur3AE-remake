@@ -245,6 +245,41 @@ class DrawSectionTests(unittest.TestCase):
         self.assertEqual([A.section_at(secs, pos[k]) for k in (5, 7, 9)], [0, 1, 2])
 
 
+class NodeRecordTests(unittest.TestCase):
+    """The transform-stream record a draw node's `(4, sub)` points into (model.md 3.2): the bone, and the modifier program."""
+
+    @staticmethod
+    def blob(program):
+        # node stream from 0x100: record `(1, next) (bone << 8 | 4) [(0x13, prog)] (0xa, 0) <- sub (6, m)`, then the draw node
+        # `(1, next) (4, sub) (6, m) (0xb, list)`; the program at 0x200, the list at 0x240
+        rec = struct.pack('<III', 1, 0x180, (5 << 8) | 4) + (struct.pack('<II', 0x13, 0x200) if program else b'') \
+            + struct.pack('<II', 0xa, 0)
+        sub = 0x100 + len(rec) - 4
+        node = struct.pack('<IIIIIIII', 1, 0x1c0, 4, sub, 6, 0x280, 0xb, 0x240)
+        c = bytearray(0x300)
+        c[0x100:0x100 + len(rec)] = rec
+        c[0x140:0x140 + len(node)] = node
+        prog = struct.pack('<IIIII', 0x0103, 0x2c0, 0xc0, 0, 0)          # weight min= *0x2c0, billboard, end
+        c[0x200:0x200 + len(prog)] = prog
+        return bytes(c), dict(node_start=0x100, node_end=0x2a0), 0x140 + 0x18
+
+    def test_record_with_a_billboard_program(self):
+        # regression: the `(0x13, prog)` of the record was skipped, so Abyss's aura (op 0xc0) hung on his chest bone's rotation
+        c, h, tuple_pos = self.blob(True)
+        self.assertEqual(A.node_record(c, h, tuple_pos), (5, 0x200))
+        refs = {}
+        prog = A.modifier_program(c, 0x200, refs)
+        self.assertEqual(prog, [[3, 1, 0, 0, 0x2c0], [A.PROG_BILLBOARD, 0, 0, 0]])
+        self.assertEqual(refs, {0x2c0: 1})
+        self.assertTrue(A.is_billboard(dict(modifier=prog)))
+        self.assertFalse(A.is_billboard(dict(modifier=[[3, 0, 0, 0]])))
+        self.assertFalse(A.is_billboard(dict(modifier=None)))
+
+    def test_record_without_a_program(self):
+        c, h, tuple_pos = self.blob(False)
+        self.assertEqual(A.node_record(c, h, tuple_pos), (5, None))
+
+
 class SwingRecordTests(unittest.TestCase):
     def test_plain_record(self):
         (s,), (c,) = A.swing_records(swing_blob(False))
@@ -694,6 +729,29 @@ class RealDataTests(unittest.TestCase):
             m = A.Model(split(f.read())[0])
         self.assertEqual([d for d in m.draws if not d['entry']['chain'] and not d['entry']['packets']], [])
         self.assertEqual([d for d in m.draws if not d['skinned'] and not d['rigid']], [])
+
+    def test_billboard_nodes(self):
+        # model.md 3.2 "Modifier programs": the op 0xc0 nodes of the a5 models, all of them rigid, unlit (program 5) and of section
+        # 1: Abyss's aura (two nodes on mune2, texture 0x1a90, Cd - Cs As), Inferno's flames (five bones, two draws each), Night
+        # Terror's wing flames (with the weight op before them in 0592 / 0594 / 0596)
+        def billboards(slot):
+            with open(os.path.join(os.environ['SC3_A5_DIR'], slot + '.bin'), 'rb') as f:
+                m = A.Model(split(f.read())[0])
+            ds = [d for d in m.draws if A.is_billboard(d)]
+            for d in ds:
+                self.assertTrue(d['rigid'] and not d['skinned'], slot)
+                self.assertEqual((A.program_arg(d['entry']) & 0xf, d['section']), (5, 1), slot)
+            return m, ds
+        m, ds = billboards('0170')
+        self.assertEqual([(d['bone'], m.texture_index(d['entry'])) for d in ds], [(1, 0x1a90), (1, 0x1a90)])
+        self.assertEqual([op[0] for op in ds[0]['modifier']], [A.PROG_BILLBOARD])
+        self.assertTrue(any(d['bone'] == 1 and not A.is_billboard(d) for d in m.draws))       # the lightning on the chest stays
+        _, ds = billboards('0104')
+        self.assertEqual(sorted({d['bone'] for d in ds}), [3, 6, 10, 14, 18])
+        self.assertEqual(len(ds), 10)
+        _, ds = billboards('0592')
+        self.assertEqual(len(ds), 8)
+        self.assertEqual([op[0] for op in ds[0]['modifier']], [3, A.PROG_BILLBOARD])
 
     def test_mitsurugi_bind_pose(self):
         # regression: with the +0x00 vector read as a rest quaternion, bones without shared vertices took an arbitrary

@@ -382,6 +382,8 @@ func _without_strong(block: Dictionary, ch: int, has_strong: bool) -> Dictionary
 
 
 ## Every mesh of the fighter and its weapon drawn unlit and opaque in its side's colour (`on`), or with its own materials again.
+## TODO: the billboard nodes (FighterLight.billboard: Abyss's aura, Inferno's and Night Terror's flames) are not in the flat and
+## depth pictures: these materials do not turn them (their vertices stand at their node's origin, FighterLight.BILLBOARD_GLSL).
 static func _flat(rig: Dictionary, on: bool) -> void:
 	var mat: StandardMaterial3D = null
 	if on:

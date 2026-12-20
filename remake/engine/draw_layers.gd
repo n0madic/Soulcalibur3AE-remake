@@ -118,7 +118,20 @@ static func _split(mi: MeshInstance3D, unit: float) -> int:
 ## has neither; no view draws a LOD, project.godot's mesh_lod threshold).
 static func _copy_surface(src: ArrayMesh, s: int, dst: ArrayMesh) -> void:
 	var i := dst.get_surface_count()
-	dst.add_surface_from_arrays(src.surface_get_primitive_type(s), src.surface_get_arrays(s), [], {},
-			src.surface_get_format(s) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS)
+	dst.add_surface_from_arrays(src.surface_get_primitive_type(s), src.surface_get_arrays(s), [], {}, copy_flags(src, s))
 	dst.surface_set_material(i, src.surface_get_material(s))
 	dst.surface_set_name(i, src.surface_get_name(s))
+
+
+## The custom channels' formats (Mesh.ARRAY_FORMAT_CUSTOMn_SHIFT): a copy of a surface's arrays needs them, else
+## add_surface_from_arrays reads a float channel as bytes (the billboard nodes' CUSTOM0, FighterLight.BILLBOARD_GLSL).
+const CUSTOM_FORMATS := (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) \
+		| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT) \
+		| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT) \
+		| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM3_SHIFT)
+
+
+## The flags add_surface_from_arrays takes to rebuild surface `s` of `src` from its arrays: eight bone weights and the custom
+## channels' formats where it has them.
+static func copy_flags(src: Mesh, s: int) -> int:
+	return src.surface_get_format(s) & (Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS | CUSTOM_FORMATS)

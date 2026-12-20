@@ -373,10 +373,14 @@ def scan_nodes(c, h):
     return pals, draws
 
 
-def node_bone(c, h, tuple_pos):
-    """Bone of the node whose `(0xb, draw list)` tuple sits at `tuple_pos`: the node's `(4, sub)` tuple points into a
-    sub-record list `(1, next) (u32 bone << 8 | 4) [(0x13, ptr)] (0xa, 0) <- sub  (6, m) (7, m) (9, m)`.  Rigid packets are
-    in the local frame of this bone (model.md 3.2).  Returns the bone index or None."""
+XF_PROGRAM = 0x13              # transform stream (prog, 8 bytes): the node's modifier program (FUN_00106af8)
+
+
+def node_record(c, h, tuple_pos) -> tuple[int | None, int | None]:
+    """(bone, modifier program address) of the node whose `(0xb, draw list)` tuple sits at `tuple_pos`: the node's `(4, sub)`
+    tuple points into a transform-stream record `(1, next) (u32 bone << 8 | 4) [(0x13, prog)] (0xa, 0) <- sub  (6, m) (7, m)
+    (9, m)`.  Rigid packets are in the local frame of this bone (model.md 3.2), under the matrix the program leaves (the
+    billboard op 0xc0: `modifier_program`, model.md 3.2 "Modifier programs").  Each is None where the record has none."""
     p = tuple_pos - 8
     while p >= max(h['node_start'], tuple_pos - 0x40):
         t, v = struct.unpack_from('<II', c, p)
@@ -385,11 +389,56 @@ def node_bone(c, h, tuple_pos):
             while q >= max(v - 0x20, 8):
                 x = struct.unpack_from('<I', c, q)[0]
                 if x & 0xff == 4 and struct.unpack_from('<I', c, q - 8)[0] == 1:
-                    return (x >> 8) & 0xff
+                    prog = None
+                    if q + 12 <= v and struct.unpack_from('<I', c, q + 4)[0] == XF_PROGRAM:
+                        prog = struct.unpack_from('<I', c, q + 8)[0]
+                    return (x >> 8) & 0xff, prog
                 q -= 4
-            return None
+            return None, None
         p -= 8
-    return None
+    return None, None
+
+
+# Modifier programs (FUN_00106af8): the transform stream's `(0x13, prog)` of every model, the stages' and the a5 models'
+# (stage-geometry.md 3.2 "Modifier program", model.md 3.2 "Modifier programs").
+PROG_ANGLE, PROG_DISTANCE = 0xc1, 0xc2         # modifier ops with inline floats (12 / 28 bytes)
+PROG_MATRIX_OPS = (0x41, 0x42)                 # pointer operands of these ops are 4x4 matrices, of the others floats / vec4s
+PROG_BILLBOARD = 0xc0                          # rows 0..2 := the basis facing the camera, the translation kept
+
+
+def modifier_program(m, a, refs=None):
+    """Modifier program (FUN_00106af8) as lists [op, form, k, flags, floats...]: channel operands keep `k` (form 0); pointer
+    operands (form 1) carry the address they read, [op, 1, 0, flags, addr], and `refs[addr]` = the number of floats there
+    (16 for the matrix ops, 4 for the translation ops, 1 for the weight ops).  They are live memory: on 13 stages they point
+    at the matrix pair the instance-motion record rewrites every frame (`a4_parse.stage_anim`)."""
+    out = []
+    refs = {} if refs is None else refs
+    while m[a]:
+        op, form, k, flags = m[a:a + 4]
+        if op == PROG_ANGLE:
+            out.append([op, form, k, flags] + list(struct.unpack_from('<2f', m, a + 4)))
+            a += 0xc
+        elif op == PROG_DISTANCE:
+            out.append([op, form, k, flags] + list(struct.unpack_from('<6f', m, a + 4)))
+            a += 0x1c
+        elif form == 0:
+            out.append([op, 0, k, flags])
+            a += 4
+        else:
+            addr = struct.unpack_from('<I', m, a + 4)[0]
+            refs[addr] = 16 if op in PROG_MATRIX_OPS else 4 if op >= 0x80 else 1
+            out.append([op, 1, 0, flags, addr])
+            a += 8
+    return out
+
+
+def is_billboard(draw: dict[str, Any]) -> bool:
+    """Whether a `Model.draws` entry's node turns to the camera: its modifier program has the billboard op (0xc0), which
+    replaces rows 0..2 of the node's matrix by z = normalize(camera - node), x = normalize(camera up x z), y = z x x (unit
+    rows: the bone's rotation and scale are dropped, its translation kept) before the rigid packets are drawn under it.
+    Abyss's dark aura (a5/0170 .. 0173, 0350 .. 0353), Inferno's flames (0104) and Night Terror's wing flames (0592 .. 0597)
+    [C code: FUN_00106af8 B03; model.md 3.2]."""
+    return any(op[0] == PROG_BILLBOARD for op in draw.get('modifier') or ())
 
 
 # the draw stream's tuple sizes (header w12 .. w11, stage-geometry.md 3.2): 8 bytes unless listed
@@ -721,8 +770,8 @@ def vu_strip_triangles(adc, flip, base=0):
 
 # ------------------------------------------------------------------------------------------------ model object
 class Model:
-    """Parsed model blob. Attributes: header h, bones, palettes, draws (list of dict(entry, palette, bone, skinned, rigid,
-    section: the draw stream section of its list, `draw_sections`)), textures."""
+    """Parsed model blob. Attributes: header h, bones, palettes, draws (list of dict(entry, palette, bone, modifier: its node's
+    `modifier_program` or None, skinned, rigid, section: the draw stream section of its list, `draw_sections`)), textures."""
 
     def __init__(self, blob):
         self.blob = blob
@@ -740,8 +789,10 @@ class Model:
             pal = [p for p in self.palettes if p[0] < pos]
             pal = pal[-1][1] if pal else None
             ents, _ = parse_drawlist(c, ptr, h['node_end'])
+            bone, prog = node_record(c, h, pos)
+            modifier = modifier_program(c, prog) if prog is not None else None
             for e in ents:
-                d: dict[str, Any] = dict(entry=e, palette=pal, bone=node_bone(c, h, pos), skinned=[], rigid=[],
+                d: dict[str, Any] = dict(entry=e, palette=pal, bone=bone, modifier=modifier, skinned=[], rigid=[],
                                          section=section_at(sections, pos))
                 for a, q in (walk_chain(c, e['chain']) if e['chain'] else []) + e['packets']:
                     self.stats['packets'] += 1
@@ -810,7 +861,7 @@ class Model:
 
     # ---- geometry
     def rigid_mesh(self, world=None) -> dict[str, Any]:
-        """Mesh of the type-2 (rigid) packets.  Each packet is in the local frame of its node's bone (`node_bone`); with
+        """Mesh of the type-2 (rigid) packets.  Each packet is in the local frame of its node's bone (`node_record`); with
         `world` (4x4 per bone) the vertices are placed, otherwise they stay bone-local (weapons: blade along +X).  The UVs are
         in image units (`packet_uv`: times the draw's `draw_uv_scale`)."""
         P, UV, NR, T, TX = [], [], [], [], []

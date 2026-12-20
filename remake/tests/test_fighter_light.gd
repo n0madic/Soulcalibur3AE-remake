@@ -1,7 +1,7 @@
 extends SceneTree
 ## Tests of remake/engine/fighter_light.gd (the fighters' VU1 lighting, docs/formats/root-a4.md 4.1): the constants of
 ## FUN_00109100, the vertex colour of the set-A programs 0 / 1 / 2, the channel brightness of FUN_00115d70, the shader, and
-## the binding to res://assets/fighter_0008.glb when it is there (extras.sc3_light).
+## the binding to res://assets/fighter_0008.glb when it is there (extras.sc3_light), the billboard nodes (modifier op 0xc0).
 ##
 ##   godot --headless --path remake --script res://tests/test_fighter_light.gd
 
@@ -25,6 +25,7 @@ func _init() -> void:
 	_mips()
 	_uv_animation()
 	_unlit()
+	_billboard()
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
 
@@ -711,3 +712,71 @@ func _unlit() -> void:
 			"a second call changes nothing (the scale is not applied twice)")
 	check(not FighterLight.gs_blend(am.surface_get_material(1)), "gs_blend leaves a material without a GS blend")
 	mi.free()
+
+
+## The billboard nodes (modifier op 0xc0, docs/formats/model.md 3.2 "Modifier programs"; Abyss's aura, Inferno's flames, Night
+## Terror's wing flames): a surface whose vertices stand at their node's origin with their own positions in CUSTOM0 keeps that
+## channel through DrawLayers.split and StageGlow's pass instances, its materials (the drawn one and StageGlow's alpha passes) turn
+## it to the camera (`billboard`, BILLBOARD_GLSL), its instance's cull margin reaches its farthest vertex, and the basis is the
+## game's (FUN_00106af8: z to the eye, x = up x z, y = z x x; a rotation, not a mirror).  Regression: the exporter baked the node
+## on its bone's bind frame, so Abyss's aura (a dish behind his chest) stood beside him and turned with his chest.
+func _billboard() -> void:
+	var own := PackedFloat32Array([0.0, 0.0, -1.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 1.5, -0.5, 0.0])
+	var am := ArrayMesh.new()
+	var tex := ImageTexture.create_from_image(Image.create(2, 2, false, Image.FORMAT_RGBA8))
+	var custom := Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+	for n in ["body_tex_10", "body_tex_1a90__sub"]:
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		var bb: bool = n.ends_with("__sub")
+		arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(0, 1, 0), Vector3(0, 1, 0), Vector3(0, 1, 0)]) if bb \
+				else PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+		if bb:
+			arr[Mesh.ARRAY_CUSTOM0] = own
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, custom if bb else 0)
+		var m := StandardMaterial3D.new()
+		m.resource_name = n
+		m.albedo_texture = tex
+		if bb:
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		am.surface_set_material(am.get_surface_count() - 1, m)
+	var root := Node3D.new()
+	var mi := MeshInstance3D.new()
+	mi.name = "body"
+	mi.mesh = am
+	root.add_child(mi)
+	check(DrawLayers.split(root) == 1, "the aura is a layer")
+	var layer := mi.get_child(0) as MeshInstance3D
+	var fmt: int = layer.mesh.surface_get_format(0)
+	check((fmt >> Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) & Mesh.ARRAY_FORMAT_CUSTOM_MASK == Mesh.ARRAY_CUSTOM_RGBA_FLOAT
+			and layer.mesh.surface_get_arrays(0)[Mesh.ARRAY_CUSTOM0] == own, "the layer keeps CUSTOM0 as floats")
+	var ops := {"body_tex_10": {program = 1, section = 0}, "body_tex_1a90__sub": {program = 5, section = 1, billboard = true}}
+	var light := FighterLight.new()
+	light.bind(root, ops, 0)
+	var sm := layer.get_surface_override_material(0) as ShaderMaterial
+	var body := mi.get_surface_override_material(0) as ShaderMaterial
+	check(sm != null and bool(sm.get_shader_parameter("billboard")) and "billboard_vertex(VERTEX, CUSTOM0.xyz" in sm.shader.code
+			and FighterLight.BILLBOARD_TOKEN not in sm.shader.code, "the aura's material turns it to the camera")
+	check(body != null and not bool(body.get_shader_parameter("billboard")), "the body's does not")
+	check(is_equal_approx(layer.extra_cull_margin, Vector3(0, 1.5, -0.5).length()) and mi.extra_cull_margin == 0.0,
+			"the aura's instance reaches its farthest vertex (%f)" % layer.extra_cull_margin)
+	var g := StageGlow.from_filters([{"type": 1, "cfg": [30, 40, 72, 2], "params": [0.0, 0.0, 1.0]}])
+	check(g.mark_model(root, light, 0) == 2, "a low AREF marks both")
+	var passes := layer.get_children().filter(func(c: Node) -> bool: return c.has_meta(StageGlow.PASS_META))
+	check(passes.size() == 2, "two pass instances on the aura")
+	for c: MeshInstance3D in passes:
+		var pm := c.material_override as ShaderMaterial
+		check(bool(pm.get_shader_parameter("billboard")) and "billboard_vertex(VERTEX, CUSTOM0.xyz" in pm.shader.code
+				and FighterLight.BILLBOARD_TOKEN not in pm.shader.code, "its alpha pass stands where it draws")
+		check(c.mesh.surface_get_arrays(0)[Mesh.ARRAY_CUSTOM0] == own and c.extra_cull_margin == layer.extra_cull_margin,
+				"its pass instance keeps CUSTOM0 and the margin")
+	root.free()
+	# the basis: z to the eye, x across the camera's up, a rotation
+	var at := Vector3(0.5, 1.0, -2.0)
+	var eye := Vector3(3.0, 2.0, 4.0)
+	var up := Vector3(0.1, 1.0, 0.2).normalized()
+	var b := StageAnim.billboard_basis(at, eye, up)
+	check(b.z.is_equal_approx((eye - at).normalized()) and absf(b.x.dot(up)) < 1e-6 and absf(b.x.dot(b.z)) < 1e-6
+			and is_equal_approx(b.determinant(), 1.0) and b.is_equal_approx(b.orthonormalized()),
+			"z faces the eye, x lies across the up, a rotation: %s" % b)
+	check(b.y.dot(up) > 0.0, "y leans to the camera's up")

@@ -443,9 +443,33 @@ the WEAP archive holds 4,450 rigid and 325 skinned packets (skinned in 48 of 233
 696 skinned (90 of 322; in 42 the whole weapon is skinned, e.g. Raphael 0119, the whip 0062); skinned weapon packets use the weapon's own
 bone palette (5.5). The CHAR models contain 109 rigid packets in 0008 (props / pre-baked pieces). **Bone attachment of the rigid packets [C]**: the node record of a rigid draw list holds `(4, sub)`; the sub-record list is
 `(1, next) (u32 bone << 8 | 4) [(0x13, ptr)] (0xa, 0) <- sub (6, m) (7, m) (9, m)`, and the packets are in the local frame of that bone
-(`a5_parse.node_bone`: 7,100 / 7,100 rigid draws of all CHAR and WEAP models resolve to a named bone; 0008: arm guards on `ude_r/l`,
+(`a5_parse.node_record`: 7,100 / 7,100 rigid draws of all CHAR and WEAP models resolve to a named bone; 0008: arm guards on `ude_r/l`,
 shin guards on `hiza_r/l`, shoulder plates on `ARMOR_SHOULDER_l0x__SWING`, eyes on `eye_r/l`). Weapons: `buki_1` = blade + grip (origin at the
 grip), `buki_2` = scabbard or the second weapon of a pair (renders in `docs/samples/a5/a5_weapons_0368_0400_0454_0506.png`).
+
+**Modifier programs of the rigid nodes [C code, C data; 2026-12-20]**: the optional `(0x13, ptr)` of the sub-record is the modifier
+program of the stage nodes (`stage-geometry.md` 3.2 "Modifier program": FUN_00106af8, at the same address in B03, runs it on the node's
+current matrix before its draw list). 127 rigid draws of the a5 models have one (`a5_parse.node_record` / `modifier_program`, none on a
+skinned draw), in four shapes:
+
+| program | draws | files | in the remake |
+|---|---:|---|---|
+| `(0xc0)` | 48 | Inferno 0104 (10, on bones 3 / 6 / 10 / 14 / 18), Abyss 0170 / 0171 / 0173 (2 each) and 0172 (1), their other-language copies 0350..0353, Night Terror's wings 0593 / 0595 / 0597 (8 each) | ported |
+| `(3, ptr) (0xc0)` | 24 | Night Terror's wings 0592 / 0594 / 0596 (8 each) | the billboard ported; the weight `min= *ptr` not (the word the pointer names is 1.0 in the file [L]) |
+| `(0x41, k)` | 48 | 0086, 0088, 0090, 0266, 0268, 0270 | not ported (the matrix channel `k`'s source is not known) |
+| `(3, k)` | 7 | 0573, 0584..0589 | not ported (the weight channel `k`'s source is not known) |
+
+Op 0xc0 is the stages' **billboard**: rows 0..2 of the node's matrix := (x, y, z) with z = normalize(camera - node position), x =
+normalize(camera up x z), y = z x x (camera up = column 1 of the view matrix); the translation, the bone's position, stays and the bone's
+rotation is dropped. Every one of the 72 billboard draws is unlit (program 5), of section 1, with a UV-animated flame or cloud sheet.
+Abyss's aura (texture 0x1a90, Cd - Cs x As, two draws on `mune2`) is a dish about 2.2 m across (x, y within 1.1 m) whose packets lie
+at z = -1.78 .. -0.73 of the node frame: the game draws it behind his chest as the camera sees it, whichever way he turns. The
+remake (corrected 2026-12-20; the exporter had read the node like any other and baked the dish on `mune2`'s frame, so it stood beside
+him along his arm and turned with his chest): `tools/sc3_gltf.py` `billboard_packet` puts every vertex of such a draw at its bone's origin with its own position in the
+glTF TEXCOORD_2 / TEXCOORD_3 (Godot's CUSTOM0), the material's `billboard` (`extras.sc3_light`) has the vertex shader place it under
+the basis of the camera that draws it (`FighterLight.BILLBOARD_GLSL`, StageGlow's alpha passes too; the CPU form of the basis is
+`StageAnim.billboard_basis`), and the instance's cull margin reaches its farthest vertex. Not drawn there: the viewer's `--light=off`
+(Godot's materials) and the flat and depth pictures of `tests/render_state.gd`.
 Draw entries with `w0 = 0x0089080b` repeat the geometry of the previous entry with one shared descriptor: the sphere env map pass of 2.2.
 The pass is told by its program, not by w0 [C data, 2026-11-27; corrected: the exporter matched `0x0089080b` only]: 13 passes of
 weapons 0384, 0424, 0425, 0481, 0483, 0484, 0487, 0535 and 0561 have `w0 = 0x0489080b` (op 0x0b's mode bit 2) and program 9, the env
@@ -1372,7 +1396,7 @@ python3 -I tools/a5_parse.py summary <a5>                                   # st
 ## 9. Open questions
 
 1. Meaning of `w2` low half and `w11/w12/w16/w17`; the `0x3290` shading blocks are **closed** (4: the lighting tables).
-2. ~~How the engine attaches the rigid packets~~ **closed** (3.2, `node_bone`); the `0x0089080b` pass is the env map of 2.2 (its own chain, ALPHA mostly 0x58: "The env pass's blend").
+2. ~~How the engine attaches the rigid packets~~ **closed** (3.2, `node_record`); the `0x0089080b` pass is the env map of 2.2 (its own chain, ALPHA mostly 0x58: "The env pass's blend").
 3. ~~Initial values of un-animated bones~~ **closed** (5.1: rest Euler angles at +0x20, +0x00 for kinds 2/3); ~~run-time rules of the helper bones~~
    **closed** (5.3, kinds 4/5/7/8/9); spring physics **closed** (5.6: decoded, ported, verified against the emulator); stage wind **closed**
    (5.6: every emitter decoded and ported, the root and its emitters verified against an emulator capture); the weapon mechanics kinds 15..20 **closed** (5.8: decoded and ported).

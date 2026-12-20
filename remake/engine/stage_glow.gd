@@ -214,6 +214,7 @@ uniform int own_shift = 1;              // 0: a wide texture's glb alpha is At i
 //MASK_GLSL
 //ENV_UV_GLSL
 //COPLANAR_GLSL
+//BILLBOARD_GLSL
 
 // A texel's GS alpha: the mask's raw value (R), or the drawn texture's from its glb alpha (`own_alpha`).
 int gs_texel(ivec2 p, int lv) {
@@ -249,7 +250,8 @@ float gs_mask(vec2 uv, float lod) {
 
 void vertex() {
 	UV = env ? env_uv_of(NORMAL, UV2.x, MODEL_MATRIX, VIEW_MATRIX, env_scale) : UV * uv_scale.xy + uv_offset.xy;
-	POSITION = coplanar_position(PROJECTION_MATRIX, MODELVIEW_MATRIX, VERTEX);   // over its draw: the GS's equal Z
+	vec3 v = billboard ? billboard_vertex(VERTEX, CUSTOM0.xyz, MODEL_MATRIX, INV_VIEW_MATRIX) : VERTEX;   // a billboard node's
+	POSITION = coplanar_position(PROJECTION_MATRIX, MODELVIEW_MATRIX, v);   // over its draw: the GS's equal Z
 }
 
 void fragment() {
@@ -415,6 +417,7 @@ func _mark_model(node: Node, drawn: Dictionary, made: Dictionary, side: int) -> 
 					p.set_shader_parameter("own_alpha", true)
 					p.set_shader_parameter("own_shift", 0 if m.op.has("alpha_scale") else 1)
 					p.set_shader_parameter("av_in_rgb", false)
+					p.set_shader_parameter("billboard", FighterLight.billboard(m.op))   # placed as its draw
 				made[sm] = pair
 				marks.append({src = sm if m.op.has("uv") else null, clear = pair[0], mask = pair[1], offset = Vector3.ZERO,
 						reaches = true})   # src: an op-8 material (FighterLight.step_uv)
@@ -529,8 +532,7 @@ func _follow(p: Dictionary) -> void:
 		arr[Mesh.ARRAY_INDEX] = p.rev
 		var m := ArrayMesh.new()
 		var am := mi.mesh as ArrayMesh
-		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {},
-				am.surface_get_format(p.surface) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS if am else 0)
+		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, DrawLayers.copy_flags(am, p.surface) if am else 0)
 		p.built = mi.mesh
 		# a node sorted by its box's centre: the passes take the whole mesh's; one sorted by its origin, a stage node or a
 		# model's, keeps their own, and a skinned one's box follows its skeleton unless one is set (the bind pose's box culled
@@ -578,6 +580,7 @@ static func _alpha_shader(clear: bool, stencil: bool, before_end := false) -> Sh
 				.replace("//LOD_GLSL", StageMips.GLSL) \
 				.replace("//MASK_GLSL", ShadowPass.mask_glsl() if shaded else "").replace("//ENV_UV_GLSL", StageTex.ENV_UV_GLSL) \
 				.replace(GsDepth.COPLANAR_TOKEN, GsDepth.COPLANAR_GLSL) \
+				.replace(FighterLight.BILLBOARD_TOKEN, FighterLight.BILLBOARD_GLSL) \
 				.replace("CLEAR_ALPHA", "%.8f" % CLEAR_ALPHA).replace("MARK", "%.1f" % MARK)
 		_shaders[key] = sh
 	return _shaders[key]

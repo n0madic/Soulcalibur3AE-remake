@@ -372,8 +372,6 @@ def skin_pose(m, skin, part):
 ANIM_RECORD = {1: 0x10, 2: 0x20, 3: 0x20, 4: 0x10, 5: 0x10, 6: 0x20, 7: 0x50, 9: 0x50, 10: 0x40, 0xb: 0x30, 0xc: 0x20, 0xd: 0x10,
                0xe: 0x10, 0xf: 0x10, 0x10: 0x10, 0x11: 0x20, 0x12: 0x30}
 ANIM_ZONE, ANIM_ZONE_BASE, ANIM_HEADER = 8, 0x10, 0x10
-PROG_ANGLE, PROG_DISTANCE = 0xc1, 0xc2         # modifier ops with inline floats (12 / 28 bytes)
-PROG_MATRIX_OPS = (0x41, 0x42)                 # pointer operands of these ops are 4x4 matrices, of the others floats / vec4s
 OCC_QUAD, OCC_VERSION = 0x50, 9000             # occluder quad size for model versions > 9000 (FUN_00107120: b0 * 1000 + b1)
 
 
@@ -386,32 +384,6 @@ def anim_records(m, a):
             raise ValueError('unknown stage animation record %#x at %#x' % (m[q], q))
         q += n
     return bytes(m[a + ANIM_HEADER:q + 1])
-
-
-def modifier_program(m, a, refs=None):
-    """Modifier program (FUN_00106af8) as lists [op, form, k, flags, floats...]: channel operands keep `k` (form 0); pointer
-    operands (form 1) carry the address they read, [op, 1, 0, flags, addr], and `refs[addr]` = the number of floats there
-    (16 for the matrix ops, 4 for the translation ops, 1 for the weight ops).  They are live memory: on 13 stages they point
-    at the matrix pair the instance-motion record rewrites every frame (`stage_anim`)."""
-    out = []
-    refs = {} if refs is None else refs
-    while m[a]:
-        op, form, k, flags = m[a:a + 4]
-        if op == PROG_ANGLE:
-            out.append([op, form, k, flags] + list(struct.unpack_from('<2f', m, a + 4)))
-            a += 0xc
-        elif op == PROG_DISTANCE:
-            out.append([op, form, k, flags] + list(struct.unpack_from('<6f', m, a + 4)))
-            a += 0x1c
-        elif form == 0:
-            out.append([op, 0, k, flags])
-            a += 4
-        else:
-            addr = struct.unpack_from('<I', m, a + 4)[0]
-            refs[addr] = 16 if op in PROG_MATRIX_OPS else 4 if op >= 0x80 else 1
-            out.append([op, 1, 0, flags, addr])
-            a += 8
-    return out
 
 
 NODE_MOTION = 5                                # node record kind of the instance motion (FUN_00162cc8)
@@ -833,7 +805,7 @@ def stage_anim(m, h) -> dict[str, Any]:
                [19, a, i] modifier program i (a = the tuple's byte 1), [2, i] occluders i, [13, addr] the matrix pair {M, M^-1}
                of the animation records 2 / 3 / 8 and the occluders after it (0xd); lighting / collision / UV tuples dropped
       mats     {addr: 16 floats} file contents of every load address
-      programs modifier_program lists;  anims [dict(channels=[floats, vec4s, matrices], records=bytes)]
+      programs a5_parse.modifier_program lists;  anims [dict(channels=[floats, vec4s, matrices], records=bytes)]
       consts   {addr: floats} file contents of the float / vec4 pointer operands (matrix operands are in mats)
       arrays   {pp: current-element pointer} of the matrix arrays (those of the stream and of the skinned packets) (header {current, base, end, weight pointer, 1.0}; other
                engine systems advance `current`: the gimmick objects of 3.1, node record kind 4), their elements in mats
@@ -859,7 +831,7 @@ def stage_anim(m, h) -> dict[str, Any]:
     def program(v):
         if v not in prog_index:
             prog_index[v] = len(programs)
-            programs.append(modifier_program(m, v, refs))
+            programs.append(a5_parse.modifier_program(m, v, refs))
         return prog_index[v]
 
     for p, t, v in _xf_tuples(m, h):

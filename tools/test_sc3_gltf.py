@@ -228,6 +228,28 @@ class GeometryTests(unittest.TestCase):
             b.add(out[i], tri, np.tile([0, 0, 1.0], (3, 1)), np.zeros((3, 2)), [[0, 1, 2]])
         self.assertEqual([p['material'] for p in b.primitives(mats)], [0, 1, 2, 1, 3, 1])
 
+    def test_billboard_packets_carry_their_own_positions(self):
+        # regression (Abyss's aura, model.md 3.2 "Modifier programs"): a node with op 0xc0 was baked onto its bone's frame, so the
+        # dish drawn behind him under the camera-facing basis stood beside him; its vertices now sit at the bone's origin with
+        # their positions in the node's frame in the custom channel (TEXCOORD_2 / TEXCOORD_3 = Godot's CUSTOM0)
+        local = np.array([[0, 0, -1.0], [1, 0, -1.0], [0, 1, -1.0]])
+        nrm = np.tile([0, 0, -1.0], (3, 1))
+        pos, tris, wound, custom = S.billboard_packet(local, nrm, [(0, 1, 2)], False, [0.5, 1.5, 0.0])
+        np.testing.assert_array_equal(pos, np.tile([0.5, 1.5, 0.0], (3, 1)))
+        np.testing.assert_array_equal(tris, [[0, 2, 1]])                    # wound on the packet's own positions
+        self.assertTrue(wound)
+        np.testing.assert_array_equal(custom, np.c_[local, np.zeros(3)])
+        _, tris, _, _ = S.billboard_packet(local, nrm, [(0, 1, 2)], True, np.zeros(3))
+        np.testing.assert_array_equal(tris, [[0, 1, 2]])                    # a culled draw keeps its program's order
+        b = S._Batches(False, in_order=True)
+        b.add('bb', pos, nrm, np.zeros((3, 2)), tris, wound=wound, custom=custom)
+        (prim,) = b.primitives({'bb': 0})
+        np.testing.assert_array_equal(prim['attributes']['TEXCOORD_2'], local[:, :2])
+        np.testing.assert_array_equal(prim['attributes']['TEXCOORD_3'], np.c_[local[:, 2], np.zeros(3)])
+        b.add('bb', local, nrm, np.zeros((3, 2)), [(0, 1, 2)])
+        with self.assertRaises(ValueError):                               # one key: all billboards or none
+            b.primitives({'bb': 0})
+
     def test_runs_split_a_layer_drawn_again_after_another(self):
         # the rule `layer_keys` and a stage node share (`_Runs`): a layered key keeps its run while it repeats, an opaque draw
         # between leaves the run whole (the caller does not ask for it), another layered key ends it
@@ -733,6 +755,28 @@ class FighterTests(unittest.TestCase):
                                'weapon_tex_790__add': (5, 1, 8, [0.0, 64.0, 16.0], [0.125, 0.125]),
                                'weapon_tex_810__add': (5, 1, 8, [0.0, 64.0, 24.0], [0.125, 0.125]),
                                'weapon_tex_890__add': (5, 1, 8, [0.0, 64.0, 32.0], [0.125, 0.125])})
+
+    def test_abyss_aura_faces_the_camera(self):
+        # regression (model.md 3.2 "Modifier programs"): Abyss's aura (a5/0170, texture 0x1a90, Cd - Cs As) is drawn by two
+        # nodes with op 0xc0 on mune2: its material is marked `billboard`, every vertex of its primitive sits at mune2's bind
+        # origin, and the custom channel holds the dish behind the node (z from about -1.8 to -0.7)
+        with open(os.path.join(os.environ['SC3_A5_DIR'], '0170.bin'), 'rb') as f:
+            g, _ = S.fighter_gltf(f.read())
+        j, bins = G.read_glb(g.glb())
+        lit = next(x['extras']['sc3_light'] for x in j['nodes'] if 'sc3_light' in x.get('extras', {}))
+        marked = sorted(k for k, op in lit['materials'].items() if op.get('billboard'))
+        self.assertEqual(marked, ['body_tex_1a90__sub'])
+        mi = next(i for i, x in enumerate(j['materials']) if x['name'] == marked[0])
+        (prim,) = [p for m in j['meshes'] for p in m['primitives'] if p['material'] == mi]
+        pos = G.accessor_array(j, bins, prim['attributes']['POSITION'])
+        own = np.c_[G.accessor_array(j, bins, prim['attributes']['TEXCOORD_2']),
+                    G.accessor_array(j, bins, prim['attributes']['TEXCOORD_3'])]
+        self.assertTrue(np.allclose(pos, pos[0]))
+        self.assertTrue(np.all(own[:, 3] == 0))
+        self.assertLess(own[:, 2].max(), -0.5)
+        self.assertGreater(own[:, 2].min(), -2.0)
+        others = [p for m in j['meshes'] for p in m['primitives'] if p['material'] != mi]
+        self.assertTrue(all('TEXCOORD_2' not in p['attributes'] for p in others))
 
     def test_wide_alpha_keeps_the_gs_byte(self):
         # regression (model.md 2.2 "As above 1"): Night Terror's additive wing flames (a5/0592 0x690) have texels up to 255, an

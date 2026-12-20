@@ -901,7 +901,7 @@ row-vector products (`FUN_00101098(out, a, b)` = `b x a`, `p x M` applies `M`). 
 | 0x80 / 0x81 | 638 | translation (row 3) := / += a vec4 channel (w := 1) |
 | 0x41 | 886 | current := M x current (M applied in the node's local frame first), M a matrix channel |
 | 0x42 | 1,137 | current := current x M (M applied after the current matrix) |
-| 0xc0 | 199 | billboard [C capture 0400]: rows 0..2 := (x, y, z) with z = normalize(camera - node position), x = normalize(camera up x z), y = z x x; camera up = column 1 of the view matrix |
+| 0xc0 | 199 | billboard [C capture 0400]: rows 0..2 := (x, y, z) with z = normalize(camera - node position), x = normalize(camera up x z), y = z x x; camera up = column 1 of the view matrix; the fighters' and weapons' rigid nodes use it too (72 draws: Abyss's aura, Inferno's and Night Terror's flames, `model.md` 3.2 "Modifier programs of the rigid nodes") |
 | 0xc1 (12 bytes: `{op, invert, flags; f32 hi, f32 lo}`) | 270 | weight x= ramp(dot(normalize(node - camera), camera forward)) between `lo` and `hi` (`flags` 1: absolute dot, 2: both vectors flattened to y = 0); 1 when the instance flag 8 is set |
 | 0xc2 (28 bytes: `{op, swap; f32 a, b, d0, d1, d2, d3}`) | 97 | weight := min(weight, v): v = `a` below `d0` and above `d3`, `b` between `d1` and `d2`, linear ramps between (`swap` exchanges `a` / `b`); `d` = camera distance |
 

@@ -192,6 +192,16 @@ func share(shared: GameRng) -> void:
 	rng = shared
 
 
+## The modifier op 0xc0 (FUN_00106af8, the billboard): the rows 0..2 of a node at `at` seen from `eye`, whose up is `up` (the
+## view matrix's column 1, the camera's y): z = normalize(eye - at), x = normalize(up x z), y = normalize(z x x), all of unit
+## length (the node's rotation and scale dropped).  The fighters' and weapons' billboard nodes run it on the GPU
+## (FighterLight.BILLBOARD_GLSL, the same rows), the stages' here (`_run_program`).
+static func billboard_basis(at: Vector3, eye: Vector3, up: Vector3) -> Basis:
+	var z := (eye - at).normalized()
+	var x := up.cross(z).normalized()
+	return Basis(x, z.cross(x).normalized(), z)
+
+
 ## Row-vector 4x4 (16 floats, translation in row 3) -> Transform3D (basis columns = rows).
 static func engine_matrix(m: Array) -> Transform3D:
 	return Transform3D(Basis(Vector3(m[0], m[1], m[2]), Vector3(m[4], m[5], m[6]), Vector3(m[8], m[9], m[10])),
@@ -1159,9 +1169,7 @@ func _run_program(i: int, weight: float, cur: Transform3D, force: bool) -> Array
 					else mem.get(int(en[4]), Transform3D.IDENTITY)
 				cur = cur * m if op == 0x41 else m * cur     # engine M x current / current x M
 			0xc0:
-				var z := (cam_pos - cur.origin).normalized()
-				var x := cam_up.cross(z).normalized()
-				cur.basis = Basis(x, z.cross(x).normalized(), z)
+				cur.basis = billboard_basis(cur.origin, cam_pos, cam_up)
 			0xc1:
 				var p := cur.origin - cam_pos
 				var f := cam_fwd
