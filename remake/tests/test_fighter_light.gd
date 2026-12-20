@@ -851,11 +851,12 @@ func _unlit_billboard() -> void:
 
 
 ## tests/render_state.gd's side and depth pictures (`_flat`, `_depth`) of `_billboard_root` split and bound as a state's
-## fighter is: in the side picture the aura's layer draws its side's colour with its vertices turned to the camera, both
-## sides, the body the side colour's StandardMaterial3D; in the depth picture the aura (section 1: the game writes no z for it,
-## model.md 2.2 "Draw sections") draws nothing, the body its depth; the env passes of sections 1 / 2 write no z either; a
-## billboard of section 0 (none on the DVD) is turned in the depth picture; the own materials come back.  Regression: the
-## billboards' vertices stood at their node's origin in both pictures, and the depth pictures held the section-1 layers.
+## fighter is: in the side picture the aura's layer (a sub blend: it changes the pixel behind it, the surface there owns the
+## pixel) draws nothing, the body the side colour's StandardMaterial3D; in the depth picture the aura (section 1: the game
+## writes no z for it, model.md 2.2 "Draw sections") draws nothing, the body its depth; the env passes of sections 1 / 2 write
+## no z either; a billboard of section 0 (none on the DVD) is turned in the depth picture; the own materials come back.
+## Regression: the billboards' vertices stood at their node's origin in both pictures, the depth pictures held the section-1
+## layers, and the side pictures drew the billboards' whole sheets, which took the other fighter's pixels behind them.
 func _state_pictures() -> void:
 	var root := _billboard_root()
 	var mi := root.get_child(0) as MeshInstance3D
@@ -871,11 +872,9 @@ func _state_pictures() -> void:
 	var rig := {node = root, ch = 2, draws = draws}
 	RenderState._flat(rig, true)
 	var side := layer.material_override as ShaderMaterial
-	var modes := side.shader.code.get_slice("\n", 2) if side else ""
-	check(side != null and "VERTEX = billboard_vertex(VERTEX, CUSTOM0.xyz, MODEL_MATRIX, INV_VIEW_MATRIX);" in side.shader.code
-			and FighterLight.BILLBOARD_TOKEN not in side.shader.code, "the aura's side picture turns it to the camera")
-	check("unshaded" in modes and "cull_disabled" in modes, "unlit, both sides: %s" % modes)
-	check(side != null and side.get_shader_parameter("colour") == Vector3(0, 1, 0), "in P2's colour")
+	check(side != null and side.shader.code == RenderState.NONE_SHADER and "discard;" in side.shader.code
+			and "depth_draw_never" in side.shader.code and "ALBEDO" not in side.shader.code,
+			"the aura claims no pixel in the side picture, nor hides one")
 	var body := mi.material_override as StandardMaterial3D
 	check(body != null and body.albedo_color == RenderState.SIDE_COLOURS[1]
 			and body.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED, "the body in the side colour's material")

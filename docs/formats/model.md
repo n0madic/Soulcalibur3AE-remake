@@ -489,10 +489,14 @@ the basis of the camera that draws it (`FighterLight.BILLBOARD_GLSL`, StageGlow'
 `StageAnim.billboard_basis`), and the instance's cull margin reaches its farthest vertex. The viewer's `--light=off` (Godot's
 materials, which run no vertex code) gives these draws an unshaded material of their own with the same vertex placement, its
 texture decoded like those materials' and read at the GS's level (the base level of TEX1 0x61), and its sheet moving with its op-8
-UV animation (`FighterLight.unlit_billboard`). The side pictures of `tests/render_state.gd` draw them turned the same way, in
-the side's colour (`_flat`, its whole sheet as the other blended layers), and its depth pictures leave them out with every other
-draw of sections 1 / 2: they write no z (2.2 "Draw sections") [corrected 2026-12-20: "Not drawn: the flat and depth pictures of
-`tests/render_state.gd`"].
+UV animation (`FighterLight.unlit_billboard`). `tests/render_state.gd` leaves them out of its side pictures: every one adds or
+subtracts its colour on the pixel behind it (Cd + Cs x As, Cd - Cs x As), which shows the surface behind, so that surface's
+fighter owns the pixel (`_flat`; their whole sheets in the side's colour took fighter 0008's pixels behind Abyss's aura, 57 .. 606
+of them, and gave Inferno and Night Terror the port's flames over the empty frame, which its port pictures mark with alpha 255
+[C render: rest pose, Abyss in front of 0008; not on a save state]); and out of its depth pictures with every other draw of
+sections 1 / 2: they write no z (2.2 "Draw sections") [corrected 2026-12-20: "Not drawn: the flat and depth pictures of
+`tests/render_state.gd`"; corrected 2026-12-20: "The side pictures of `tests/render_state.gd` draw them turned the same way, in
+the side's colour"].
 Draw entries with `w0 = 0x0089080b` repeat the geometry of the previous entry with one shared descriptor: the sphere env map pass of 2.2.
 The pass is told by its program, not by w0 [C data, 2026-11-27; corrected: the exporter matched `0x0089080b` only]: 13 passes of
 weapons 0384, 0424, 0425, 0481, 0483, 0484, 0487, 0535 and 0561 have `w0 = 0x0489080b` (op 0x0b's mode bit 2) and program 9, the env

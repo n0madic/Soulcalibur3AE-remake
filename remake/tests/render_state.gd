@@ -11,8 +11,9 @@ extends SceneTree
 ## +0xb94, 1: its previous one +0xb98, 2: the one before; the picture may show an earlier frame's pose, and each fighter's ring
 ## turns on its own, so the two fighters' current arrays differ in most states), <state>_nored_<age>.png without the
 ## strong hit's light (_without_strong) and <state>_side_<age>.png (each fighter unlit in its side's colour, SIDE_COLOURS: which
-## fighter each pixel shows, for fitting and comparing the fighters one by one, the billboards turned to the camera as they
-## draw (_flat); the state's stage drawn in STAGE_COLOUR in front of them where the game's stage hides them, _stage),
+## fighter each pixel shows, for fitting and comparing the fighters one by one, the billboards left out: each one adds or
+## subtracts its colour on the pixel behind it, the pixel shows the surface behind, _flat; the state's stage drawn in
+## STAGE_COLOUR in front of them where the game's stage hides them, _stage),
 ## <state>_depth_<age>.png (each fighter pixel's view depth w in 16 bits, R high and G low byte over 0 .. DEPTH_RANGE, B 255,
 ## of the draws that write the game's z: the depth the game's effects are tested against, tools/draw_records.py; the blended
 ## layers of sections 1 / 2 write none, _depth); the port and nored pictures carry the fighters' shadows
@@ -54,17 +55,9 @@ void fragment() {
 	ALBEDO = vec3(hi / 255.0, (v - hi * 256.0) / 255.0, 1.0);
 }
 """
-# a side picture's billboard draw (_flat): its side's colour, unlit, its vertices turned (_turned)
-const SIDE_SHADER := """
-shader_type spatial;
-render_mode unshaded;
-uniform vec3 colour;
-void fragment() {
-	ALBEDO = colour;
-}
-"""
-# a draw the depth pictures leave out (_depth): no colour, no depth
-const NO_Z_SHADER := """
+# a draw a picture leaves out (the side pictures' billboards, _flat; the depth pictures' draws without z, _depth): no colour,
+# no depth
+const NONE_SHADER := """
 shader_type spatial;
 render_mode unshaded, depth_draw_never;
 void fragment() {
@@ -179,6 +172,10 @@ func _render(path: String) -> void:
 			push_error("render_state: P%d's previous array 0x%x is not the one before its current 0x%x" % [rig.ch, int(rig.f.prev),
 					int(rig.f.cur)])
 			failures += 1
+	# TODO: an add layer over the empty frame writes alpha 255 in the port pictures (Inferno's and Night Terror's flames, every
+	# such pixel of their rest pose in this transparent GammaFrame viewport; not measured on a save state): the flame on black
+	# where the game's picture shows it on the stage, so state_capture.py's measure of both fighters together, and the placement
+	# it lends a fighter with few pixels of its own (`nudge`), takes those pixels in; the side pictures leave them out (_flat).
 	for variant in ["port", "nored", "side", "depth"] + (["glow"] if glow else []):
 		for rig in rigs:
 			if variant == "depth":
@@ -400,31 +397,34 @@ func _without_strong(block: Dictionary, ch: int, has_strong: bool) -> Dictionary
 
 
 ## Every mesh of the fighter and its weapon drawn unlit and opaque in its side's colour (`on`), or with its own materials again;
-## a billboard draw (`draws_of`: Abyss's aura, Inferno's and Night Terror's flames) in SIDE_SHADER, its vertices turned to the
-## camera as it draws (`_turned`).  Regression: in the side colour's StandardMaterial3D their vertices stood at their node's
-## origin (FighterLight.BILLBOARD_GLSL), so none of them was in the side pictures.
+## a billboard draw (`draws_of`: Abyss's aura, Inferno's and Night Terror's flames) draws nothing (NONE_SHADER): every one of
+## the DVD is a GS add or sub blend (Cd + Cs x As, Cd - Cs x As; model.md 3.2), which changes the colour of the pixel behind it
+## and has no surface of its own to show, so the pixel is the fighter's whose surface lies behind it (the other fighter's, its
+## own, or no fighter's).  Regression: their whole sheets in the side's colour took the other fighter's pixels behind them (Abyss's
+## aura disc, wider than Abyss) and gave the fighter the port's flames over the empty frame (Inferno's, Night Terror's: alpha
+## 255 there, the flame on black where the game shows it on the stage).
+## TODO: the other blended layers (alpha-blended, alpha-tested, the add / sub draws that are no billboards) still draw their
+## whole sheets here, their texels' alpha and alpha test left out; kept as the SC3_STATE_RENDER floors were measured on them.
 static func _flat(rig: Dictionary, on: bool) -> void:
 	var mat: StandardMaterial3D = null
-	var turned: ShaderMaterial = null
+	var none: ShaderMaterial = null
 	if on:
-		var c: Color = SIDE_COLOURS[int(rig.ch) - 1]
 		mat = StandardMaterial3D.new()
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.albedo_color = c
-		turned = _shader_material(_turned(SIDE_SHADER))
-		turned.set_shader_parameter("colour", Vector3(c.r, c.g, c.b))
+		mat.albedo_color = SIDE_COLOURS[int(rig.ch) - 1]
+		none = _shader_material(NONE_SHADER)
 	for n in _meshes(rig):
-		n.material_override = (turned if _all_of(n, rig.draws.billboard) else mat) if on else null
+		n.material_override = (none if _all_of(n, rig.draws.billboard) else mat) if on else null
 
 
 ## Every mesh of the fighter and its weapon drawn as its view depth (DEPTH_SHADER) where it writes the game's z: a draw of
-## sections 1 / 2 (`draws_of` zless, the billboards among them) draws nothing there (NO_Z_SHADER), a billboard draw that writes
+## sections 1 / 2 (`draws_of` zless, the billboards among them) draws nothing there (NONE_SHADER), a billboard draw that writes
 ## z (none on the DVD) is turned to the camera (`_turned`).  Regression: the depth pictures held the blended layers of
 ## sections 1 / 2, whose pixels the game's effects and shadow volumes are not tested against (model.md 2.2 "Draw sections").
 static func _depth(rig: Dictionary) -> void:
 	var mat := _shader_material(DEPTH_SHADER)
 	var turned := _shader_material(_turned(DEPTH_SHADER))
-	var none := _shader_material(NO_Z_SHADER)
+	var none := _shader_material(NONE_SHADER)
 	for m in [mat, turned]:
 		m.set_shader_parameter("range", DEPTH_RANGE)
 	for n in _meshes(rig):
