@@ -851,8 +851,9 @@ func _unlit_billboard() -> void:
 
 
 ## tests/render_state.gd's side and depth pictures (`_flat`, `_depth`) of `_billboard_root` split and bound as a state's
-## fighter is: in the side picture the aura's layer (a sub blend: it changes the pixel behind it, the surface there owns the
-## pixel) draws nothing, the body the side colour's StandardMaterial3D; in the depth picture the aura (section 1: the game
+## fighter is: in the side picture the add / sub draws (`add_sub_of`: the aura's layer, a sub blend, a plain add layer, an env
+## pass bound to add: each changes the pixel behind it, the surface there owns the pixel) draw nothing, the body, a multiplying
+## layer, an alpha-blended layer and an opaque env pass the side colour's StandardMaterial3D; in the depth picture the aura (section 1: the game
 ## writes no z for it, model.md 2.2 "Draw sections") draws nothing, the body its depth; the env passes of sections 1 / 2 write
 ## no z either; a billboard of section 0 (none on the DVD) is turned in the depth picture; the own materials come back; the
 ## port pictures' alpha pass (`_cover`) draws nothing of the add / sub draws (`add_sub_of`: the aura, a plain add layer
@@ -860,8 +861,8 @@ func _unlit_billboard() -> void:
 ## pass in their own materials, which come back after it, and the port picture keeps its colours with that pass's alpha
 ## (`_take_alpha`).
 ## Regression: the billboards' vertices stood at their node's origin in both pictures, the depth pictures held the section-1
-## layers, the side pictures drew the billboards' whole sheets, which took the other fighter's pixels behind them, and the
-## port pictures' alpha came from Godot's blend_add / blend_sub (the add layers over the empty frame 255: the flames, Night
+## layers, the side pictures drew the add / sub draws' whole sheets (the billboards', then the others'), which took the other
+## fighter's pixels behind them, and the port pictures' alpha came from Godot's blend_add / blend_sub (the add layers over the empty frame 255: the flames, Night
 ## Terror's wing; the add env passes' half-covered base pixels 255; the surface behind a sub layer below 255).
 func _state_pictures() -> void:
 	var root := _billboard_root()
@@ -911,6 +912,12 @@ func _state_pictures() -> void:
 	var body := mi.material_override as StandardMaterial3D
 	check(body != null and body.albedo_color == RenderState.SIDE_COLOURS[1]
 			and body.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED, "the body in the side colour's material")
+	for n in ["body_tex_20__add", "body_env_a"]:
+		check(layers[n].material_override is ShaderMaterial
+				and (layers[n].material_override as ShaderMaterial).shader.code == RenderState.NONE_SHADER,
+				"%s claims no pixel in the side picture, nor hides one" % n)
+	for n in ["body_tex_30__mul", "body_tex_40", "body_env_o"]:
+		check(layers[n].material_override == body, "%s in the side colour's material" % n)
 	RenderState._depth(rig)
 	var none := layer.material_override as ShaderMaterial
 	check(none != null and "discard;" in none.shader.code and "depth_draw_never" in none.shader.code,

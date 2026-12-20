@@ -12,7 +12,7 @@ extends SceneTree
 ## the picture may show an earlier frame's pose, and each fighter's ring turns on its own, so the two fighters' current
 ## arrays differ in most states), <state>_nored_<age>.png without the
 ## strong hit's light (_without_strong) and <state>_side_<age>.png (each fighter unlit in its side's colour, SIDE_COLOURS: which
-## fighter each pixel shows, for fitting and comparing the fighters one by one, the billboards left out: each one adds or
+## fighter each pixel shows, for fitting and comparing the fighters one by one, the add / sub draws left out: each one adds or
 ## subtracts its colour on the pixel behind it, the pixel shows the surface behind, _flat; the state's stage drawn in
 ## STAGE_COLOUR in front of them where the game's stage hides them, _stage),
 ## <state>_depth_<age>.png (each fighter pixel's view depth w in 16 bits, R high and G low byte over 0 .. DEPTH_RANGE, B 255,
@@ -56,8 +56,8 @@ void fragment() {
 	ALBEDO = vec3(hi / 255.0, (v - hi * 256.0) / 255.0, 1.0);
 }
 """
-# a draw a picture leaves out (the side pictures' billboards, _flat; the depth pictures' draws without z, _depth; the port
-# pictures' alpha pass's add / sub draws, _cover): no colour, no depth
+# a draw a picture leaves out (the side pictures' add / sub draws, _flat; the depth pictures' draws without z, _depth; the
+# port pictures' alpha pass's add / sub draws, _cover): no colour, no depth
 const NONE_SHADER := """
 shader_type spatial;
 render_mode unshaded, depth_draw_never;
@@ -399,14 +399,16 @@ func _without_strong(block: Dictionary, ch: int, has_strong: bool) -> Dictionary
 
 
 ## Every mesh of the fighter and its weapon drawn unlit and opaque in its side's colour (`on`), or with its own materials again;
-## a billboard draw (`draws_of`: Abyss's aura, Inferno's and Night Terror's flames) draws nothing (NONE_SHADER): every one of
-## the DVD is a GS add or sub blend (Cd + Cs x As, Cd - Cs x As; model.md 3.2), which changes the colour of the pixel behind it
-## and has no surface of its own to show, so the pixel is the fighter's whose surface lies behind it (the other fighter's, its
-## own, or no fighter's).  Regression: their whole sheets in the side's colour took the other fighter's pixels behind them (Abyss's
-## aura disc, wider than Abyss) and gave the fighter the port's flames over the empty frame (Inferno's, Night Terror's: alpha
-## 255 there, the flame on black where the game shows it on the stage).
-## TODO: the other blended layers (alpha-blended, alpha-tested, the add / sub draws that are no billboards) still draw their
-## whole sheets here, their texels' alpha and alpha test left out; kept as the SC3_STATE_RENDER floors were measured on them.
+## an add / sub draw (`add_sub_of`: the GS add and sub blends, Cd + Cs x As and Cd - Cs x As, and the add env passes, Cd + Cs x
+## C; every billboard of the DVD among them, Abyss's aura and Inferno's and Night Terror's flames, 20 add and 4 sub draws)
+## draws nothing (NONE_SHADER): it changes the colour of the pixel behind it and has no surface of its own to show, so the pixel
+## is the fighter's whose surface lies behind it (the other fighter's, its own, or no fighter's), as the port pictures' alpha
+## (_cover_picture).  Regression: their whole sheets in the side's colour took the other fighter's pixels behind them (Abyss's
+## aura disc, wider than Abyss; Night Terror's add-blended wing) and gave the fighter the port's add layers over the empty frame
+## (the flames, the wing: the colour on black where the game shows it on the stage), while the port pictures' alpha (since
+## _cover) left them out.
+## TODO: the alpha-blended and alpha-tested layers still draw their whole sheets here, their texels' alpha and alpha test left
+## out; kept as the SC3_STATE_RENDER floors were measured on them.
 static func _flat(rig: Dictionary, on: bool) -> void:
 	var mat: StandardMaterial3D = null
 	var none: ShaderMaterial = null
@@ -416,7 +418,7 @@ static func _flat(rig: Dictionary, on: bool) -> void:
 		mat.albedo_color = SIDE_COLOURS[int(rig.ch) - 1]
 		none = _shader_material(NONE_SHADER)
 	for n in _meshes(rig):
-		n.material_override = (none if _all_of(n, rig.draws.billboard) else mat) if on else null
+		n.material_override = (none if _all_of(n, rig.draws.add_sub) else mat) if on else null
 
 
 ## Every mesh of the fighter and its weapon drawn as its view depth (DEPTH_SHADER) where it writes the game's z: a draw of

@@ -508,12 +508,20 @@ rest pose, ten fighters with their default weapons in three views, the colours u
 Terror among them) the alpha changed only where an add / sub draw draws; every fighter with its default weapon and every weapon on
 its own holds its add / sub surfaces in instances of their own; not on a save state]. The env passes that multiply (`ENV_MUL`; no
 surface of a fighter or weapon is of the MUL kind) stay in the pass: left out of those renders, they moved no pixel across 255
-[C render]. The side pictures still draw the add / sub draws that are no billboards as whole sheets in the side's colour (a `TODO:`
-of `_flat`; the floors of `SC3_STATE_RENDER` were measured with them). It leaves
+[C render]. The side pictures leave the same add / sub draws out (`_flat` on `add_sub_of`): drawn as whole sheets in the side's
+colour they gave the fighter in front the pixels of fighter 0008 behind them, which `tools/state_capture.py` measured as the
+front fighter's (behind Night Terror 0 .. 112 pixels of three views, behind Inferno 0 .. 83, behind Abyss's add layers but the
+aura 1 .. 19, behind fighter 0009's sub layer 2 .. 9; fighter 0086's add env passes lie on their own surfaces and change none),
+and their pixels over the empty frame (Night Terror's 460 .. 564, Inferno's 149 .. 310), which the port pictures' alpha already
+kept out of the comparison. The side pixels now lie where the port pictures' alpha is 255, but for the alpha-blended layers'
+pixels below 255 (Night Terror's quarter view: 5,902, median alpha 247), which `_flat` still draws as whole sheets, as the
+alpha-tested ones (a `TODO:`; the floors of `SC3_STATE_RENDER` were measured with them) [C render: rest pose, five fighters in front of 0008 in three views, no fighter
+pixel added; not on a save state]. It leaves
 the billboards out of its depth pictures with every other draw of sections 1 / 2: they write no z (2.2 "Draw sections")
 [corrected 2026-12-20: "Not drawn: the flat and depth pictures of `tests/render_state.gd`"; corrected 2026-12-20: "The side
 pictures of `tests/render_state.gd` draw them turned the same way, in the side's colour"; corrected 2026-12-20: "57 .. 606 of
-them", "the port's flames over the empty frame, which its port pictures mark with alpha 255"].
+them", "the port's flames over the empty frame, which its port pictures mark with alpha 255"; corrected 2026-12-20: "The
+side pictures still draw the add / sub draws that are no billboards as whole sheets in the side's colour"].
 Draw entries with `w0 = 0x0089080b` repeat the geometry of the previous entry with one shared descriptor: the sphere env map pass of 2.2.
 The pass is told by its program, not by w0 [C data, 2026-11-27; corrected: the exporter matched `0x0089080b` only]: 13 passes of
 weapons 0384, 0424, 0425, 0481, 0483, 0484, 0487, 0535 and 0561 have `w0 = 0x0489080b` (op 0x0b's mode bit 2) and program 9, the env
