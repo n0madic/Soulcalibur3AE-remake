@@ -853,7 +853,10 @@ func _unlit_billboard() -> void:
 ## tests/render_state.gd's side and depth pictures (`_flat`, `_depth`) of `_billboard_root` split and bound as a state's
 ## fighter is: in the side picture the add / sub draws (`add_sub_of`: the aura's layer, a sub blend, a plain add layer, an env
 ## pass bound to add: each changes the pixel behind it, the surface there owns the pixel) draw nothing, the body, a multiplying
-## layer, an alpha-blended layer and an opaque env pass the side colour's StandardMaterial3D; in the depth picture the aura (section 1: the game
+## layer and an opaque env pass the side colour's StandardMaterial3D, an alpha-blended and an alpha-tested layer a copy of
+## their lit shader in the side's colour (`_side_layer`: their uniforms and render priority, the alpha test's cutoff, the
+## blend's alpha 1 from As BLEND_CUT on and 0 below, a section-0 blend's z written as its lit draw's and none of its passes);
+## in the depth picture the aura (section 1: the game
 ## writes no z for it, model.md 2.2 "Draw sections") draws nothing, the body its depth; the env passes of sections 1 / 2 write
 ## no z either; a billboard of section 0 (none on the DVD) is turned in the depth picture; the own materials come back; the
 ## port pictures' alpha pass (`_cover`) draws nothing of the add / sub draws (`add_sub_of`: the aura, a plain add layer
@@ -861,15 +864,17 @@ func _unlit_billboard() -> void:
 ## pass in their own materials, which come back after it, and the port picture keeps its colours with that pass's alpha
 ## (`_take_alpha`).
 ## Regression: the billboards' vertices stood at their node's origin in both pictures, the depth pictures held the section-1
-## layers, the side pictures drew the add / sub draws' whole sheets (the billboards', then the others'), which took the other
-## fighter's pixels behind them, and the port pictures' alpha came from Godot's blend_add / blend_sub (the add layers over the empty frame 255: the flames, Night
+## layers, the side pictures drew the add / sub draws' whole sheets (the billboards', then the others') and the alpha-tested and
+## alpha-blended layers' whole sheets, which took the other fighter's pixels behind them (a copy that discarded a blend's
+## fragments below the cut took a section-0 blend's pixels behind its own faint fragments), and the port pictures' alpha came
+## from Godot's blend_add / blend_sub (the add layers over the empty frame 255: the flames, Night
 ## Terror's wing; the add env passes' half-covered base pixels 255; the surface behind a sub layer below 255).
 func _state_pictures() -> void:
 	var root := _billboard_root()
 	var mi := root.get_child(0) as MeshInstance3D
 	var am := mi.mesh as ArrayMesh
 	var tex := ImageTexture.create_from_image(Image.create(2, 2, false, Image.FORMAT_RGBA8))
-	for n in ["body_tex_20__add", "body_tex_30__mul", "body_tex_40", "body_env_a", "body_env_o"]:
+	for n in ["body_tex_20__add", "body_tex_30__mul", "body_tex_40", "body_env_a", "body_env_o", "body_tex_50", "body_tex_60"]:
 		var arr := []
 		arr.resize(Mesh.ARRAY_MAX)
 		arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
@@ -878,6 +883,9 @@ func _state_pictures() -> void:
 		m.resource_name = n
 		m.albedo_texture = tex
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA   # every layer of its own, as the DVD's env passes
+		if n == "body_tex_50":                               # an alpha test
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+			m.alpha_scissor_threshold = 0.3
 		am.surface_set_material(am.get_surface_count() - 1, m)
 	DrawLayers.split(root)
 	var layers := {}                                         # glb material name -> its layer
@@ -887,13 +895,15 @@ func _state_pictures() -> void:
 			layers[l.mesh.surface_get_material(0).resource_name] = l
 	var layer := layers.get("body_tex_1a90__sub") as MeshInstance3D
 	var ops := {"body_tex_10": {program = 1, section = 0}, "body_tex_1a90__sub": {program = 5, section = 1, billboard = true},
-			"body_tex_30__mul": {program = 1, section = 1}, "body_tex_40": {program = 1, section = 1}}
-	FighterLight.new().bind(root, ops, 1)
+			"body_tex_30__mul": {program = 1, section = 1}, "body_tex_40": {program = 1, section = 1, alpha_scale = 1.5},
+			"body_tex_50": {program = 1, section = 0}, "body_tex_60": {program = 1, section = 0}}
+	var fl := FighterLight.new()
+	fl.bind(root, ops, 1)
 	var env_entry := {base = null, dest_alpha = false, base_env = false, scale = [1.0, 1.0]}
 	var env := FighterRig.env_passes(root, {sc3_light = {materials = ops}, sc3_env = [env_entry.merged({material = "body_env_a",
 			add = true}), env_entry.merged({material = "body_env_o"})]}, 1)
-	check(layers.size() == 6 and env != null and env.env.size() == 2 and int(env.env[0].blend) == StageTex.ENV_ADD
-			and int(env.env[1].blend) == StageTex.ENV_OPAQUE, "six layers, an add and an opaque env pass (%s)" % [layers.keys()])
+	check(layers.size() == 8 and env != null and env.env.size() == 2 and int(env.env[0].blend) == StageTex.ENV_ADD
+			and int(env.env[1].blend) == StageTex.ENV_OPAQUE, "eight layers, an add and an opaque env pass (%s)" % [layers.keys()])
 	var add_sub := RenderState.add_sub_of(root, env)
 	check(add_sub.size() == 3 and add_sub.has("body_tex_1a90__sub") and add_sub.has("body_tex_20__add")
 			and add_sub.has("body_env_a"), "the add / sub draws: the aura, the add layer, the add env pass (%s)" % [add_sub.keys()])
@@ -903,7 +913,10 @@ func _state_pictures() -> void:
 			and draws.zless.has("body_tex_1a90__sub") and draws.zless.has("body_tex_30__mul") and draws.zless.has("body_tex_40")
 			and draws.zless.has("body_env_s1"),
 			"the billboards and the draws without z by name: %s" % draws)
-	var rig := {node = root, ch = 2, draws = draws.merged({add_sub = add_sub})}
+	var rig := {node = root, ch = 2, draws = draws.merged({add_sub = add_sub}), light = fl}
+	var lit_blend := layers["body_tex_40"].get_surface_override_material(0) as ShaderMaterial
+	var lit_mask := layers["body_tex_50"].get_surface_override_material(0) as ShaderMaterial
+	var lit_early := layers["body_tex_60"].get_surface_override_material(0) as ShaderMaterial
 	RenderState._flat(rig, true)
 	var side := layer.material_override as ShaderMaterial
 	check(side != null and side.shader.code == RenderState.NONE_SHADER and "discard;" in side.shader.code
@@ -916,8 +929,37 @@ func _state_pictures() -> void:
 		check(layers[n].material_override is ShaderMaterial
 				and (layers[n].material_override as ShaderMaterial).shader.code == RenderState.NONE_SHADER,
 				"%s claims no pixel in the side picture, nor hides one" % n)
-	for n in ["body_tex_30__mul", "body_tex_40", "body_env_o"]:
+	for n in ["body_tex_30__mul", "body_env_o"]:
 		check(layers[n].material_override == body, "%s in the side colour's material" % n)
+	var green := Vector3(0, 1, 0)
+	for n in ["body_tex_40", "body_tex_50", "body_tex_60"]:
+		var lit: ShaderMaterial = {body_tex_40 = lit_blend, body_tex_50 = lit_mask, body_tex_60 = lit_early}[n]
+		var sm := layers[n].material_override as ShaderMaterial
+		var code := sm.shader.code if sm else ""
+		check(sm != null and lit != null and sm != lit and "\tALBEDO = side_colour;" in code and "ALBEDO = c;" not in code
+				and "float a = t.a * alpha_scale * va;" in code and sm.get_shader_parameter("side_colour") == green
+				and sm.render_priority == lit.render_priority,
+				"%s draws a copy of its lit shader in the side colour, in the lit draw's order" % n)
+		check(sm != null and lit != null and sm.get_shader_parameter("tex") == lit.get_shader_parameter("tex")
+				and sm.get_shader_parameter("alpha_scale") == lit.get_shader_parameter("alpha_scale")
+				and sm.get_shader_parameter("cutoff") == lit.get_shader_parameter("cutoff"),
+				"%s keeps its lit uniforms (texture, alpha scale, cutoff)" % n)
+	var blend_side := layers["body_tex_40"].material_override as ShaderMaterial
+	var mask_side := layers["body_tex_50"].material_override as ShaderMaterial
+	check(blend_side and "\n\tALPHA = a < %.4f ? 0.0 : 1.0;" % RenderState.BLEND_CUT in blend_side.shader.code
+			and "ALPHA = a;" not in blend_side.shader.code and "blend_mix" in blend_side.shader.code
+			and blend_side.render_priority == lit_blend.render_priority and lit_blend.render_priority != 0
+			and is_equal_approx(blend_side.get_shader_parameter("alpha_scale"), 1.5) and RenderState.BLEND_CUT == 0.5,
+			"the alpha blend owns its pixel from As 64 / 128 on, in the lit draw's pass and order")
+	check(mask_side and "if (a < cutoff) {" in mask_side.shader.code and "ALPHA" not in mask_side.shader.code.get_slice(
+			"void fragment()", 1) and is_equal_approx(mask_side.get_shader_parameter("cutoff"), 0.3),
+			"the alpha test keeps its cutoff, opaque")
+	var early_side := layers["body_tex_60"].material_override as ShaderMaterial
+	check(lit_early != null and lit_early.next_pass != null and "depth_draw_always" in lit_early.shader.code
+			and early_side != null and early_side.next_pass == null and "depth_draw_always" in early_side.shader.code
+			and "\n\tALPHA = a < %.4f ? 0.0 : 1.0;" % RenderState.BLEND_CUT in early_side.shader.code
+			and early_side.render_priority == lit_early.render_priority,
+			"a section-0 blend's copy writes its z as its lit draw does, none of its lit passes along")
 	RenderState._depth(rig)
 	var none := layer.material_override as ShaderMaterial
 	check(none != null and "discard;" in none.shader.code and "depth_draw_never" in none.shader.code,
@@ -935,7 +977,7 @@ func _state_pictures() -> void:
 	RenderState._cover(rig, cover)
 	for n in ["body_tex_1a90__sub", "body_tex_20__add", "body_env_a"]:
 		check(layers[n].material_override == cover, "the port pictures' alpha pass leaves %s out" % n)
-	for n in ["body_tex_30__mul", "body_tex_40", "body_env_o"]:
+	for n in ["body_tex_30__mul", "body_tex_40", "body_env_o", "body_tex_50"]:
 		check(layers[n].material_override == null, "the port pictures' alpha pass draws %s in its own material" % n)
 	check(mi.material_override == null, "the port pictures' alpha pass draws the body in its own material")
 	RenderState._cover(rig, null)

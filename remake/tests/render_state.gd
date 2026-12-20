@@ -13,7 +13,8 @@ extends SceneTree
 ## arrays differ in most states), <state>_nored_<age>.png without the
 ## strong hit's light (_without_strong) and <state>_side_<age>.png (each fighter unlit in its side's colour, SIDE_COLOURS: which
 ## fighter each pixel shows, for fitting and comparing the fighters one by one, the add / sub draws left out: each one adds or
-## subtracts its colour on the pixel behind it, the pixel shows the surface behind, _flat; the state's stage drawn in
+## subtracts its colour on the pixel behind it, the pixel shows the surface behind; the alpha-tested and alpha-blended layers
+## where they cover the pixel, _flat; the state's stage drawn in
 ## STAGE_COLOUR in front of them where the game's stage hides them, _stage),
 ## <state>_depth_<age>.png (each fighter pixel's view depth w in 16 bits, R high and G low byte over 0 .. DEPTH_RANGE, B 255,
 ## of the draws that write the game's z: the depth the game's effects are tested against, tools/draw_records.py; the blended
@@ -65,7 +66,11 @@ void fragment() {
 	discard;
 }
 """
+const LIT_ALBEDO := "\tALBEDO = c;"      # FighterLight.SHADER's colour out and an alpha-blended kind's alpha out (ALPHA_OUT),
+const LIT_ALPHA := "\n\tALPHA = a;"       # which the side pictures' layers replace (_side_layer)
+const BLEND_CUT := 0.5                    # an alpha-blended layer owns its pixel in the side pictures from As 64 / 128 on
 
+static var _side_shaders := {}            # a FighterLight lit shader -> its side picture's copy (_side_layer)
 var failures := 0
 var _lit_tex: StageTex                    # the lit stage's env passes (_stage with flat false): StageGlow.mark_env
 
@@ -403,28 +408,87 @@ func _without_strong(block: Dictionary, ch: int, has_strong: bool) -> Dictionary
 ## C; every billboard of the DVD among them, Abyss's aura and Inferno's and Night Terror's flames, 20 add and 4 sub draws)
 ## draws nothing (NONE_SHADER): it changes the colour of the pixel behind it and has no surface of its own to show, so the pixel
 ## is the fighter's whose surface lies behind it (the other fighter's, its own, or no fighter's), as the port pictures' alpha
-## (_cover_picture).  Regression: their whole sheets in the side's colour took the other fighter's pixels behind them (Abyss's
+## (_cover_picture); an alpha-tested or alpha-blended layer (FighterLight's MASK and BLEND kinds: every one of the DVD's is
+## bound to its lit shader in an instance of its own) draws the side's colour where its draw covers the pixel (_side_layer: the
+## alpha test's texels, an alpha blend's from As BLEND_CUT on) and leaves the pixel to what lies behind it elsewhere.
+## Regression: the add / sub draws' whole sheets in the side's colour took the other fighter's pixels behind them (Abyss's
 ## aura disc, wider than Abyss; Night Terror's add-blended wing) and gave the fighter the port's add layers over the empty frame
 ## (the flames, the wing: the colour on black where the game shows it on the stage), while the port pictures' alpha (since
-## _cover) left them out.
-## TODO: the alpha-blended and alpha-tested layers still draw their whole sheets here, their texels' alpha and alpha test left
-## out; kept as the SC3_STATE_RENDER floors were measured on them.
+## _cover) left them out; the alpha-tested and alpha-blended layers drew their whole sheets, their texels' alpha and alpha
+## test left out (the hair's and the lashes' cards, the cloth's cut-outs over the other fighter).
+## TODO: the side colour's StandardMaterial3D culls back faces, while the lit shader of a surface whose op is not culled draws
+## them (117 of the fighters' 3,987 meshes mix both, so the side material would follow each surface): behind a layer's
+## transparent texels fighter 0008's own back faces read port alpha 255 and no side (5 .. 8 pixels of a three-quarter view).
+## TODO: the multiplying env passes (StageTex.ENV_MUL, Cd x Cs: they change the pixel behind them) still draw their whole
+## sheets (Night Terror's: up to 4 pixels of a view).
+## TODO: where faint fragments of one late layer overlap, the lit frame adds their alpha past BLEND_CUT and the copy, which
+## tests each fragment, takes no pixel (fighter 0009's body_tex_2480: 126 pixels of a front view, 0008's body_tex_3380: 296).
 static func _flat(rig: Dictionary, on: bool) -> void:
 	var mat: StandardMaterial3D = null
 	var none: ShaderMaterial = null
+	var layers := {}                      # an alpha-tested / alpha-blended layer's lit material -> its side material
 	if on:
 		mat = StandardMaterial3D.new()
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		mat.albedo_color = SIDE_COLOURS[int(rig.ch) - 1]
 		none = _shader_material(NONE_SHADER)
+		var light: FighterLight = rig.get("light")
+		for m in (light.mats if light else []):
+			if m.role == FighterLight.DRAW and int(m.kind) in [FighterLight.MASK, FighterLight.BLEND]:
+				layers[m.sm] = null
 	for n in _meshes(rig):
-		n.material_override = (none if _all_of(n, rig.draws.add_sub) else mat) if on else null
+		if not on:
+			n.material_override = null
+		elif _all_of(n, rig.draws.add_sub):
+			n.material_override = none
+		else:
+			var mi := n as MeshInstance3D
+			var lit: Material = mi.get_surface_override_material(0) \
+					if mi and mi.mesh and mi.mesh.get_surface_count() == 1 else null
+			if lit != null and layers.has(lit):
+				if layers[lit] == null:
+					layers[lit] = _side_layer(lit as ShaderMaterial, SIDE_COLOURS[int(rig.ch) - 1])
+				n.material_override = layers[lit] if layers[lit] != null else mat
+			else:
+				n.material_override = mat
+
+
+## The side picture's material of an alpha-tested or alpha-blended layer drawn in `lit` (FighterLight's lit shader of its
+## kind): a copy of that shader whose colour is `colour` and whose blend's alpha is 1 where its As (the texel's alpha x the
+## op's alpha_scale x the vertex alpha, at the lit draw's UV, sheet and GS level) reaches BLEND_CUT and 0 below, so the layer
+## takes the pixels where it covers what lies behind it more than that shows through, its texels that pass an alpha test
+## too, and keeps the lit draw's pass, order (render priority) and depth: a section-0 blend's faint fragment writes its z
+## and hides what lies behind it as in the game, a late blend draws over the layers drawn before it whatever their depth.
+## `lit`'s uniforms copied; null (logged) for a shader without the colour out.
+## Regression (the cut by discarding, the copy opaque): a section-0 blend took its strong fragments behind its own faint
+## ones (Night Terror's body_tex_1510: 342 pixels in a front view).
+static func _side_layer(lit: ShaderMaterial, colour: Color) -> ShaderMaterial:
+	var sh: Shader = _side_shaders.get(lit.shader)
+	if sh == null:
+		var code := lit.shader.code
+		if not LIT_ALBEDO in code:
+			push_error("render_state: a lit shader without its colour out (%s)" % lit.shader.resource_path)
+			return null
+		sh = Shader.new()
+		sh.code = code.replace("shader_type spatial;", "shader_type spatial;\nuniform vec3 side_colour;") \
+				.replace(LIT_ALBEDO, "\tALBEDO = side_colour;") \
+				.replace(LIT_ALPHA, "\n\tALPHA = a < %.4f ? 0.0 : 1.0;" % BLEND_CUT)
+		_side_shaders[lit.shader] = sh
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	for u: Dictionary in lit.shader.get_shader_uniform_list():
+		m.set_shader_parameter(u.name, lit.get_shader_parameter(u.name))
+	m.set_shader_parameter("side_colour", Vector3(colour.r, colour.g, colour.b))
+	m.render_priority = lit.render_priority
+	return m
 
 
 ## Every mesh of the fighter and its weapon drawn as its view depth (DEPTH_SHADER) where it writes the game's z: a draw of
 ## sections 1 / 2 (`draws_of` zless, the billboards among them) draws nothing there (NONE_SHADER), a billboard draw that writes
 ## z (none on the DVD) is turned to the camera (`_turned`).  Regression: the depth pictures held the blended layers of
 ## sections 1 / 2, whose pixels the game's effects and shadow volumes are not tested against (model.md 2.2 "Draw sections").
+## TODO: a section-0 alpha-tested layer writes its depth over its whole sheet here, its alpha test left out (the lit draw
+## discards the texels below its cutoff; _side_layer's copy of the lit shader would give that).
 static func _depth(rig: Dictionary) -> void:
 	var mat := _shader_material(DEPTH_SHADER)
 	var turned := _shader_material(_turned(DEPTH_SHADER))

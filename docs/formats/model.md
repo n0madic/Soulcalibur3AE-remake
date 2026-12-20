@@ -513,15 +513,34 @@ colour they gave the fighter in front the pixels of fighter 0008 behind them, wh
 front fighter's (behind Night Terror 0 .. 112 pixels of three views, behind Inferno 0 .. 83, behind Abyss's add layers but the
 aura 1 .. 19, behind fighter 0009's sub layer 2 .. 9; fighter 0086's add env passes lie on their own surfaces and change none),
 and their pixels over the empty frame (Night Terror's 460 .. 564, Inferno's 149 .. 310), which the port pictures' alpha already
-kept out of the comparison. The side pixels now lie where the port pictures' alpha is 255, but for the alpha-blended layers'
-pixels below 255 (Night Terror's quarter view: 5,902, median alpha 247), which `_flat` still draws as whole sheets, as the
-alpha-tested ones (a `TODO:`; the floors of `SC3_STATE_RENDER` were measured with them) [C render: rest pose, five fighters in front of 0008 in three views, no fighter
-pixel added; not on a save state]. It leaves
+kept out of the comparison [C render: rest pose, five fighters in front of 0008 in three views, no fighter pixel added; not
+on a save state]. The alpha-tested and alpha-blended layers (every one of the fighters' and weapons' bound to its lit shader in
+an instance of its own) take the pixels their draw covers (`_side_layer`: a copy of the lit shader in the side's colour, its
+alpha 1 where the draw's As, the texel's alpha x the op's `alpha_scale` x the vertex alpha, reaches 64 / 128 (`BLEND_CUT`) or
+its texel passes the alpha test and 0 elsewhere, in the lit draw's pass, order and depth): drawn as whole sheets they took the
+pixels of fighter 0008 behind their transparent texels (the hair cards' and the cloth's edges: up to 122 pixels of a view
+behind fighters 0008, 0009, 0044 and 0086; behind 0008's own cards Abyss's parts that reach behind it, 13 .. 29) and gave the
+fighters their sheets over the empty frame (Night Terror's wing edge, 969 pixels of a three-quarter view; 0008's own, 0 .. 106
+of a view). Drawn alone, each layer takes the pixels where its lit draw
+leaves an alpha of 64 / 128 or more: the alpha-tested `body_tex_4210` of 0008 exactly, Night Terror's section-0 blends within
+17 pixels (their faint fragments write z and hide what lies behind them, the copy's too; a copy that discarded them took 342
+more pixels of `body_tex_1510`), but where faint fragments of one late layer overlap the lit frame adds their alpha past the
+cut (0009's `body_tex_2480` 126 pixels, 0008's `body_tex_3380` 296, a front view; a `TODO:`). The copies draw both faces as
+the lit shader does: 0 .. 13 back-face pixels of a view, which the culled side material left out, are a fighter's now, and 5 ..
+21 of them lay in front of the other fighter's (none of either with the copies culled). The side colour's own material still
+culls the back faces that the lit shader of an opaque surface draws (a `TODO:`): behind the transparent texels of 0008's
+`body_tex_3380` its own back faces read port alpha 255 and no side (5 .. 8 pixels of a three-quarter view, where the whole
+sheet had taken them). Night Terror's wing sheet (`weapon_tex_610`, As about 0.97) stays his; its pixels lie below the port
+pictures' alpha 255 [C render: rest pose, eight fighters in front of 0008 in three views at the render's supersampling, and
+every such layer of four fighters alone; not on a save state]. The multiplying env passes still draw their whole sheets (up
+to 4 of Night Terror's pixels of a view; a `TODO:`), and the floors of `SC3_STATE_RENDER` were measured on the sheets. Its depth
+pictures still write a section-0 alpha-tested layer's depth over its whole sheet (a `TODO:` of `_depth`). It leaves
 the billboards out of its depth pictures with every other draw of sections 1 / 2: they write no z (2.2 "Draw sections")
 [corrected 2026-12-20: "Not drawn: the flat and depth pictures of `tests/render_state.gd`"; corrected 2026-12-20: "The side
 pictures of `tests/render_state.gd` draw them turned the same way, in the side's colour"; corrected 2026-12-20: "57 .. 606 of
 them", "the port's flames over the empty frame, which its port pictures mark with alpha 255"; corrected 2026-12-20: "The
-side pictures still draw the add / sub draws that are no billboards as whole sheets in the side's colour"].
+side pictures still draw the add / sub draws that are no billboards as whole sheets in the side's colour"; corrected
+2026-12-21: "which `_flat` still draws as whole sheets, as the alpha-tested ones"].
 Draw entries with `w0 = 0x0089080b` repeat the geometry of the previous entry with one shared descriptor: the sphere env map pass of 2.2.
 The pass is told by its program, not by w0 [C data, 2026-11-27; corrected: the exporter matched `0x0089080b` only]: 13 passes of
 weapons 0384, 0424, 0425, 0481, 0483, 0484, 0487, 0535 and 0561 have `w0 = 0x0489080b` (op 0x0b's mode bit 2) and program 9, the env
