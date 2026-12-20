@@ -51,6 +51,7 @@ func _initialize() -> void:
 	_touch_reads()
 	_uv_with_the_stage_at_rest()
 	_uv_under_light_off()
+	_stage_under_light_off()
 	_cli_motions()
 	if not FileAccess.file_exists("res://assets/fighter_0008.glb"):
 		BoutHarness.dispose_all()
@@ -290,6 +291,41 @@ func _uv_under_light_off() -> void:
 			"--light=off: the fighter's scroll runs on its copy (%s)" % (copy.uv1_offset if copy else null))
 	mi.free()
 	w.free()
+
+
+## The stage's shading (no assets, BoutViewer.shade_stage): lit, every surface takes StageShade's material; under --light=off a
+## levelled material (StageMips' meta) takes Godot's material at the GS's level (StageShade.bind_unlit) and the others stay.
+## Regression: --light=off left the stage's mip-mapped materials on the level Godot picks.
+func _stage_under_light_off() -> void:
+	var plain := StandardMaterial3D.new()
+	var mipped := StandardMaterial3D.new()
+	mipped.albedo_texture = ImageTexture.create_from_image(Image.create_empty(4, 4, false, Image.FORMAT_RGBA8))
+	mipped.set_meta(StageMips.META, Vector4(-1.5625, 2, 1, 1))
+	var am := ArrayMesh.new()
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+	for m in [plain, mipped]:
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		am.surface_set_material(am.get_surface_count() - 1, m)
+	var extras := {sc3_light = {states = [{program = 1, mode = 4, flags = 0x83, ambient = [0.0, 0.0, 0.0, 1.0],
+			diffuse = [1.0, 1.0, 1.0, 1.0], spec = null}]}}
+	for off in [true, false]:
+		var stage := Node3D.new()
+		var mi := MeshInstance3D.new()
+		mi.mesh = am
+		stage.add_child(mi)
+		var shade := BoutViewer.shade_stage(stage, extras, off)
+		var o0 := mi.get_surface_override_material(0) as ShaderMaterial
+		var o1 := mi.get_surface_override_material(1) as ShaderMaterial
+		if off:
+			check(shade.states.is_empty() and o0 == null and o1 != null and o1.get_shader_parameter("mip") == StageMips.of(mipped)
+					and o1.shader.code.contains("source_color"), "--light=off: the levelled material alone, Godot's at the GS's level")
+		else:
+			check(not shade.states.is_empty() and o0 != null and o1 != null and not o1.shader.code.contains("source_color"),
+					"lit: StageShade's material on every surface")
+		stage.free()
+	check(BoutViewer.shade_stage(null, extras, true).mats.is_empty(), "no stage root: nothing bound")
 
 
 ## Regression (no assets): the HUD line read the pad as the bout's touch reader once a frame, so with one tick a frame a double

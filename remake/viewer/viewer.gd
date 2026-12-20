@@ -281,8 +281,7 @@ func _ready() -> void:
 	stage_tex = StageTex.new(stage_extras.get("sc3_stage_tex", {}))
 	stage_tex.bind(stage_root)
 	stage_tex.link(stage_anim)
-	stage_shade = StageShade.new({} if light_off else stage_extras.get("sc3_light", {}))   # after StageTex: env passes keep theirs
-	stage_shade.bind(stage_root)
+	stage_shade = shade_stage(stage_root, stage_extras, light_off)   # after StageTex: env passes keep theirs
 	stage_fx = StageFx.new(stage_extras.get("sc3_stage_fx", {}), _stage_id(stage_path))
 	stage_fx_node = Node3D.new()
 	stage_fx_node.name = "stage_fx"
@@ -551,6 +550,20 @@ static func order_stage_nodes(stage_root: Node, anim: Dictionary) -> void:
 		var unit := DrawLayers.stage_unit(mi.sorting_offset, DRAW_ORDER_STEP)
 		mi.set_meta(DrawLayers.STEP_META, unit)
 		DrawLayers.split(mi, unit)
+
+
+## The stage's VU1 vertex lighting (StageShade, extras.sc3_light) on the stage under `stage_root`, after StageTex (its env
+## passes keep their own); under --light=off (`off`) no lighting, the mip-mapped materials in Godot's shading at the GS's level
+## (StageShade.bind_unlit).  Regression: --light=off left them on the level Godot picks.
+static func shade_stage(stage_root: Node, stage_extras: Dictionary, off: bool) -> StageShade:
+	var shade := StageShade.new({} if off else stage_extras.get("sc3_light", {}))
+	if stage_root == null:
+		return shade
+	if off:
+		shade.bind_unlit(stage_root)
+	else:
+		shade.bind(stage_root)
+	return shade
 
 
 static func apply_gs_blend(node: Node) -> void:

@@ -22,6 +22,7 @@ extends RefCounted
 ## shade themselves under the fighters' shadow mask (`shade_kind`: their shaders hold ShadowPass.mask_glsl).  The source
 ## materials stay the state of StageTex's flip-books and op-8 UV offsets: sync() copies their texture and offset.  The texel is
 ## read at the GS's mip level (StageMips: the view depth's LOD with the descriptor's own levels, the base level without).
+## Under --light=off (`bind_unlit`) the stage keeps Godot's materials, those with the game's levels in StageMips.godot's copy.
 
 const BRIGHTNESS := 1.0                   # the stage model's context entry type 8 in a bout (1.0000001 -> 1 on 0216 [C capture])
 const PLAIN := 0                          # state row of the draws without constants
@@ -90,7 +91,7 @@ const DEPTH := {BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY: "depth_draw_opaque", Base
 var states: Array = []                    # the op 0xb states of extras.sc3_light, row i + 1
 var image: Image
 var texture: ImageTexture
-var mats: Array = []                      # [{src: BaseMaterial3D, sm: ShaderMaterial, tex, offset}]
+var mats: Array = []                      # [{src: BaseMaterial3D, sm: ShaderMaterial, tex, offset, godot: bind_unlit's (a vec2 offset)}]
 var _shaders := {}                        # render modes + alpha line -> Shader
 
 
@@ -103,7 +104,8 @@ func _init(extras: Dictionary) -> void:
 
 
 ## Give every lit surface under `root` its shader material (one per source material); returns the count of materials.  Without
-## states (`--light=off`, a glb before extras.sc3_light) the stage keeps its materials: vertex colours alone.
+## states (`--light=off`, a glb before extras.sc3_light) the stage keeps its materials: vertex colours alone (--light=off's
+## mip-mapped ones at the GS's level: `bind_unlit`).
 func bind(root: Node) -> int:
 	if states.is_empty():
 		return 0
@@ -221,7 +223,30 @@ func sync() -> void:
 			(m.sm as ShaderMaterial).set_shader_parameter("tex", m.tex)
 		if src.uv1_offset != m.offset:
 			m.offset = src.uv1_offset
-			(m.sm as ShaderMaterial).set_shader_parameter("uv_offset", m.offset)
+			(m.sm as ShaderMaterial).set_shader_parameter("uv_offset",
+					Vector2(m.offset.x, m.offset.y) if m.get("godot", false) else m.offset)
+
+
+## The stage in Godot's own shading (the viewer's --light=off: no states, the stage on its vertex colours alone): every surface
+## under `root` whose material has the game's mip levels (StageMips' meta: StageTex.bind gave them) draws StageMips.godot's copy
+## of it, read at the GS's level; the others keep theirs (a descriptor without levels: its glb sampler has none, Godot reads the
+## base level as the GS does), and so do the surfaces with an override (StageTex's env passes).  `sync` keeps the copies'
+## texture and offset (the flip-books, op 8).  Regression: under --light=off the 670 mip-mapped stage materials read the level
+## Godot picks from the screen derivatives, trilinear.  Returns the count of materials.
+func bind_unlit(root: Node) -> int:
+	var made := {}
+	for mi: MeshInstance3D in ([root] if root is MeshInstance3D else []) + root.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh == null:
+			continue
+		for s in mi.mesh.get_surface_count():
+			var mat := mi.mesh.surface_get_material(s) as BaseMaterial3D
+			if mat == null or mi.get_surface_override_material(s) != null or not StageMips.levelled(mat):
+				continue
+			if not made.has(mat):
+				made[mat] = StageMips.godot(mat, StageMips.of(mat))
+				mats.append({src = mat, sm = made[mat], tex = mat.albedo_texture, offset = mat.uv1_offset, godot = true})
+			mi.set_surface_override_material(s, made[mat])
+	return made.size()
 
 
 ## The shader's vertex colour on the CPU (tests): state row `s` (0 = vc alone), world normal `n`, packet colour `vc` (1 = 128),

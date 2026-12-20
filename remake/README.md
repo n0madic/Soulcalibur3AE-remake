@@ -740,12 +740,15 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   through `engine/fighter_light.gd` (the VU1 programs 0 / 1 / 2 with each material's constants, `extras.sc3_light`;
   `viewer_0008_stage0040_light_on_off.png`); `--light=off` puts the Godot sun back, the glb materials in the lit shader's blend,
   late sections' depth, alpha scale and culling (`FighterLight.unlit`; the section-0 blends keep the importer's depth pre-pass,
-  the game's mip levels stay off; the op-8 UV animations run on the copies as on the lit materials, `FighterRig.bind_unlit`; the
+  the materials with the game's mip levels, the stage's (`StageShade.bind_unlit`) and 0086's +0x2b10, read the GS's level in
+  Godot's material (`StageMips.godot`), the other fighter textures Godot's generated levels (their glb sampler is mip-mapped, TODO);
+  the op-8 UV animations run on the copies as on the lit materials, `FighterRig.bind_unlit`; the
   billboard nodes (Abyss's aura, Inferno's and Night Terror's flames, the modifier op 0xc0, `formats/model.md` 3.2) turn to the
-  camera in an unshaded material of their own (program 5), `FighterLight.unlit_billboard`). The fighter's
+  camera in an unshaded material of their own (program 5) at the GS's level, `FighterLight.unlit_billboard`). The fighter's
   channel point is the mean of its body node and weapon bone [L]. The stage's vertices are lit like VU1 does with op 0xb's constants and the block of channel 0
   (`engine/stage_shade.gd`, `extras.sc3_light.states` + TEXCOORD_1.x; stage-geometry.md 4.2;
-  `viewer_0008_stage0102_vertex_light_off_on.png`); `--light=off` leaves the stage on its vertex colours. The lightning's `LgtLight` re-colours the lights
+  `viewer_0008_stage0102_vertex_light_off_on.png`); `--light=off` leaves the stage on its vertex colours (its mip-mapped
+  materials at the GS's level, `StageShade.bind_unlit`). The lightning's `LgtLight` re-colours the lights
   (`viewer_0008_stage0592_lightning_light.png`: before a strike / during its flash), and so does the meteor of 0324 / 0331
   (`MeteoSun`, `viewer_0008_stage0324_meteor_light.png`: far, approaching, the strike's flash).
   Colours are multiplied and blended like the GS does, in their stored gamma values: every shader writes the frame buffer's

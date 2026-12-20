@@ -11,6 +11,7 @@ func _init() -> void:
 	_colours()
 	_rows()
 	_bind()
+	_bind_unlit()
 	_real()
 	print("OK" if failed == 0 else "FAILED (%d)" % failed)
 	quit(1 if failed else 0)
@@ -145,6 +146,53 @@ func _bind() -> void:
 	mats[0].albedo_texture = tex
 	sh.sync()
 	check(sm0.get_shader_parameter("uv_offset") == Vector3(0.25, 0.5, 0) and sm0.get_shader_parameter("tex") == tex, "sync")
+	root.free()
+
+
+## --light=off (`bind_unlit`): the materials with the game's levels draw StageMips.godot's copy, at the GS's level, one per
+## source material; the others and the overridden surfaces (StageTex's env passes) keep theirs; `sync` moves the copies'
+## texture and offset with the source's (flip-books, op 8).  Regression: under --light=off the stage's mip-mapped materials
+## read the level Godot picks from the screen derivatives, trilinear.
+func _bind_unlit() -> void:
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+	var mesh := ArrayMesh.new()
+	var mats: Array[StandardMaterial3D] = []
+	var mip := Vector4(-1.5625, 2, 1, 1)
+	for i in 3:
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		mats.append(StandardMaterial3D.new())
+		mats[i].albedo_texture = ImageTexture.create_from_image(Image.create_empty(4, 4, false, Image.FORMAT_RGBA8))
+		mats[i].shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mesh.surface_set_material(i, mats[i])
+	mats[0].set_meta(StageMips.META, mip)                # levelled
+	mats[2].set_meta(StageMips.META, mip)                # levelled, but overridden below on mi2
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	var mi2 := MeshInstance3D.new()
+	mi2.mesh = mesh
+	var env := ShaderMaterial.new()
+	mi2.set_surface_override_material(2, env)
+	var root := Node3D.new()
+	root.add_child(mi)
+	root.add_child(mi2)
+	var sh := StageShade.new({})
+	check(sh.bind_unlit(root) == 2, "the two levelled materials get a copy")
+	var c0 := mi.get_surface_override_material(0) as ShaderMaterial
+	check(c0 != null and c0 == mi2.get_surface_override_material(0), "one copy per source material")
+	check(c0 != null and c0.shader.code.contains("textureLod(tex, UV, gs_lod(-VERTEX.z, mip))") and c0.get_shader_parameter("mip") == mip
+			and c0.get_shader_parameter("tex") == mats[0].albedo_texture and c0.shader.code.get_slice("\n", 2).contains("unshaded"),
+			"Godot's material at the GS's level")
+	check(mi.get_surface_override_material(1) == null and mi2.get_surface_override_material(1) == null, "no levels: its own material")
+	check(mi2.get_surface_override_material(2) == env and mi.get_surface_override_material(2) is ShaderMaterial,
+			"an overridden surface is left alone")
+	var tex := ImageTexture.create_from_image(Image.create_empty(2, 2, false, Image.FORMAT_RGBA8))
+	mats[0].uv1_offset = Vector3(0.25, 0.5, 0)
+	mats[0].albedo_texture = tex
+	sh.sync()
+	var off: Variant = c0.get_shader_parameter("uv_offset")
+	check(off is Vector2 and off == Vector2(0.25, 0.5) and c0.get_shader_parameter("tex") == tex, "sync: the offset as its vec2")
 	root.free()
 
 

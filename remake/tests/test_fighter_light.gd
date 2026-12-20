@@ -28,6 +28,7 @@ func _init() -> void:
 	_billboard()
 	_unlit_billboard()
 	_unlit_uv()
+	_unlit_mips()
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
 
@@ -818,6 +819,11 @@ func _unlit_billboard() -> void:
 	check(modes.begins_with("render_mode") and "blend_sub" in modes and "cull_disabled" in modes and "unshaded" in modes,
 			"unshaded (program 5) in the aura's GS blend, both sides drawn: %s" % modes)
 	check("source_color" in sm.shader.code, "its texture decoded as Godot's materials' (no GammaFrame under --light=off)")
+	# read at the GS's level as the lit shader reads it (TEX1 0x61: the base level), its alpha times ALPHA's start (the
+	# instance's transparency) as Godot's materials; regression: Godot's level, trilinear
+	check("textureLod(tex, UV, gs_lod(-VERTEX.z, mip))" in sm.shader.code and StageMips.GLSL in sm.shader.code
+			and sm.get_shader_parameter("mip") == StageMips.NONE, "the texture at the GS's level: the base level")
+	check("ALPHA *= albedo.a * t.a;" in sm.shader.code, "its alpha times ALPHA's start")
 	check(sm != null and sm.get_shader_parameter("tex") == aura.albedo_texture
 			and (sm.get_shader_parameter("albedo") as Color).is_equal_approx(Color(0.5, 0.25, 1.0, 1.5)),
 			"the glb material's texture and colour, the alpha times its scale")
@@ -871,4 +877,61 @@ func _unlit_uv() -> void:
 			"the body's scroll in its uv1_offset (%s)" % scroll)
 	check((mi.mesh.surface_get_material(0) as StandardMaterial3D).uv1_offset == Vector3.ZERO, "the glb's shared material stays")
 	check(fl.unlit(root, ops) == 0 and fl.anims.size() == 2, "a second call animates nothing again")
+	root.free()
+
+
+## The mip-mapped descriptors in Godot's own shading (the viewer's --light=off, `FighterLight.unlit`): their game levels come
+## with `unlit` itself (StageMips.apply_ops, as `bind`), and each draws StageMips.godot's copy of its material, or of its
+## blended / culled copy, read at the GS's level (the TEX1 fields K -1.5625, MXL 1); the other materials keep theirs.
+## Regression: under --light=off 0086's +0x2b10 read the level Godot picks, and without the env passes (--env=off) Godot's own
+## level 1, not the game's.
+func _unlit_mips() -> void:
+	var base := Image.create_empty(8, 8, false, Image.FORMAT_RGBA8)
+	base.fill(Color.RED)
+	var lv := Image.create_empty(4, 4, false, Image.FORMAT_RGBA8)
+	lv.fill(Color.GREEN)
+	var png := Marshalls.raw_to_base64(lv.save_png_to_buffer())
+	var root := Node3D.new()
+	var mats := {}
+	for name in ["body_tex_2b10", "body_tex_2b10_l1", "body_tex_2b20"]:
+		var mat := StandardMaterial3D.new()
+		mat.resource_name = name
+		mat.albedo_texture = ImageTexture.create_from_image(base)
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED         # the glb's: both sides
+		mats[name] = mat
+	mats["body_tex_2b10_l1"].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA   # a blend of section 1: late
+	for name in ["body_tex_2b10", "body_tex_2b10", "body_tex_2b10_l1", "body_tex_2b20"]:
+		var am := ArrayMesh.new()
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		am.surface_set_material(0, mats[name])
+		var mi := MeshInstance3D.new()
+		mi.mesh = am
+		root.add_child(mi)
+	var ops := {"body_tex_2b10": {program = 1, section = 0, mip = {k = -1.5625, lcm = 0, mmin = 4, l = 0, levels = [png]}},
+			"body_tex_2b10_l1": {program = 6, section = 1, culled = true, mip = "body_tex_2b10"},
+			"body_tex_2b20": {program = 1, section = 0}}
+	check(FighterLight.new().unlit(root, ops) == 3, "the levelled surfaces take a copy")
+	var sm: Array = root.get_children().map(func(m: MeshInstance3D) -> Material: return m.get_surface_override_material(0))
+	check(sm[0] is ShaderMaterial and sm[0] == sm[1], "one copy for the owner's two meshes")
+	var mip := Vector4(-1.5625, 1, 1, 1)
+	for i in [0, 2]:
+		var m := sm[i] as ShaderMaterial
+		check(m != null and "textureLod(tex, UV, gs_lod(-VERTEX.z, mip))" in m.shader.code and m.get_shader_parameter("mip") == mip,
+				"surface %d: read at the GS's level, the TEX1 fields" % i)
+	var tex := (sm[0] as ShaderMaterial).get_shader_parameter("tex") as Texture2D
+	var img := tex.get_image() if tex else null
+	var at := img.get_mipmap_offset(1) if img and img.has_mipmaps() else -1
+	check(at > 0 and img.get_data().slice(at, at + 4) == PackedByteArray([0, 255, 0, 255]), "level 1 is the game's (green)")
+	check(tex == mats["body_tex_2b10"].albedo_texture and tex == (sm[2] as ShaderMaterial).get_shader_parameter("tex"),
+			"the owner and its copy share the glb material's chain")
+	var modes0: String = (sm[0] as ShaderMaterial).shader.code.get_slice("\n", 2)
+	var modes2: String = (sm[2] as ShaderMaterial).shader.code.get_slice("\n", 2)
+	check("unshaded" not in modes0 and "cull_disabled" in modes0, "lit by Godot as its glb material, both sides: %s" % modes0)
+	check("cull_back" in modes2 and "blend_mix" in modes2 and "ALPHA *= albedo.a * t.a;" in (sm[2] as ShaderMaterial).shader.code,
+			"the late culled copy: a plain alpha blend, back faces dropped: %s" % modes2)
+	check(sm[3] == null, "a material without levels keeps its own")
+	check((root.get_child(0) as MeshInstance3D).mesh.surface_get_material(0) == mats["body_tex_2b10"], "the glb material stays")
 	root.free()

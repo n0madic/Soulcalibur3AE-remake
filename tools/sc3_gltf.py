@@ -252,6 +252,8 @@ def _materials(g, textures, prefix, states=(), mips=None, wide=None):
             rgba = _with_alpha(rgba, t['raw_alpha'])
             levels = levels and [_with_alpha(lv, a) for lv, a in zip(levels, t['raw_levels'])]
             wide.add(t['pos'])
+        # TODO: the sampler should follow TEX1 as the stage's does (`mips=a2_gstx.samples_mips(t['tex1'])`): mip-mapped for
+        # every descriptor, Godot's own materials (the viewer's --light=off) read Godot's levels where the GS reads the base level
         tex = g.texture(png_bytes(gs_rgba(rgba, mode)), name)
         mats[t['pos']] = g.material(name + suffix, tex, alpha=alpha, cutoff=cutoff)
         if mips is not None and levels:

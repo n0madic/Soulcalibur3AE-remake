@@ -352,9 +352,14 @@ static func gs_blend(mat: BaseMaterial3D) -> bool:
 ## flames of Inferno and Night Terror's wings were not seen.  A material with an op-8 UV animation (the op's `uv`) is copied
 ## too and its copy moves with the animation in `anims` (`step_uv`), as the lit shader's: this FighterLight then holds the
 ## animations alone (`mats` stays empty, nothing lit).  Regression: under --light=off the sheets (Abyss's aura, the flames)
-## stood on their first frame.
-## TODO: the game's mip levels (StageMips) run on the lit materials only.
+## stood on their first frame.  The mip-mapped descriptors (a5/0086 and 0266 +0x2b10) take their game levels as `bind` gives
+## them (StageMips.apply_ops) and draw StageMips.godot's copy of their material (or of its blended copy), read at the GS's level;
+## a billboard's material reads its level too (`unlit_billboard`).  Regression: under --light=off their texture was read at the
+## level Godot picks from the screen derivatives, and without the env passes (--env=off) on Godot's own levels.
+## TODO: the other textures still read Godot's levels (trilinear) where the GS reads the base level (TEX1 0x61): the fighter's
+## and weapon's glb samplers are mip-mapped (tools/sc3_gltf.py `_materials`), the stage's follow TEX1 (a2_gstx.samples_mips).
 func unlit(root: Node, ops: Dictionary) -> int:
+	StageMips.apply_ops(root, ops)
 	var made := {}
 	var uv := {}
 	var n := 0
@@ -370,11 +375,13 @@ func unlit(root: Node, ops: Dictionary) -> int:
 			var late := kind == BLEND and int(op.get("section", 0)) != 0
 			var scale := float(op.get("alpha_scale", 1.0))
 			var fresh := not made.has(mat)
+			var levelled := StageMips.levelled(mat)
 			if billboard(op):
 				if fresh:
 					made[mat] = unlit_billboard(mat, op)
 				fit_billboard(mi, s)
-			elif not BLEND_MODES.has(kind) and not late and scale == 1.0 and not culled(op) and not op.has("uv"):
+			elif not BLEND_MODES.has(kind) and not late and scale == 1.0 and not culled(op) and not op.has("uv") \
+					and not levelled:
 				continue
 			elif fresh:
 				var copy := mat.duplicate() as BaseMaterial3D
@@ -385,7 +392,7 @@ func unlit(root: Node, ops: Dictionary) -> int:
 				copy.albedo_color.a *= scale
 				if culled(op):
 					copy.cull_mode = BaseMaterial3D.CULL_BACK
-				made[mat] = copy
+				made[mat] = StageMips.godot(copy, StageMips.of(mat)) if levelled else copy
 			if fresh and op.has("uv"):
 				_animate(uv, mat.resource_name, op.uv, [made[mat]])
 			mi.set_surface_override_material(s, made[mat])
@@ -394,21 +401,24 @@ func unlit(root: Node, ops: Dictionary) -> int:
 
 
 ## A billboard draw's material in Godot's own pipeline (`unlit`, the viewer's --light=off; a BaseMaterial3D runs no vertex code
-## of its own): the glb material's texture (the importer's filter and repeat of every fighter texture, decoded from sRGB as
-## Godot's materials do: no GammaFrame under --light=off, viewer.gd `_setup_world`) times its colour and the vertex colours,
+## of its own): the glb material's texture (the importer's repeat of every fighter texture, decoded from sRGB as Godot's
+## materials do: no GammaFrame under --light=off, viewer.gd `_setup_world`; read at the GS's level, StageMips' `gs_lod` as the
+## lit shader reads it: the base level of TEX1 0x61, Godot's level before) times its colour and the vertex colours,
 ## unshaded as the game's program 5 of every billboard draw (the normals keep the bone's rotation while the vertices turn to
 ## the camera, so Godot's lights would shade it by the chest's pose), in the blend and culling `unlit` gives its copies (the
 ## GS blend's mode, KIND_MODES; `culled`'s back faces; the alpha times the op's `alpha_scale`), each vertex placed where
 ## `billboard_vertex` puts it for the camera that draws it, as the lit shader does.  Every billboard draw of the DVD is a GS
 ## blend (add or sub) of section 1 without culling (Abyss's aura subtracts, the flames add); another kind would draw as a
-## plain alpha blend.  The one port shader of linear values (tests/test_gamma_frame.gd).
+## plain alpha blend.  One of the two port shaders of linear values with StageMips.GODOT_SHADER (tests/test_gamma_frame.gd).
 const UNLIT_BILLBOARD_SHADER := """
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_opaque;
 uniform sampler2D tex : source_color, filter_linear_mipmap, repeat_enable;
 uniform vec4 albedo : source_color = vec4(1.0);
 uniform vec2 uv_offset = vec2(0.0);       // op 8's offset x the UV scale (`step_uv`), as the lit shader's
+uniform vec4 mip = vec4(0.0, 0.0, 1.0, 1.0);  // StageMips.params; NONE (TEX1 0x61): the base level
 //BILLBOARD_GLSL
+//LOD_GLSL
 
 void vertex() {
 	VERTEX = billboard_vertex(VERTEX, CUSTOM0.xyz, MODEL_MATRIX, INV_VIEW_MATRIX);
@@ -416,9 +426,9 @@ void vertex() {
 }
 
 void fragment() {
-	vec4 t = texture(tex, UV) * COLOR;
+	vec4 t = textureLod(tex, UV, gs_lod(-VERTEX.z, mip)) * COLOR;
 	ALBEDO = albedo.rgb * t.rgb;
-	ALPHA = albedo.a * t.a;
+	ALPHA *= albedo.a * t.a;              // ALPHA starts at 1 - the instance's transparency, as in Godot's materials
 }
 """
 static var _unlit_billboards := {}         # [kind, back faces culled] -> Shader (UNLIT_BILLBOARD_SHADER)
@@ -428,7 +438,7 @@ static func unlit_billboard(mat: BaseMaterial3D, op: Dictionary) -> ShaderMateri
 	var key := [kind_of(mat), culled(op)]
 	if not _unlit_billboards.has(key):
 		var sh := Shader.new()
-		sh.code = UNLIT_BILLBOARD_SHADER.replace(BILLBOARD_TOKEN, BILLBOARD_GLSL) \
+		sh.code = UNLIT_BILLBOARD_SHADER.replace(BILLBOARD_TOKEN, BILLBOARD_GLSL).replace("//LOD_GLSL", StageMips.GLSL) \
 				.replace("depth_draw_opaque;", "depth_draw_opaque" + KIND_MODES[key[0]] + ";")
 		if key[1]:
 			sh.code = sh.code.replace("cull_disabled", "cull_back")
@@ -436,6 +446,7 @@ static func unlit_billboard(mat: BaseMaterial3D, op: Dictionary) -> ShaderMateri
 	var sm := ShaderMaterial.new()
 	sm.shader = _unlit_billboards[key]
 	sm.set_shader_parameter("tex", mat.albedo_texture if mat.albedo_texture else white())
+	sm.set_shader_parameter("mip", StageMips.of(mat))
 	var c := mat.albedo_color
 	c.a *= float(op.get("alpha_scale", 1.0))
 	sm.set_shader_parameter("albedo", c)

@@ -1,6 +1,7 @@
 extends SceneTree
 ## StageMips (remake/engine/stage_mips.gd): the GS's LOD from the view depth and TEX1, the game's levels in the texture's mip
-## chain, and on a real stage glb (with `make import`'s assets) every descriptor of extras.sc3_stage_tex.mips applied.
+## chain, Godot's own material read at the GS's level (--light=off, `godot`), and on a real stage glb (with `make import`'s
+## assets) every descriptor of extras.sc3_stage_tex.mips applied.
 
 var failed := 0
 
@@ -10,6 +11,7 @@ func _init() -> void:
 	_chain()
 	_apply()
 	_shared_ops()
+	_godot()
 	_real()
 	print("OK" if failed == 0 else "FAILED (%d)" % failed)
 	quit(1 if failed else 0)
@@ -125,6 +127,69 @@ func _shared_ops() -> void:
 	check(StageMips.of(a) == Vector4(-1.5625, 1, 1, 1) and StageMips.of(b) == StageMips.of(a), "and the TEX1 fields")
 	check(mats["body_tex_2b20"].albedo_texture == base and mats["body_tex_2b30"].albedo_texture == base, "the others keep their texture")
 	root.free()
+
+
+## Godot's own material at the GS's level (the viewer's --light=off): StageMips.godot draws a BaseMaterial3D as Godot does, in
+## its modes and parameters, its texture read at gs_lod of the levels it is given; one shader per modes.  Regression: under
+## --light=off the mip-mapped stage and fighter materials read the level Godot picks from the screen derivatives; and ALPHA,
+## written over, lost its start 1 - the instance's transparency (StageAnim's node fades: 0310's lava falls brighter).
+func _godot() -> void:
+	var tex := ImageTexture.create_from_image(_image(4, 4, Color.RED))
+	var mip := Vector4(-1.5625, 2, 1, 1)
+	var a := StandardMaterial3D.new()            # a stage's additive layer: unshaded, sRGB vertex colours, depth pre-pass
+	a.albedo_texture = tex
+	a.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	a.vertex_color_use_as_albedo = true
+	a.vertex_color_is_srgb = true
+	a.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+	a.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	a.cull_mode = BaseMaterial3D.CULL_DISABLED
+	a.texture_repeat = false
+	a.uv1_scale = Vector3(2, 3, 1)
+	a.uv1_offset = Vector3(0.5, 0.25, 0)
+	a.render_priority = 3
+	a.albedo_color = Color(1, 0.5, 0.25, 0.75)
+	var sa := StageMips.godot(a, mip)
+	var code := sa.shader.code
+	var modes := code.get_slice("\n", 2)
+	for m in ["cull_disabled", "blend_add", "depth_draw_opaque", "unshaded", "depth_prepass_alpha", "diffuse_burley",
+			"specular_schlick_ggx"]:
+		check(m in modes, "modes hold %s: %s" % [m, modes])
+	check("repeat_disable" in code and "textureLod(tex, UV, gs_lod(-VERTEX.z, mip))" in code and StageMips.GLSL in code,
+			"its texture clamped as the material's, read at the GS's LOD")
+	check("ALPHA *= albedo.a * t.a;" in code and "ALPHA = " not in code, "its alpha times ALPHA's start (the instance's fade)")
+	for t in StageMips.GODOT_ALPHA:
+		check((StageMips.GODOT_ALPHA[t] as String).begins_with("\tALPHA *= "), "transparency %d: ALPHA times its start" % t)
+	check(sa.render_priority == 3 and sa.get_shader_parameter("tex") == tex and sa.get_shader_parameter("mip") == mip
+			and sa.get_shader_parameter("uv_scale") == Vector2(2, 3) and sa.get_shader_parameter("uv_offset") == Vector2(0.5, 0.25)
+			and sa.get_shader_parameter("vertex_colour") == true and sa.get_shader_parameter("srgb_colour") == true
+			and sa.get_shader_parameter("albedo") == Color(1, 0.5, 0.25, 0.75), "its parameters")
+	var b := StandardMaterial3D.new()            # a fighter's lit draw: per pixel, back faces culled, alpha-tested
+	b.albedo_texture = tex
+	b.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	b.alpha_scissor_threshold = 0.25
+	b.cull_mode = BaseMaterial3D.CULL_BACK
+	b.roughness = 0.75
+	b.metallic = 0.125
+	b.metallic_specular = 0.375
+	var sb := StageMips.godot(b, mip)
+	var bmodes := sb.shader.code.get_slice("\n", 2)
+	check("unshaded" not in bmodes and "cull_back" in bmodes and "blend_mix" in bmodes and "repeat_enable" in sb.shader.code,
+			"lit by Godot, back faces culled: %s" % bmodes)
+	check("ALPHA_SCISSOR_THRESHOLD = cutoff;" in sb.shader.code and is_equal_approx(sb.get_shader_parameter("cutoff"), 0.25),
+			"alpha scissor at the material's threshold")
+	check(is_equal_approx(sb.get_shader_parameter("roughness"), 0.75) and is_equal_approx(sb.get_shader_parameter("metallic"), 0.125)
+			and is_equal_approx(sb.get_shader_parameter("specular"), 0.375), "its roughness, metallic and specular")
+	var c := StandardMaterial3D.new()            # opaque: no alpha written (ALPHA keeps its start, as Godot's material)
+	c.albedo_texture = tex
+	var sc := StageMips.godot(c, mip)
+	check("ALPHA" not in sc.shader.code.get_slice("void fragment()", 1), "opaque: no alpha written")
+	var d := StandardMaterial3D.new()
+	d.albedo_texture = ImageTexture.create_from_image(_image(2, 2, Color.BLUE))
+	check(StageMips.godot(d, StageMips.NONE).shader == sc.shader, "one shader per modes")
+	check(not StageMips.levelled(c) and not StageMips.levelled(null), "no levels: not levelled")
+	c.set_meta(StageMips.META, mip)
+	check(StageMips.levelled(c), "MXL 2: levelled")
 
 
 func _real() -> void:
