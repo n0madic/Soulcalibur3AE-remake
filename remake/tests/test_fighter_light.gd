@@ -27,6 +27,7 @@ func _init() -> void:
 	_unlit()
 	_billboard()
 	_unlit_billboard()
+	_unlit_uv()
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
 
@@ -687,7 +688,7 @@ func _unlit() -> void:
 	var ops := {"weapon_tex_690__add": {program = 1, section = 1, culled = true, alpha_scale = 255.0 / 128.0},
 			"body_tex_30": {program = 1, section = 0, culled = false}, "body_tex_40": {program = 1, section = 0, culled = true},
 			"weapon_tex_610": {program = 5, section = 1, culled = true}, "body_tex_50": {program = 2, section = 0}}
-	check(FighterLight.unlit(mi, ops) == 4, "the add, the sub, the culled opaque and the late blend surface get a copy")
+	check(FighterLight.new().unlit(mi, ops) == 4, "the add, the sub, the culled opaque and the late blend surface get a copy")
 	var got := func(k: int) -> StandardMaterial3D: return mi.get_surface_override_material(k) as StandardMaterial3D
 	var add: StandardMaterial3D = got.call(0)
 	check(add != null and add.blend_mode == BaseMaterial3D.BLEND_MODE_ADD and add.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -709,7 +710,7 @@ func _unlit() -> void:
 	var own := am.surface_get_material(0) as StandardMaterial3D
 	check(own.blend_mode == BaseMaterial3D.BLEND_MODE_MIX and own.albedo_color.a == 1.0 and own.cull_mode == BaseMaterial3D.CULL_DISABLED
 			and own.transparency == pre, "the glb's shared material stays")
-	check(FighterLight.unlit(mi, ops) == 0 and is_equal_approx(add.albedo_color.a, 255.0 / 128.0),
+	check(FighterLight.new().unlit(mi, ops) == 0 and is_equal_approx(add.albedo_color.a, 255.0 / 128.0),
 			"a second call changes nothing (the scale is not applied twice)")
 	check(not FighterLight.gs_blend(am.surface_get_material(1)), "gs_blend leaves a material without a GS blend")
 	mi.free()
@@ -808,7 +809,7 @@ func _unlit_billboard() -> void:
 	aura.albedo_color = Color(0.5, 0.25, 1.0, 0.75)
 	var ops := {"body_tex_10": {program = 1, section = 0},
 			"body_tex_1a90__sub": {program = 5, section = 1, billboard = true, alpha_scale = 2.0}}
-	check(FighterLight.unlit(root, ops) == 1, "the aura's surface alone is given a material")
+	check(FighterLight.new().unlit(root, ops) == 1, "the aura's surface alone is given a material")
 	var sm := mi.get_surface_override_material(1) as ShaderMaterial
 	check(mi.get_surface_override_material(0) == null, "the body keeps its glb material")
 	check(sm != null and "VERTEX = billboard_vertex(VERTEX, CUSTOM0.xyz, MODEL_MATRIX, INV_VIEW_MATRIX);" in sm.shader.code
@@ -822,17 +823,52 @@ func _unlit_billboard() -> void:
 			"the glb material's texture and colour, the alpha times its scale")
 	check(is_equal_approx(mi.extra_cull_margin, Vector3(0, 1.5, -0.5).length()),
 			"the instance reaches the aura's farthest vertex (%f)" % mi.extra_cull_margin)
-	check(FighterLight.unlit(root, ops) == 0 and mi.get_surface_override_material(1) == sm, "a second call changes nothing")
+	check(FighterLight.new().unlit(root, ops) == 0 and mi.get_surface_override_material(1) == sm, "a second call changes nothing")
 	var culled := ops.duplicate(true)
 	culled["body_tex_1a90__sub"]["culled"] = true
 	var root2 := _billboard_root()
-	FighterLight.unlit(root2, culled)
+	FighterLight.new().unlit(root2, culled)
 	var sm2 := (root2.get_child(0) as MeshInstance3D).get_surface_override_material(1) as ShaderMaterial
 	check(sm2 != null and "cull_back" in sm2.shader.code and "cull_disabled" not in sm2.shader.code,
 			"a culled draw's back faces are dropped")
 	var root3 := _billboard_root()
-	FighterLight.unlit(root3, ops)
+	FighterLight.new().unlit(root3, ops)
 	check(((root3.get_child(0) as MeshInstance3D).get_surface_override_material(1) as ShaderMaterial).shader == sm.shader,
 			"one shader per kind and culling")
 	for r in [root, root2, root3]:
 		r.free()
+
+
+## The op-8 UV animations in Godot's own shading (the viewer's --light=off, `FighterLight.unlit`, FighterRig.bind_unlit): an
+## animated material is copied, an opaque one too, and its copy moves as the lit shader's offset does (StandardMaterial3D's
+## `uv1_offset`), the billboard's material by its `uv_offset`; each glb material is animated once, the FighterLight holds no
+## lit material and the glb's shared materials stay at 0.  Regression: under --light=off every sheet (Abyss's aura, the
+## flames) stood on its first frame.
+func _unlit_uv() -> void:
+	var root := _billboard_root()
+	var mi := root.get_child(0) as MeshInstance3D
+	var speed := Vector2(0.5, 0.25)
+	var ops := {"body_tex_10": {program = FighterLight.UV_PROGRAM, section = 0,
+			uv = {mode = StageTex.UV_SCROLL, cols = 0, values = [0.0, 0.0, speed.x, speed.y], scale = [1.0, 1.0]}},
+			"body_tex_1a90__sub": {program = FighterLight.UV_PROGRAM, section = 1, billboard = true,
+			uv = {mode = StageTex.UV_SHEET, cols = 8, values = [0.0, 64.0, 16.0], scale = [0.125, 0.125]}}}
+	var fl := FighterLight.new()
+	check(fl.unlit(root, ops) == 2 and fl.anims.size() == 2 and fl.mats.is_empty(),
+			"both animated surfaces get a copy and an animation, nothing lit (%d)" % fl.anims.size())
+	var body := mi.get_surface_override_material(0) as StandardMaterial3D
+	var aura := mi.get_surface_override_material(1) as ShaderMaterial
+	check(body != null and body.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED
+			and body.blend_mode == BaseMaterial3D.BLEND_MODE_MIX, "the opaque animated draw stays opaque, on its own copy")
+	check(aura != null and "UV += uv_offset;" in aura.shader.code, "the billboard's shader adds the offset")
+	var dt := 1.0 / 60.0
+	for f in 35:
+		fl.step_uv(dt)                            # the offsets of frame 34: the floats stepped 34 times before it
+	var sheet: Variant = aura.get_shader_parameter("uv_offset") if aura else null
+	check(sheet is Vector2 and (sheet as Vector2).is_equal_approx(Vector2(0.125, 0.125)),
+			"the aura's sheet on cell 9 at frame 34, as the lit shader's (%s)" % sheet)
+	var scroll := Vector2(body.uv1_offset.x, body.uv1_offset.y) if body else Vector2.ZERO
+	check(scroll.distance_to(speed * 34.0 * dt) < 1e-5 and body.uv1_offset.z == 0.0,
+			"the body's scroll in its uv1_offset (%s)" % scroll)
+	check((mi.mesh.surface_get_material(0) as StandardMaterial3D).uv1_offset == Vector3.ZERO, "the glb's shared material stays")
+	check(fl.unlit(root, ops) == 0 and fl.anims.size() == 2, "a second call animates nothing again")
+	root.free()

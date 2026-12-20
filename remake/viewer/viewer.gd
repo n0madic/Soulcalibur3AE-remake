@@ -1556,7 +1556,7 @@ func _setup_lights(stage_extras: Dictionary) -> void:
 		if not light_off:
 			push_warning("no stage lights: the stage keeps its vertex colours, the fighter the Godot sun; re-export the stage glb")
 		for r in rigs:
-			FighterLight.unlit(r.node, r.light_ops())
+			r.bind_unlit()
 		return
 	lights = StageLights.new()
 	lights.stage_model = not stage_fx.waiting           # a battle load (_start_battle, before): no STG_MDL, so no light's
@@ -1570,7 +1570,7 @@ func _setup_lights(stage_extras: Dictionary) -> void:
 		else:
 			if r == rig:
 				push_warning("no lit materials: the fighter keeps the Godot sun; re-export the fighter glb")
-			FighterLight.unlit(r.node, {})
+			FighterLight.new().unlit(r.node, {})        # no ops: no animation for it to hold
 	if stage_glow:                                   # a low AREF: every alpha write of the fighters (StageGlow.mark_model)
 		for r in rigs:
 			stage_glow.mark_model(r.node, r.light, r.side)

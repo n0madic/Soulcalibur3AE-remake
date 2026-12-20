@@ -49,7 +49,8 @@ var face_layers_off := false              # FacePose without FaceCtl's expressio
 var swing: SwingSystem = null             # the spring bones
 var swing_bones := {}                     # engine bone -> Skeleton3D bone
 var swing_mats: Array = []                # engine bone -> world matrix this frame
-var light: FighterLight = null            # the materials' VU1 lighting (bind_light)
+var light: FighterLight = null            # the materials' VU1 lighting (bind_light), or under --light=off their op-8 UV animations
+										  #   alone (bind_unlit)
 var env: StageTex = null                  # the fighter's and weapon's env passes (bind_env)
 var face_pose: FacePose = null            # the face bones and eyes (setup_controls)
 var hand_bones := {}                      # engine finger bone -> Skeleton3D bone
@@ -318,6 +319,13 @@ func bind_light() -> bool:
 	light = FighterLight.new()
 	light.bind(node, ops, side)
 	return true
+
+
+## The materials in Godot's own shading (the viewer's --light=off, FighterLight.unlit): `light` holds their op-8 UV animations,
+## which the viewer steps as the lit ones (FighterLight.step_uv), and no lit material.
+func bind_unlit() -> void:
+	light = FighterLight.new()
+	light.unlit(node, light_ops())
 
 
 ## The fighter's and weapon's env passes (env_passes); false without any.

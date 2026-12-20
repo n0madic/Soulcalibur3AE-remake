@@ -470,8 +470,8 @@ glTF TEXCOORD_2 / TEXCOORD_3 (Godot's CUSTOM0), the material's `billboard` (`ext
 the basis of the camera that draws it (`FighterLight.BILLBOARD_GLSL`, StageGlow's alpha passes too; the CPU form of the basis is
 `StageAnim.billboard_basis`), and the instance's cull margin reaches its farthest vertex. The viewer's `--light=off` (Godot's
 materials, which run no vertex code) gives these draws an unshaded material of their own with the same vertex placement, its
-texture decoded like those materials' (`FighterLight.unlit_billboard`; its sheet stays on the first frame, the op-8 UV animations
-being the lit shader's alone). Not drawn: the flat and depth pictures of `tests/render_state.gd`.
+texture decoded like those materials' and its sheet moving with its op-8 UV animation (`FighterLight.unlit_billboard`). Not drawn:
+the flat and depth pictures of `tests/render_state.gd`.
 Draw entries with `w0 = 0x0089080b` repeat the geometry of the previous entry with one shared descriptor: the sphere env map pass of 2.2.
 The pass is told by its program, not by w0 [C data, 2026-11-27; corrected: the exporter matched `0x0089080b` only]: 13 passes of
 weapons 0384, 0424, 0425, 0481, 0483, 0484, 0487, 0535 and 0561 have `w0 = 0x0489080b` (op 0x0b's mode bit 2) and program 9, the env

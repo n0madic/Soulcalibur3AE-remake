@@ -223,7 +223,7 @@ static var _white: ImageTexture
 var mats: Array = []                      # [{sm: ShaderMaterial, op: Dictionary, at: AT_BODY .. AT_WEAPON, kind: OPAQUE .. MUL,
 										  #   role: DRAW, MARK (a section-0 blend's) or REDRAW (an opaque section-0 surface's)}]
 var background: StageBackground           # the frame's background (the owner's stage), for the section-0 blends' mark passes
-var anims: Array = []                     # the op-8 UV animations: [{mode, cols, v: its floats, scale: Vector2, sms: [ShaderMaterial]}]
+var anims: Array = []                     # the op-8 UV animations: [{mode, cols, v: its floats, scale: Vector2, sms: [Material]}]
 
 
 ## The lit shader of a kind (OPAQUE .. MUL): the alpha test and the texel's alpha as the kind needs them, the kind's render modes;
@@ -349,10 +349,14 @@ static func gs_blend(mat: BaseMaterial3D) -> bool:
 ## at half their alpha, both sides, behind the depth pre-pass of the section-1 sheet over them.  Returns the surfaces given a copy.
 ## A billboard draw (`billboard`) takes `unlit_billboard`'s material instead, its instance the margin of its reach
 ## (`fit_billboard`).  Regression: in the glb's material its vertices stood at their node's origin, so Abyss's aura and the
-## flames of Inferno and Night Terror's wings were not seen.
-## TODO: the op-8 UV animations (`step_uv`) and the game's mip levels (StageMips) run on the lit materials only.
-static func unlit(root: Node, ops: Dictionary) -> int:
+## flames of Inferno and Night Terror's wings were not seen.  A material with an op-8 UV animation (the op's `uv`) is copied
+## too and its copy moves with the animation in `anims` (`step_uv`), as the lit shader's: this FighterLight then holds the
+## animations alone (`mats` stays empty, nothing lit).  Regression: under --light=off the sheets (Abyss's aura, the flames)
+## stood on their first frame.
+## TODO: the game's mip levels (StageMips) run on the lit materials only.
+func unlit(root: Node, ops: Dictionary) -> int:
 	var made := {}
+	var uv := {}
 	var n := 0
 	for mi: MeshInstance3D in ([root] if root is MeshInstance3D else []) + root.find_children("*", "MeshInstance3D", true, false):
 		if mi.mesh == null:
@@ -365,13 +369,14 @@ static func unlit(root: Node, ops: Dictionary) -> int:
 			var kind := kind_of(mat)
 			var late := kind == BLEND and int(op.get("section", 0)) != 0
 			var scale := float(op.get("alpha_scale", 1.0))
+			var fresh := not made.has(mat)
 			if billboard(op):
-				if not made.has(mat):
+				if fresh:
 					made[mat] = unlit_billboard(mat, op)
 				fit_billboard(mi, s)
-			elif not BLEND_MODES.has(kind) and not late and scale == 1.0 and not culled(op):
+			elif not BLEND_MODES.has(kind) and not late and scale == 1.0 and not culled(op) and not op.has("uv"):
 				continue
-			elif not made.has(mat):
+			elif fresh:
 				var copy := mat.duplicate() as BaseMaterial3D
 				gs_blend(copy)
 				if late:
@@ -381,6 +386,8 @@ static func unlit(root: Node, ops: Dictionary) -> int:
 				if culled(op):
 					copy.cull_mode = BaseMaterial3D.CULL_BACK
 				made[mat] = copy
+			if fresh and op.has("uv"):
+				_animate(uv, mat.resource_name, op.uv, [made[mat]])
 			mi.set_surface_override_material(s, made[mat])
 			n += 1
 	return n
@@ -400,10 +407,12 @@ shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_opaque;
 uniform sampler2D tex : source_color, filter_linear_mipmap, repeat_enable;
 uniform vec4 albedo : source_color = vec4(1.0);
+uniform vec2 uv_offset = vec2(0.0);       // op 8's offset x the UV scale (`step_uv`), as the lit shader's
 //BILLBOARD_GLSL
 
 void vertex() {
 	VERTEX = billboard_vertex(VERTEX, CUSTOM0.xyz, MODEL_MATRIX, INV_VIEW_MATRIX);
+	UV += uv_offset;
 }
 
 void fragment() {
@@ -496,14 +505,18 @@ func _animate(by_name: Dictionary, name: String, a: Dictionary, sms: Array) -> v
 
 
 ## One drawn frame of the op-8 UV animations (FUN_00108bc8 as the draw list walks it: the draws take this frame's offset, then
-## the floats step by dt, StageTex.uv_step): each animated material's `uv_offset` = the offset x its UV scale.
+## the floats step by dt, StageTex.uv_step): each animated material's `uv_offset` = the offset x its UV scale; `unlit`'s
+## BaseMaterial3D copies take it as their `uv1_offset` (Godot's UV1 = UV x uv1_scale + uv1_offset, the scale 1).
 func step_uv(dt: float) -> void:
 	for a in anims:
 		var v: PackedFloat32Array = a.v
-		var off := StageTex.uv_step(a.mode, a.cols, v, dt)
+		var off: Vector2 = StageTex.uv_step(a.mode, a.cols, v, dt) * a.scale
 		a.v = v
-		for sm: ShaderMaterial in a.sms:
-			sm.set_shader_parameter("uv_offset", off * a.scale)
+		for m: Material in a.sms:
+			if m is ShaderMaterial:
+				(m as ShaderMaterial).set_shader_parameter("uv_offset", off)
+			else:
+				(m as BaseMaterial3D).uv1_offset = Vector3(off.x, off.y, 0.0)
 
 
 static func _material(mat: BaseMaterial3D, sh: Shader, kind: int, at: int, op: Dictionary) -> ShaderMaterial:

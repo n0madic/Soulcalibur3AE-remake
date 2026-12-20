@@ -50,6 +50,7 @@ func _initialize() -> void:
 	_setup_keeps_args()
 	_touch_reads()
 	_uv_with_the_stage_at_rest()
+	_uv_under_light_off()
 	_cli_motions()
 	if not FileAccess.file_exists("res://assets/fighter_0008.glb"):
 		BoutHarness.dispose_all()
@@ -252,6 +253,41 @@ func _uv_with_the_stage_at_rest() -> void:
 	w.stage_anim_on = true
 	w._light_ticks(1)                              # _stage_frame steps them then, not the light loop
 	check(sm.get_shader_parameter("uv_offset") == off, "the stage running: the light loop leaves them to _stage_frame")
+	mi.free()
+	w.free()
+
+
+## Regression (no assets): under --light=off (Godot's materials, `_setup_lights` without the stage's lights) the fighters' op-8
+## UV animations did not run: no FighterLight stepped them.  The rig's light holds them now (FighterRig.bind_unlit), and the
+## viewer's frames step them as the lit ones.
+func _uv_under_light_off() -> void:
+	var w: BoutViewer = load("res://viewer/viewer.gd").new()
+	var mat := StandardMaterial3D.new()
+	mat.resource_name = "body_tex_10"
+	var am := ArrayMesh.new()
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	am.surface_set_material(0, mat)
+	var mi := MeshInstance3D.new()
+	mi.mesh = am
+	root.add_child(mi)
+	var speed := 0.6
+	var r := FighterRig.new()                      # a rig without a model: its node and extras set here
+	r.node = mi
+	r.extras = {sc3_light = {materials = {"body_tex_10": {program = FighterLight.UV_PROGRAM, section = 1,
+			uv = {mode = StageTex.UV_SCROLL, cols = 0, values = [0.0, 0.0, speed, 0.0], scale = [1.0, 1.0]}}}}}
+	w.rigs.assign([r])
+	w.light_off = true
+	w._setup_lights({})
+	check(r.light != null and r.light.anims.size() == 1 and r.light.mats.is_empty(),
+			"--light=off: the rig's light holds the animation alone")
+	w.stage_anim_on = false
+	w._light_ticks(2)                              # two ticks: the second draws the offset the first stepped to
+	var copy := mi.get_surface_override_material(0) as StandardMaterial3D
+	check(copy != null and copy != mat and is_equal_approx(copy.uv1_offset.x, speed * BoutViewer.FRAME),
+			"--light=off: the fighter's scroll runs on its copy (%s)" % (copy.uv1_offset if copy else null))
 	mi.free()
 	w.free()
 
