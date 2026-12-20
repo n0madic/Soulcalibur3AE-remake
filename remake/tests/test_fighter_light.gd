@@ -854,22 +854,55 @@ func _unlit_billboard() -> void:
 ## fighter is: in the side picture the aura's layer (a sub blend: it changes the pixel behind it, the surface there owns the
 ## pixel) draws nothing, the body the side colour's StandardMaterial3D; in the depth picture the aura (section 1: the game
 ## writes no z for it, model.md 2.2 "Draw sections") draws nothing, the body its depth; the env passes of sections 1 / 2 write
-## no z either; a billboard of section 0 (none on the DVD) is turned in the depth picture; the own materials come back.
+## no z either; a billboard of section 0 (none on the DVD) is turned in the depth picture; the own materials come back; the
+## port pictures' alpha pass (`_cover`) draws nothing of the add / sub draws (`add_sub_of`: the aura, a plain add layer
+## without an op entry, an env pass bound to add) and the body, a multiplying layer, an alpha-blended layer and an opaque env
+## pass in their own materials, which come back after it, and the port picture keeps its colours with that pass's alpha
+## (`_take_alpha`).
 ## Regression: the billboards' vertices stood at their node's origin in both pictures, the depth pictures held the section-1
-## layers, and the side pictures drew the billboards' whole sheets, which took the other fighter's pixels behind them.
+## layers, the side pictures drew the billboards' whole sheets, which took the other fighter's pixels behind them, and the
+## port pictures' alpha came from Godot's blend_add / blend_sub (the add layers over the empty frame 255: the flames, Night
+## Terror's wing; the add env passes' half-covered base pixels 255; the surface behind a sub layer below 255).
 func _state_pictures() -> void:
 	var root := _billboard_root()
 	var mi := root.get_child(0) as MeshInstance3D
+	var am := mi.mesh as ArrayMesh
+	var tex := ImageTexture.create_from_image(Image.create(2, 2, false, Image.FORMAT_RGBA8))
+	for n in ["body_tex_20__add", "body_tex_30__mul", "body_tex_40", "body_env_a", "body_env_o"]:
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		var m := StandardMaterial3D.new()
+		m.resource_name = n
+		m.albedo_texture = tex
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA   # every layer of its own, as the DVD's env passes
+		am.surface_set_material(am.get_surface_count() - 1, m)
 	DrawLayers.split(root)
-	var layer := mi.get_child(0) as MeshInstance3D
-	var ops := {"body_tex_10": {program = 1, section = 0}, "body_tex_1a90__sub": {program = 5, section = 1, billboard = true}}
+	var layers := {}                                         # glb material name -> its layer
+	for c in mi.get_children():
+		var l := c as MeshInstance3D
+		if l != null and l.mesh != null and l.mesh.get_surface_count() == 1:
+			layers[l.mesh.surface_get_material(0).resource_name] = l
+	var layer := layers.get("body_tex_1a90__sub") as MeshInstance3D
+	var ops := {"body_tex_10": {program = 1, section = 0}, "body_tex_1a90__sub": {program = 5, section = 1, billboard = true},
+			"body_tex_30__mul": {program = 1, section = 1}, "body_tex_40": {program = 1, section = 1}}
 	FighterLight.new().bind(root, ops, 1)
+	var env_entry := {base = null, dest_alpha = false, base_env = false, scale = [1.0, 1.0]}
+	var env := FighterRig.env_passes(root, {sc3_light = {materials = ops}, sc3_env = [env_entry.merged({material = "body_env_a",
+			add = true}), env_entry.merged({material = "body_env_o"})]}, 1)
+	check(layers.size() == 6 and env != null and env.env.size() == 2 and int(env.env[0].blend) == StageTex.ENV_ADD
+			and int(env.env[1].blend) == StageTex.ENV_OPAQUE, "six layers, an add and an opaque env pass (%s)" % [layers.keys()])
+	var add_sub := RenderState.add_sub_of(root, env)
+	check(add_sub.size() == 3 and add_sub.has("body_tex_1a90__sub") and add_sub.has("body_tex_20__add")
+			and add_sub.has("body_env_a"), "the add / sub draws: the aura, the add layer, the add env pass (%s)" % [add_sub.keys()])
 	var draws := RenderState.draws_of({sc3_light = {materials = ops},
 			sc3_env = [{material = "body_env_s1", section = 1}, {material = "body_env", section = 0}]})
-	check(draws.billboard.size() == 1 and draws.billboard.has("body_tex_1a90__sub") and draws.zless.size() == 2
-			and draws.zless.has("body_tex_1a90__sub") and draws.zless.has("body_env_s1"),
+	check(draws.billboard.size() == 1 and draws.billboard.has("body_tex_1a90__sub") and draws.zless.size() == 4
+			and draws.zless.has("body_tex_1a90__sub") and draws.zless.has("body_tex_30__mul") and draws.zless.has("body_tex_40")
+			and draws.zless.has("body_env_s1"),
 			"the billboards and the draws without z by name: %s" % draws)
-	var rig := {node = root, ch = 2, draws = draws}
+	var rig := {node = root, ch = 2, draws = draws.merged({add_sub = add_sub})}
 	RenderState._flat(rig, true)
 	var side := layer.material_override as ShaderMaterial
 	check(side != null and side.shader.code == RenderState.NONE_SHADER and "discard;" in side.shader.code
@@ -888,6 +921,31 @@ func _state_pictures() -> void:
 	RenderState._flat(rig, false)
 	check(mi.material_override == null and layer.material_override == null
 			and layer.get_surface_override_material(0) is ShaderMaterial, "the own materials back")
+	var env_a := layers.get("body_env_a") as MeshInstance3D
+	var env_sm := env_a.get_surface_override_material(0) if env_a else null
+	check(env_sm is ShaderMaterial and "env_tex" in (env_sm as ShaderMaterial).shader.code, "the add env pass in its env shader")
+	var cover := RenderState._shader_material(RenderState.NONE_SHADER)
+	RenderState._cover(rig, cover)
+	for n in ["body_tex_1a90__sub", "body_tex_20__add", "body_env_a"]:
+		check(layers[n].material_override == cover, "the port pictures' alpha pass leaves %s out" % n)
+	for n in ["body_tex_30__mul", "body_tex_40", "body_env_o"]:
+		check(layers[n].material_override == null, "the port pictures' alpha pass draws %s in its own material" % n)
+	check(mi.material_override == null, "the port pictures' alpha pass draws the body in its own material")
+	RenderState._cover(rig, null)
+	for n in layers:
+		check(layers[n].material_override == null, "%s without an override after the alpha pass" % n)
+	check(layer.get_surface_override_material(0) is ShaderMaterial and env_a.get_surface_override_material(0) == env_sm,
+			"the aura's own material and the env pass's env shader back after the alpha pass")
+	var img := Image.create(2, 1, false, Image.FORMAT_RGBA8)
+	img.set_pixel(0, 0, Color8(200, 120, 40, 255))        # a flame over the empty frame: blend_add's alpha
+	img.set_pixel(1, 0, Color8(30, 20, 10, 140))          # the body behind the aura: blend_sub's alpha
+	var cov := Image.create(2, 1, false, Image.FORMAT_RGBA8)
+	cov.set_pixel(0, 0, Color8(0, 0, 0, 0))
+	cov.set_pixel(1, 0, Color8(90, 90, 90, 255))
+	RenderState._take_alpha(img, cov)
+	check(img.get_pixel(0, 0) == Color8(200, 120, 40, 0) and img.get_pixel(1, 0) == Color8(30, 20, 10, 255),
+			"the port picture keeps its colours and takes the alpha pass's alpha (%s, %s)" % [img.get_pixel(0, 0),
+			img.get_pixel(1, 0)])
 	var ops0 := ops.duplicate(true)
 	ops0["body_tex_1a90__sub"]["section"] = 0
 	RenderState._depth({node = root, ch = 1, draws = RenderState.draws_of({sc3_light = {materials = ops0}})})

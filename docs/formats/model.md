@@ -491,12 +491,29 @@ materials, which run no vertex code) gives these draws an unshaded material of t
 texture decoded like those materials' and read at the GS's level (the base level of TEX1 0x61), and its sheet moving with its op-8
 UV animation (`FighterLight.unlit_billboard`). `tests/render_state.gd` leaves them out of its side pictures: every one adds or
 subtracts its colour on the pixel behind it (Cd + Cs x As, Cd - Cs x As), which shows the surface behind, so that surface's
-fighter owns the pixel (`_flat`; their whole sheets in the side's colour took fighter 0008's pixels behind Abyss's aura, 57 .. 606
-of them, and gave Inferno and Night Terror the port's flames over the empty frame, which its port pictures mark with alpha 255
-[C render: rest pose, Abyss in front of 0008; not on a save state]); and out of its depth pictures with every other draw of
-sections 1 / 2: they write no z (2.2 "Draw sections") [corrected 2026-12-20: "Not drawn: the flat and depth pictures of
-`tests/render_state.gd`"; corrected 2026-12-20: "The side pictures of `tests/render_state.gd` draw them turned the same way, in
-the side's colour"].
+fighter owns the pixel (`_flat`; their whole sheets in the side's colour took fighter 0008's pixels behind Abyss's aura, 811 ..
+2,823 of them in three views, and gave Inferno and Night Terror the flames over the empty frame [C render: rest pose, Abyss in
+front of 0008; not on a save state]); out of the alpha of its port and nored pictures, which a pass without the add / sub
+draws gives (`_cover`, `add_sub_of`: the billboards, every other surface of a GS add or sub blend and the env passes bound to
+add, Cd + Cs x C): Godot's `blend_add` and `blend_sub` add the source's alpha x alpha to the frame's alpha or take it away, so
+the flames over the empty frame read 255 (Inferno's 1,873 .. 4,020 pixels, Night Terror's 4,098 .. 5,398) and the pixels
+behind Abyss's aura below 255, which `tools/state_capture.py` does not compare (fighter 0008's side pixels in three views, 940,
+1,175 and 3,201, of them 940, 811 and 2,823 behind the aura: 57, 480 and 892 at alpha 255, now 835, 1,130 and 3,051; the rest
+read below 255 in the pass without the add / sub draws too, 0008's own blended layers and edges [L]). The other add / sub
+draws took the alpha the same way; left out with the billboards they take more pixels from 255, Night Terror's add-blended wing
+over the empty frame 581, 6,187 and 11,357 of three rest-pose views (more than his flames) and Inferno's other add layers
+323 .. 579, give 55 .. 618 pixels of fighter 0009's surface under its sub layer back their 255, and keep the add env passes from
+raising pixels to 255 (fighter 0086's 0, 62 and 88, fighter 0027's 0 .. 2; the half-covered pixels of their base [L]) [C render:
+rest pose, ten fighters with their default weapons in three views, the colours unchanged, on six of them (Abyss, Inferno and Night
+Terror among them) the alpha changed only where an add / sub draw draws; every fighter with its default weapon and every weapon on
+its own holds its add / sub surfaces in instances of their own; not on a save state]. The env passes that multiply (`ENV_MUL`; no
+surface of a fighter or weapon is of the MUL kind) stay in the pass: left out of those renders, they moved no pixel across 255
+[C render]. The side pictures still draw the add / sub draws that are no billboards as whole sheets in the side's colour (a `TODO:`
+of `_flat`; the floors of `SC3_STATE_RENDER` were measured with them). It leaves
+the billboards out of its depth pictures with every other draw of sections 1 / 2: they write no z (2.2 "Draw sections")
+[corrected 2026-12-20: "Not drawn: the flat and depth pictures of `tests/render_state.gd`"; corrected 2026-12-20: "The side
+pictures of `tests/render_state.gd` draw them turned the same way, in the side's colour"; corrected 2026-12-20: "57 .. 606 of
+them", "the port's flames over the empty frame, which its port pictures mark with alpha 255"].
 Draw entries with `w0 = 0x0089080b` repeat the geometry of the previous entry with one shared descriptor: the sphere env map pass of 2.2.
 The pass is told by its program, not by w0 [C data, 2026-11-27; corrected: the exporter matched `0x0089080b` only]: 13 passes of
 weapons 0384, 0424, 0425, 0481, 0483, 0484, 0487, 0535 and 0561 have `w0 = 0x0489080b` (op 0x0b's mode bit 2) and program 9, the env

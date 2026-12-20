@@ -7,9 +7,10 @@ extends SceneTree
 ## lit by FighterLight with the block of its channel (P1 channel 1, P2 channel 2) the picture's frame drew it with (the
 ## extract's `picture_light`, tools/light_packets.py: from that frame's VU1 packets; the state's evaluation is the next frame's)
 ## and program 2's half vectors at the drawn array's body (slot 1) and buki_1 (slot 0x17).  Writes <state>_port_<age>.png
-## (RGBA: alpha = where a fighter or its weapon was drawn) for each age of the matrix arrays (0: each fighter's current array
-## +0xb94, 1: its previous one +0xb98, 2: the one before; the picture may show an earlier frame's pose, and each fighter's ring
-## turns on its own, so the two fighters' current arrays differ in most states), <state>_nored_<age>.png without the
+## (RGBA: alpha = where a surface of a fighter or its weapon was drawn, the add / sub blends and add env passes left out, _cover)
+## for each age of the matrix arrays (0: each fighter's current array +0xb94, 1: its previous one +0xb98, 2: the one before;
+## the picture may show an earlier frame's pose, and each fighter's ring turns on its own, so the two fighters' current
+## arrays differ in most states), <state>_nored_<age>.png without the
 ## strong hit's light (_without_strong) and <state>_side_<age>.png (each fighter unlit in its side's colour, SIDE_COLOURS: which
 ## fighter each pixel shows, for fitting and comparing the fighters one by one, the billboards left out: each one adds or
 ## subtracts its colour on the pixel behind it, the pixel shows the surface behind, _flat; the state's stage drawn in
@@ -55,8 +56,8 @@ void fragment() {
 	ALBEDO = vec3(hi / 255.0, (v - hi * 256.0) / 255.0, 1.0);
 }
 """
-# a draw a picture leaves out (the side pictures' billboards, _flat; the depth pictures' draws without z, _depth): no colour,
-# no depth
+# a draw a picture leaves out (the side pictures' billboards, _flat; the depth pictures' draws without z, _depth; the port
+# pictures' alpha pass's add / sub draws, _cover): no colour, no depth
 const NONE_SHADER := """
 shader_type spatial;
 render_mode unshaded, depth_draw_never;
@@ -172,10 +173,7 @@ func _render(path: String) -> void:
 			push_error("render_state: P%d's previous array 0x%x is not the one before its current 0x%x" % [rig.ch, int(rig.f.prev),
 					int(rig.f.cur)])
 			failures += 1
-	# TODO: an add layer over the empty frame writes alpha 255 in the port pictures (Inferno's and Night Terror's flames, every
-	# such pixel of their rest pose in this transparent GammaFrame viewport; not measured on a save state): the flame on black
-	# where the game's picture shows it on the stage, so state_capture.py's measure of both fighters together, and the placement
-	# it lends a fighter with few pixels of its own (`nudge`), takes those pixels in; the side pictures leave them out (_flat).
+	var covers := {}                                 # age -> the alpha of its port and nored pictures (_cover_picture)
 	for variant in ["port", "nored", "side", "depth"] + (["glow"] if glow else []):
 		for rig in rigs:
 			if variant == "depth":
@@ -206,9 +204,11 @@ func _render(path: String) -> void:
 				shadow_pass.show_volumes(ShadowVolumes.gs_kept(shadows.volumes(age), view_floats, fy), shadows.colour())
 			for i in 3:
 				await RenderingServer.frame_post_draw
-			var img := vp.get_texture().get_image()
-			img.convert(Image.FORMAT_RGBA8)
-			img.resize(W, H, Image.INTERPOLATE_NEAREST if variant == "depth" else Image.INTERPOLATE_CUBIC)
+			var img := _picture(vp, variant == "depth")
+			if variant in ["port", "nored"]:
+				if not covers.has(age):
+					covers[age] = await _cover_picture(rigs, vp)
+				_take_alpha(img, covers[age])
 			var out := path.get_basename() + "_%s_%d.png" % [variant, age]
 			img.save_png(out)
 			print("render_state: %s (%s)" % [out, ", ".join(used)])
@@ -280,8 +280,10 @@ func _fighter(vp: Node, f: Dictionary, sl: StageLights, ch: int, pl: Dictionary)
 		failures += 1
 	print("render_state: P%d %s + %s, %d of %d bones on slots, %d env passes, brightness %.3f" % [ch, fpath.get_file(),
 			wpath.get_file(), slots.size(), skel.get_bone_count(), ex.get("sc3_env", []).size(), FighterLight.brightness(sl.ev, ch)])
+	var draws := draws_of(ex)
+	draws.add_sub = add_sub_of(node, env)
 	return {node = node, skel = skel, slots = slots, f = f, light = fl, env = env, ch = ch, block = _picture_block(sl, ch, pl),
-			bright = FighterLight.brightness(sl.ev, ch), draws = draws_of(ex)}
+			bright = FighterLight.brightness(sl.ev, ch), draws = draws}
 
 
 ## The block of channel `ch` the picture's frame drew with (`pl`: the extract's picture_light), in StageLights.block's form.
@@ -431,6 +433,53 @@ static func _depth(rig: Dictionary) -> void:
 		n.material_override = none if _all_of(n, rig.draws.zless) else turned if _all_of(n, rig.draws.billboard) else mat
 
 
+## The add / sub draws of the fighter and its weapon (`add_sub_of`, the billboards among them) drawn in `none` (NONE_SHADER: the
+## port pictures' alpha pass, _cover_picture), or with their own materials again (null).
+static func _cover(rig: Dictionary, none: ShaderMaterial) -> void:
+	for n in _meshes(rig):
+		if _all_of(n, rig.draws.add_sub):
+			n.material_override = none
+
+
+## The picture whose alpha the port and nored pictures of this age take (_take_alpha): the same draws but the add / sub ones
+## (_cover).  A GS add or sub blend (Cd + Cs x As, Cd - Cs x As; an add env pass Cd + Cs x C) changes the colour of the pixel
+## behind it and owns no pixel (_flat), but Godot's blend_add and blend_sub add the source's alpha x alpha to the frame's
+## alpha or take it away.  Regression: the add layers over the empty frame read alpha 255 (Inferno's and Night Terror's
+## flames, Night Terror's add-blended wing: the colour on black where the game shows it on the stage, taken into
+## state_capture.py's measure of both fighters and the placement it lends, `nudge`), the add env passes raised the alpha of
+## the half-covered pixels of their base to 255, and the surface behind a sub layer read below 255 (not compared: 883 of 0008's
+## 940 pixels under Abyss's aura, fighter_0009's own surface under its sub layer, in rest-pose renders).  The env passes that
+## multiply (ENV_MUL; no fighter's or weapon's surface is of the MUL kind) stay: left out of rest-pose renders of ten fighters
+## they moved no pixel across 255.
+func _cover_picture(rigs: Array, vp: SubViewport) -> Image:
+	var none := _shader_material(NONE_SHADER)
+	for rig in rigs:
+		_cover(rig, none)
+	for i in 3:
+		await RenderingServer.frame_post_draw
+	var img := _picture(vp, false)
+	for rig in rigs:
+		_cover(rig, null)
+	return img
+
+
+## The viewport's picture at the game's frame size, `nearest` for the depth pictures (their bytes are numbers, not colours).
+static func _picture(vp: SubViewport, nearest: bool) -> Image:
+	var img := vp.get_texture().get_image()
+	img.convert(Image.FORMAT_RGBA8)
+	img.resize(W, H, Image.INTERPOLATE_NEAREST if nearest else Image.INTERPOLATE_CUBIC)
+	return img
+
+
+## `img`'s colours with `cover`'s alpha (two RGBA8 pictures of one size).
+static func _take_alpha(img: Image, cover: Image) -> void:
+	var px := img.get_data()
+	var cv := cover.get_data()
+	for i in range(3, px.size(), 4):
+		px[i] = cv[i]
+	img.set_data(img.get_width(), img.get_height(), false, Image.FORMAT_RGBA8, px)
+
+
 ## The glb materials of a fighter and its weapon (`ex`: the fighter root's extras, WeaponAttach.attach merged the weapon's
 ## into them) that draw as billboards (`billboard`, FighterLight.billboard: their vertices at their node's origin, their own
 ## places in CUSTOM0) and those that write no z in the game (`zless`: every draw of sections 1 / 2 and every env pass of them;
@@ -447,6 +496,29 @@ static func draws_of(ex: Dictionary) -> Dictionary:
 	for e: Dictionary in ex.get("sc3_env", []):
 		if int(e.get("section", 0)) != 0:
 			out.zless[String(e.material)] = true
+	return out
+
+
+## The glb materials of the fighter and its weapon under `root` (split and bound, `env` its env passes, FighterRig.env_passes)
+## whose draw adds or subtracts its colour on the pixel behind it: an env pass bound to add (StageTex ENV_ADD) and every other
+## surface of a GS add or sub blend (FighterLight.kind_of ADD / SUB: the billboards among them; taken from the drawn surfaces,
+## as a glb material of such a blend may have no entry in extras.sc3_light), a set of names.
+static func add_sub_of(root: Node, env: StageTex) -> Dictionary:
+	var out := {}
+	var env_blend := {}
+	if env != null:
+		for e in env.env:
+			env_blend[String(e.material)] = int(e.blend)
+			if int(e.blend) == StageTex.ENV_ADD:
+				out[String(e.material)] = true
+	for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh == null:
+			continue
+		for s in mi.mesh.get_surface_count():
+			var m := mi.mesh.surface_get_material(s) as BaseMaterial3D
+			if m != null and not env_blend.has(m.resource_name) \
+					and FighterLight.kind_of(m) in [FighterLight.ADD, FighterLight.SUB]:
+				out[m.resource_name] = true
 	return out
 
 
