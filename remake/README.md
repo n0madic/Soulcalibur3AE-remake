@@ -740,8 +740,9 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   through `engine/fighter_light.gd` (the VU1 programs 0 / 1 / 2 with each material's constants, `extras.sc3_light`;
   `viewer_0008_stage0040_light_on_off.png`); `--light=off` puts the Godot sun back, the glb materials in the lit shader's blend,
   late sections' depth, alpha scale and culling (`FighterLight.unlit`; the section-0 blends keep the importer's depth pre-pass,
-  the op-8 UV animations, the game's mip levels and the billboard nodes (Abyss's aura, Inferno's and Night Terror's flames, the
-  modifier op 0xc0, `formats/model.md` 3.2) stay off). The fighter's
+  the op-8 UV animations and the game's mip levels stay off; the billboard nodes (Abyss's aura, Inferno's and Night Terror's
+  flames, the modifier op 0xc0, `formats/model.md` 3.2) turn to the camera in an unshaded material of their own (program 5),
+  `FighterLight.unlit_billboard`, each on its sheet's first frame). The fighter's
   channel point is the mean of its body node and weapon bone [L]. The stage's vertices are lit like VU1 does with op 0xb's constants and the block of channel 0
   (`engine/stage_shade.gd`, `extras.sc3_light.states` + TEXCOORD_1.x; stage-geometry.md 4.2;
   `viewer_0008_stage0102_vertex_light_off_on.png`); `--light=off` leaves the stage on its vertex colours. The lightning's `LgtLight` re-colours the lights

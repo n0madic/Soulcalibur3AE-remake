@@ -468,8 +468,10 @@ remake (corrected 2026-12-20; the exporter had read the node like any other and 
 him along his arm and turned with his chest): `tools/sc3_gltf.py` `billboard_packet` puts every vertex of such a draw at its bone's origin with its own position in the
 glTF TEXCOORD_2 / TEXCOORD_3 (Godot's CUSTOM0), the material's `billboard` (`extras.sc3_light`) has the vertex shader place it under
 the basis of the camera that draws it (`FighterLight.BILLBOARD_GLSL`, StageGlow's alpha passes too; the CPU form of the basis is
-`StageAnim.billboard_basis`), and the instance's cull margin reaches its farthest vertex. Not drawn there: the viewer's `--light=off`
-(Godot's materials) and the flat and depth pictures of `tests/render_state.gd`.
+`StageAnim.billboard_basis`), and the instance's cull margin reaches its farthest vertex. The viewer's `--light=off` (Godot's
+materials, which run no vertex code) gives these draws an unshaded material of their own with the same vertex placement, its
+texture decoded like those materials' (`FighterLight.unlit_billboard`; its sheet stays on the first frame, the op-8 UV animations
+being the lit shader's alone). Not drawn: the flat and depth pictures of `tests/render_state.gd`.
 Draw entries with `w0 = 0x0089080b` repeat the geometry of the previous entry with one shared descriptor: the sphere env map pass of 2.2.
 The pass is told by its program, not by w0 [C data, 2026-11-27; corrected: the exporter matched `0x0089080b` only]: 13 passes of
 weapons 0384, 0424, 0425, 0481, 0483, 0484, 0487, 0535 and 0561 have `w0 = 0x0489080b` (op 0x0b's mode bit 2) and program 9, the env

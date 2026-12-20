@@ -26,6 +26,7 @@ func _init() -> void:
 	_uv_animation()
 	_unlit()
 	_billboard()
+	_unlit_billboard()
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
 
@@ -721,30 +722,9 @@ func _unlit() -> void:
 ## game's (FUN_00106af8: z to the eye, x = up x z, y = z x x; a rotation, not a mirror).  Regression: the exporter baked the node
 ## on its bone's bind frame, so Abyss's aura (a dish behind his chest) stood beside him and turned with his chest.
 func _billboard() -> void:
-	var own := PackedFloat32Array([0.0, 0.0, -1.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 1.5, -0.5, 0.0])
-	var am := ArrayMesh.new()
-	var tex := ImageTexture.create_from_image(Image.create(2, 2, false, Image.FORMAT_RGBA8))
-	var custom := Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
-	for n in ["body_tex_10", "body_tex_1a90__sub"]:
-		var arr := []
-		arr.resize(Mesh.ARRAY_MAX)
-		var bb: bool = n.ends_with("__sub")
-		arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(0, 1, 0), Vector3(0, 1, 0), Vector3(0, 1, 0)]) if bb \
-				else PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
-		if bb:
-			arr[Mesh.ARRAY_CUSTOM0] = own
-		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, custom if bb else 0)
-		var m := StandardMaterial3D.new()
-		m.resource_name = n
-		m.albedo_texture = tex
-		if bb:
-			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		am.surface_set_material(am.get_surface_count() - 1, m)
-	var root := Node3D.new()
-	var mi := MeshInstance3D.new()
-	mi.name = "body"
-	mi.mesh = am
-	root.add_child(mi)
+	var own := PackedFloat32Array(BILLBOARD_OWN)
+	var root := _billboard_root()
+	var mi := root.get_child(0) as MeshInstance3D
 	check(DrawLayers.split(root) == 1, "the aura is a layer")
 	var layer := mi.get_child(0) as MeshInstance3D
 	var fmt: int = layer.mesh.surface_get_format(0)
@@ -757,6 +737,7 @@ func _billboard() -> void:
 	var body := mi.get_surface_override_material(0) as ShaderMaterial
 	check(sm != null and bool(sm.get_shader_parameter("billboard")) and "billboard_vertex(VERTEX, CUSTOM0.xyz" in sm.shader.code
 			and FighterLight.BILLBOARD_TOKEN not in sm.shader.code, "the aura's material turns it to the camera")
+	check(sm != null and "source_color" not in sm.shader.code, "the lit aura writes the frame buffer's values (GammaFrame decodes)")
 	check(body != null and not bool(body.get_shader_parameter("billboard")), "the body's does not")
 	check(is_equal_approx(layer.extra_cull_margin, Vector3(0, 1.5, -0.5).length()) and mi.extra_cull_margin == 0.0,
 			"the aura's instance reaches its farthest vertex (%f)" % layer.extra_cull_margin)
@@ -780,3 +761,78 @@ func _billboard() -> void:
 			and is_equal_approx(b.determinant(), 1.0) and b.is_equal_approx(b.orthonormalized()),
 			"z faces the eye, x lies across the up, a rotation: %s" % b)
 	check(b.y.dot(up) > 0.0, "y leans to the camera's up")
+
+
+## The vertices' own places (CUSTOM0, RGBA float) of `_billboard_root`'s aura triangle.
+const BILLBOARD_OWN := [0.0, 0.0, -1.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 1.5, -0.5, 0.0]
+
+
+## A fighter's mesh "body" under a Node3D: a body surface (body_tex_10, opaque) and an aura surface (body_tex_1a90__sub, its
+## three vertices at the node's origin (0, 1, 0), their own places in CUSTOM0, BILLBOARD_OWN), each its own glb material.
+static func _billboard_root() -> Node3D:
+	var am := ArrayMesh.new()
+	var tex := ImageTexture.create_from_image(Image.create(2, 2, false, Image.FORMAT_RGBA8))
+	var custom := Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+	for n in ["body_tex_10", "body_tex_1a90__sub"]:
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		var bb: bool = n.ends_with("__sub")
+		arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(0, 1, 0), Vector3(0, 1, 0), Vector3(0, 1, 0)]) if bb \
+				else PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+		if bb:
+			arr[Mesh.ARRAY_CUSTOM0] = PackedFloat32Array(BILLBOARD_OWN)
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, custom if bb else 0)
+		var m := StandardMaterial3D.new()
+		m.resource_name = n
+		m.albedo_texture = tex
+		if bb:
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		am.surface_set_material(am.get_surface_count() - 1, m)
+	var root := Node3D.new()
+	var mi := MeshInstance3D.new()
+	mi.name = "body"
+	mi.mesh = am
+	root.add_child(mi)
+	return root
+
+
+## The billboard nodes in Godot's own pipeline (the viewer's --light=off, `FighterLight.unlit`): the aura's surface takes
+## `unlit_billboard`'s material (the glb material's texture, decoded, and colour, the alpha times the op's scale, unshaded, its
+## GS blend and culling, the vertex turned by `billboard_vertex`), one per glb material, its instance the margin of its farthest
+## vertex; the body's opaque surface keeps its glb material.  Regression: under --light=off the aura's and the flames' vertices stood at their
+## node's origin, so none of them was seen.
+func _unlit_billboard() -> void:
+	var root := _billboard_root()
+	var mi := root.get_child(0) as MeshInstance3D
+	var aura := mi.mesh.surface_get_material(1) as BaseMaterial3D
+	aura.albedo_color = Color(0.5, 0.25, 1.0, 0.75)
+	var ops := {"body_tex_10": {program = 1, section = 0},
+			"body_tex_1a90__sub": {program = 5, section = 1, billboard = true, alpha_scale = 2.0}}
+	check(FighterLight.unlit(root, ops) == 1, "the aura's surface alone is given a material")
+	var sm := mi.get_surface_override_material(1) as ShaderMaterial
+	check(mi.get_surface_override_material(0) == null, "the body keeps its glb material")
+	check(sm != null and "VERTEX = billboard_vertex(VERTEX, CUSTOM0.xyz, MODEL_MATRIX, INV_VIEW_MATRIX);" in sm.shader.code
+			and FighterLight.BILLBOARD_TOKEN not in sm.shader.code, "the aura's material turns it to the camera")
+	var modes := sm.shader.code.get_slice("\n", 2) if sm else ""
+	check(modes.begins_with("render_mode") and "blend_sub" in modes and "cull_disabled" in modes and "unshaded" in modes,
+			"unshaded (program 5) in the aura's GS blend, both sides drawn: %s" % modes)
+	check("source_color" in sm.shader.code, "its texture decoded as Godot's materials' (no GammaFrame under --light=off)")
+	check(sm != null and sm.get_shader_parameter("tex") == aura.albedo_texture
+			and (sm.get_shader_parameter("albedo") as Color).is_equal_approx(Color(0.5, 0.25, 1.0, 1.5)),
+			"the glb material's texture and colour, the alpha times its scale")
+	check(is_equal_approx(mi.extra_cull_margin, Vector3(0, 1.5, -0.5).length()),
+			"the instance reaches the aura's farthest vertex (%f)" % mi.extra_cull_margin)
+	check(FighterLight.unlit(root, ops) == 0 and mi.get_surface_override_material(1) == sm, "a second call changes nothing")
+	var culled := ops.duplicate(true)
+	culled["body_tex_1a90__sub"]["culled"] = true
+	var root2 := _billboard_root()
+	FighterLight.unlit(root2, culled)
+	var sm2 := (root2.get_child(0) as MeshInstance3D).get_surface_override_material(1) as ShaderMaterial
+	check(sm2 != null and "cull_back" in sm2.shader.code and "cull_disabled" not in sm2.shader.code,
+			"a culled draw's back faces are dropped")
+	var root3 := _billboard_root()
+	FighterLight.unlit(root3, ops)
+	check(((root3.get_child(0) as MeshInstance3D).get_surface_override_material(1) as ShaderMaterial).shader == sm.shader,
+			"one shader per kind and culling")
+	for r in [root, root2, root3]:
+		r.free()

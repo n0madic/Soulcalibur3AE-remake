@@ -73,7 +73,8 @@ func _compositor() -> void:
 
 ## Every spatial / sky shader of the port writes the frame buffer's values: no texture decoded (source_color), no colour
 ## decoded or encoded in the shader; and no Godot material outside the viewer's debug ruler (its 0 / 1 colours decode to
-## themselves).
+## themselves).  The one exception is FighterLight.UNLIT_BILLBOARD_SHADER, the billboard draws' material under the viewer's
+## --light=off, whose camera has no GammaFrame: it decodes its texture as the Godot materials it is drawn with.
 func _shaders() -> void:
 	var count := 0
 	for dir in DIRS:
@@ -85,6 +86,8 @@ func _shaders() -> void:
 				if not SHADER_KINDS.any(func(k: String) -> bool: return code.contains(k)):
 					continue
 				count += 1
+				if code == FighterLight.UNLIT_BILLBOARD_SHADER:   # --light=off alone, whose camera has no GammaFrame
+					continue                                       # (viewer.gd): linear values, as Godot's materials there
 				check(not code.contains("source_color"), "%s: a shader decodes a texture or colour (source_color)" % f)
 				check(not code.contains("srgb_to_linear") and not code.contains("linear_to_srgb"),
 						"%s: a shader converts its colour" % f)
