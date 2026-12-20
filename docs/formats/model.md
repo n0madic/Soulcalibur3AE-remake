@@ -220,18 +220,21 @@ are never sampled) and gives the material the fields as the meta `sc3_mip`; `Sta
 `FighterLight` sample `textureLod` at `gs_lod(-VERTEX.z, mip)` (a material without levels at 0, the base level) [corrected:
 the mip-mapped stage textures took Godot's generated levels at Godot's screen-derivative LOD without K, and 0086 / 0266 +0x2b10
 their base level, port]. The glTF sampler of a stage texture is LINEAR_MIPMAP_LINEAR when it samples levels, LINEAR otherwise
-(the 14 MMIN 1 descriptors included); a fighter's and a weapon's is LINEAR_MIPMAP_LINEAR whatever TEX1 says (`sc3_gltf._materials`,
-TODO), which the shaders above do not read but Godot's own materials do. The viewer's `--light=off` (Godot's materials, no
+(the 14 MMIN 1 descriptors included), and so is a fighter's and a weapon's (`sc3_gltf._materials`, their env passes' own textures
+too) [corrected 2026-12-20: every fighter and weapon sampler was LINEAR_MIPMAP_LINEAR whatever TEX1 said, which the shaders above
+do not read but Godot's own materials do, port]: Godot's importer gives a LINEAR sampler's material `texture_filter` LINEAR, the
+base level. The viewer's `--light=off` (Godot's materials, no
 `GammaFrame`) draws every material with the game's levels as `StageMips.godot`: Godot's material in its own modes and
 parameters, its texture read at `gs_lod` (the stage's 670 such materials in the 68 stage and select files,
 `StageShade.bind_unlit`; 0086's +0x2b10, whose levels `FighterLight.unlit` gives itself, `StageMips.apply_ops`), and the billboard
 draws' material reads its level too [corrected 2026-12-20: they read the level Godot picks from the screen derivatives,
-trilinear, and 0086's levels came only with the env passes, port]; its other fighter textures read Godot's generated levels
-there. Checked: the exported level 1 of stage 0000's descriptors equals the texture Godot
+trilinear, and 0086's levels came only with the env passes, port]; its other textures read their base level there, as the
+GS does (their samplers above). Checked: the exported level 1 of stage 0000's descriptors equals the texture Godot
 samples there (`tests/test_stage_mips.gd`), and 0086's (`tests/test_fighter_light.gd`); under `--light=off` the same frames with
 `texture` in place of `textureLod` in those materials equal the frames of Godot's materials (stages 0310 and 0074, 0086 on 0040,
 Abyss's demonstration; 0310 within a level; 0086 with `--env=off` once `unlit`'s `apply_ops` is left out too, its game level 1
-being new there) [C render, 2026-12-20; 0266 not in the viewer's assets, not rendered]; the picked level itself is not compared
+being new there) [C render, 2026-12-20; 0266 is 0086's other voice language (slot + 180, the same model), no glb of its own]; the
+picked level itself is not compared
 with a game picture [L: the sampling at the level is Godot's bilinear filter, the GS's rounding of the LOD to its fixed point is
 not modelled].
 

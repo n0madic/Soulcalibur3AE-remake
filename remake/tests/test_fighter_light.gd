@@ -29,6 +29,7 @@ func _init() -> void:
 	_unlit_billboard()
 	_unlit_uv()
 	_unlit_mips()
+	_glb_filters()
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
 
@@ -935,3 +936,48 @@ func _unlit_mips() -> void:
 	check(sm[3] == null, "a material without levels keeps its own")
 	check((root.get_child(0) as MeshInstance3D).mesh.surface_get_material(0) == mats["body_tex_2b10"], "the glb material stays")
 	root.free()
+
+
+## The imported fighter's materials filter as the GS reads their texture (formats/model.md 2.2 "The mip levels": the glb sampler
+## follows TEX1, tools/sc3_gltf.py `_materials`): LINEAR for TEX1 0x61, the base level, and Godot's levels for the one
+## mip-mapped descriptor of a5/0086 (+0x2b10; the env passes' own textures: tools/test_sc3_gltf.py), and a weapon's all LINEAR
+## (no weapon descriptor has levels).  Godot's own materials (--light=off) read them so.  Regression: every fighter and weapon
+## sampler was LINEAR_MIPMAP_LINEAR, Godot's generated levels, trilinear.
+func _glb_filters() -> void:
+	var path := "res://assets/fighter_0086.glb"
+	if not ResourceLoader.exists(path):
+		print("the glb filter test skipped (no %s)" % path)
+		return
+	var f := (load(path) as PackedScene).instantiate()
+	var seen := _textured(f)
+	var mipped := seen.keys().filter(func(m: BaseMaterial3D) -> bool: return seen[m])
+	var plain := seen.keys().filter(func(m: BaseMaterial3D) -> bool: return not seen[m])
+	check(mipped.size() > 0 and mipped.all(func(m: BaseMaterial3D) -> bool:
+			return m.texture_filter == BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS),
+			"0086's +0x2b10 materials read Godot's levels (%d)" % mipped.size())
+	var off := plain.filter(func(m: BaseMaterial3D) -> bool: return m.texture_filter != BaseMaterial3D.TEXTURE_FILTER_LINEAR)
+	check(plain.size() > 10 and off.is_empty(), "0086's TEX1 0x61 materials read the base level (%d of %d off)"
+			% [off.size(), plain.size()])
+	f.free()
+	var wpath := "res://assets/weapon_0517.glb"
+	if not ResourceLoader.exists(wpath):
+		print("the weapon's glb filter test skipped (no %s)" % wpath)
+		return
+	var w := (load(wpath) as PackedScene).instantiate()
+	var wmats := _textured(w).keys()
+	var woff := wmats.filter(func(m: BaseMaterial3D) -> bool: return m.texture_filter != BaseMaterial3D.TEXTURE_FILTER_LINEAR)
+	check(wmats.size() > 0 and woff.is_empty(), "weapon 0517's materials read the base level (%d of %d off)"
+			% [woff.size(), wmats.size()])
+	w.free()
+
+
+## The textured materials of the meshes under `root`: material -> whether its texture is 0086's +0x2b10.
+func _textured(root: Node) -> Dictionary:
+	var seen := {}
+	for mi in root.find_children("*", "MeshInstance3D", true, false):
+		var mesh := (mi as MeshInstance3D).mesh
+		for s in mesh.get_surface_count():
+			var mat := mesh.surface_get_material(s) as BaseMaterial3D
+			if mat != null and mat.albedo_texture != null:
+				seen[mat] = mat.albedo_texture.resource_path.get_file().contains("_tex_2b10")
+	return seen

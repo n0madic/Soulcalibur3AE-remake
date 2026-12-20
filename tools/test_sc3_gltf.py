@@ -600,6 +600,32 @@ class FighterMaterialTests(unittest.TestCase):
         # regression: the descriptor's other materials (here its section-1 copy) repeated the levels; they name the owner
         self.assertEqual(ops['body_tex_2b10__mul_l1'], dict(program=1, section=1, mip='body_tex_2b10__mul'))
 
+    def test_samplers_follow_tex1(self):
+        # model.md 2.2 "Texture filter": the GS reads the base level of a TEX1 0x61 descriptor, so its sampler is LINEAR (Godot's
+        # importer: `texture_filter` LINEAR); the mip-mapped ones and their env pass's own texture keep LINEAR_MIPMAP_LINEAR.
+        # Regression: every fighter and weapon sampler was mip-mapped, and Godot's own materials (--light=off) read its levels
+        img = np.full((2, 2, 4), 200, np.uint8)
+        raw = np.full((2, 2), 0x80, np.uint8)
+        tex = [dict(pos=0x2b10, rgba=img, raw_alpha=raw, alpha=0x48, test=None, tex1=0xfe700000124, levels=[img[:1, :1]]),
+               dict(pos=0x2b20, rgba=img, raw_alpha=raw, alpha=0x48, test=None, tex1=0x61),
+               dict(pos=0x2b30, rgba=img, raw_alpha=raw, alpha=0xa, test=None, tex1=0x61),
+               dict(pos=0x2b40, rgba=img, raw_alpha=raw, alpha=0xa, test=None)]
+        g = G.Gltf()
+
+        def min_filter(t):
+            return g.j['samplers'][g.j['textures'][t]['sampler']]['minFilter']
+
+        def mat_filter(m):
+            return min_filter(g.j['materials'][m]['pbrMetallicRoughness']['baseColorTexture']['index'])
+        mats = S._materials(g, tex, 'body', mips={})
+        self.assertEqual([mat_filter(mats[p]) for p in (0x2b10, 0x2b20, 0x2b30, 0x2b40)],
+                         [G.MIN_MIPMAP, G.MIN_LINEAR, G.MIN_LINEAR, G.MIN_LINEAR])
+        keys = {0: 0x2b30, 1: ('env', 0x2b10, 0x2b30, (1.0, 1.0), False, 0), 2: ('env', 0x2b20, 0x2b30, (1.0, 1.0), False, 0)}
+        S.env_materials(g, mats, keys, 'fighter', [], tex)
+        own = {g.j['images'][t['source']]['name']: min_filter(i) for i, t in enumerate(g.j['textures'])
+               if g.j['images'][t['source']]['name'].endswith('_env')}
+        self.assertEqual(own, {'body_tex_2b10_env': G.MIN_MIPMAP, 'body_tex_2b20_env': G.MIN_LINEAR})
+
     def test_mul_texture_carries_alpha_in_rgb(self):
         g = G.Gltf()
         img = np.full((1, 2, 4), 200, np.uint8)

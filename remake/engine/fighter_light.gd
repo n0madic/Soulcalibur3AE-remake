@@ -355,9 +355,9 @@ static func gs_blend(mat: BaseMaterial3D) -> bool:
 ## stood on their first frame.  The mip-mapped descriptors (a5/0086 and 0266 +0x2b10) take their game levels as `bind` gives
 ## them (StageMips.apply_ops) and draw StageMips.godot's copy of their material (or of its blended copy), read at the GS's level;
 ## a billboard's material reads its level too (`unlit_billboard`).  Regression: under --light=off their texture was read at the
-## level Godot picks from the screen derivatives, and without the env passes (--env=off) on Godot's own levels.
-## TODO: the other textures still read Godot's levels (trilinear) where the GS reads the base level (TEX1 0x61): the fighter's
-## and weapon's glb samplers are mip-mapped (tools/sc3_gltf.py `_materials`), the stage's follow TEX1 (a2_gstx.samples_mips).
+## level Godot picks from the screen derivatives, and without the env passes (--env=off) on Godot's own levels.  The other
+## materials read their base level as the GS does (TEX1 0x61): the glb sampler follows TEX1 (tools/sc3_gltf.py `_materials`),
+## which Godot's importer gives them as `texture_filter` LINEAR.
 func unlit(root: Node, ops: Dictionary) -> int:
 	StageMips.apply_ops(root, ops)
 	var made := {}

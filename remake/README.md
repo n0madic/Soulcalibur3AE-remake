@@ -741,7 +741,8 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   `viewer_0008_stage0040_light_on_off.png`); `--light=off` puts the Godot sun back, the glb materials in the lit shader's blend,
   late sections' depth, alpha scale and culling (`FighterLight.unlit`; the section-0 blends keep the importer's depth pre-pass,
   the materials with the game's mip levels, the stage's (`StageShade.bind_unlit`) and 0086's +0x2b10, read the GS's level in
-  Godot's material (`StageMips.godot`), the other fighter textures Godot's generated levels (their glb sampler is mip-mapped, TODO);
+  Godot's material (`StageMips.godot`), the other textures their base level as the GS does (the glb samplers follow TEX1,
+  `formats/model.md` 2.2 "The mip levels");
   the op-8 UV animations run on the copies as on the lit materials, `FighterRig.bind_unlit`; the
   billboard nodes (Abyss's aura, Inferno's and Night Terror's flames, the modifier op 0xc0, `formats/model.md` 3.2) turn to the
   camera in an unshaded material of their own (program 5) at the GS's level, `FighterLight.unlit_billboard`). The fighter's

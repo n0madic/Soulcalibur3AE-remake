@@ -237,7 +237,10 @@ def _materials(g, textures, prefix, states=(), mips=None, wide=None):
     OPAQUE they were solid wedges of the texture's RGB around the eyes.  `states` (`a5_parse.Model.states`): the untextured draws'
     states, a material `<prefix>_state_<pos>` without a texture each (model.md 2.2 "Untextured draws": the vertex colours and
     alphas alone; exported without a material, Godot drew them with its default one, a pale opaque sheet over Siegfried's shins).
-    `mips`: filled with descriptor pos -> `mip_extras` of the mip-mapped textures (a5/0086 and 0266 +0x2b10).  `wide`: filled
+    `mips`: filled with descriptor pos -> `mip_extras` of the mip-mapped textures (a5/0086 and 0266 +0x2b10).  The glTF sampler
+    follows TEX1 as a stage texture's does (`a2_gstx.samples_mips`): LINEAR for TEX1 0x61, the base level the GS reads, which
+    Godot's importer gives the material as `texture_filter` LINEAR (Godot's own materials, the viewer's --light=off; regression:
+    every sampler was LINEAR_MIPMAP_LINEAR, so they read Godot's generated levels, trilinear).  `wide`: filled
     with the positions of the `wide_alpha` textures, whose glb alpha (their levels' too) is the GS's own byte (the runtime
     scales it by WIDE_ALPHA_SCALE, `light_keys`' `alpha_scale`)."""
     mats = {}
@@ -252,9 +255,7 @@ def _materials(g, textures, prefix, states=(), mips=None, wide=None):
             rgba = _with_alpha(rgba, t['raw_alpha'])
             levels = levels and [_with_alpha(lv, a) for lv, a in zip(levels, t['raw_levels'])]
             wide.add(t['pos'])
-        # TODO: the sampler should follow TEX1 as the stage's does (`mips=a2_gstx.samples_mips(t['tex1'])`): mip-mapped for
-        # every descriptor, Godot's own materials (the viewer's --light=off) read Godot's levels where the GS reads the base level
-        tex = g.texture(png_bytes(gs_rgba(rgba, mode)), name)
+        tex = g.texture(png_bytes(gs_rgba(rgba, mode)), name, mips=a2_gstx.samples_mips(t.get('tex1', 0)))
         mats[t['pos']] = g.material(name + suffix, tex, alpha=alpha, cutoff=cutoff)
         if mips is not None and levels:
             mips[t['pos']] = mip_extras(t['tex1'], [gs_rgba(lv, mode) for lv in levels])
@@ -484,7 +485,7 @@ def env_materials(g, mats, keys, prefix, out, textures):
     `section`: the draw stream section, `_s<n>` in the name when not 0, `glow`: the env texture's GS alpha when it goes above
     the full alpha (`env_glow`).  A pass whose blend reads As samples a texture of its own, the descriptor's image name +
     `_env`: its RGB with the GS's alpha byte, which the runtime scales by `alpha_scale` (the descriptor's material clips it at
-    0x80 and, for Cd x As, holds the alpha in its RGB, `gs_rgba`)."""
+    0x80 and, for Cd x As, holds the alpha in its RGB, `gs_rgba`), its sampler the descriptor's (`_materials`)."""
     by_pos = {t['pos']: t for t in textures}
     own = {}                                            # descriptor pos -> its texture with the GS's alpha byte
     for key in dict.fromkeys(keys.values()):           # draw order: a set's order would make the glb differ from run to run
@@ -496,7 +497,8 @@ def env_materials(g, mats, keys, prefix, out, textures):
         if b['own_alpha']:
             if key[1] not in own:
                 image = g.j['images'][g.j['textures'][tex]['source']]['name']
-                own[key[1]] = g.texture(png_bytes(_with_alpha(t['rgba'], t['raw_alpha'])), image + '_env')
+                own[key[1]] = g.texture(png_bytes(_with_alpha(t['rgba'], t['raw_alpha'])), image + '_env',
+                                        mips=a2_gstx.samples_mips(t.get('tex1', 0)))
             tex = own[key[1]]
         name = '%s_env_%x_%s%s%s' % (prefix, key[1], 'none' if key[2] is None else '%x' % key[2], '_c' if key[4] else '',
                                      '_s%d' % key[5] if key[5] else '')
