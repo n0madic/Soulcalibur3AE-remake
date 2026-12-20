@@ -348,7 +348,12 @@ depth, and gives the layers the render priority `FighterLight.priority`: -7 .. -
 section 0 (the models in set 0's order, before the stage's blended layers, 0; "SET0 redraw" below), 1 .. 4 for section 1 (P1's weapon, P2's weapon, P1's body, P2's body),
 `FighterRig.env_passes` the same for the blended env passes (additive and Cd x As); the effects follow at `StageFx.EFFECT_PRIORITY` = 5
 (`FighterLight.TABLE_PRIORITY`), and section 2 with them [corrected 2026-11-28: "1 .. 4 for sections 1 / 2"]
-(`tests/test_fighter_light.gd`).
+(`tests/test_fighter_light.gd`). The depth pictures of `tests/render_state.gd` (the z the effects of a save state are tested
+against, `tools/draw_records.py`) hold the draws that write z alone: a draw of section 1 / 2, an env pass of them too, is left
+out (`render_state.gd` `draws_of` / `_depth`) [C render: Abyss, Inferno, Night Terror and 0008 in their rest pose, every pixel
+left at its old depth or a farther one; corrected 2026-12-20: they held every surface of the fighter and its weapon, the
+blended layers of sections 1 / 2 included (Night Terror's wing sheet `weapon_tex_610`, 0592, the most of them); not measured again
+on the save states, `work/captures` was not at hand].
 
 **Section 2: the EE's triangles** [C code (B03 = A10 for every function named here) + C state + C data, 2026-11-28]: the
 section-2 lists are not drawn by VU1. The tuple `(5, 0x605)` before them calls FUN_00108800(6): bit 1 sends the draw stream's
@@ -484,8 +489,10 @@ the basis of the camera that draws it (`FighterLight.BILLBOARD_GLSL`, StageGlow'
 `StageAnim.billboard_basis`), and the instance's cull margin reaches its farthest vertex. The viewer's `--light=off` (Godot's
 materials, which run no vertex code) gives these draws an unshaded material of their own with the same vertex placement, its
 texture decoded like those materials' and read at the GS's level (the base level of TEX1 0x61), and its sheet moving with its op-8
-UV animation (`FighterLight.unlit_billboard`). Not drawn:
-the flat and depth pictures of `tests/render_state.gd`.
+UV animation (`FighterLight.unlit_billboard`). The side pictures of `tests/render_state.gd` draw them turned the same way, in
+the side's colour (`_flat`, its whole sheet as the other blended layers), and its depth pictures leave them out with every other
+draw of sections 1 / 2: they write no z (2.2 "Draw sections") [corrected 2026-12-20: "Not drawn: the flat and depth pictures of
+`tests/render_state.gd`"].
 Draw entries with `w0 = 0x0089080b` repeat the geometry of the previous entry with one shared descriptor: the sphere env map pass of 2.2.
 The pass is told by its program, not by w0 [C data, 2026-11-27; corrected: the exporter matched `0x0089080b` only]: 13 passes of
 weapons 0384, 0424, 0425, 0481, 0483, 0484, 0487, 0535 and 0561 have `w0 = 0x0489080b` (op 0x0b's mode bit 2) and program 9, the env

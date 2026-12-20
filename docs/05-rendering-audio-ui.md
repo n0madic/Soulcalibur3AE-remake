@@ -115,7 +115,8 @@ This document describes *what the engine does* so the remake can reproduce the l
   is the game's picture pixel for pixel and the mask buffer (FBP 0x168, PSMCT16S) is white (0xffff) with the 5-bit levels
   1, 3, 5, .. (n = 1 .. 6, front faces adding) on its rows 320 .. 447; the rows above it hold the next frame's texture uploads
   (blocks 0x2c40 ..).  Against the port's count on the picture's frame (each volume stepped back to the previous matrix
-  array, `ShadowState.volumes(1)`, on the fighters' depth pictures of `render_state.gd`): state 532's fighter pixels of
+  array, `ShadowState.volumes(1)`, on the fighters' depth pictures of `render_state.gd`, which then held their blended layers
+  of sections 1 / 2 too: not measured again, formats/model.md 2.2 "Draw sections"): state 532's fighter pixels of
   those rows agree on 0.986 of 846 (the count equal on 0.975), state 1003's on 0.863 of 3682 (0.812): the port darkens 462
   pixels the game leaves white, 403 of them inside one volume of side 1 (kind 2, at (0.48, 0.30, 1.63)) that both darken
   on 525 others, so that volume ends sooner in the game [open]; other array ages and shifts of the mask by up to 3 pixels

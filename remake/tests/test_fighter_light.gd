@@ -1,9 +1,12 @@
 extends SceneTree
 ## Tests of remake/engine/fighter_light.gd (the fighters' VU1 lighting, docs/formats/root-a4.md 4.1): the constants of
 ## FUN_00109100, the vertex colour of the set-A programs 0 / 1 / 2, the channel brightness of FUN_00115d70, the shader, and
-## the binding to res://assets/fighter_0008.glb when it is there (extras.sc3_light), the billboard nodes (modifier op 0xc0).
+## the binding to res://assets/fighter_0008.glb when it is there (extras.sc3_light), the billboard nodes (modifier op 0xc0),
+## and tests/render_state.gd's side and depth pictures of them.
 ##
 ##   godot --headless --path remake --script res://tests/test_fighter_light.gd
+
+const RenderState := preload("res://tests/render_state.gd")
 
 var failures := 0
 
@@ -27,6 +30,7 @@ func _init() -> void:
 	_unlit()
 	_billboard()
 	_unlit_billboard()
+	_state_pictures()
 	_unlit_uv()
 	_unlit_mips()
 	_glb_filters()
@@ -844,6 +848,56 @@ func _unlit_billboard() -> void:
 			"one shader per kind and culling")
 	for r in [root, root2, root3]:
 		r.free()
+
+
+## tests/render_state.gd's side and depth pictures (`_flat`, `_depth`) of `_billboard_root` split and bound as a state's
+## fighter is: in the side picture the aura's layer draws its side's colour with its vertices turned to the camera, both
+## sides, the body the side colour's StandardMaterial3D; in the depth picture the aura (section 1: the game writes no z for it,
+## model.md 2.2 "Draw sections") draws nothing, the body its depth; the env passes of sections 1 / 2 write no z either; a
+## billboard of section 0 (none on the DVD) is turned in the depth picture; the own materials come back.  Regression: the
+## billboards' vertices stood at their node's origin in both pictures, and the depth pictures held the section-1 layers.
+func _state_pictures() -> void:
+	var root := _billboard_root()
+	var mi := root.get_child(0) as MeshInstance3D
+	DrawLayers.split(root)
+	var layer := mi.get_child(0) as MeshInstance3D
+	var ops := {"body_tex_10": {program = 1, section = 0}, "body_tex_1a90__sub": {program = 5, section = 1, billboard = true}}
+	FighterLight.new().bind(root, ops, 1)
+	var draws := RenderState.draws_of({sc3_light = {materials = ops},
+			sc3_env = [{material = "body_env_s1", section = 1}, {material = "body_env", section = 0}]})
+	check(draws.billboard.size() == 1 and draws.billboard.has("body_tex_1a90__sub") and draws.zless.size() == 2
+			and draws.zless.has("body_tex_1a90__sub") and draws.zless.has("body_env_s1"),
+			"the billboards and the draws without z by name: %s" % draws)
+	var rig := {node = root, ch = 2, draws = draws}
+	RenderState._flat(rig, true)
+	var side := layer.material_override as ShaderMaterial
+	var modes := side.shader.code.get_slice("\n", 2) if side else ""
+	check(side != null and "VERTEX = billboard_vertex(VERTEX, CUSTOM0.xyz, MODEL_MATRIX, INV_VIEW_MATRIX);" in side.shader.code
+			and FighterLight.BILLBOARD_TOKEN not in side.shader.code, "the aura's side picture turns it to the camera")
+	check("unshaded" in modes and "cull_disabled" in modes, "unlit, both sides: %s" % modes)
+	check(side != null and side.get_shader_parameter("colour") == Vector3(0, 1, 0), "in P2's colour")
+	var body := mi.material_override as StandardMaterial3D
+	check(body != null and body.albedo_color == RenderState.SIDE_COLOURS[1]
+			and body.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED, "the body in the side colour's material")
+	RenderState._depth(rig)
+	var none := layer.material_override as ShaderMaterial
+	check(none != null and "discard;" in none.shader.code and "depth_draw_never" in none.shader.code,
+			"the aura writes no depth (section 1)")
+	var depth := mi.material_override as ShaderMaterial
+	check(depth != null and depth.shader.code == RenderState.DEPTH_SHADER
+			and depth.get_shader_parameter("range") == RenderState.DEPTH_RANGE, "the body writes its depth")
+	RenderState._flat(rig, false)
+	check(mi.material_override == null and layer.material_override == null
+			and layer.get_surface_override_material(0) is ShaderMaterial, "the own materials back")
+	var ops0 := ops.duplicate(true)
+	ops0["body_tex_1a90__sub"]["section"] = 0
+	RenderState._depth({node = root, ch = 1, draws = RenderState.draws_of({sc3_light = {materials = ops0}})})
+	var turned := layer.material_override as ShaderMaterial
+	check(turned != null and "VERTEX = billboard_vertex(VERTEX, CUSTOM0.xyz" in turned.shader.code
+			and "float v = floor(clamp(-VERTEX.z / range" in turned.shader.code and "cull_disabled" in turned.shader.code
+			and mi.material_override.shader.code == RenderState.DEPTH_SHADER,
+			"a billboard that writes z is turned in the depth picture")
+	root.free()
 
 
 ## The op-8 UV animations in Godot's own shading (the viewer's --light=off, `FighterLight.unlit`, FighterRig.bind_unlit): an

@@ -361,7 +361,8 @@ FUN_00174998 / init FUN_001749b0 / update FUN_00174b08 / draw FUN_00174b68; both
   fixed, the port's own mask (`render_state.gd`) gives (8.91, 17.48, 13.73) at (432, 168) against the game's (8.75, 16.88,
   13.25) (`tools/test_glow_capture.py` `SPOT_FLOORS`: 7.74 without them), 0428's p95 1.79 -> 1.68 too.  Open [H]: the fighters'
   blocks and the right edge (x 616 .. 632, y 272 .. 328) 2 .. 2.5 levels low.  What the spot is not [C picture + data, 2026-11-28]:
-  it lies off the fighters (4 % of its block on their depth picture), on the brightest part of the trail (the picture frame's
+  it lies off the fighters (4 % of its block on their depth picture, which then held their blended layers of sections 1 / 2
+  too), on the brightest part of the trail (the picture frame's
   own strip of fx 14 / 5, `draw_records.picture` `back`: up to 132 levels of green there) over the stage; the trail as a whole
   is in the glow's source (the blocks within 3 of it: mean error 1.09 with the trail, 2.07 with half of it, 2.63 without; each
   other effect strip taken off the source fits worse, fx 35 much worse: correlation 0.79 against 0.93); the trail's own alpha

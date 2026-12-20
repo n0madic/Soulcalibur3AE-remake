@@ -122,8 +122,8 @@ const BLEND_MODES := {ADD: BaseMaterial3D.BLEND_MODE_ADD, SUB: BaseMaterial3D.BL
 ## wing flames (0592 .. 0597).  Their materials' ops carry `billboard`; tools/sc3_gltf.py `billboard_packet` puts each vertex at
 ## the node's origin (the skin or the bone attachment carries it to the bone's) and its own position in the node's frame in
 ## CUSTOM0.xyz, and `billboard_vertex` places it under the rows from the camera that draws it (every viewport its own, as each
-## frame of the game its camera): the lit shader's, StageGlow's alpha passes' and, in Godot's shading (--light=off),
-## `unlit_billboard`'s.  The normals keep the bone's rotation: every billboard draw of the DVD is unlit (program 5).
+## frame of the game its camera): the lit shader's, StageGlow's alpha passes', in Godot's shading (--light=off)
+## `unlit_billboard`'s and tests/render_state.gd's side pictures' (`_turned`).  The normals keep the bone's rotation: every billboard draw of the DVD is unlit (program 5).
 ## Regression: the aura hung on the chest bone's own rotation, a bowl beside Abyss that swung with his chest.
 const BILLBOARD_TOKEN := "//BILLBOARD_GLSL"
 ## Its tokens: none of the alpha passes' (StageGlow `_alpha_shader` replaces its words in the code it is put into).

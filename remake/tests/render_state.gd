@@ -11,10 +11,11 @@ extends SceneTree
 ## +0xb94, 1: its previous one +0xb98, 2: the one before; the picture may show an earlier frame's pose, and each fighter's ring
 ## turns on its own, so the two fighters' current arrays differ in most states), <state>_nored_<age>.png without the
 ## strong hit's light (_without_strong) and <state>_side_<age>.png (each fighter unlit in its side's colour, SIDE_COLOURS: which
-## fighter each pixel shows, for fitting and comparing the fighters one by one; the state's stage drawn in STAGE_COLOUR in
-## front of them where the game's stage hides them, _stage), <state>_depth_<age>.png (each fighter pixel's view depth w in
-## 16 bits, R high and G low byte over 0 .. DEPTH_RANGE, B 255: the depth the game's effects are tested against,
-## tools/draw_records.py); the port and nored pictures carry the fighters' shadows
+## fighter each pixel shows, for fitting and comparing the fighters one by one, the billboards turned to the camera as they
+## draw (_flat); the state's stage drawn in STAGE_COLOUR in front of them where the game's stage hides them, _stage),
+## <state>_depth_<age>.png (each fighter pixel's view depth w in 16 bits, R high and G low byte over 0 .. DEPTH_RANGE, B 255,
+## of the draws that write the game's z: the depth the game's effects are tested against, tools/draw_records.py; the blended
+## layers of sections 1 / 2 write none, _depth); the port and nored pictures carry the fighters' shadows
 ## (ShadowPass on the state's volumes as that age's frame drew them, its eased values taken back from the saved ones,
 ## ShadowState.volumes, without those the GS drops, ShadowVolumes.gs_kept);
 ## A state outside the bout (the extract's `flow_scene`: the title) draws its stage alone.
@@ -51,6 +52,23 @@ void fragment() {
 	float v = floor(clamp(-VERTEX.z / range, 0.0, 1.0) * 65535.0 + 0.5);
 	float hi = floor(v / 256.0);
 	ALBEDO = vec3(hi / 255.0, (v - hi * 256.0) / 255.0, 1.0);
+}
+"""
+# a side picture's billboard draw (_flat): its side's colour, unlit, its vertices turned (_turned)
+const SIDE_SHADER := """
+shader_type spatial;
+render_mode unshaded;
+uniform vec3 colour;
+void fragment() {
+	ALBEDO = colour;
+}
+"""
+# a draw the depth pictures leave out (_depth): no colour, no depth
+const NO_Z_SHADER := """
+shader_type spatial;
+render_mode unshaded, depth_draw_never;
+void fragment() {
+	discard;
 }
 """
 
@@ -266,7 +284,7 @@ func _fighter(vp: Node, f: Dictionary, sl: StageLights, ch: int, pl: Dictionary)
 	print("render_state: P%d %s + %s, %d of %d bones on slots, %d env passes, brightness %.3f" % [ch, fpath.get_file(),
 			wpath.get_file(), slots.size(), skel.get_bone_count(), ex.get("sc3_env", []).size(), FighterLight.brightness(sl.ev, ch)])
 	return {node = node, skel = skel, slots = slots, f = f, light = fl, env = env, ch = ch, block = _picture_block(sl, ch, pl),
-			bright = FighterLight.brightness(sl.ev, ch)}
+			bright = FighterLight.brightness(sl.ev, ch), draws = draws_of(ex)}
 
 
 ## The block of channel `ch` the picture's frame drew with (`pl`: the extract's picture_light), in StageLights.block's form.
@@ -381,28 +399,88 @@ func _without_strong(block: Dictionary, ch: int, has_strong: bool) -> Dictionary
 	return out
 
 
-## Every mesh of the fighter and its weapon drawn unlit and opaque in its side's colour (`on`), or with its own materials again.
-## TODO: the billboard nodes (FighterLight.billboard: Abyss's aura, Inferno's and Night Terror's flames) are not in the flat and
-## depth pictures: these materials do not turn them (their vertices stand at their node's origin, FighterLight.BILLBOARD_GLSL).
+## Every mesh of the fighter and its weapon drawn unlit and opaque in its side's colour (`on`), or with its own materials again;
+## a billboard draw (`draws_of`: Abyss's aura, Inferno's and Night Terror's flames) in SIDE_SHADER, its vertices turned to the
+## camera as it draws (`_turned`).  Regression: in the side colour's StandardMaterial3D their vertices stood at their node's
+## origin (FighterLight.BILLBOARD_GLSL), so none of them was in the side pictures.
 static func _flat(rig: Dictionary, on: bool) -> void:
 	var mat: StandardMaterial3D = null
+	var turned: ShaderMaterial = null
 	if on:
+		var c: Color = SIDE_COLOURS[int(rig.ch) - 1]
 		mat = StandardMaterial3D.new()
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.albedo_color = SIDE_COLOURS[int(rig.ch) - 1]
+		mat.albedo_color = c
+		turned = _shader_material(_turned(SIDE_SHADER))
+		turned.set_shader_parameter("colour", Vector3(c.r, c.g, c.b))
 	for n in _meshes(rig):
-		n.material_override = mat
+		n.material_override = (turned if _all_of(n, rig.draws.billboard) else mat) if on else null
 
 
-## Every mesh of the fighter and its weapon drawn as its view depth (DEPTH_SHADER).
+## Every mesh of the fighter and its weapon drawn as its view depth (DEPTH_SHADER) where it writes the game's z: a draw of
+## sections 1 / 2 (`draws_of` zless, the billboards among them) draws nothing there (NO_Z_SHADER), a billboard draw that writes
+## z (none on the DVD) is turned to the camera (`_turned`).  Regression: the depth pictures held the blended layers of
+## sections 1 / 2, whose pixels the game's effects and shadow volumes are not tested against (model.md 2.2 "Draw sections").
 static func _depth(rig: Dictionary) -> void:
-	var mat := ShaderMaterial.new()
-	var sh := Shader.new()
-	sh.code = DEPTH_SHADER
-	mat.shader = sh
-	mat.set_shader_parameter("range", DEPTH_RANGE)
+	var mat := _shader_material(DEPTH_SHADER)
+	var turned := _shader_material(_turned(DEPTH_SHADER))
+	var none := _shader_material(NO_Z_SHADER)
+	for m in [mat, turned]:
+		m.set_shader_parameter("range", DEPTH_RANGE)
 	for n in _meshes(rig):
-		n.material_override = mat
+		n.material_override = none if _all_of(n, rig.draws.zless) else turned if _all_of(n, rig.draws.billboard) else mat
+
+
+## The glb materials of a fighter and its weapon (`ex`: the fighter root's extras, WeaponAttach.attach merged the weapon's
+## into them) that draw as billboards (`billboard`, FighterLight.billboard: their vertices at their node's origin, their own
+## places in CUSTOM0) and those that write no z in the game (`zless`: every draw of sections 1 / 2 and every env pass of them;
+## set 1 begins with ZBUF_1 ZMSK 1 and section 2 goes out with the effects, model.md 2.2 "Draw sections"; every billboard
+## draw of the DVD is one of them), each a set of names.
+static func draws_of(ex: Dictionary) -> Dictionary:
+	var out := {billboard = {}, zless = {}}
+	var ops: Dictionary = ex.get("sc3_light", {}).get("materials", {})
+	for name: String in ops:
+		if FighterLight.billboard(ops[name]):
+			out.billboard[name] = true
+		if int(ops[name].get("section", 0)) != 0:
+			out.zless[name] = true
+	for e: Dictionary in ex.get("sc3_env", []):
+		if int(e.get("section", 0)) != 0:
+			out.zless[String(e.material)] = true
+	return out
+
+
+## True when every surface of `n` draws a glb material named in `names`.  An instance can take one override alone: one
+## whose surfaces differ is logged and false (DrawLayers.split gives every blended surface, the billboards and the draws of
+## sections 1 / 2 among them, an instance of its own).
+static func _all_of(n: GeometryInstance3D, names: Dictionary) -> bool:
+	var mi := n as MeshInstance3D
+	if mi == null or mi.mesh == null or mi.mesh.get_surface_count() == 0:
+		return false
+	var hits := 0
+	for s in mi.mesh.get_surface_count():
+		var m := mi.mesh.surface_get_material(s)
+		hits += int(m != null and names.has(m.resource_name))
+	if hits != 0 and hits != mi.mesh.get_surface_count():
+		push_error("render_state: %s mixes %d marked surfaces with %d others" % [mi.name, hits,
+				mi.mesh.get_surface_count() - hits])
+	return hits == mi.mesh.get_surface_count()
+
+
+## `code` (a spatial shader with `render_mode unshaded;` and no vertex function) with its vertices placed as a billboard draw
+## places them (FighterLight.BILLBOARD_GLSL `billboard_vertex`, from the camera that draws it) and both sides drawn, as every
+## billboard draw of the DVD (FighterLight.unlit_billboard: a sheet turned to the camera shows it the same face from anywhere).
+static func _turned(code: String) -> String:
+	return code.replace("render_mode unshaded;", "render_mode unshaded, cull_disabled;\n" + FighterLight.BILLBOARD_GLSL
+			+ "void vertex() {\n\tVERTEX = billboard_vertex(VERTEX, CUSTOM0.xyz, MODEL_MATRIX, INV_VIEW_MATRIX);\n}\n")
+
+
+static func _shader_material(code: String) -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = code
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	return m
 
 
 ## The fighter's and weapon's drawn meshes, without StageGlow's alpha passes, whose override is their material (regression:
