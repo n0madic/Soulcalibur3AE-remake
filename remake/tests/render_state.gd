@@ -433,7 +433,7 @@ static func _flat(rig: Dictionary, on: bool) -> void:
 	var layers := {}                      # an alpha-tested / alpha-blended layer's lit material -> its side material
 	if on:
 		none = _shader_material(NONE_SHADER)
-		layers = _layers_of(rig, [FighterLight.MASK, FighterLight.BLEND])
+		layers = _layers_of(rig, func(m: Dictionary) -> bool: return int(m.kind) in [FighterLight.MASK, FighterLight.BLEND])
 	var side_mat := func(cull: int) -> Material: return _side_mat(sides, cull, colour)
 	var side_layer := func(lit: ShaderMaterial) -> Material: return _side_layer(lit, colour)
 	for n in _meshes(rig):
@@ -448,13 +448,13 @@ static func _flat(rig: Dictionary, on: bool) -> void:
 			_draw_culled(n, side_mat)
 
 
-## The lit materials (FighterLight `bind`'s draws) of the fighter's and its weapon's layers of the kinds `kinds`, each -> null
-## (`_draw_layer` puts its copy there).
-static func _layers_of(rig: Dictionary, kinds: Array) -> Dictionary:
+## The lit materials of the fighter's and its weapon's layers that `takes` (an entry of FighterLight `mats`, one of `bind`'s
+## draws -> bool) picks, each -> null (`_draw_layer` puts its copy there).
+static func _layers_of(rig: Dictionary, takes: Callable) -> Dictionary:
 	var out := {}
 	var light: FighterLight = rig.get("light")
 	for m in (light.mats if light else []):
-		if m.role == FighterLight.DRAW and int(m.kind) in kinds:
+		if m.role == FighterLight.DRAW and takes.call(m):
 			out[m.sm] = null
 	return out
 
@@ -570,11 +570,12 @@ static func _side_layer(lit: ShaderMaterial, colour: Color) -> ShaderMaterial:
 	return m
 
 
-## The depth picture's material of an alpha-tested layer drawn in `lit` (FighterLight's lit shader): a copy of that shader that
-## writes its view depth (DEPTH_ALBEDO) in place of its colour, so the texels its alpha test drops write none, as in the game
-## (TEST_1 0x5002d: ATST GREATER 2, AFAIL KEEP: neither the colour nor the z), and it drops the faces the lit draw drops.
+## The depth picture's material of a layer with an alpha test drawn in `lit` (FighterLight's lit shader): a copy of that shader
+## that writes its view depth (DEPTH_ALBEDO) in place of its colour, a blend's without its alpha (the depth bytes whole), so the
+## texels its alpha test drops write none, as in the game (TEST_1 0x5002d: ATST GREATER 2, AFAIL KEEP: neither the colour nor
+## the z), and it drops the faces the lit draw drops.
 static func _depth_layer(lit: ShaderMaterial) -> ShaderMaterial:
-	var m := _layer_copy(lit, DEPTH_UNIFORM, {LIT_ALBEDO: DEPTH_ALBEDO})
+	var m := _layer_copy(lit, DEPTH_UNIFORM, {LIT_ALBEDO: DEPTH_ALBEDO, LIT_ALPHA: ""})
 	if m != null:
 		m.set_shader_parameter("range", DEPTH_RANGE)
 	return m
@@ -607,22 +608,22 @@ static func _layer_copy(lit: ShaderMaterial, uniform: String, swaps: Dictionary)
 ## Every mesh of the fighter and its weapon drawn as its view depth (DEPTH_SHADER) where it writes the game's z, each surface
 ## without the faces its own draw drops (`_draw_culled`, as in the side pictures: the lit shader draws both sides of a surface
 ## whose op is not culled); a draw of sections 1 / 2 (`draws_of` zless, the billboards among them) draws nothing there
-## (NONE_SHADER), a billboard draw that writes z (none on the DVD) is turned to the camera (`_turned`), an alpha-tested layer
-## (FighterLight's MASK kind) writes the depth of the texels its test passes (`_depth_layer`), a section-0 blend and an env pass
-## that of their whole sheets, as the game's (TEST_1 0x50000).  `_flat` with `on` false gives the own materials back.  Regression: the depth pictures held the blended layers of sections 1 / 2, whose pixels the
-## game's effects and shadow volumes are not tested against (model.md 2.2 "Draw sections"), and dropped every back face (Godot's
-## default cull_back): a back face seen past a fighter's edges or through its openings gave the depth of what lies behind it, or
-## none, and an effect between the two was drawn over it; an alpha-tested layer wrote its whole sheet's depth, the holes
-## of its texture too, and hid an effect behind them.
-## TODO: Rock's section-0 blend with an alpha test (0051, 0053, 0055 draw 25) writes its whole sheet's depth here as its lit
-## draw does (the TODO of FighterLight KIND_MODES); once that takes the cutoff, its layer belongs in `layers` too.
+## (NONE_SHADER), a billboard draw that writes z (none on the DVD) is turned to the camera (`_turned`), a layer with an alpha
+## test (the op's `above`: the alpha-tested ones and Rock's section-0 blend, 0051, 0053, 0055 draw 25) writes the depth of the
+## texels its test passes (`_depth_layer`), the other section-0 blends and an env pass that of their whole sheets, as the
+## game's (TEST_1 0x50000).  `_flat` with `on` false gives the own materials back.  Regression: the depth pictures held the
+## blended layers of sections 1 / 2, whose pixels the game's effects and shadow volumes are not tested against (model.md 2.2
+## "Draw sections"), and dropped every back face (Godot's default cull_back): a back face seen past a fighter's edges or
+## through its openings gave the depth of what lies behind it, or none, and an effect between the two was drawn over it; an
+## alpha-tested layer, then Rock's blend, wrote its whole sheet's depth, the holes of its texture too, and hid an effect
+## behind them.
 static func _depth(rig: Dictionary) -> void:
 	var turned := _shader_material(_turned(DEPTH_SHADER))
 	var none := _shader_material(NONE_SHADER)
 	turned.set_shader_parameter("range", DEPTH_RANGE)
 	var depths := {}                      # a cull mode -> the depth material that drops those faces (_depth_mat)
 	var depth_mat := func(cull: int) -> Material: return _depth_mat(depths, cull)
-	var layers := _layers_of(rig, [FighterLight.MASK])   # an alpha-tested layer's lit material -> its depth material
+	var layers := _layers_of(rig, func(m: Dictionary) -> bool: return m.op.has("above"))   # lit material -> its depth material
 	for n in _meshes(rig):
 		if _all_of(n, rig.draws.zless):
 			n.material_override = none

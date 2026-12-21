@@ -295,7 +295,7 @@ func _mask_env() -> void:
 
 
 ## StageGlow.mark_model: with a low AREF (0764's 40) every lit surface of a fighter (FighterLight, after DrawLayers.split) gets
-## the alpha passes of its own texture (`own_alpha`), its alpha test (MASK: As > its cutoff x 128), in the render priority of
+## the alpha passes of its own texture (`own_alpha`), its alpha test (MASK: As > its op's `above`), in the render priority of
 ## its section and model (an opaque surface's at its section-0 blends', after the model's REDRAW), sorted by the node's origin
 ## right after it, before its first layer; nothing above 0x80 (the fighters' textures stay at or below it but Night Terror's
 ## wide flames, read as the GS's byte: `own_shift` 0; their env passes' glow masks mark there); an op-8 material's UV offset
@@ -321,8 +321,8 @@ func _mask_model() -> void:
 		elif n == "body_tex_30":
 			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		am.surface_set_material(am.get_surface_count() - 1, m)
-		ops[n] = {"program": 1, "section": 0}
-	ops["body_tex_30"] = {"program": 5, "section": 0, "alpha_scale": 255.0 / 128.0,
+		ops[n] = {"program": 1, "section": 0, "above": 2.0} if n == "body_tex_20" else {"program": 1, "section": 0}
+	ops["body_tex_30"] = {"program": 5, "section": 0, "above": 2.0, "alpha_scale": 255.0 / 128.0,
 			"uv": {"mode": StageTex.UV_SCROLL, "cols": 0, "values": [0.0, 0.0, 0.5, -0.25], "scale": [2.0, 1.0]}}
 	mi.mesh = am
 	root.add_child(mi)
@@ -347,7 +347,7 @@ func _mask_model() -> void:
 	check(bool(w0.get_shader_parameter("own_alpha")) and w0.get_shader_parameter("mask") == drawn.get_shader_parameter("tex"),
 			"the opaque surface's own texture")
 	check(float(w0.get_shader_parameter("above")) == -1.0 and float(w1.get_shader_parameter("above")) == 2.0
-			and float(w2.get_shader_parameter("above")) == -1.0, "MASK: As > 2 (0x5002d), the others every pixel (0x50000)")
+			and float(w2.get_shader_parameter("above")) == -1.0, "MASK: As > 2 (0x5002d), the others every pixel (0x50000; a tested blend too, the TODO of mark_model)")
 	var prio := FighterLight.priority(0, true, 1)
 	check(w0.render_priority == prio and w1.render_priority == prio and w2.render_priority == prio
 			and not w0.shader.code.contains("stencil_mode"), "P2's body section 0: its blends' priority, no stencil")

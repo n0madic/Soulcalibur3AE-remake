@@ -162,6 +162,8 @@ static func shade_kind(mat: BaseMaterial3D) -> int:
 
 ## The shader of a source material's modes: opaque, alpha scissor, or blended by vertex alpha x texel alpha (x the node's
 ## fade, GeometryInstance3D.transparency, which starts ALPHA).
+## TODO: the GS draws As > 2 of a stage descriptor's TEST_1 0x5002d (FighterLight.alpha_cutoff: a >= 3 / 128); the `cutoff` here
+## (StageMips' too) is the glb's alphaCutoff 2 / 128, which draws the texels at 2, and a blend's test is left out.
 func shader_for(mat: BaseMaterial3D) -> Shader:
 	var modes := ["cull_disabled", BLEND.get(mat.blend_mode, "blend_mix"),
 			DEPTH.get(mat.depth_draw_mode, "depth_draw_opaque")]

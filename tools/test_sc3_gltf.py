@@ -600,6 +600,34 @@ class FighterMaterialTests(unittest.TestCase):
         # regression: the descriptor's other materials (here its section-1 copy) repeated the levels; they name the owner
         self.assertEqual(ops['body_tex_2b10__mul_l1'], dict(program=1, section=1, mip='body_tex_2b10__mul'))
 
+    def test_alpha_tests_reach_the_light_ops(self):
+        # TEST_1 0x5002d (ATST GREATER, AREF 2, AFAIL KEEP) draws a pixel where As > 2: the op's `above`, whatever the blend and
+        # the draw section, an untextured draw's too; a draw without a test has none.  Regression: the runtime took the test from
+        # the glTF material alone, whose alphaCutoff (2 / 128, drawn from it on) let the texels at 2 through and which a BLEND
+        # material does not hold (Rock's draw 25, a section-0 blend, wrote the z of its transparent texels)
+        img = np.full((2, 2, 4), 200, np.uint8)
+        tex = [dict(pos=0x10, rgba=img, alpha=0xa, test=0x50000), dict(pos=0x20, rgba=img, alpha=0xa, test=0x5002d),
+               dict(pos=0x30, rgba=img, alpha=0x44, test=0x5002d), dict(pos=0x40, rgba=img, alpha=0x44, test=0x50000),
+               dict(pos=0x50, rgba=img, alpha=0x44, test=None), dict(pos=0x60, rgba=None, alpha=0x44, test=0x5002d)]
+        states = [dict(pos=0x70, alpha=0x44, test=0x5002d), dict(pos=0x80, alpha=0x44, test=0x50000)]
+        g, above = G.Gltf(), {}
+        mats = S._materials(g, tex, 'body', states, above=above)
+        self.assertEqual(above, {0x20: 2, 0x30: 2, 0x70: 2})
+        self.assertAlmostEqual(g.j['materials'][mats[0x20]]['alphaCutoff'], 2 / 128)      # the glTF material keeps its own
+        entry = dict(uv_anim=None)
+        drawn = [(0x10, 0), (0x20, 0), (0x30, 0), (0x30, 1), (0x30, 2), (0x40, 0), (0x50, 0), (0x70, 0), (0x80, 0)]
+        model = types.SimpleNamespace(blob=b'', draws=[dict(entry=entry, section=s) for _, s in drawn])
+        light_op, tables = a5.light_op, a5.shading_tables
+        try:
+            a5.light_op = lambda blob, entry, t: dict(program=1)
+            a5.shading_tables = lambda blob: None
+            _keys, ops = S.light_keys(g, model, {i: k for i, (k, _) in enumerate(drawn)}, mats, above=above)
+        finally:
+            a5.light_op, a5.shading_tables = light_op, tables
+        self.assertEqual({n: op.get('above') for n, op in ops.items()},
+                         {'body_tex_10': None, 'body_tex_20': 2, 'body_tex_30': 2, 'body_tex_30_l1': 2, 'body_tex_30_l2': 2,
+                          'body_tex_40': None, 'body_tex_50': None, 'body_state_70': 2, 'body_state_80': None})
+
     def test_samplers_follow_tex1(self):
         # model.md 2.2 "Texture filter": the GS reads the base level of a TEX1 0x61 descriptor, so its sampler is LINEAR (Godot's
         # importer: `texture_filter` LINEAR); the mip-mapped ones and their env pass's own texture keep LINEAR_MIPMAP_LINEAR.
@@ -705,6 +733,17 @@ class FighterTests(unittest.TestCase):
                    if x['alphaMode'] != 'OPAQUE' and not x['name'].startswith('fighter_env_')})
         self.assertGreater(want, 0)
         self.assertEqual(got, want)
+
+    def test_alpha_tested_draws(self):
+        # the lit ops of a fighter with its TEST_1 0x5002d draws: Rock's (0051) draw 25 alone is a section-0 blend with a test
+        with open(os.path.join(os.environ['SC3_A5_DIR'], '0051.bin'), 'rb') as f:
+            j = S.fighter_gltf(f.read())[0].j
+        lit = next(x['extras']['sc3_light'] for x in j['nodes'] if 'sc3_light' in x.get('extras', {}))['materials']
+        mode = {m['name']: m['alphaMode'] for m in j['materials']}
+        self.assertEqual({op['above'] for op in lit.values() if 'above' in op}, {2})
+        self.assertEqual([k for k, op in lit.items() if 'above' in op and mode[k] == 'BLEND' and op['section'] == 0],
+                         ['body_tex_2410'])
+        self.assertTrue(all('above' in op for k, op in lit.items() if mode[k] == 'MASK'))
 
     def test_mip_mapped_fighters(self):
         # a5/0086 and its voice twin 0266 alone have a mip-mapped descriptor (+0x2b10, TEX1 0xfe700000124); 0008 has none

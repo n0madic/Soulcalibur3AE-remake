@@ -382,12 +382,14 @@ func mark_env(tex: StageTex) -> int:
 
 ## With a low AREF (`marks_all`) give every lit surface of a fighter or weapon under `root` (`light`: its FighterLight, bound
 ## for side `side`, 0 = P1, after DrawLayers.split) the alpha passes of its own texture (`own_alpha`; an untextured draw's white:
-## As = Av), the vertex alpha Av, the alpha test of an alpha-tested kind (MASK: As > its cutoff x 128, the fighters' TEST_1
+## As = Av), the vertex alpha Av, the alpha test of an alpha-tested kind (MASK: As > its op's `above`, the fighters' TEST_1
 ## 0x5002d, docs/formats/model.md 2.2) and every pixel otherwise (0x50000), in the render priority of the surface's draw
 ## section and model (FighterLight.priority: an opaque surface's passes after its model's REDRAW, before its layers, the stage's
 ## after them), its env passes by `mark_env`; returns the count of materials.  [C: 0764's pair, docs/formats/stage-geometry.md
 ## 3.1 "The masks": the game's glow fails on the fighters' pixels of the textures without an env pass, the env passes write
 ## their sphere map's 0x80]
+## TODO: a blend's alpha test (its op's `above`: 0x5002d on many of sections 1 / 2) is not applied here: its pixels of As <= 2
+## are written, where the game keeps the alpha under them; 0764's pair was measured so (docs/formats/stage-geometry.md 3.1).
 func mark_model(root: Node, light: FighterLight, side: int) -> int:
 	if not marks_all() or light == null:
 		return 0
@@ -409,10 +411,10 @@ func _mark_model(node: Node, drawn: Dictionary, made: Dictionary, side: int) -> 
 				continue
 			if not made.has(sm):
 				var m: Dictionary = drawn[sm]
-				var cutoff := float(sm.get_shader_parameter("cutoff")) if m.kind == FighterLight.MASK else 0.0
+				var above := float(m.op.get("above", -1)) if m.kind == FighterLight.MASK else -1.0
 				var prio := FighterLight.priority(int(m.op.get("section", 0)), m.at == FighterLight.AT_BODY, side)
 				var pair := _alpha_pair(sm, sm.get_shader_parameter("tex"), sm.get_shader_parameter("mip"),
-						roundf(cutoff * FULL_ALPHA) if cutoff > 0.0 else -1.0, int(m.op.get("section", 0)) == 0, prio)
+						above, int(m.op.get("section", 0)) == 0, prio)
 				for p in pair:
 					p.set_shader_parameter("own_alpha", true)
 					p.set_shader_parameter("own_shift", 0 if m.op.has("alpha_scale") else 1)

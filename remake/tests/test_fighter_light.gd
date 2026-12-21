@@ -19,6 +19,7 @@ func _init() -> void:
 	_brightness()
 	_shader()
 	_kinds()
+	_alpha_test()
 	_culled()
 	_shaded()
 	_sections()
@@ -190,6 +191,60 @@ func _kinds() -> void:
 		check((FighterLight.MUL_COLOUR in code) == (kind == FighterLight.MUL), "kind %d: only Cd x As drops the lit colour" % kind)
 		check(FighterLight.shader(kind) == FighterLight.shader(kind), "kind %d: the shader is shared" % kind)
 		check("cutoff" in FighterLight.shader(kind).get_shader_uniform_list().map(func(u): return u.name), "kind %d: the cutoff uniform" % kind)
+
+
+## The alpha test of a draw (TEST_1 0x5002d: ATST GREATER, AREF 2, AFAIL KEEP; the op's `above`): the shader draws the fragments
+## of a = As / 128 >= `alpha_cutoff`, which over every texel and vertex alpha are those of the GS's integers (At x Av >> 7) >
+## above, the texel's alpha as the glb holds it (min(2 At, 255), tools/a2_gstx.scale_alpha, or a wide texture's own byte x
+## `alpha_scale`).  Every lit material of such an op takes it, a blend's of any section and a section-0 blend's mark pass and an
+## alpha-tested one's redraw too, one without a test none, and the glb material's own cutoff is not read.  Regressions: the
+## test was a >= 2 / 128, so the texels at 2 were drawn; a blend's was lost (glTF holds a cutoff for MASK alone), so the
+## transparent texels of Rock's section-0 blend (0051, 0053, 0055 draw 25) wrote their z.
+func _alpha_test() -> void:
+	check(FighterLight.alpha_cutoff({program = 1}) == 0.0, "no test: every fragment is drawn")
+	check("if (a < cutoff) {" in FighterLight.ALPHA_TEST, "the shader drops a < cutoff")
+	for above in [0, 2]:
+		var cut := FighterLight.alpha_cutoff({above = float(above)})   # the glb's JSON numbers are floats
+		var off := []
+		for at in 0x100:
+			for av in 0x100:
+				var drawn: bool = (at * av) >> 7 > above
+				if at <= 0x80 and (minf(2.0 * at, 255.0) / 255.0 * av / 128.0 >= cut) != drawn:
+					off.append([at, av])
+				if (at / 255.0 * (255.0 / 128.0) * av / 128.0 >= cut - 1e-9) != drawn:   # the division's last bit
+					off.append([at, av, "wide"])
+		check(off.is_empty(), "above %d: the shader's fragments are the GS's (off: %d, %s)" % [above, off.size(), off.slice(0, 4)])
+	var root := Node3D.new()
+	var mi := MeshInstance3D.new()
+	var am := ArrayMesh.new()
+	var ops := {"body_tex_10": {program = 1, section = 0, above = 2.0}, "body_tex_20": {program = 1, section = 0, above = 2.0},
+			"body_tex_30": {program = 1, section = 1, above = 2.0}, "body_tex_40": {program = 1, section = 2, above = 2.0},
+			"body_tex_50": {program = 1, section = 0}, "body_tex_60": {program = 1, section = 0}}
+	for n in ops:
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		var m := StandardMaterial3D.new()
+		m.resource_name = n
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS   # the importer's BLEND
+		if n == "body_tex_10":
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+			m.alpha_scissor_threshold = 2.0 / 128.0                         # the glb's alphaCutoff
+		elif n == "body_tex_60":
+			m.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+		am.surface_set_material(am.get_surface_count() - 1, m)
+	mi.mesh = am
+	root.add_child(mi)
+	var fl := FighterLight.new()
+	fl.bind(root, ops, 0)
+	var got := {}
+	for m in fl.mats:
+		got["%s/%d" % [ops.find_key(m.op) if m.op.has("above") else "none", m.role]] = m.sm.get_shader_parameter("cutoff")
+	check(got.size() == 8 and got.keys().all(func(k: String) -> bool:
+			return got[k] == (0.0 if k.begins_with("none") else 3.0 / 128.0)),
+			"the tested draws, a mark and a redraw pass at 3 / 128, the others at 0 (%s)" % got)
+	root.free()
 
 
 ## Back-face culling (model.md 2.2 "Back-face culling"): regression, every material drew both sides, so the back of an open part
@@ -875,14 +930,14 @@ func _unlit_billboard() -> void:
 ## Terror's wing; the add env passes' half-covered base pixels 255; the surface behind a sub layer below 255), and the side
 ## colour's and the depth pictures' materials dropped the back faces the lit shader draws (port alpha 255 and no side past the
 ## fighter's edges; the depth of what lies behind them, or none), and an alpha-tested layer wrote its whole sheet's depth, the
-## holes of its texture too.
+## holes of its texture too (a section-0 blend with a test, Rock's, the last of them).
 func _state_pictures() -> void:
 	var root := _billboard_root()
 	var mi := root.get_child(0) as MeshInstance3D
 	var am := mi.mesh as ArrayMesh
 	var tex := ImageTexture.create_from_image(Image.create(2, 2, false, Image.FORMAT_RGBA8))
 	for n in ["body_tex_20__add", "body_tex_30__mul", "body_tex_40", "body_env_a", "body_env_o", "body_tex_50", "body_tex_60",
-			"body_tex_70", "body_env_oc", "body_tex_90", "body_tex_80"]:
+			"body_tex_70", "body_env_oc", "body_tex_90", "body_tex_80", "body_tex_a0"]:
 		var arr := []
 		arr.resize(Mesh.ARRAY_MAX)
 		arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
@@ -893,7 +948,7 @@ func _state_pictures() -> void:
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA   # every layer of its own, as the DVD's env passes
 		if n in ["body_tex_50", "body_tex_80"]:              # an alpha test, the second one's op culled
 			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-			m.alpha_scissor_threshold = 0.3 if n == "body_tex_50" else 0.6
+			m.alpha_scissor_threshold = 2.0 / 128.0          # the glb's alphaCutoff; the lit draw takes its op's `above`
 		elif n == "body_tex_70":                             # the body's second opaque surface, culled
 			m.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 		elif n == "body_tex_90":                             # a layer without an op: its glb material, both sides
@@ -907,19 +962,20 @@ func _state_pictures() -> void:
 			layers[l.mesh.surface_get_material(0).resource_name] = l
 	var layer := layers.get("body_tex_1a90__sub") as MeshInstance3D
 	var ops := {"body_tex_10": {program = 1, section = 0}, "body_tex_1a90__sub": {program = 5, section = 1, billboard = true},
-			"body_tex_30__mul": {program = 1, section = 1}, "body_tex_40": {program = 1, section = 1, alpha_scale = 1.5},
-			"body_tex_50": {program = 1, section = 0}, "body_tex_60": {program = 1, section = 0},
+			"body_tex_30__mul": {program = 1, section = 1}, "body_tex_40": {program = 1, section = 1, alpha_scale = 1.5, above = 2},
+			"body_tex_50": {program = 1, section = 0, above = 2}, "body_tex_60": {program = 1, section = 0},
 			"body_tex_70": {program = 1, section = 0, culled = true},
-			"body_tex_80": {program = 1, section = 0, culled = true, alpha_scale = 1.5}}
+			"body_tex_80": {program = 1, section = 0, culled = true, alpha_scale = 1.5, above = 0x4c},
+			"body_tex_a0": {program = 1, section = 0, above = 2}}      # Rock's draw 25: a section-0 blend with an alpha test
 	var fl := FighterLight.new()
 	fl.bind(root, ops, 1)
 	var env_entry := {base = null, dest_alpha = false, base_env = false, scale = [1.0, 1.0]}
 	var env := FighterRig.env_passes(root, {sc3_light = {materials = ops}, sc3_env = [env_entry.merged({material = "body_env_a",
 			add = true}), env_entry.merged({material = "body_env_o"}), env_entry.merged({material = "body_env_oc", culled = true})]},
 			1)
-	check(layers.size() == 11 and env != null and env.env.size() == 3 and int(env.env[0].blend) == StageTex.ENV_ADD
+	check(layers.size() == 12 and env != null and env.env.size() == 3 and int(env.env[0].blend) == StageTex.ENV_ADD
 			and int(env.env[1].blend) == StageTex.ENV_OPAQUE and int(env.env[2].blend) == StageTex.ENV_OPAQUE,
-			"eleven layers, an add and two opaque env passes (%s)" % [layers.keys()])
+			"twelve layers, an add and two opaque env passes (%s)" % [layers.keys()])
 	var body_s := {}                                         # glb material name -> its surface of the body's instance
 	for s in mi.mesh.get_surface_count():
 		body_s[mi.mesh.surface_get_material(s).resource_name] = s
@@ -978,7 +1034,7 @@ func _state_pictures() -> void:
 			and is_equal_approx(blend_side.get_shader_parameter("alpha_scale"), 1.5) and RenderState.BLEND_CUT == 0.5,
 			"the alpha blend owns its pixel from As 64 / 128 on, in the lit draw's pass and order")
 	check(mask_side and "if (a < cutoff) {" in mask_side.shader.code and "ALPHA" not in mask_side.shader.code.get_slice(
-			"void fragment()", 1) and is_equal_approx(mask_side.get_shader_parameter("cutoff"), 0.3),
+			"void fragment()", 1) and is_equal_approx(mask_side.get_shader_parameter("cutoff"), 3.0 / 128.0),
 			"the alpha test keeps its cutoff, opaque")
 	var early_side := layers["body_tex_60"].material_override as ShaderMaterial
 	check(lit_early != null and lit_early.next_pass != null and "depth_draw_always" in lit_early.shader.code
@@ -992,8 +1048,11 @@ func _state_pictures() -> void:
 		check(none != null and "discard;" in none.shader.code and "depth_draw_never" in none.shader.code,
 				"the aura writes no depth (section 1), %s" % when)
 		_depth_culls(mi, body_s, layers, [lit_both, lit_back], when)
-		_depth_mask(layers["body_tex_50"], "cull_disabled", 0.3, 1.0, when)
-		_depth_mask(layers["body_tex_80"], "cull_back", 0.6, 1.5, when)
+		_depth_mask(layers["body_tex_50"], "cull_disabled", 3.0 / 128.0, 1.0, when)
+		_depth_mask(layers["body_tex_80"], "cull_back", 77.0 / 128.0, 1.5, when)
+		_depth_mask(layers["body_tex_a0"], "cull_disabled", 3.0 / 128.0, 1.0, when)
+		check((layers["body_tex_40"].material_override as ShaderMaterial).shader.code == RenderState.NONE_SHADER,
+				"a late blend with an alpha test writes no depth, %s" % when)
 		check(_depth_cull(empty.material_override) == "cull_back", "a mesh without surfaces in the depth material, %s" % when)
 		RenderState._flat(rig, false)
 		check(mi.material_override == null and layer.material_override == null
@@ -1082,9 +1141,9 @@ func _depth_culls(mi: MeshInstance3D, body_s: Dictionary, layers: Dictionary, li
 			"the culled env pass writes no depth of its back faces, %s" % when)
 
 
-## `_state_pictures`' depth picture of an alpha-tested section-0 layer: a copy of its lit shader that writes its depth in
-## place of its colour (`_depth_layer`), with its alpha test (cutoff `cut`), its culling `cull` and its uniforms, without the lit
-## draw's redraw pass.
+## `_state_pictures`' depth picture of an alpha-tested section-0 layer (a blend with a test too, its alpha out left out: the
+## depth bytes whole): a copy of its lit shader that writes its depth in place of its colour (`_depth_layer`), with its alpha
+## test (cutoff `cut`), its culling `cull` and its uniforms, without the lit draw's redraw or mark pass.
 func _depth_mask(layer: MeshInstance3D, cull: String, cut: float, scale: float, when: String) -> void:
 	var lit := layer.get_surface_override_material(0) as ShaderMaterial
 	var sm := layer.material_override as ShaderMaterial

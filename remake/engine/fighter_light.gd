@@ -25,8 +25,9 @@ extends RefCounted
 ## an op 8 (program 5: set A 683, set B 290 / 442, program 0's micro-code with flag 0x800000 clear, the run-time tables [C state])
 ## samples (uv + offset) x scale (set B 442: `vf24.xy = vf25.xy + st x vf15.xy`, FUN_0010b190), the material's `uv_offset`.  The materials' GS state (tools/sc3_gltf.py `gs_material_params`: the descriptor's ALPHA_1 / TEST_1) is
 ## kept: the shader of a material is picked by `kind_of` (opaque, alpha test, blend and the additive / subtractive / multiplying
-## blends) and takes the texel's alpha, the alpha test's `cutoff`, from the glb's material (the eyebrows, lashes and hair edges are
-## alpha-blended textures, a bare colour shader drew them as solid wedges).
+## blends) and takes the texel's alpha from the glb's texture (the eyebrows, lashes and hair edges are alpha-blended textures, a
+## bare colour shader drew them as solid wedges) and the alpha test's `cutoff` from the op's `above` (`alpha_cutoff`), for a
+## blend too: glTF holds a cutoff for MASK alone.
 
 const CLAMP := 255.0 / 128.0              # vf16.x: the colour clamp of the lit programs (255.0: FUN_0010a710's, the x's only store)
 const NO_FOG := 6                         # VU1 set A's table: program k + 6 = program k without the fog word (op 1 arg bit 0x80)
@@ -35,8 +36,8 @@ const UV_PROGRAM := 5                     # the unlit program of the draws after
 enum { OPAQUE, MASK, BLEND, ADD, SUB, MUL }
 ## The extra render modes of each kind (the base is `unshaded, cull_disabled, depth_draw_opaque`): BLEND (section 0) writes
 ## the depth of every fragment it draws, those below alpha 1 too (the game's section-0 draws: ZMSK 0, TEST_1 0x50000 without an
-## alpha test; formats/model.md 2.2 "Draw sections"; TODO: Rock's draw 25 (0051, 0053, 0055) alone tests alpha > 2 / 128, and a
-## glTF BLEND material holds no cutoff, so its transparent texels write their z here), the others are the GS equations
+## alpha test; formats/model.md 2.2 "Draw sections"; Rock's draw 25 (0051, 0053, 0055) alone tests alpha > 2 / 128, so its
+## transparent texels write none), the others are the GS equations
 ## Cs*As+Cd, Cd-Cs*As and Cd*As.  Under a section-0 blend's fragment lies what buffer set 0 drew before it, else the frame's
 ## background: sc3_frame's first draw fills the viewport's colour and z (StageBackground), and set 0 comes before the stage
 ## (model.md 2.2 "Draw sections"), whose surfaces behind the blend's z it hides.  Godot draws every opaque surface, the stage's
@@ -154,7 +155,7 @@ uniform bool spec_at_node = false;        // a weapon's rigid part: its own node
 uniform vec4 spec_words;                  // the specular entry's +0xc, +0x10, +0x14, +0x18
 uniform float spec_last;                  // +0x1c
 uniform float clamp_max;
-uniform float cutoff = 0.0;               // the alpha test (GS TEST_1 ATE: texels with alpha <= ref are not drawn)
+uniform float cutoff = 0.0;               // the alpha test (GS TEST_1 ATE), `alpha_cutoff`: fragments of a below it are not drawn
 uniform vec2 uv_offset = vec2(0.0);       // program 5: op 8's offset x the UV scale (`step_uv`)
 uniform float alpha_scale = 1.0;          // a wide texture's (`alpha_scale` of its op): its glb alpha is the GS's byte, At = a x 255 / 128
 varying vec3 lit;
@@ -208,7 +209,7 @@ void fragment() {
 ## shade's factor 1 - A alone.  MUL is left as it is (the frame under it is shaded, S A (1 - its factor) short).
 const SHADED := {BLEND: "c = sdw_shade(c);", ADD: "c *= 1.0 - sdw_alpha;", SUB: "c *= 1.0 - sdw_alpha;"}
 const MASK_SHADE := "\tif (sdw_masked(SCREEN_UV, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX)) {\n\t\t%s\n\t}"
-## TODO: the GS drops alpha <= 2 (TEST_1 0x5002d: GREATER 2), this test alpha < 2 / 128, so a texel at 2 itself is drawn.
+## The alpha test on the fragment's a = As / 128 (`alpha_cutoff`).
 const ALPHA_TEST := "\tif (a < cutoff) {\n\t\tdiscard;\n\t}"
 const ALPHA_OUT := ALPHA_TEST + "\n\tALPHA = a;"
 ## Cd x As takes no Cs: the multiplying kind's colour is the texel's alpha (tools/sc3_gltf.py `gs_rgba` put it in the RGB) x the
@@ -360,6 +361,8 @@ static func gs_blend(mat: BaseMaterial3D) -> bool:
 ## level Godot picks from the screen derivatives, and without the env passes (--env=off) on Godot's own levels.  The other
 ## materials read their base level as the GS does (TEX1 0x61): the glb sampler follows TEX1 (tools/sc3_gltf.py `_materials`),
 ## which Godot's importer gives them as `texture_filter` LINEAR.
+## TODO: the alpha test is the glb's here, alpha >= 2 / 128 of an alpha-tested material: its texels at 2 are drawn, and a blend's
+## test (its op's `above`) is left out; the lit draws take `alpha_cutoff`.
 func unlit(root: Node, ops: Dictionary) -> int:
 	StageMips.apply_ops(root, ops)
 	var made := {}
@@ -539,11 +542,19 @@ static func _material(mat: BaseMaterial3D, sh: Shader, kind: int, at: int, op: D
 	sm.set_shader_parameter("alpha_scale", float(op.get("alpha_scale", 1.0)))
 	sm.set_shader_parameter("mip", StageMips.of(mat))
 	sm.set_shader_parameter("clamp_max", CLAMP)
-	if kind == MASK:
-		sm.set_shader_parameter("cutoff", mat.alpha_scissor_threshold)
+	sm.set_shader_parameter("cutoff", alpha_cutoff(op))
 	sm.set_shader_parameter("spec_at_node", at == AT_NODE)
 	sm.set_shader_parameter("billboard", billboard(op))
 	return sm
+
+
+## The alpha test of a draw as the shader's `cutoff` on a = As / 128: the GS draws the pixels of As > the op's `above` (extras.sc3_light,
+## tools/sc3_gltf.py `light_keys`: TEST_1 0x5002d, ATST GREATER, AREF 2, AFAIL KEEP: neither the colour nor the z of the others)
+## with the whole number As = At x Av >> 7, so those of a >= (above + 1) / 128; 0 (every pixel) for a draw without a test.
+## The glb's alphaCutoff, above / 128, is drawn from it on and serves Godot's own materials alone (`unlit`).  Regression: the
+## shader took that one, so the texels at 2 themselves were drawn, and only an alpha-tested draw's: a blend's test was lost.
+static func alpha_cutoff(op: Dictionary) -> float:
+	return (int(op.above) + 1) / float(StageGlow.FULL_ALPHA) if op.has("above") else 0.0
 
 
 ## True for a material of a billboard node's draws (extras.sc3_light's `billboard`, tools/sc3_gltf.py `light_keys`: the modifier

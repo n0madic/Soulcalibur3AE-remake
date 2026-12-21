@@ -174,6 +174,8 @@ func _env_shader(blend: int, culled := false) -> Shader:
 		var sh := Shader.new()
 		var lod := "gs_lod(-VERTEX.z, base_mip)"
 		var alpha := "ALPHA = dest_alpha == %d ? textureLod(base_tex, UV, %s).a * COLOR.a : dest_alpha == %d ? textureLod(base_tex, env_uv, %s).a : t.a * alpha_scale;" % [AD_BASE, lod, AD_BASE_ENV, lod]
+		# TODO: the game's section-0 env pass writes its z (TEST_1 0x50000, no alpha test); a blended one writes none here, so over
+		# the texels its base's alpha test drops (a5/0158, 0160, 0162) the depth behind them stays
 		var modes := {ENV_OPAQUE: ["depth_draw_opaque", ""], ENV_ADD: ["blend_add, depth_draw_never", alpha],
 				ENV_MUL: ["blend_premul_alpha, depth_draw_never", MUL_ALPHA]}
 		sh.code = (ENV_SHADER % modes[blend]) \

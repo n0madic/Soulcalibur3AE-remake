@@ -180,7 +180,18 @@ descriptors) opaque `0xa` 8,701 / 1,494 (MASK, ref 2/128, when TEST_1 is `0x5002
 transparency and drew every other texture opaque, so the faces' eyebrows, lashes, eye shadow and hair edges (blend / add / mul / sub layers) were opaque
 sheets: the brown wedges around the eyes of the select's previews, black or bright blobs and decals fighting the surface under them.
 `engine/fighter_light.gd` (VU1 programs 0 / 1 / 2 replace the lit materials) therefore picks its shader by the material's kind (`FighterLight.kind_of`:
-opaque, MASK with the `cutoff`, blend, add, sub, mul) and outputs the alpha itself.
+opaque, MASK, blend, add, sub, mul) and outputs the alpha itself.  **The alpha test** (TEST_1 `0x5002d`: ATST GREATER, AREF 2, AFAIL
+KEEP) draws the pixels of As > 2, As = At x Av >> 7 a whole number, and writes neither the colour nor the z of the others [C data]: a
+draw that has it, a blend of any section too, carries the threshold as `above` in its `extras.sc3_light` entry (`a4_parse.alpha_write`,
+`sc3_gltf.light_keys`; 502 materials of 141 files, 155 opaque ones and 3 / 219 / 125 blends of sections 0 / 1 / 2, `above` 2 in
+all), and the shader draws a = As / 128 >= (above + 1) / 128 (`FighterLight.alpha_cutoff`), the GS's pixels at every texel and vertex
+alpha 0 .. 0x80 [C arithmetic; C render: the lit shader over all 16,641 pairs differs on 53, As = 3 at vertex alphas up to 0x40,
+which Godot's 8-bit vertex colours truncate: the vertex alphas of the tested section-0 draws are 0x80, 285 vertices 0, some of
+the late blends' lie there and lose a fragment of 3 / 128 of its colour] [corrected 2026-12-21:
+"MASK with the `cutoff`", the glb's alphaCutoff 2 / 128, which draws the texels at 2 themselves and which a glTF BLEND does not
+hold].  On 75 views of fifteen fighters 942 pixels are left out, none is added and none comes nearer; an alpha-tested texel at 2
+was drawn whole (Lizardman's frill, 0080), a late blend's at 2 / 128 of its colour [C render: rest pose].  Godot's own materials
+(the viewer's `--light=off`) and the stages' (`stage-geometry.md` 4.1) still test alpha >= 2 / 128.
 
 **Untextured draws** [C data, 2026-11-27]: 244 draws of the DVD's models (235 body, 9 weapon) point their texture pointer at a GIF tag
 that writes only ALPHA_1 and TEST_1 (NLOOP 2, A+D, no TEX0: `a5_parse.state_descriptor`, `Model.states`; 189 such tags, ALPHA `0x44`
@@ -342,8 +353,9 @@ behind it). **Port**: `a5_parse.draw_sections` gives each draw its `section`; `s
 `extras.sc3_light.materials` entry (a texture drawn in two sections gets two materials) and `env_keys` / `env_materials` into the
 env passes (`section`, `_s<n>` names); `FighterLight` draws a section-0 blend writing the depth of every fragment it draws (`depth_draw_always`: the game's draw writes
 z everywhere, TEST_1 0x50000 with no alpha test; Rock's draw 25 (0051, 0053, 0055 and their other voice language 0231, 0233, 0235)
-alone tests alpha > 2 / 128, 0x5002d, which the port leaves out, `TODO:`s of `FighterLight` and `_depth`: a glTF `BLEND` material holds no cutoff; the layer covers about 50 pixels of a view, the
-test moves at most one of them [C data + C render; corrected 2026-12-21: "0x5002d, the material's cutoff"]), its
+alone tests alpha > 2 / 128, 0x5002d, its op's `above`, so its transparent texels write none; the layer covers about 50 pixels
+of a view, the test moves at most one of them [C data + C render; corrected 2026-12-21: "0x5002d, the material's cutoff", which
+a glTF `BLEND` material does not hold: the port left the test out]), its
 shadow mask taken at its own point (it wrote its z; a late blend takes the opaque scene's behind it) [C code; corrected:
 "with the depth pre-pass (its opaque texels write depth)", the fragments below alpha 1 wrote none], and a late one without
 depth, and gives the layers the render priority `FighterLight.priority`: -7 .. -1 for
@@ -357,14 +369,17 @@ left at its old depth or a farther one; corrected 2026-12-20: they held every su
 blended layers of sections 1 / 2 included (Night Terror's wing sheet `weapon_tex_610`, 0592, the most of them); not measured again
 on the save states, `work/captures` was not at hand].  Each surface writes the depth of the faces its own draw shows
 (`render_state.gd` `_draw_culled`, the side pictures' rule of 3.2: both sides of a draw that is not `culled`), as the lit frame
-does, and an alpha-tested layer the depth of the texels its test passes (`_depth_layer`: a copy of its lit shader that writes
-its depth in place of its colour), as the game does (TEST_1 0x5002d: ATST GREATER 2, AFAIL KEEP, a texel that fails writes
-neither the colour nor the z [C data]; the port's test, the lit frame's too, drops alpha < 2 / 128 and draws a texel at 2 itself, 7,871
-of the 146 alpha-tested textures' texels, a `TODO:` of `FighterLight`): against that frame's own depth buffer, read after the transparent pass, 85 views of
-seventeen fighters in front of 0008 agree on every pixel within 0.0005 of w (one step of the picture), and so does every one of
-the 219 alpha-tested surfaces of the 168 fighter and 233 weapon files (155 materials, all of section 0) drawn alone, seen from four sides (7 of the 900 views show nothing of it). An
-env pass writes its whole sheet's depth (every one of the DVD's 4,922: TEST_1 0x50000, no alpha test), over an alpha-tested
-surface too (0158, 0160 and 0162, whose sheet there shows no hole) [C data]. Before, every back face was dropped: 826 pixels of the
+does, and a layer with an alpha test (Rock's blend too) the depth of the texels its test passes (`_depth_layer`: a copy of its lit
+shader that writes its depth in place of its colour), as the game does (the alpha test above: a texel that fails writes neither
+the colour nor the z [C data]): against that frame's own depth buffer, read after the transparent pass, 75 views of fifteen
+fighters in front of 0008 agree on every pixel within 0.004 of w but on 25 of 0158's (below), and so do the 219 alpha-tested
+surfaces of the 168 fighter and 233 weapon files (155 materials, all of section 0) and Rock's three, each drawn alone (228
+views, some weapons' twice, one without a pixel of it; under the test at 2 / 128 85 views of seventeen fighters and 900 alone
+agreed within 0.0005). An env pass writes its whole sheet's depth (every one of the DVD's 4,922: TEST_1 0x50000, no alpha test),
+over an alpha-tested surface too: the passes over 0158's 0x2c10 and 0160's and 0162's 0x2810 cover the 426 texels at alpha 2
+that their base's test drops [C data; corrected 2026-12-21: "whose sheet there shows no hole"], so the game's z there is the
+pass's [L: from its TEST_1], and the depth pictures hold it, while the port's lit frame, whose blended env passes write no z,
+holds the depth behind it (0158: 4 .. 11 pixels of a view [C render]; a `TODO:` of `StageTex`). Before, every back face was dropped: 826 pixels of the
 first 45 views had no depth (Ivy's blade segments, Abyss's cape) and 1,005 that of what lies behind (inside Maxi's collar); and
 an alpha-tested layer wrote its whole sheet's, the holes of its texture too: 11 pixels of those views and 645 of the other 40
 (0051, 0083, 0085, 0156, 0158, 0160, 0162, 0182) nearer than the lit frame's or over nothing [C render: rest pose, the port's lit

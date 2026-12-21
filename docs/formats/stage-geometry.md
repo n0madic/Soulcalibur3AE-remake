@@ -357,7 +357,8 @@ FUN_00174998 / init FUN_001749b0 / update FUN_00174b08 / draw FUN_00174b68; both
   through the blur passes) put the cut half-resolution pixels on Hwang's hair.  Their alpha is written by single-triangle GIF
   packets in the picture frame's ordering table (the effects'): Hwang's section-2 layers, descriptors 0x1e80 / 0x1f00 / 0x2700
   (ALPHA_1 0x44, TEST_1 0x5002d / 0x50000; `model.md` 2.2 "Section 2"), which the export had no geometry of.  Their As = At x
-  Av >> 7 rasterized from the packets over the port's mask gives the game's glow at every block of the spot; with the export
+  Av >> 7 rasterized from the packets over the port's mask gives the game's glow at every block of the spot (the port's own
+  mask writes every pixel of a blended layer, those its alpha test drops too, a `TODO:` of `StageGlow.mark_model`); with the export
   fixed, the port's own mask (`render_state.gd`) gives (8.91, 17.48, 13.73) at (432, 168) against the game's (8.75, 16.88,
   13.25) (`tools/test_glow_capture.py` `SPOT_FLOORS`: 7.74 without them), 0428's p95 1.79 -> 1.68 too.  Open [H]: the fighters'
   blocks and the right edge (x 616 .. 632, y 272 .. 328) 2 .. 2.5 levels low.  What the spot is not [C picture + data, 2026-11-28]:

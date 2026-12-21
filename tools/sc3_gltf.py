@@ -230,7 +230,7 @@ def _with_alpha(rgba: np.ndarray, alpha: np.ndarray) -> np.ndarray:
     return out
 
 
-def _materials(g, textures, prefix, states=(), mips=None, wide=None):
+def _materials(g, textures, prefix, states=(), mips=None, wide=None, above=None):
     """descriptor pos -> material index (one material per decoded descriptor: a texture drawn with two GS states has two).  The state
     is the descriptor's own ALPHA_1 / TEST_1 (`a2_gstx.parse` alpha / test, `a4_parse.blend_state`) [C]: the eyebrows, lashes and
     hair edges of the fighters are alpha-blended 64 x 32 .. 128 x 128 textures whose texels are 0 outside the shape, and drawn
@@ -242,11 +242,20 @@ def _materials(g, textures, prefix, states=(), mips=None, wide=None):
     Godot's importer gives the material as `texture_filter` LINEAR (Godot's own materials, the viewer's --light=off; regression:
     every sampler was LINEAR_MIPMAP_LINEAR, so they read Godot's generated levels, trilinear).  `wide`: filled
     with the positions of the `wide_alpha` textures, whose glb alpha (their levels' too) is the GS's own byte (the runtime
-    scales it by WIDE_ALPHA_SCALE, `light_keys`' `alpha_scale`)."""
+    scales it by WIDE_ALPHA_SCALE, `light_keys`' `alpha_scale`).  `above`: filled with descriptor (or state) pos -> the alpha
+    test's threshold (`a4_parse.alpha_write` of TEST_1: the pixels of As > it are drawn) of those whose test drops pixels, blended
+    ones too, whose glTF material holds no cutoff (`light_keys`' `above`; the glb's alphaCutoff serves Godot's own materials,
+    the viewer's --light=off)."""
     mats = {}
+
+    def note_test(pos, test):
+        n = a4_parse.alpha_write(test)
+        if above is not None and n is not None and n >= 0:
+            above[pos] = n
     for t in textures:
         if t['rgba'] is None:
             continue
+        note_test(t['pos'], t.get('test'))
         mode, ref = a4_parse.blend_state(t.get('alpha'), t.get('test'))
         alpha, suffix, cutoff = gs_material_params(mode, ref)
         name = '%s_tex_%x' % (prefix, t['pos'])
@@ -260,6 +269,7 @@ def _materials(g, textures, prefix, states=(), mips=None, wide=None):
         if mips is not None and levels:
             mips[t['pos']] = mip_extras(t['tex1'], [gs_rgba(lv, mode) for lv in levels])
     for s in states:
+        note_test(s['pos'], s['test'])
         alpha, suffix, cutoff = gs_material_params(*a4_parse.blend_state(s['alpha'], s['test']))
         mats[s['pos']] = g.material('%s_state_%x%s' % (prefix, s['pos'], suffix), None, alpha=alpha, cutoff=cutoff)
     return mats
@@ -377,7 +387,7 @@ def env_keys(model):
     return keys
 
 
-def light_keys(g, model, keys, mats, mips=None, wide=()):
+def light_keys(g, model, keys, mats, mips=None, wide=(), above=None):
     """Split the materials of `keys` by the lighting constants of their draws (`a5_parse.light_op`, model.md 2.2): a texture's
     first constants keep its material, other constants get a copy `<name>_l<n>` (batch key (texture, n)).  Returns the new keys
     and {material name: constants} for extras.sc3_light (remake/engine/fighter_light.gd); the constants carry the draws' draw
@@ -386,7 +396,8 @@ def light_keys(g, model, keys, mats, mips=None, wide=()):
     materials carry its `mip_extras` as `mip` (`mips`: descriptor pos -> entry, `_materials`): the first of them the entry, the
     others that material's name (one copy of the levels per descriptor; StageMips.entry resolves it).  A draw after an op 8
     carries its animation and UV scale as `uv` (FighterLight.step_uv), a draw of a `wide` texture (`_materials`) `alpha_scale`,
-    a draw of a billboard node (`a5_parse.is_billboard`) `billboard` (its vertices `billboard_packet`'s)."""
+    a draw of a billboard node (`a5_parse.is_billboard`) `billboard` (its vertices `billboard_packet`'s), a draw whose TEST_1
+    drops pixels (`above`, `_materials`) its threshold as `above`: the GS draws As > above (FighterLight.alpha_cutoff)."""
     tables = a5.shading_tables(model.blob)
     first, variants, out, new, owner = {}, {}, {}, dict(keys), {}
     for i, d in enumerate(model.draws):
@@ -400,6 +411,8 @@ def light_keys(g, model, keys, mats, mips=None, wide=()):
             op['billboard'] = True
         if k in wide:                     # its glb alpha is the GS's byte: As = alpha x 255 / 128 (`wide_alpha`)
             op['alpha_scale'] = WIDE_ALPHA_SCALE
+        if above and k in above:
+            op['above'] = above[k]
         sig = repr(sorted(op.items()))
         if first.setdefault(k, sig) != sig:
             n = variants.setdefault(k, [])
@@ -694,7 +707,8 @@ def fighter_gltf(char_bytes, name='fighter', voice_alt=None):
     mips = {}
     tex = m.textures()
     wide: set[int] = set()
-    mats = _materials(g, tex, 'body', m.states(), mips, wide)
+    above: dict[int, int] = {}
+    mats = _materials(g, tex, 'body', m.states(), mips, wide, above)
     rest = a5.rest_rotations(m.bones, B)
     wscale = a5.weapon_scale(m)
     root, _, bnodes = _fighter_tree(g, m.bones, name, rest, None, wscale)
@@ -746,7 +760,7 @@ def fighter_gltf(char_bytes, name='fighter', voice_alt=None):
     keys = env_keys(m)
     env_list = []
     env_materials(g, mats, keys, 'fighter', env_list, tex)
-    keys, lit = light_keys(g, m, keys, mats, mips, wide)
+    keys, lit = light_keys(g, m, keys, mats, mips, wide, above)
     keys = layer_keys(g, m, keys, mats)
     bt = _Batches(True, in_order=True)
     for di, d in enumerate(m.draws):
@@ -808,11 +822,12 @@ def weapon_gltf(weap_bytes, name='weapon'):
     wmips = {}
     wtex = w.textures()
     wwide: set[int] = set()
-    wm = _materials(g, wtex, 'weapon', w.states(), wmips, wwide)
+    wabove: dict[int, int] = {}
+    wm = _materials(g, wtex, 'weapon', w.states(), wmips, wwide, wabove)
     wkeys = env_keys(w)
     env_list = []
     env_materials(g, wm, wkeys, 'weapon', env_list, wtex)
-    wkeys, lit = light_keys(g, w, wkeys, wm, wmips, wwide)
+    wkeys, lit = light_keys(g, w, wkeys, wm, wmips, wwide, wabove)
     wkeys = layer_keys(g, w, wkeys, wm)
     root = g.node(name)
     nodes, order, bones = {}, [], []

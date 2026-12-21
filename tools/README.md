@@ -16,7 +16,7 @@ pyright                                        # type check of tools/ (pyrightco
 `convert.py all` runs in parallel (about 50 s for the DVD on an M1 Pro, 1.7 GB of glb), fails on any conversion error and lists skipped inputs (116 a4
 camera tracks / tables, 4 old-format weapons) in the manifest. `--audio <dir with bgm.afs>` adds the BGM streams as WAV, the voice lines and the battle load's jingle (a2/0005 chunk 11 ->
 `audio/jingle.wav`; off by default: GBs).
-The golden hashes are reproducible run to run; they depend on the numpy / Pillow versions (PNG encoding of the textures); the current file (2026-12-12) equals a DVD converted with Python 3.15, numpy 2.5.5, Pillow 13.0.0 on all 756 files (numpy 2.4.3 gave other bytes for the same code, 2026-10-17).
+The golden hashes are reproducible run to run; they depend on the numpy / Pillow versions (PNG encoding of the textures); the current file (2026-12-21) equals a DVD converted with Python 3.15, numpy 2.5.5, Pillow 13.0.0 on all 756 files (numpy 2.4.3 gave other bytes for the same code, 2026-10-17).
 
 ## Reproduction recipe
 
