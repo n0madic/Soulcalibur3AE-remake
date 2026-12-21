@@ -1772,6 +1772,33 @@ class StageTests(unittest.TestCase):
         n = sum(len(mesh['pos']) for mesh in meshes if mesh is not None)
         self.assertEqual(flags[1.0], n)
 
+    def test_stage_0216_bright_colours(self):
+        # vertex colours above 1 (128) survive an importer that clips at 1: a material's are divided by its colour_scales entry
+        # (extras.sc3_stage_tex; StageTex.bind); regression: Godot stored 0216's node 11 (1.3, 1.2, 1.1) as (1, 1, 1)
+        with open(os.path.join(os.environ['SC3_A4_DIR'], '0216.bin'), 'rb') as f:
+            g, info = S.stage_gltf(f.read())
+        j, b = G.read_glb(g.glb())
+        ex = next(n['extras']['sc3_stage_tex'] for n in j['nodes'] if 'sc3_stage_tex' in n.get('extras', {}))
+        scales = {e['material']: e['scale'] for e in ex['colour_scales']}
+        self.assertTrue(scales and all(1.0 < v <= 2.0 for v in scales.values()))
+        top: dict[str, float] = collections.defaultdict(float)
+        for m in j['meshes']:
+            for p in m['primitives']:
+                if 'COLOR_0' in p['attributes']:
+                    name = j['materials'][p['material']]['name']
+                    top[name] = max(top[name], float(G.accessor_array(j, b, p['attributes']['COLOR_0'])[:, :3].max()))
+        self.assertLessEqual(max(v for k, v in top.items() if '_env' not in k), 1.0)
+        self.assertTrue(all(abs(top[k] - 1.0) < 1e-6 for k in scales))      # the whole 8-bit range is used
+        for m in j['meshes']:                       # whole steps of the import's 8 bits, which drop a fraction (darker by up to a step)
+            for p in m['primitives']:
+                if 'COLOR_0' in p['attributes'] and j['materials'][p['material']]['name'] in scales:
+                    steps = G.accessor_array(j, b, p['attributes']['COLOR_0'])[:, :3].astype(np.float64) * 255
+                    np.testing.assert_array_equal(np.floor(steps), np.round(steps))
+        node = next(n for n in j['nodes'] if n.get('name') == 'node_0011')
+        bright = np.concatenate([G.accessor_array(j, b, p['attributes']['COLOR_0'])[:, :3] * scales.get(
+            j['materials'][p['material']]['name'], 1.0) for p in j['meshes'][node['mesh']]['primitives']])
+        np.testing.assert_allclose(bright[bright[:, 0].argmax()], (1.3, 1.2, 1.1), atol=0.01)
+
     def test_stage_0291_untextured_draws(self):
         # draws without a texture bind take their PRIM (0x4c: untextured, blended): 0291's floor-sized mask (node 0, alpha 0) and the
         # rings of gimmick type 9 get a BLEND material with vertex colours instead of the glTF default (opaque white)

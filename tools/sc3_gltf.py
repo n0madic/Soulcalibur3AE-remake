@@ -1423,7 +1423,8 @@ def stage_tex_extras(g, st, descs, mats, uv_mats, env_mats=None) -> dict[str, An
                  passes') and `mip_extras` of its levels 1 .. MXL (`a2_gstx.mip_images`) (model.md 2.2 "Texture filter")
       tests      per blended descriptor with the alpha test: the names of its materials (as `mips`') and `above`, the threshold
                  (`a4_parse.alpha_write` of TEST_1: the pixels of As > it are drawn), which a glTF BLEND material does not hold
-                 (an opaque one's is its alphaCutoff, `gs_material_params`)"""
+                 (an opaque one's is its alphaCutoff, `gs_material_params`)
+    `stage_gltf` adds `colour_scales` (`scale_bright_colours`): per material with vertex colours above 1 what COLOR_0 was divided by"""
     name = lambda i: g.j['materials'][i]['name']  # noqa: E731
     uv = [dict(material=name(i), mode=a['mode'], cols=a['cols'], values=a['values'], scale=list(sc), node=a['node'],
                sphere=None if a['sphere'] is None else [float(x) for x in a['sphere']])
@@ -1549,6 +1550,26 @@ def skin_extras(skin, parts, batch) -> dict[str, Any]:
     return dict(array=skin['array'], palette=skin['palette'], surfaces=surfaces)
 
 
+def scale_bright_colours(batches: dict[int, _Batches], mats: dict[Any, int], skip: set[int]) -> dict[int, float]:
+    """Divide the vertex colours of every material that has one above 1 by their maximum, in place: Godot's import stores COLOR_0 in
+    8 bits, clips it at 1 and drops the fraction of a step, so the quotients are rounded to whole steps here (of a maximum up to 2
+    one step is about one unit of the GS's colour, 128 = 1).  Returns
+    {material index: maximum} (extras.sc3_stage_tex.colour_scales, the runtime multiplies it back).  `skip`: the env passes'
+    materials, which draw no vertex colour."""
+    parts: dict[int, list[np.ndarray]] = collections.defaultdict(list)
+    for b in batches.values():
+        for key, d in b.data.items():
+            mi = mats.get(key)
+            if mi is not None and mi not in skip:
+                parts[mi] += d['col']
+    scales = {mi: float(max(c[:, :3].max(initial=0.0) for c in cols)) for mi, cols in parts.items() if cols}
+    scales = {mi: s for mi, s in scales.items() if s > 1.0}
+    for mi, s in scales.items():
+        for c in parts[mi]:
+            c[:, :3] = np.round(c[:, :3] / s * 255) / 255
+    return scales
+
+
 def stage_gltf(a4_bytes, name='stage', intro=None, panorama=None):
     st = a4_parse.parse_stage(a4_bytes)
     if st['errors']:
@@ -1578,7 +1599,8 @@ def stage_gltf(a4_bytes, name='stage', intro=None, panorama=None):
     state, states = light_states(st['draws'])
     def colour_uv(n, col, st_, k, uvscale):
         if col is not None:
-            # 128 = 1.0; the colours modulate up to 2x (the runtime clamps texel x colour like the GS), the alpha is clipped [L]
+            # 128 = 1.0; the colours modulate up to 2x (the runtime clamps texel x colour like the GS; `scale_bright_colours`),
+            # the alpha is clipped [L]
             col = np.asarray(col, float) / 128.0
             col[:, 3] = np.minimum(col[:, 3], 1.0)
             if k in mats and descs[k]['blend'][0] == 'mul':
@@ -1661,6 +1683,8 @@ def stage_gltf(a4_bytes, name='stage', intro=None, panorama=None):
             skins[i][k].append(part)
             rest[i] = np.eye(4)
             nv += n
+    scales = scale_bright_colours(batches, {**mats, **{key: v[0] for key, v in uv_mats.items()}, **run_mats},
+                                  {v[0] for v in env_mats.values()})
     root = g.node(name)
     # one glTF node per draw node of the draw stream, geometry baked at the node's rest matrix; the runtime
     # (remake/engine/stage_anim.gd) moves it by rest^-1 x world and fades it by the node weight
@@ -1676,7 +1700,8 @@ def stage_gltf(a4_bytes, name='stage', intro=None, panorama=None):
         if i in skins:
             nodes[-1]['skin'] = skin_extras(draw_nodes[i]['skin'], skins[i], batches[i])
     g.j['nodes'][root]['extras'] = {'sc3_stage_anim': stage_anim_extras(anim, nodes),
-                                    'sc3_stage_tex': stage_tex_extras(g, st, descs, mats, uv_mats, env_mats)}
+                                    'sc3_stage_tex': dict(stage_tex_extras(g, st, descs, mats, uv_mats, env_mats), colour_scales=[
+                                        dict(material=g.j['materials'][mi]['name'], scale=s) for mi, s in sorted(scales.items())])}
     if states:
         g.j['nodes'][root]['extras']['sc3_light'] = dict(states=states)
     if st.get('filters'):

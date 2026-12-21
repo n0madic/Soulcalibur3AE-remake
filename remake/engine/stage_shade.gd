@@ -25,11 +25,14 @@ extends RefCounted
 ## The alpha test (TEST_1 0x5002d: the GS draws As > 2) drops the fragments below `alpha_cutoff`, a blend's too.
 ## Under --light=off (`bind_unlit`) the stage keeps Godot's materials, those with the game's levels and the blends with an alpha
 ## test in StageMips.godot's copy.
-## TODO: the glb's vertex colours reach 2.0 (stage-geometry.md 4.2), but Godot's import keeps them in 8 bits, clipped at 1: 194,571
-## of the 65 stages' 3,513,587 vertices are darker than their colours, lit or not.
+## The vertex colours reach 2.0, but Godot's import keeps them in 8 bits, clipped at 1: the export divides those of a
+## material above 1 by their maximum (extras.sc3_stage_tex.colour_scales) and the shaders multiply it back (`colour_scale`): after StageTex.bind,
+## which puts it on the materials.
+## Regression: 194,571 of the 65 stages' 3,513,587 vertices drew darker than their colours, lit or not.
 
 const BRIGHTNESS := 1.0                   # the stage model's context entry type 8 in a bout (1.0000001 -> 1 on 0216 [C capture])
 const CUTOFF := "sc3_cutoff"              # a tested blend's material meta: its `alpha_cutoff` (StageTex.bind)
+const COLOUR_SCALE := "sc3_colour_scale"  # a material's meta: what its vertex colours are multiplied by (StageTex.bind)
 const PLAIN := 0                          # state row of the draws without constants
 const COLUMNS := 8                        # A + path, C_0..3, spec colour, spec words, spec +0x1c
 const SHADER := """
@@ -41,6 +44,7 @@ uniform vec3 uv_scale = vec3(1.0);
 uniform vec3 uv_offset = vec3(0.0);
 uniform float cutoff = 0.5;
 uniform float clamp_max;
+uniform float colour_scale = 1.0;
 uniform vec4 mip = vec4(0.0, 0.0, 1.0, 1.0);   // the GS's level (StageMips.params; NONE: the base level)
 varying vec3 lit;
 //MASK_GLSL
@@ -48,6 +52,7 @@ varying vec3 lit;
 
 void vertex() {
 	UV = UV * uv_scale.xy + uv_offset.xy;
+	COLOR.rgb *= colour_scale;
 	int s = int(UV2.x + 0.5);
 	int dirs = textureSize(states, 0).y - 1;
 	vec4 a = texelFetch(states, ivec2(0, s), 0);
@@ -88,10 +93,10 @@ void fragment() {
 """
 const BLEND := {BaseMaterial3D.BLEND_MODE_MIX: "blend_mix", BaseMaterial3D.BLEND_MODE_ADD: "blend_add",
 		BaseMaterial3D.BLEND_MODE_SUB: "blend_sub", BaseMaterial3D.BLEND_MODE_MUL: "blend_mul"}
-## Cd x As: the texel's alpha (in the RGB, tools/sc3_gltf.py `gs_rgba`) x the vertex alpha, as the fighters' (FighterLight.MUL_COLOUR).
-## TODO: the stage export puts that vertex alpha into the colours' RGB, with alpha 1 (sc3_gltf.stage_gltf `colour_uv`), so COLOR.a
-## leaves it out: ten surfaces of 0054, 0061, 0324, 0331, 0372 and 0660 (0372's floor shadow).
-const MUL_COLOUR := "\tc = min(t.rgb * COLOR.a, vec3(1.0));"
+## Cd x As: the texel's alpha (in the RGB, tools/sc3_gltf.py `gs_rgba`) x the vertex alpha, which the stage export holds in the
+## colours' RGB too, with alpha 1 (sc3_gltf.stage_gltf `colour_uv`; the fighters' keep it in COLOR.a, FighterLight.MUL_COLOUR).
+## Regression: read from COLOR.a it was left out: ten surfaces of 0054, 0061, 0324, 0331, 0372 and 0660 (0372's floor shadow).
+const MUL_COLOUR := "\tc = min(t.rgb * COLOR.r, vec3(1.0));"
 const DEPTH := {BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY: "depth_draw_opaque", BaseMaterial3D.DEPTH_DRAW_ALWAYS: "depth_draw_always",
 		BaseMaterial3D.DEPTH_DRAW_DISABLED: "depth_draw_never"}
 
@@ -116,9 +121,32 @@ func _init(extras: Dictionary) -> void:
 func bind(root: Node) -> int:
 	if states.is_empty():
 		return 0
+	order_opaque(root)
 	var made := {}
 	_bind(root, made)
 	return made.size()
+
+
+## The opaque and alpha-tested materials under `root` draw in the order of their last use in the stream, by their render
+## priorities (`root`'s nodes and their surfaces are in its order), before every priority-0 draw: of two opaque draws at one
+## depth the GS shows the later one (ZTST GEQUAL, stage-geometry.md 4.1 "Coplanar opaque draws").  The marks and redraws of
+## FighterLight and StageGlow draw with the transparent ones, after all of these.  Regression: Godot shows the one its shader's
+## and material's ids put last, which depend on what was loaded before: 0660 got the rubble under its floor's tiles; in the order
+## of the first use 0028 had 40 pixels of a view wrong.
+static func order_opaque(root: Node) -> void:
+	var used := {}
+	for mi: MeshInstance3D in ([root] if root is MeshInstance3D else []) + root.find_children("*", "MeshInstance3D", true, false):
+		for s in mi.mesh.get_surface_count() if mi.mesh else 0:
+			var mat := mi.mesh.surface_get_material(s) as BaseMaterial3D
+			if mat == null or mi.get_surface_override_material(s) != null:
+				continue
+			if mat.transparency in [BaseMaterial3D.TRANSPARENCY_DISABLED, BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR]:
+				used.erase(mat)                          # to the end: a Dictionary keeps the order its keys came in
+				used[mat] = true
+	var rank := Material.RENDER_PRIORITY_MIN
+	for mat: BaseMaterial3D in used:
+		mat.render_priority = mini(rank, Material.RENDER_PRIORITY_MAX)
+		rank += 1
 
 
 func _bind(node: Node, made: Dictionary) -> void:
@@ -145,6 +173,7 @@ func _material(mat: BaseMaterial3D) -> ShaderMaterial:
 	sm.set_shader_parameter("uv_offset", mat.uv1_offset)
 	sm.set_shader_parameter("cutoff", alpha_cutoff(mat))
 	sm.set_shader_parameter("clamp_max", FighterLight.CLAMP)
+	sm.set_shader_parameter("colour_scale", mat.get_meta(COLOUR_SCALE, 1.0))
 	sm.set_shader_parameter("mip", StageMips.of(mat))
 	mats.append({src = mat, sm = sm, tex = mat.albedo_texture, offset = mat.uv1_offset})
 	return sm
@@ -248,19 +277,15 @@ func sync() -> void:
 
 ## The stage in Godot's own shading (the viewer's --light=off: no states, the stage on its vertex colours alone): every surface
 ## under `root` whose material has the game's mip levels (StageMips' meta: StageTex.bind gave them) draws StageMips.godot's copy
-## of it, read at the GS's level, and so does a blend with an alpha test (`alpha_cutoff`), which Godot's own material cannot
-## drop fragments for; the others keep theirs (a descriptor without levels: its glb sampler has none, Godot reads the
+## of it, read at the GS's level, and so do a blend with an alpha test (`alpha_cutoff`), which Godot's own material cannot
+## drop fragments for, and a material with vertex colours above 1 (COLOUR_SCALE); the others keep theirs (a descriptor without levels: its glb sampler has none, Godot reads the
 ## base level as the GS does), and so do the surfaces with an override (StageTex's env passes).  `sync` keeps the copies'
 ## texture and offset (the flip-books, op 8).  Regression: under --light=off the 670 mip-mapped stage materials read the level
-## Godot picks from the screen derivatives, trilinear.  The opaque materials draw in the order of their first use in the stream
-## (their render priorities; `root`'s nodes and their surfaces are in its order): of two opaque draws at one depth the GS shows
-## the later one (ZTST GEQUAL, stage-geometry.md 4.1 "Coplanar opaque draws"), Godot the one its shader's and material's ids
-## put last, which gave 0660 the rubble under its floor's tiles.  Returns the count of materials with a copy.
-## TODO: the lit materials (`bind`) leave such pairs to Godot's order: 0660's floor is right when the stage is the first one
-## loaded, and showed the rubble when the 58 stages before it in the file order were loaded first.
+## Godot picks from the screen derivatives, trilinear.  The opaque materials draw in the stream's order
+## (`order_opaque`).  Returns the count of materials with a copy.
 func bind_unlit(root: Node) -> int:
+	order_opaque(root)
 	var made := {}
-	var opaque := {}                       # the opaque source materials met so far
 	for mi: MeshInstance3D in ([root] if root is MeshInstance3D else []) + root.find_children("*", "MeshInstance3D", true, false):
 		if mi.mesh == null:
 			continue
@@ -268,12 +293,8 @@ func bind_unlit(root: Node) -> int:
 			var mat := mi.mesh.surface_get_material(s) as BaseMaterial3D
 			if mat == null or mi.get_surface_override_material(s) != null:
 				continue
-			if mat.transparency in [BaseMaterial3D.TRANSPARENCY_DISABLED, BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR] \
-					and not opaque.has(mat):
-				mat.render_priority = mini(Material.RENDER_PRIORITY_MIN + opaque.size(), Material.RENDER_PRIORITY_MAX)
-				opaque[mat] = true
 			var test: float = mat.get_meta(CUTOFF, 0.0)
-			if not StageMips.levelled(mat) and test == 0.0:
+			if not StageMips.levelled(mat) and test == 0.0 and not mat.has_meta(COLOUR_SCALE):
 				continue
 			if not made.has(mat):
 				made[mat] = StageMips.godot(mat, StageMips.of(mat), test)

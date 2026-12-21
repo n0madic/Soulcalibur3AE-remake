@@ -1561,8 +1561,8 @@ not white (1,855 opaque, 307 alpha-tested, 2,404 blended, 1,253 of these with al
 stages the mean distance of the changed pixels to the texel x vertex colour of the lit shader (`StageShade` with every light
 state at 1, the frame in the GS's values) falls from 44.1 to 12.6 levels over a black background and from 44.2 to 13.8 over a
 grey one; the opaque pixels alone from 10.7 to 2.7, and 97 % of what is left lies under a blend or an env pass, which Godot mixes
-in linear values there. One view goes farther, 0372's fifth (26.6 to 35.1): its floor shows the shadow of a `Cd x As` layer
-that the lit shader leaves out (4.2, open); with the vertex alpha in that shader it falls too, 56.5 to 6.8. The lit pictures and the character select's stay as they were (two pixels of two of the
+in linear values there. One view goes farther, 0372's fifth (26.6 to 35.1): the lit shader then left out
+a `Cd x As` layer's vertex alpha (4.2, corrected since); with it that view falls too, 56.5 to 6.8. The lit pictures and the character select's stay as they were (two pixels of two of the
 96 lit views aside, which repeated runs give back; the viewer's own on 0428 and 0660 and the select's equal) [C render: rest
 pose of the nodes' first frame, no effects; not compared with a picture of the game].
 
@@ -1578,13 +1578,15 @@ then shader and material: a pair at exactly the same depth swaps with the camera
 float depth sorts the pairs' pixels on its own: on 0674, 0202, 0270, 0606, 0054, 0358, 0102 and 0014, eight views each,
 every opaque stage surface on a material of its own with its render priority by its stream rank, up or down, changes 0 .. 1
 pixels of a view, with and without StageAnim's weights; each surface's clip z moved nearer by its rank (the later or the
-earlier draw nearer) changes 0 .. 26, the lines where surfaces meet. So the lit port keeps its order. 0660's arena floor is another matter
-(2026-12-21): node 46's tiles and node 30's rubble lie at exactly the same depth, and Godot's shader and material ids decide, which
-depend on what was loaded before: of the 65 stages, six views each, it is the one where the game's order changes more than 108
-pixels of a view (up to 57,189). `--light=off` draws the opaque materials in the order of their first use in the stream
-(`StageShade.bind_unlit`, their render priorities; the glow's mask passes keep the blended layers' priority 0): 0 .. 108 pixels
-of a view are left, 0028's 30 to 40 the most visible (up to 101 levels) [C render]. The lit view shows the tiles when 0660 is the
-first stage loaded and showed the rubble after the 58 stages before it in the file order (open, a `TODO:` there). A glb loaded at run time
+earlier draw nearer) changes 0 .. 26, the lines where surfaces meet. 0660's arena floor is another matter
+(2026-12-21): node 46's tiles and node 30's rubble lie at exactly the same depth, and Godot's shader and material ids decided, which
+depend on what was loaded before: under `--light=off` and, after the 58 stages before it in the file order, lit too the rubble lay
+on top (up to 57,189 pixels of a view). So the opaque materials draw in the order of their last use in the stream, lit and under
+`--light=off` (`StageShade.order_opaque`, their render priorities, at most 216 of the 256; the glow's mask passes keep the blended
+layers' priority 0, and the fighters' marks and redraws draw with the transparent ones, after all of these). Against every opaque
+surface ranked on its own, 65 stages, six views each, 249 pixels of 390 lit views differ (115,532 before) and 224 under
+`--light=off`; the order of the first use left 0028 40 pixels of a view wrong [C render] [corrected 2026-12-21: "the port keeps its
+order", port]. A glb loaded at run time
 through `GLTFDocument` draws the collision-only mesh (`collision-colonly`, untextured on the floor), which the import drops:
 pictures for comparisons go through the import (`ResourceLoader`).
 
@@ -1733,18 +1735,23 @@ object's draw method), 0x1000000 / 0x2000000 the constant blocks of FUN_0010ae80
   **Ported** (2026-10-31): `a4_parse.block_states` reads each block's constants with `a5_parse.light_op` (the stage model's tables are
   the fighters' layout, header +0x48); `sc3_gltf.light_states` numbers the distinct states, writes them to `extras.sc3_light.states`
   and the state of every vertex to TEXCOORD_1.x (0 = none: the skinned packets, whose skinning programs are not traced [L]); the
-  glb's vertex colours keep their 2x range (alpha clipped at 1), but Godot's import stores them in 8 bits and clips them at 1
-  [corrected 2026-12-21, C data: 0216's node 11, (1.3, 1.2, 1.1) in the glb, (1, 1, 1) in the mesh]: 194,571 of the 3,513,587
-  vertices, on 3,940 of the 22,601 surfaces, are darker in the port than their colours, lit or not (open, a `TODO:` of
-  `stage_shade.gd`). `remake/engine/stage_shade.gd` (`StageShade`) gives every stage material
+  packets' vertex colours are floats up to 2 (alpha clipped at 1), and Godot's import stores them in 8 bits, clips them at 1 and drops
+  the fraction of a step, so the export divides the colours of a material that has one above 1 by their maximum, rounds them to whole
+  steps (`sc3_gltf.scale_bright_colours`; the skinned nodes' `col` with them) and names the factor in
+  `extras.sc3_stage_tex.colour_scales`; `StageTex.bind` puts it on the material (the meta `sc3_colour_scale`) and both modes multiply
+  it back, under `--light=off` in `StageMips.godot`'s copy, before the sRGB decode [corrected 2026-12-21, port: 0216's node 11,
+  (1.3, 1.2, 1.1), drew as (1, 1, 1); 192,601 vertices of 1,615 materials on 49 of the 65 stages, the env passes, which read no
+  colour, apart; the imported colours are within 0.5 of the GS's units (128 = 1) of the packets' now, C data; lit pixels up to 128
+  levels brighter, darker ones where the layer subtracts, 0792's, C render, not compared with a picture of the game]. Another glTF
+  viewer shows these materials darker by their factor. `remake/engine/stage_shade.gd` (`StageShade`) gives every stage material
   but the env passes and `Cd x As` a shader that reads its state from a float texture, evaluates `A + sum C_i max(n . d_i, 0)` per
   vertex in world space (FighterLight.constants on the block of channel 0, which the viewer now evaluates every frame with the
   stage's point at the origin [L]; brightness 1) and modulates the texel in its gamma values with the GS clamp; it copies the
   source materials' texture and UV offset every frame (StageTex). `tests/test_stage_shade.gd`: 0102's deck facing up
-  (0.718, 0.649, 0.868). Open (2026-12-21, a `TODO:` there): the shader of a `Cd x As` layer takes the vertex alpha from COLOR.a, as
-  the fighters' does, but the stage export writes it to the colours' RGB, with alpha 1 (`sc3_gltf.stage_gltf` `colour_uv`), so
-  ten surfaces of 0054, 0061, 0324, 0331, 0372 and 0660, with alphas down to 0.49, draw without it: 0372's floor lacks a shadow, up to
-  76,200 pixels of a view and 91 levels [C data; C render, a trial]. Samples: `viewer_0008_stage0102_vertex_light_off_on.png` (deck, gate and rails cooler and darker),
+  (0.718, 0.649, 0.868). The shader of a `Cd x As` layer takes the vertex alpha from the
+  colours' RGB, where the stage export writes it, with alpha 1 (`sc3_gltf.stage_gltf` `colour_uv`; the fighters' keep it in COLOR.a)
+  [corrected 2026-12-21, port: it read COLOR.a, so ten surfaces of 0054, 0061, 0324, 0331, 0372 and 0660, with alphas down to 0.49,
+  drew without it; 0372's floor lacked a shadow, up to 76,200 pixels of a view and 91 levels, C data; C render]. Samples: `viewer_0008_stage0102_vertex_light_off_on.png` (deck, gate and rails cooler and darker),
   `stage0102_vertex_light_game_off_on.png` (the game's ranking frame, the remake without and with it; the remake's camera is close
   but not equal), `viewer_0008_stages0640_0216_0000_vertex_light_off_on.png`. Fog (mode bit 2 clear) is not ported.
 
@@ -1961,7 +1968,7 @@ sky planes end or a camera zone hides them [L].
 ## 7.1 glTF export and what is still missing for a faithful look (`tools/sc3_gltf.py stage_gltf`, 2026-10)
 
 * Every draw command (op 0x02) becomes geometry with the texture state in force; 1,124 draws / 1,012 packets in 0102, none unresolved; the
-  collision polygons become the `collision-colonly` node. Vertex colours (128 = 1.0, up to 2.0, clipped at 1 by Godot's import, 4.2; the alpha clipped at 1) carry the
+  collision polygons become the `collision-colonly` node. Vertex colours (128 = 1.0, up to 2.0, divided by their material's `colour_scales` factor above 1, 4.2; the alpha clipped at 1) carry the
   baked shading; the VU1 lighting of op 0xb is applied at run time (4.2, `stage_shade.gd`), so the glTF materials are unlit.
 * **GS blend state**: materials follow ALPHA_1 / TEST_1 of the descriptor (4.1, `sc3_gltf.stage_material`); modes glTF cannot express carry a
   material-name suffix (`__add`, `__sub`, `__mul`) that `remake/viewer/viewer.gd` maps to `BaseMaterial3D.blend_mode` (and plain alpha

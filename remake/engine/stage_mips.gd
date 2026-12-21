@@ -143,6 +143,7 @@ uniform vec2 uv_offset = vec2(0.0);       // the material's uv1_offset: StageSha
 uniform vec4 mip = vec4(0.0, 0.0, 1.0, 1.0);
 uniform bool vertex_colour = false;       // vertex_color_use_as_albedo
 uniform bool srgb_colour = false;         // vertex_color_is_srgb
+uniform float colour_scale = 1.0;         // of the stored vertex colours, before their decode (StageShade.COLOUR_SCALE)
 uniform float cutoff = 0.5;
 uniform float roughness = 1.0;
 uniform float metallic = 0.0;
@@ -150,6 +151,7 @@ uniform float specular = 0.5;
 //LOD_GLSL
 
 void vertex() {
+	COLOR.rgb *= colour_scale;
 	if (srgb_colour) {
 		COLOR.rgb = mix(pow((COLOR.rgb + vec3(0.055)) * (1.0 / (1.0 + 0.055)), vec3(2.4)), COLOR.rgb * (1.0 / 12.92),
 				lessThan(COLOR.rgb, vec3(0.04045)));
@@ -219,6 +221,7 @@ static func godot(mat: BaseMaterial3D, mip: Vector4, test := 0.0) -> ShaderMater
 	sm.set_shader_parameter("mip", mip)
 	sm.set_shader_parameter("vertex_colour", mat.vertex_color_use_as_albedo or test > 0.0)
 	sm.set_shader_parameter("srgb_colour", mat.vertex_color_is_srgb)
+	sm.set_shader_parameter("colour_scale", mat.get_meta(StageShade.COLOUR_SCALE, 1.0))
 	sm.set_shader_parameter("cutoff", test if test > 0.0 else mat.alpha_scissor_threshold)
 	sm.set_shader_parameter("roughness", mat.roughness)
 	sm.set_shader_parameter("metallic", mat.metallic)

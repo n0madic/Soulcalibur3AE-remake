@@ -14,7 +14,10 @@ func _init() -> void:
 	_bind_unlit()
 	_unlit_colours()
 	_unlit_colours_all()
-	_unlit_order()
+	_opaque_order(true)
+	_opaque_order(false)
+	_mul_colour()
+	_bright_colours()
 	_alpha_test()
 	_real()
 	print("OK" if failed == 0 else "FAILED (%d)" % failed)
@@ -251,10 +254,10 @@ static func _reads_colours(mi: MeshInstance3D, s: int) -> bool:
 	return mat != null and mat.vertex_color_use_as_albedo and mat.vertex_color_is_srgb
 
 
-## --light=off draws the opaque stage materials in the stream's order (their first use): of two opaque draws at one depth the
-## later one shows (ZTST GEQUAL, stage-geometry.md 4.1 "Coplanar opaque draws").  Regression: with every surface's vertex
-## colours on, Godot's own order (shader, then material) drew 0660's rubble (node 30) over the tiles of its floor (node 46).
-func _unlit_order() -> void:
+## The opaque stage materials draw in the stream's order (their last use), lit and under --light=off: of two opaque draws at one
+## depth the later one shows (ZTST GEQUAL, stage-geometry.md 4.1 "Coplanar opaque draws").  Regression: Godot's own order (shader,
+## then material ids, which depend on what was loaded before) drew 0660's rubble (node 30) over the tiles of its floor (node 46).
+func _opaque_order(off: bool) -> void:
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
@@ -272,11 +275,11 @@ func _unlit_order() -> void:
 	mats[1].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mats[2].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 	mats[3].set_meta(StageMips.META, Vector4(-1.5625, 2, 1, 1))
-	StageShade.new({}).bind_unlit(root)
-	var copy := (root.get_child(3) as MeshInstance3D).get_surface_override_material(0) as ShaderMaterial
-	check(mats[0].render_priority < mats[2].render_priority and copy != null
-			and mats[2].render_priority < copy.render_priority, "the opaque materials draw in their first use's order")
-	check(mats[1].render_priority == 0, "a blend keeps its priority, 0")
+	BoutViewer.shade_stage(root, {"sc3_light": {"states": [DECK]}}, off)
+	var prio := root.get_children().map(func(mi: MeshInstance3D) -> int: return _drawn(mi, 0).render_priority)
+	check(prio[2] < prio[3] and prio[3] < prio[4] and prio[4] == prio[0],
+			"off %s: the opaque materials draw in their last use's order %s" % [off, prio])
+	check(prio[4] < 0 and prio[1] == 0, "off %s: a blend keeps its priority, 0, after them" % off)
 	root.free()
 	var path := "res://assets/stage_0660.glb"
 	if not ResourceLoader.exists(path):
@@ -284,14 +287,91 @@ func _unlit_order() -> void:
 	var scene := (load(path) as PackedScene).instantiate()
 	var stage: Node = scene if scene.name == "stage" else scene.find_child("stage", true, false)
 	BoutViewer.apply_gs_blend(scene)
-	BoutViewer.shade_stage(stage, {}, true)
-	var prio := {}
+	BoutViewer.shade_stage(stage, stage.get_meta("extras", {}), off)
+	var by_name := {}
 	for mi: MeshInstance3D in stage.find_children("*", "MeshInstance3D", true, false):
 		for s in mi.mesh.get_surface_count():
-			var own := mi.mesh.surface_get_material(s)
-			var drawn: Material = mi.get_surface_override_material(s)
-			prio[own.resource_name] = (drawn if drawn else own).render_priority
-	check(prio.get("stage_tex_35", 0) < prio.get("stage_tex_72", 0), "0660's tiles draw after the rubble under them")
+			by_name[mi.mesh.surface_get_material(s).resource_name] = _drawn(mi, s).render_priority
+	check(by_name.get("stage_tex_35", 0) < by_name.get("stage_tex_72", 0), "off %s: 0660's tiles draw after the rubble under them" % off)
+	scene.free()
+
+
+static func _drawn(mi: MeshInstance3D, s: int) -> Material:
+	var over := mi.get_surface_override_material(s)
+	return over if over else mi.mesh.surface_get_material(s)
+
+
+## The lit Cd x As layers scale the frame by the texel's x the vertex alpha: the stage export holds both in the RGB, alpha 1
+## (tools/sc3_gltf.py `colour_uv`).  Regression: the shader took the fighters' COLOR.a, so ten surfaces of six stages drew without
+## their vertex alphas (0372's floor shadow).
+func _mul_colour() -> void:
+	var sh := StageShade.new({"states": [DECK]})
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_MUL
+	var code := sh.shader_for(mat).code
+	check(code.contains("c = min(t.rgb * COLOR.r, vec3(1.0));"), "Cd x As: the vertex alpha of the colours' RGB")
+	var path := "res://assets/stage_0372.glb"
+	if not ResourceLoader.exists(path):
+		return
+	var scene := (load(path) as PackedScene).instantiate()
+	var low := 1.0
+	var grey := true
+	for mi: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
+		for s in mi.mesh.get_surface_count():
+			var m := mi.mesh.surface_get_material(s)
+			if m and m.resource_name.ends_with("__mul"):
+				for c: Color in mi.mesh.surface_get_arrays(s)[Mesh.ARRAY_COLOR]:
+					low = minf(low, c.r)
+					grey = grey and c.r == c.g and c.g == c.b and c.a == 1.0
+	check(grey and low < 0.9, "0372's Cd x As layers: vertex alphas in the RGB (down to %.2f), alpha 1" % low)
+	scene.free()
+
+
+## The vertex colours above 1 (the GS's 0x80; up to 2.0): the export divides a material's by its extras.sc3_stage_tex
+## colour_scales entry, and both modes multiply it back.  Regression: Godot's import holds colours in 8 bits, clipped at 1:
+## 194,571 vertices of the stages drew darker than their colours.
+func _bright_colours() -> void:
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+	arr[Mesh.ARRAY_COLOR] = PackedColorArray([Color.WHITE, Color.WHITE, Color.WHITE])
+	for off in [false, true]:
+		var root := Node3D.new()
+		for n: String in ["stage_tex_00", "stage_tex_01"]:
+			var mat := StandardMaterial3D.new()
+			mat.resource_name = n
+			var mesh := ArrayMesh.new()
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+			mesh.surface_set_material(0, mat)
+			var mi := MeshInstance3D.new()
+			mi.mesh = mesh
+			root.add_child(mi)
+		BoutViewer.apply_gs_blend(root)
+		StageTex.new({colour_scales = [{material = "stage_tex_01", scale = 1.5}]}).bind(root)
+		BoutViewer.shade_stage(root, {"sc3_light": {"states": [DECK]}}, off)
+		var plain := (root.get_child(0) as MeshInstance3D).get_surface_override_material(0) as ShaderMaterial
+		var bright := (root.get_child(1) as MeshInstance3D).get_surface_override_material(0) as ShaderMaterial
+		check(plain == null if off else plain.get_shader_parameter("colour_scale") == 1.0, "off %s: no scale, x 1" % off)
+		check(bright != null and bright.get_shader_parameter("colour_scale") == 1.5
+				and bright.shader.code.contains("COLOR.rgb *= colour_scale;"), "off %s: the colours x their scale" % off)
+		check(not off or _reads_colours(root.get_child(1), 0), "under --light=off the copy reads the colours, decoded")
+		root.free()
+	var path := "res://assets/stage_0216.glb"
+	if not ResourceLoader.exists(path):
+		return
+	var scene := (load(path) as PackedScene).instantiate()
+	var stage: Node = scene if scene.name == "stage" else scene.find_child("stage", true, false)
+	StageTex.new(stage.get_meta("extras", {}).get("sc3_stage_tex", {})).bind(stage)
+	var top := Color.BLACK
+	var mi := stage.find_child("node_0011", false, false) as MeshInstance3D
+	for s in mi.mesh.get_surface_count():
+		var k: float = mi.mesh.surface_get_material(s).get_meta("sc3_colour_scale", 1.0)
+		for c: Color in mi.mesh.surface_get_arrays(s)[Mesh.ARRAY_COLOR]:
+			if c.r * k > top.r:
+				top = Color(c.r * k, c.g * k, c.b * k)
+	check(absf(top.r - 1.3) < 0.01 and absf(top.g - 1.2) < 0.01 and absf(top.b - 1.1) < 0.01,
+			"0216's node 11: (1.3, 1.2, 1.1) after the import: %s (re-export the stage)" % top)
 	scene.free()
 
 

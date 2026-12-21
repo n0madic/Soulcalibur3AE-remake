@@ -18,7 +18,10 @@ extends RefCounted
 ## colour (128 = 1, the glb's COLOR_0); the GS modulates the texture with c (128 = 1) and its alpha with the packet's (the programs
 ## send `vcol.a` x the node weight 0x70001be0 as the vertex alpha, FUN_00109100: As = At x Av; a fighter's weight
 ## is 1: the 1420 lit packets of the fighters in the 12 saved states, tools/light_packets.py [C state]),
-## and an untextured draw (TME off, `white`) takes c and that alpha alone.  The engine computes per vertex in the node's frame
+## and an untextured draw (TME off, `white`) takes c and that alpha alone.
+## TODO: Godot's import clips the packet colours at 1: 11,882 vertices of 21 fighter files and 208 of one weapon are above it and
+## draw too dark, as the stages' did (StageShade.COLOUR_SCALE, tools/sc3_gltf.py `scale_bright_colours`).
+## The engine computes per vertex in the node's frame
 ## (light matrix = R^-1 x light); the shader does it in world space, the same dot products.  The texture is modulated in its stored
 ## gamma values and clamped like the GS (`gs_modulate`), the frame buffer's value (GammaFrame).  The env passes (program 3 / 9) keep their own
 ## materials (StageTex).  The UVs of the glb are the packets' x op 3's UV scale (tools/sc3_gltf.py `draw_uv_scale`); a draw after

@@ -96,12 +96,14 @@ var env: Array = []                     # [{material, base, dest_alpha (AD_*), s
 										#   (StageGlow.mark_env), surfaces: [[MeshInstance3D, surface]] the pass draws on (bind)}]
 var mips: StageMips
 var tests: Array = []                   # [{materials: [String], above}] the blended descriptors' alpha tests (StageShade.CUTOFF)
+var colour_scales: Array = []           # [{material, scale}] the materials with vertex colours above 1 (StageShade.COLOUR_SCALE)
 var _shaders := {}                      # blend x 2 + culled -> Shader
 
 
 func _init(extras: Dictionary) -> void:
 	mips = StageMips.new(extras.get("mips", []))
 	tests = extras.get("tests", [])
+	colour_scales = extras.get("colour_scales", [])
 	for e in extras.get("uv", []):
 		var sph: Variant = e.get("sphere")
 		uv.append({material = e.material, mats = [], mode = int(e.mode), cols = int(e.cols),
@@ -139,6 +141,9 @@ func bind(stage_root: Node) -> void:
 		for n: String in t.materials:
 			for mat: BaseMaterial3D in by_name.get(n, []):
 				mat.set_meta(StageShade.CUTOFF, FighterLight.alpha_cutoff(t))
+	for c: Dictionary in colour_scales:
+		for mat: BaseMaterial3D in by_name.get(c.material, []):
+			mat.set_meta(StageShade.COLOUR_SCALE, float(c.scale))
 	for e in uv:
 		e.mats = by_name.get(e.material, [])
 	for b in books:
