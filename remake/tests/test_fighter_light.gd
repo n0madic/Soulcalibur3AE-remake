@@ -856,11 +856,12 @@ func _unlit_billboard() -> void:
 ## layer, opaque env passes and a glb layer without an op the side colour's StandardMaterial3D that drops the faces their own
 ## material drops (`_cull_of`: the lit shader's both sides, a culled op's and a culled env pass's back faces, the glb
 ## material's own mode; the body's two opaque surfaces, one culled, each their own, their lit materials kept and given back
-## alike after a second side picture and a depth picture), an alpha-blended and an alpha-tested layer a copy of
+## alike after a second side picture and a depth picture, and after a depth picture alone), an alpha-blended and an alpha-tested layer a copy of
 ## their lit shader in the side's colour (`_side_layer`: their uniforms and render priority, the alpha test's cutoff, the
 ## blend's alpha 1 from As BLEND_CUT on and 0 below, a section-0 blend's z written as its lit draw's and none of its passes);
 ## in the depth picture the aura (section 1: the game
-## writes no z for it, model.md 2.2 "Draw sections") draws nothing, the body its depth; the env passes of sections 1 / 2 write
+## writes no z for it, model.md 2.2 "Draw sections") draws nothing, the body and the section-0 layers their depth, each surface
+## without the faces its own draw drops (`_depth_culls`); the env passes of sections 1 / 2 write
 ## no z either; a billboard of section 0 (none on the DVD) is turned in the depth picture; the own materials come back; the
 ## port pictures' alpha pass (`_cover`) draws nothing of the add / sub draws (`add_sub_of`: the aura, a plain add layer
 ## without an op entry, an env pass bound to add) and the body, a multiplying layer, an alpha-blended layer and an opaque env
@@ -872,7 +873,8 @@ func _unlit_billboard() -> void:
 ## fragments below the cut took a section-0 blend's pixels behind its own faint fragments), and the port pictures' alpha came
 ## from Godot's blend_add / blend_sub (the add layers over the empty frame 255: the flames, Night
 ## Terror's wing; the add env passes' half-covered base pixels 255; the surface behind a sub layer below 255), and the side
-## colour's material dropped the back faces the lit shader draws (port alpha 255 and no side past the fighter's edges).
+## colour's and the depth pictures' materials dropped the back faces the lit shader draws (port alpha 255 and no side past the
+## fighter's edges; the depth of what lies behind them, or none).
 func _state_pictures() -> void:
 	var root := _billboard_root()
 	var mi := root.get_child(0) as MeshInstance3D
@@ -982,19 +984,20 @@ func _state_pictures() -> void:
 			and "\n\tALPHA = a < %.4f ? 0.0 : 1.0;" % RenderState.BLEND_CUT in early_side.shader.code
 			and early_side.render_priority == lit_early.render_priority,
 			"a section-0 blend's copy writes its z as its lit draw does, none of its lit passes along")
-	RenderState._depth(rig)
-	var none := layer.material_override as ShaderMaterial
-	check(none != null and "discard;" in none.shader.code and "depth_draw_never" in none.shader.code,
-			"the aura writes no depth (section 1)")
-	var depth := mi.material_override as ShaderMaterial
-	check(depth != null and depth.shader.code == RenderState.DEPTH_SHADER
-			and depth.get_shader_parameter("range") == RenderState.DEPTH_RANGE, "the body writes its depth")
-	RenderState._flat(rig, false)
-	check(mi.material_override == null and layer.material_override == null
-			and layer.get_surface_override_material(0) is ShaderMaterial, "the own materials back")
-	check(mi.get_surface_override_material(body_s.get("body_tex_10", 0)) == lit_both
-			and mi.get_surface_override_material(body_s.get("body_tex_70", 0)) == lit_back and lit_back.next_pass != null
-			and not mi.has_meta(RenderState.LIT_META), "the body's own lit materials back on their surfaces, passes and all")
+	for when: String in ["after the side pictures", "on its own"]:   # the second round without a side picture before it
+		RenderState._depth(rig)
+		var none := layer.material_override as ShaderMaterial
+		check(none != null and "discard;" in none.shader.code and "depth_draw_never" in none.shader.code,
+				"the aura writes no depth (section 1), %s" % when)
+		_depth_culls(mi, body_s, layers, [lit_both, lit_back], when)
+		check(_depth_cull(empty.material_override) == "cull_back", "a mesh without surfaces in the depth material, %s" % when)
+		RenderState._flat(rig, false)
+		check(mi.material_override == null and layer.material_override == null
+				and layer.get_surface_override_material(0) is ShaderMaterial, "the own materials back, %s" % when)
+		check(mi.get_surface_override_material(body_s.get("body_tex_10", 0)) == lit_both
+				and mi.get_surface_override_material(body_s.get("body_tex_70", 0)) == lit_back and lit_back.next_pass != null
+				and not mi.has_meta(RenderState.LIT_META),
+				"the body's own lit materials back on their surfaces, passes and all, %s" % when)
 	var env_a := layers.get("body_env_a") as MeshInstance3D
 	var env_sm := env_a.get_surface_override_material(0) if env_a else null
 	check(env_sm is ShaderMaterial and "env_tex" in (env_sm as ShaderMaterial).shader.code, "the add env pass in its env shader")
@@ -1026,7 +1029,7 @@ func _state_pictures() -> void:
 	var turned := layer.material_override as ShaderMaterial
 	check(turned != null and "VERTEX = billboard_vertex(VERTEX, CUSTOM0.xyz" in turned.shader.code
 			and "float v = floor(clamp(-VERTEX.z / range" in turned.shader.code and "cull_disabled" in turned.shader.code
-			and mi.material_override.shader.code == RenderState.DEPTH_SHADER,
+			and turned.get_shader_parameter("range") == RenderState.DEPTH_RANGE,
 			"a billboard that writes z is turned in the depth picture")
 	root.free()
 
@@ -1053,6 +1056,34 @@ func _side_culls(mi: MeshInstance3D, body_s: Dictionary, layers: Dictionary, lit
 				"%s in the side colour's material, both sides as its own draw%s" % [n, when])
 	check(by_cull.call(layers["body_env_oc"].material_override, BaseMaterial3D.CULL_BACK),
 			"the culled env pass in the side colour's material without its back faces%s" % when)
+
+
+## `_state_pictures`' depth picture by culling: the body's two opaque surfaces each in the depth material that drops the faces
+## its lit material drops, `lit` kept in LIT_META, and the section-0 layers of one surface in that of their own culling.
+func _depth_culls(mi: MeshInstance3D, body_s: Dictionary, layers: Dictionary, lit: Array, when: String) -> void:
+	var kept: Array = mi.get_meta(RenderState.LIT_META, [])
+	check(mi.material_override == null
+			and _depth_cull(mi.get_surface_override_material(body_s.get("body_tex_10", 0))) == "cull_disabled"
+			and _depth_cull(mi.get_surface_override_material(body_s.get("body_tex_70", 0))) == "cull_back",
+			"the body's surfaces write the depth of the faces their lit draws show, %s" % when)
+	check(kept.size() == 2 and kept[body_s.get("body_tex_10", 0)] == lit[0] and kept[body_s.get("body_tex_70", 0)] == lit[1],
+			"the body's lit materials kept while it writes its depth, %s" % when)
+	for n in ["body_env_o", "body_tex_50", "body_tex_60", "body_tex_90"]:
+		check(_depth_cull(layers[n].material_override) == "cull_disabled",
+				"%s writes the depth of both its sides, as its own draw, %s" % [n, when])
+	check(_depth_cull(layers["body_env_oc"].material_override) == "cull_back",
+			"the culled env pass writes no depth of its back faces, %s" % when)
+
+
+## The cull mode of a depth picture's material (DEPTH_SHADER over DEPTH_RANGE), "" for any other material.
+func _depth_cull(m: Material) -> String:
+	var sm := m as ShaderMaterial
+	if sm == null or sm.get_shader_parameter("range") != RenderState.DEPTH_RANGE:
+		return ""
+	for c: String in ["cull_disabled", "cull_back"]:
+		if sm.shader.code == RenderState.DEPTH_SHADER.replace("render_mode unshaded;", "render_mode unshaded, %s;" % c):
+			return c
+	return ""
 
 
 ## The op-8 UV animations in Godot's own shading (the viewer's --light=off, `FighterLight.unlit`, FighterRig.bind_unlit): an

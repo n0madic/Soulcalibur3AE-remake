@@ -353,7 +353,14 @@ against, `tools/draw_records.py`) hold the draws that write z alone: a draw of s
 out (`render_state.gd` `draws_of` / `_depth`) [C render: Abyss, Inferno, Night Terror and 0008 in their rest pose, every pixel
 left at its old depth or a farther one; corrected 2026-12-20: they held every surface of the fighter and its weapon, the
 blended layers of sections 1 / 2 included (Night Terror's wing sheet `weapon_tex_610`, 0592, the most of them); not measured again
-on the save states, `work/captures` was not at hand].
+on the save states, `work/captures` was not at hand].  Each surface writes the depth of the faces its own draw shows
+(`render_state.gd` `_draw_culled`, the side pictures' rule of 3.2: both sides of a draw that is not `culled`), as the lit frame
+does: against that frame's own depth buffer, read after the transparent pass, 45 views of nine fighters in front of 0008 agree
+within 0.0005 of w (one step of the picture) but on 11 pixels, nearer by a section-0 alpha-tested layer's whole sheet (149 such
+draws over the fighters with their default weapons and the weapons alone; a `TODO:` of `_depth`: with the alpha test in, none is
+off). Before, every back face was dropped: 826 pixels of those views had no depth (Ivy's blade segments, Abyss's cape) and 1,005
+that of what lies behind (inside Maxi's collar) [C render: rest pose, the port's lit frame, not the game's z buffer nor a save
+state; corrected 2026-12-21: "hold the draws that write z alone", their back faces missing].
 
 **Section 2: the EE's triangles** [C code (B03 = A10 for every function named here) + C state + C data, 2026-11-28]: the
 section-2 lists are not drawn by VU1. The tuple `(5, 0x605)` before them calls FUN_00108800(6): bit 1 sends the draw stream's
@@ -542,8 +549,8 @@ meshes are the fighters' and take back their own materials; not on a save state]
 As about 0.97) stays his; its pixels lie below the port pictures' alpha 255 [C render: rest pose, eight fighters in front of
 0008 in three views at the render's supersampling, and every such layer of four fighters alone; not on a save state]. The
 multiplying env passes still draw their whole sheets (up to 4 of Night Terror's pixels of a view; a `TODO:`), and the floors of
-`SC3_STATE_RENDER` were measured on the sheets. Its depth pictures still write a section-0 alpha-tested layer's depth over its
-whole sheet and drop the back faces the lit shader draws (`TODO:`s of `_depth`). It leaves
+`SC3_STATE_RENDER` were measured on the sheets. Its depth pictures drop the same faces (2.2 "Draw
+sections") and still write a section-0 alpha-tested layer's depth over its whole sheet (a `TODO:` of `_depth`). It leaves
 the billboards out of its depth pictures with every other draw of sections 1 / 2: they write no z (2.2 "Draw sections")
 [corrected 2026-12-20: "Not drawn: the flat and depth pictures of `tests/render_state.gd`"; corrected 2026-12-20: "The side
 pictures of `tests/render_state.gd` draw them turned the same way, in the side's colour"; corrected 2026-12-20: "57 .. 606 of
