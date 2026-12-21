@@ -796,7 +796,9 @@ func skin_positions(i: int) -> Array:
 
 
 ## A skinned node's frame: every part's mesh rebuilt on the skinned vertices of its surfaces (a node whose surfaces all went to
-## its layers keeps its own empty mesh).
+## its layers keeps its own empty mesh).  The instance's surface overrides (StageShade's lit materials) are put back after it:
+## MeshInstance3D cuts them to the surfaces the mesh it draws has as each one comes back.  Regression: from the second frame on
+## every surface of a part but its first drew the glb's own material (98 surfaces of the stages, 0488's banner poles).
 func _skin_mesh(i: int) -> void:
 	var sk: Dictionary = nodes[i].skin
 	var pos := skin_positions(i)
@@ -804,6 +806,10 @@ func _skin_mesh(i: int) -> void:
 		var surfaces: PackedInt32Array = p.surfaces
 		if surfaces.is_empty():
 			continue
+		var mi: MeshInstance3D = p.mi
+		var overrides: Array[Material] = []              # of the surfaces past the first, whose own is never cut off
+		for j in range(1, surfaces.size()):
+			overrides.append(mi.get_surface_override_material(j))
 		var dyn: ArrayMesh = p.mesh
 		dyn.clear_surfaces()
 		for j in surfaces.size():
@@ -811,7 +817,9 @@ func _skin_mesh(i: int) -> void:
 			arr[Mesh.ARRAY_VERTEX] = pos[surfaces[j]]
 			dyn.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 			dyn.surface_set_material(j, sk.materials[surfaces[j]])
-		(p.mi as MeshInstance3D).mesh = dyn
+		mi.mesh = dyn
+		for j in overrides.size():
+			mi.set_surface_override_material(j + 1, overrides[j])
 
 
 # ------------------------------------------------------------------------------------------------ FUN_00105ae0

@@ -367,14 +367,17 @@ func _stage_skinned() -> void:
 
 
 ## Every skinned node of the stages in res://assets: StageAnim binds its skin over the node and its layers (a part whose
-## surfaces do not match drops the skin and leaves the node at rest, `_bind_skin`), and at the file's pose each part's
-## rebuilt mesh covers the imported one.
+## surfaces do not match drops the skin and leaves the node at rest, `_bind_skin`), at the file's pose each part's rebuilt mesh
+## covers the imported one, and every part keeps its instance's overrides (the lit materials) through a second rebuild.
 func _stage_skinned_all() -> void:
 	var stages := 0
 	var skinned := 0
 	var split := 0
 	var unbound := []
 	var off := []
+	var worn := ShaderMaterial.new()
+	var several := 0
+	var bare := []
 	var files := DirAccess.get_files_at("res://assets") if DirAccess.dir_exists_absolute("res://assets") else PackedStringArray()
 	for f in files:
 		if not (f.begins_with("stage_") and f.ends_with(".glb")):
@@ -410,11 +413,20 @@ func _stage_skinned_all() -> void:
 				continue
 			if boxes.size() > 1:
 				split += 1
+			for p: Dictionary in sk.parts:
+				for s in (p.mi as MeshInstance3D).get_surface_override_material_count():
+					(p.mi as MeshInstance3D).set_surface_override_material(s, worn)
+			sa._skin_mesh(i)
 			sa._skin_mesh(i)
 			for k in boxes.size():
-				var m := ((sk.parts as Array)[k].mi as MeshInstance3D).mesh
+				var pi := (sk.parts as Array)[k].mi as MeshInstance3D
+				var m := pi.mesh
 				if m.get_surface_count() == 0:
 					continue
+				several += m.get_surface_count() - 1
+				for s in m.get_surface_count():
+					if pi.get_surface_override_material(s) != worn:
+						bare.append("%s %s part %d surface %d" % [f, sa.nodes[i].name, k, s])
 				var d := m.get_aabb().position.distance_to(boxes[k].position) + m.get_aabb().end.distance_to(boxes[k].end)
 				if d > 1e-3:
 					off.append("%s %s part %d: %.4f m" % [f, sa.nodes[i].name, k, d])
@@ -426,6 +438,8 @@ func _stage_skinned_all() -> void:
 	print("skinned stage nodes: %d on %d stages, %d of them split" % [skinned, stages, split])
 	check(unbound.is_empty(), "every skinned node binds over its node and layers: %s" % [unbound])
 	check(off.is_empty(), "every skinned part covers its imported surfaces at the file's pose: %s" % [off.slice(0, 12)])
+	check(bare.is_empty(), "every skinned part keeps its overrides, %d surfaces past the first: %d lost, %s" % [several, bare.size(),
+			bare.slice(0, 40)])
 
 
 ## stage_0270.glb's node 52: the sky planes (01, 02, 00), the backdrop (07), the mist and clouds in their draw order.

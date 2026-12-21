@@ -61,6 +61,7 @@ func _init() -> void:
 	_walls()
 	_gimmick_sounds()
 	_skinning()
+	_skinned_overrides()
 	_unknown_record()
 	_real_stages()
 	var cap := OS.get_environment("SC3_STAGE_CAPTURE")
@@ -932,6 +933,52 @@ func _skinning() -> void:
 	check(pos[1].distance_to(Vector3(5, 0.5, -0.5)) < TOL, "two halves: (0, 0, -1) / 2 + (10, 1, 0) / 2 = %s" % pos[1])
 	a.arrays[PP] = BUF_A + 0x40                      # the other buffer: entry 0 -> BUF_A + 0x80, not loaded (identity)
 	check(a.skin_positions(0)[0][0].distance_to(Vector3(1, 0, 0)) < TOL, "the palette follows the array's current buffer")
+
+
+## Regression (2026-12-21): a skinned node's mesh is rebuilt on its instance every frame, and MeshInstance3D cuts its surface
+## overrides to the surfaces the mesh has as each one comes back, so from the second frame on every surface but the first lost
+## the lit material (StageShade; 0488's banner poles, 0660's sword).  The overrides are the instance's own: one changed between
+## two frames stays changed, a surface without one keeps none.
+func _skinned_overrides() -> void:
+	var x := extras([], [], [0, 0, 0], [])
+	var tri := PackedFloat32Array([1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0])           # three vertices, one influence each
+	var surface := {"counts": Marshalls.raw_to_base64(PackedByteArray([1, 1, 1])), "slots": Marshalls.raw_to_base64(PackedByteArray([0, 0, 0])),
+		"infl": Marshalls.raw_to_base64(tri.to_byte_array()), "uv": Marshalls.raw_to_base64(PackedFloat32Array([0, 0, 1, 0, 0, 1]).to_byte_array()),
+		"col": Marshalls.raw_to_base64(PackedFloat32Array([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]).to_byte_array()),
+		"tris": Marshalls.raw_to_base64(PackedInt32Array([0, 1, 2]).to_byte_array())}
+	x.nodes[0]["skin"] = {"array": PP, "palette": [0], "surfaces": [surface, surface, surface, surface]}
+	var mi := MeshInstance3D.new()
+	mi.name = x.nodes[0].name
+	var file := ArrayMesh.new()
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+	for s in 4:
+		file.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		file.surface_set_material(s, StandardMaterial3D.new())
+	mi.mesh = file
+	var root := Node3D.new()
+	root.add_child(mi)
+	var a := StageAnim.new(x)
+	a.bind(root)
+	var lit: Array = [ShaderMaterial.new(), ShaderMaterial.new(), null, ShaderMaterial.new()]
+	for s in 4:
+		mi.set_surface_override_material(s, lit[s])
+	var wears := func() -> bool: return mi.get_surface_override_material_count() == 4 and range(4).all(
+			func(s: int) -> bool: return mi.get_surface_override_material(s) == lit[s])
+	for f in 3:
+		a.apply()
+		check(mi.mesh != file and mi.mesh.get_surface_count() == 4 and wears.call(),
+				"frame %d: the rebuilt skinned mesh keeps its instance's overrides" % (f + 1))
+	lit[1] = ShaderMaterial.new()
+	lit[3] = null
+	mi.set_surface_override_material(1, lit[1])
+	mi.set_surface_override_material(3, null)
+	a.apply()
+	check(wears.call(), "an override changed between two frames stays changed")
+	a.rest()
+	check(mi.mesh == file and wears.call(), "rest(): the imported mesh back under the same overrides")
+	root.free()
 
 
 ## Op 0xc0 turns the node's z axis to the camera; (0x11) stores the current matrix into element 1 of the array at PP, (0xc)

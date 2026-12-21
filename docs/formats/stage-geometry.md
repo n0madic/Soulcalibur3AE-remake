@@ -1963,6 +1963,16 @@ sky planes end or a camera zone hides them [L].
   node's blended surfaces (they share the node's depth) [L].
 * Not reproduced: the destination alpha of the 393 non-env `C = Ad` draws, FBMSK (op 0xc), the fog of op 0xb (mode bit 2
   clear) and the lighting of the skinned packets (4.2).
+* **The skinned nodes' materials** (`StageAnim._skin_mesh`, 2026-12-21): a skinned node's mesh is rebuilt on its instance every
+  frame, and Godot's MeshInstance3D cuts its surface overrides to the surfaces the mesh has as each one comes back, so
+  `StageAnim` puts them back after the rebuild [corrected: only the first surface's was kept, and from the second frame on 98
+  surfaces on 11 stages (0157, 0164, 0202, 0236, 0284, 0298, 0344, 0442, 0474, 0488, 0660) drew the glb's own material in place
+  of `StageShade`'s, port]. 18 of them are in nodes drawn at the start: a weapon on 0442's table, the poles, trims and crests of
+  0488's banners and 0660's sword were too dark, by up to 74 levels; the other 80 are in nodes hidden there [C render: 20 close
+  views of the three stages equal, pixel for pixel, those with the overrides put back by hand; `--light=off` unchanged there;
+  not compared with a picture of the game]. 35 of the 98 have the game's mip levels, whose copies under `--light=off`
+  (`StageShade.bind_unlit`) were lost the same way. `tests/test_stage_anim.gd` `_skinned_overrides`, `tests/test_draw_layers.gd`
+  `_stage_skinned_all`.
 * **Node matrices: rest pose only** (3.2): `a4_parse.node_streams` walks both node streams and `draw_mesh` places every packet by its
   node's rest matrix (positions `p x M`, normals by the inverse transpose). Before that the exporter treated packets as world space and
   52,838 of 82,617 draws stood at the wrong place (0102 drew a "pavilion" over the start points, `docs/samples/remake/
