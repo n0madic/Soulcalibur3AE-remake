@@ -280,8 +280,12 @@ own textures go above 0x80 are the Cd x As ones, which take the GS's byte too ("
 2026-12-06: "146 env passes' own textures hold 250, an alpha no port path reads (a fighter's env pass takes Ad from its base pass)":
 only the 0x58 passes do].  Godot's blend_mix does not clamp ALPHA above 1 on its float frame buffer (a probe: 0.5 at ALPHA 1.25
 over 0.25 gives 0.5647, unclamped 0.5625), so the port over-blends the flames as the GS
-does, but not Rock's 90 vertices: Godot's import clips their alpha 1.2 at 1 [corrected 2026-12-21: "the vertex colours are
-float"; open, a `TODO:` of `fighter_light.gd`]; the GS clamps each channel of the result at 0 .. 255 (COLCLAMP), Godot only at the output [L: the 90 vertices' texels
+does, and Rock's 90 vertices too:
+Godot's import clips COLOR_0's alpha at 1, so the export divides such a material's alphas by 255 / 212 = 1.2028 (a whole number of
+steps, so 1 comes back exactly and 1.2 as 1.198) and names it as `vertex_alpha_scale` in its `extras.sc3_light` entry
+(`sc3_gltf.scale_bright_alphas`), which `FighterLight`, its `--light=off` copies and StageGlow's marks multiply back [corrected
+2026-12-22: "the vertex colours are float"; the fur of 0051 / 0053 / 0055 blended at 1, up to 10 levels off, C render; no other
+fighter, weapon or stage has a vertex alpha above 1, C data]; the GS clamps each channel of the result at 0 .. 255 (COLCLAMP), Godot only at the output [L: the 90 vertices' texels
 over a darker frame stay within it].
 
 **Packet colours above 1** (port, 2026-12-21): the packets' colours reach 2.0 (128 = 1), and Godot's import stores COLOR_0 in 8 bits,
@@ -292,6 +296,16 @@ names it as `colour_scale` in the material's `extras.sc3_light` entry (`sc3_gltf
 materials of the 21 fighter files a5/0050 .. 0061, 0099, 0101, 0103 and 0140 .. 0145 drew too dark, C data; Rock's 0051 up to 42
 levels, C render; not compared with a picture of the game]. The env passes read no colour, so the one weapon with such a colour,
 a5/0425, on its env pass alone, stays as it was.
+
+**The env passes and the vertex colours under `--light=off`** (port, 2026-12-22): that mode's frame holds linear values (no
+`GammaFrame`), and the env passes wrote their stored ones into it, so an added sheen came out several times too bright: Rock's
+skin (0051 +0x1b90 / +0x1c10 under the env map +0x2710) looked grey blue. `StageTex` with `linear` takes the frame after the
+opaque draws, blends in the GS's values and hands Godot's blend what gives the decoded result; the fighters', the weapons' and
+the stages' passes alike [C probe: the four blends (Cs, Cs x Ad + Cd, Cd x As, Cd x As + Cs) equal the lit mode's within a level;
+a pass whose base is itself blended takes what lies behind the base for Cd, L]. And `FighterLight.unlit` sets the vertex colour
+flags on every surface that has them but the env passes', decoded from sRGB as the stages' (`stage-geometry.md` 4.1): the importer leaves them off a
+material that is only ever a mesh's first primitive, 164 surfaces of the fighters and 473 of the weapons, 73 of them with colours
+other than white [C data].
 
 **Back-face culling** [C code + the captured tables, 2026-11-28; corrected: "op 1's arg bit 0x40 takes the micro-program from
 the back-face culled table"]: op 1's arg bits 5..6 pick one of four run-time tables (B03 0x391b80, 4 x 12 words, zero in the

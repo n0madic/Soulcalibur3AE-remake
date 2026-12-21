@@ -13,6 +13,8 @@ var failures := 0
 
 func _init() -> void:
 	_bright_colours()
+	_bright_alpha()
+	_unlit_vertex_colours()
 	_constants()
 	_programs()
 	_fog_less()
@@ -188,7 +190,7 @@ func _kinds() -> void:
 			check(frag in code, "kind %d: the shader has `%s`" % [kind, frag])
 		check(("ALPHA = a;" in code) == (kind in [FighterLight.BLEND, FighterLight.ADD, FighterLight.SUB, FighterLight.MUL]),
 				"kind %d: only the blends write the alpha" % kind)
-		check("float a = t.a * alpha_scale * va;" in code and "va = COLOR.a;" in code,
+		check("float a = t.a * alpha_scale * va;" in code and "va = COLOR.a * vertex_alpha_scale;" in code,
 				"kind %d: the alpha is the texel's x the vertex's (As = At x Av, docs/formats/model.md 2.2 \"Untextured draws\")" % kind)
 		check((FighterLight.MUL_COLOUR in code) == (kind == FighterLight.MUL), "kind %d: only Cd x As drops the lit colour" % kind)
 		check(FighterLight.shader(kind) == FighterLight.shader(kind), "kind %d: the shader is shared" % kind)
@@ -1359,22 +1361,9 @@ func _textured(root: Node) -> Dictionary:
 ## `scale_bright_colours`), the lit shader, its extra passes and --light=off multiply it back.  Regression: Godot's import clips
 ## COLOR_0 at 1, so 10,874 vertices of 21 fighters drew too dark.
 func _bright_colours() -> void:
-	var arr := []
-	arr.resize(Mesh.ARRAY_MAX)
-	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
-	arr[Mesh.ARRAY_COLOR] = PackedColorArray([Color.WHITE, Color.WHITE, Color.WHITE])
 	var ops := {"body_tex_10": {"program": 1, "section": 0}, "body_tex_20": {"program": 1, "section": 0, "colour_scale": 1.5}}
 	for off in [false, true]:
-		var root := Node3D.new()
-		for n: String in ops:
-			var mat := StandardMaterial3D.new()          # no vertex colour flag: the importer's first primitives
-			mat.resource_name = n
-			var mesh := ArrayMesh.new()
-			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-			mesh.surface_set_material(0, mat)
-			var mi := MeshInstance3D.new()
-			mi.mesh = mesh
-			root.add_child(mi)
+		var root := _coloured(ops.keys(), Color.WHITE, false)      # no vertex colour flag: the importer's first primitives
 		var light := FighterLight.new()
 		if off:
 			light.unlit(root, ops)
@@ -1407,3 +1396,93 @@ func _bright_colours() -> void:
 					top = maxf(top, maxf(c.r, maxf(c.g, c.b)) * float(real.body_tex_2590.get("colour_scale", 1.0)))
 	check(absf(top - 1.8) < 0.01, "0051's +0x2590 reaches 1.8 after the import: %.2f (re-export the fighter)" % top)
 	scene.free()
+
+
+## The packet alphas above 1 (Rock's fur, 153.6 = 1.2): the export divides a material's by its op's `vertex_alpha_scale`; the lit
+## shader, --light=off and StageGlow's marks multiply it back.  Regression: Godot's import clipped 90 vertices each of 0051, 0053
+## and 0055 at 1.
+func _bright_alpha() -> void:
+	var ops := {"body_tex_10": {"program": 1, "section": 1}, "body_tex_20": {"program": 1, "section": 1, "vertex_alpha_scale": 1.25}}
+	for off in [false, true]:
+		var root := _coloured(ops.keys(), Color.WHITE, true)
+		var light := FighterLight.new()
+		if off:
+			light.unlit(root, ops)
+		else:
+			light.bind(root, ops)
+		var plain := (root.get_child(0) as MeshInstance3D).get_surface_override_material(0)
+		var bright := (root.get_child(1) as MeshInstance3D).get_surface_override_material(0)
+		if off:
+			check(is_equal_approx((plain as BaseMaterial3D).albedo_color.a, 1.0)
+					and is_equal_approx((bright as BaseMaterial3D).albedo_color.a, 1.25), "--light=off: the alpha x its scale")
+		else:
+			check(plain.get_shader_parameter("vertex_alpha_scale") == 1.0 and bright.get_shader_parameter("vertex_alpha_scale") == 1.25
+					and bright.shader.code.contains("va = COLOR.a * vertex_alpha_scale;"), "the lit shader: the vertex alpha x its scale")
+			var g := StageGlow.from_filters([{"type": 1, "cfg": [30, 40, 72, 2], "params": [0.0, 0.0, 1.0]}])
+			g.mark_model(root, light, 0)
+			var got := []
+			for mi in root.get_children():
+				for c in mi.get_children():
+					if c.has_meta(StageGlow.PASS_META):
+						var pass_mat := (c as MeshInstance3D).material_override as ShaderMaterial
+						got.append(pass_mat.get_shader_parameter("av_scale"))
+						check(pass_mat.shader.code.contains("COLOR.a * av_scale"), "the mark reads the scale")
+			check(got == [1.0, 1.0, 1.25, 1.25], "the glow's marks take the same alpha: %s" % [got])
+		root.free()
+	for id in ["0051", "0053", "0055"]:
+		var path := "res://assets/fighter_%s.glb" % id
+		if not ResourceLoader.exists(path):
+			continue
+		var scene := (load(path) as PackedScene).instantiate()
+		var real := {}
+		for n in [scene] + scene.find_children("*", "", true, false):
+			real.merge(n.get_meta("extras", {}).get("sc3_light", {}).get("materials", {}))
+		var above := 0
+		var top := 0.0
+		for mi: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
+			for s in mi.mesh.get_surface_count():
+				var k := float(real.get(mi.mesh.surface_get_material(s).resource_name, {}).get("vertex_alpha_scale", 1.0))
+				for c: Color in mi.mesh.surface_get_arrays(s)[Mesh.ARRAY_COLOR]:
+					above += int(c.a * k > 1.01)
+					top = maxf(top, c.a * k)
+		check(above > 0 and absf(top - 1.2) < 0.005, "%s's fur reaches alpha 1.2 after the import: %.3f (re-export the fighter)" % [id, top])
+		scene.free()
+
+
+## --light=off: a surface draws its vertex colours, decoded from sRGB as the stage's (BoutViewer.apply_gs_blend), whatever flag
+## Godot's importer gave its material.  Regression: 164 surfaces of the fighters (Rock's skin) and 473 of the weapons drew
+## without them, and the others' were read as linear values.
+func _unlit_vertex_colours() -> void:
+	var ops := {"body_tex_10": {"program": 1, "section": 0}}
+	var root := _coloured(ops.keys(), Color(0.5, 0.5, 0.5), false)
+	FighterLight.new().unlit(root, ops)
+	var mi := root.get_child(0) as MeshInstance3D
+	var mat := mi.get_active_material(0) as BaseMaterial3D
+	check(mat.vertex_color_use_as_albedo and mat.vertex_color_is_srgb, "the vertex colours are drawn, decoded")
+	root.free()
+	var env := _coloured(["fighter_env_10_20"], Color(0.5, 0.5, 0.5), false)      # an env pass has no op and reads no colour
+	FighterLight.new().unlit(env, ops)
+	mat = (env.get_child(0) as MeshInstance3D).get_active_material(0) as BaseMaterial3D
+	check(not mat.vertex_color_use_as_albedo and not mat.vertex_color_is_srgb, "an env pass's material keeps its flags")
+	env.free()
+
+
+## A node with one mesh node per material name, a triangle of the vertex colour `colour`; `blended`: an alpha blend.
+func _coloured(names: Array, colour: Color, blended: bool) -> Node3D:
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+	arr[Mesh.ARRAY_COLOR] = PackedColorArray([colour, colour, colour])
+	var root := Node3D.new()
+	for n: String in names:
+		var mat := StandardMaterial3D.new()
+		mat.resource_name = n
+		if blended:
+			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		mesh.surface_set_material(0, mat)
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		root.add_child(mi)
+	return root

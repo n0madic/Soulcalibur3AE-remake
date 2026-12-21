@@ -733,6 +733,28 @@ class HitShapeTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get('SC3_A5_DIR'), 'set SC3_A5_DIR to validate the real files')
 class FighterTests(unittest.TestCase):
+    def test_rock_bright_alpha(self):
+        # the fur's vertex alphas above 1 (153.6 = 1.2) go out divided by the op's `vertex_alpha_scale`, a whole number of steps of
+        # Godot's 8 bits for 1 itself; regression: its import clipped them at 1
+        for slot in ('0051', '0053', '0055'):
+            with open(os.path.join(os.environ['SC3_A5_DIR'], slot + '.bin'), 'rb') as f:
+                j, b = G.read_glb(S.fighter_gltf(f.read())[0].glb())
+            ops = next(n['extras']['sc3_light'] for n in j['nodes'] if 'sc3_light' in n.get('extras', {}))['materials']
+            above, top = 0, 0.0
+            for m in j['meshes']:
+                for p in m['primitives']:
+                    op = ops.get(j['materials'][p['material']]['name'], {})
+                    a = G.accessor_array(j, b, p['attributes']['COLOR_0'])[:, 3].astype(np.float64)
+                    self.assertLessEqual(a.max(), 1.0)
+                    if 'vertex_alpha_scale' in op:
+                        np.testing.assert_allclose(a * 255, np.round(a * 255), atol=1e-4)
+                        v = a * op['vertex_alpha_scale']
+                        above += int((v > 1.01).sum())
+                        top = max(top, v.max())
+                        self.assertTrue((np.abs(v - 1.0) < 1e-6).any())
+            self.assertEqual(above, 90, slot)
+            self.assertLess(abs(top - 1.2), 0.0024)
+
     def test_fighter_0051_bright_colours(self):
         # packet colours above 1 (128) go out divided by their material's `colour_scale` (extras.sc3_light), in whole steps of
         # Godot's 8 bits; regression: its import clipped them at 1

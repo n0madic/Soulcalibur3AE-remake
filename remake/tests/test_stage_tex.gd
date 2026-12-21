@@ -221,6 +221,19 @@ func _env_test() -> void:
 		check(msm.shader.code.contains(ShadowPass.mask_glsl()) and msm.shader.code.contains("sdw_masked(SCREEN_UV"),
 				"a Cd x As env pass is drawn before End: under the shadow mask")
 	check(mul_tex.env[0].blend == StageTex.ENV_MUL, "blend ENV_MUL")
+	# --light=off: the frame holds linear values (no GammaFrame), so the pass turns its GS result into them on the frame it lies
+	# on.  Regression: it added its gamma values as linear ones, a sheen several times too bright (Rock's skin grey blue).
+	var held := []                                # the materials replaced: one freed while its surface still names it is an error
+	for e: Dictionary in [{}, {add = true}, {mul = true, plus_cs = true}]:
+		var entry := {material = env_mat.resource_name, scale = [1.0, 1.0], dest_alpha = false, base = null, base_env = false}
+		env_mat.blend_mode = BaseMaterial3D.BLEND_MODE_MIX
+		for linear in [false, true]:
+			StageTex.new({env = [entry.merged(e)]}, linear).bind(root2)
+			held.append(mi2.get_surface_override_material(0))
+			var code: String = held[-1].shader.code
+			check(code.contains("to_linear(") == linear, "env pass %s linear %s: decodes its result" % [e, linear])
+			check(code.contains("hint_screen_texture") == (linear and not e.is_empty()),
+					"env pass %s linear %s: a blended one reads the frame, an opaque one stays opaque" % [e, linear])
 	root2.free()
 
 

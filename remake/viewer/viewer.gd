@@ -278,7 +278,7 @@ func _ready() -> void:
 	cameras.intro_track = Marshalls.base64_to_raw(str(stage_extras.get("sc3_intro_track", "")))
 	stage_anim.stage_id = _stage_id(stage_path)
 	stage_anim.bind(stage_root)
-	stage_tex = StageTex.new(stage_extras.get("sc3_stage_tex", {}))
+	stage_tex = StageTex.new(stage_extras.get("sc3_stage_tex", {}), light_off)
 	stage_tex.bind(stage_root)
 	stage_tex.link(stage_anim)
 	stage_shade = shade_stage(stage_root, stage_extras, light_off)   # after StageTex: env passes keep theirs
@@ -1558,7 +1558,7 @@ func _setup_fighter_env() -> void:
 	if env_off:
 		return
 	for r in rigs:
-		r.bind_env()
+		r.bind_env(light_off)
 	if stage_glow:                                   # their passes over the glow's AREF (StageGlow.mark_env)
 		for r in rigs:
 			stage_glow.mark_env(r.env)

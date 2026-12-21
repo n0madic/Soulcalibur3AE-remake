@@ -86,6 +86,29 @@ void fragment() {
 const ADD_SHADE := "ALBEDO *= 1.0 - sdw_alpha;"
 ## Cd x As (+ Cs) in Godot's premultiplied blend `ALBEDO + Cd x (1 - ALPHA)`: ALPHA = 1 - As, below 0 where As goes above 1.
 const MUL_ALPHA := "ALBEDO *= float(plus_cs);\n\tALPHA = 1.0 - t.a * alpha_scale;"
+## A pass over a frame of linear values (`linear`: the viewer's --light=off, whose camera has no GammaFrame and whose materials
+## write linear ones): the GS blends its stored values, r = Cs x C + Cd or Cd x As + Cs, so the pass takes Cd from the frame
+## after the opaque draws (the screen texture: its base, an opaque draw of section 0 but for the few on a blended base, which
+## it takes for what lies behind them), computes r in the GS's values and gives Godot's blend what makes it the decoded r.  An
+## opaque pass decodes its texel alone (a screen texture would make it a transparent draw).  Regression: under --light=off the
+## passes added their stored values to the linear frame, a sheen several times too bright (Rock's skin grey blue).
+const LINEAR_GLSL := """
+vec3 to_linear(vec3 g) {
+	return mix(pow((g + vec3(0.055)) / 1.055, vec3(2.4)), g / 12.92, lessThan(g, vec3(0.04045)));
+}
+
+vec3 to_stored(vec3 l) {
+	return mix(1.055 * pow(l, vec3(1.0 / 2.4)) - vec3(0.055), l * 12.92, lessThan(l, vec3(0.0031308)));
+}
+"""
+const LINEAR_SCREEN := "uniform sampler2D frame : hint_screen_texture, filter_nearest, repeat_disable;\n"
+const LINEAR_OUT := {
+	ENV_OPAQUE: "\n\tALBEDO = to_linear(ALBEDO);",
+	ENV_ADD: "\n\tvec3 cd = max(textureLod(frame, SCREEN_UV, 0.0).rgb, vec3(0.0));" +
+			"\n\tALBEDO = (to_linear(to_stored(cd) + ALBEDO * ALPHA) - cd) / max(ALPHA, 1e-3);",
+	ENV_MUL: "\n\tvec3 cd = max(textureLod(frame, SCREEN_UV, 0.0).rgb, vec3(0.0));" +
+			"\n\tALBEDO = to_linear(to_stored(cd) * (1.0 - ALPHA) + ALBEDO) - cd * (1.0 - ALPHA);",
+}
 
 var uv: Array = []                      # [{mats: [BaseMaterial3D], material, mode, cols, v: PackedFloat32Array, scale: Vector2,
 										#   node: glb node name, sphere: Vector4 (x, y, z, r) or null, index: StageAnim node or -1}]
@@ -94,13 +117,15 @@ var books: Array = []                   # [{mats, materials, frames: [Texture2D]
 var env: Array = []                     # [{material, base, dest_alpha (AD_*), scale: Vector2, shader: ShaderMaterial, add, mul,
 										#   plus_cs, alpha_scale, culled, section, blend: ENV_* (bind), glow: its glow mask or null
 										#   (StageGlow.mark_env), surfaces: [[MeshInstance3D, surface]] the pass draws on (bind)}]
+var linear := false                     # the frame holds linear values (--light=off: a camera without GammaFrame): LINEAR_OUT
 var mips: StageMips
 var tests: Array = []                   # [{materials: [String], above}] the blended descriptors' alpha tests (StageShade.CUTOFF)
 var colour_scales: Array = []           # [{material, scale}] the materials with vertex colours above 1 (StageShade.COLOUR_SCALE)
 var _shaders := {}                      # blend x 2 + culled -> Shader
 
 
-func _init(extras: Dictionary) -> void:
+func _init(extras: Dictionary, linear_frame := false) -> void:
+	linear = linear_frame
 	mips = StageMips.new(extras.get("mips", []))
 	tests = extras.get("tests", [])
 	colour_scales = extras.get("colour_scales", [])
@@ -195,6 +220,9 @@ func _env_shader(blend: int, culled := false) -> Shader:
 		if blend != ENV_OPAQUE:
 			sh.code = sh.code.replace("//MASK_GLSL", ShadowPass.mask_glsl()) \
 					.replace("//MASK_SHADE", FighterLight.MASK_SHADE % ADD_SHADE)
+		if linear:
+			sh.code = sh.code.replace("varying vec2 env_uv;\n", (LINEAR_SCREEN if blend != ENV_OPAQUE else "") + LINEAR_GLSL + "varying vec2 env_uv;\n")
+			sh.code = sh.code.insert(sh.code.rfind("}"), LINEAR_OUT[blend] + "\n")
 		if culled:
 			sh.code = sh.code.replace("cull_disabled", "cull_back")
 		_shaders[key] = sh

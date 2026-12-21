@@ -755,6 +755,7 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   (`MeteoSun`, `viewer_0008_stage0324_meteor_light.png`: far, approaching, the strike's flash).
   Colours are multiplied and blended like the GS does, in their stored gamma values: every shader writes the frame buffer's
   values and `engine/gamma_frame.gd` (`GammaFrame`, a CompositorEffect on each 3D camera) decodes the frame once after the
-  transparent pass (docs/05 3.5); with `--light=off` the stage's vertex colours are decoded as sRGB and the frame is not:
+  transparent pass (docs/05 3.5); with `--light=off` the stage's and the fighters' vertex colours are decoded as sRGB, the env passes
+  blend in the stored values and write linear ones (`StageTex.linear`), and the frame is not decoded:
   `viewer_0008_gamma_before_after.png`.
 * `assets/` and `.godot/` are generated and not part of the sources.

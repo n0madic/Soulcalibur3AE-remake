@@ -132,7 +132,7 @@ static func levelled(mat: Material) -> bool:
 ## blends with the GS's alpha test there, with levels or not (`test`: their cutoff, FighterLight.alpha_cutoff; ALPHA_TEST): a
 ## BaseMaterial3D either blends or drops fragments.  They read the vertex colours whatever the material's flag says, for the
 ## test is on As = the texel's x the vertex's alpha and Godot's importer leaves the flag off for a material that is only ever
-## its meshes' first primitive: BoutViewer.apply_gs_blend sets the stages', the fighters' keep the importer's.
+## its meshes' first primitive: BoutViewer.apply_gs_blend sets the stages', FighterLight.unlit the fighters'.
 const GODOT_SHADER := """
 shader_type spatial;
 render_mode %s;

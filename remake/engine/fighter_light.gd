@@ -21,8 +21,8 @@ extends RefCounted
 ## and an untextured draw (TME off, `white`) takes c and that alpha alone.
 ## The packet colours reach 2.0 and Godot's import clips COLOR_0 at 1: the export divides those of a material above 1 by their
 ## maximum, its op's `colour_scale` (tools/sc3_gltf.py `scale_lit_colours`), and the shader multiplies it back.  Regression:
-## 10,874 vertices of 21 fighter files drew too dark.
-## TODO: the import clips the vertex alphas too: 90 vertices of Rock's costumes at 1.2 (model.md 2.2 "As above 1") blend at 1.
+## 10,874 vertices of 21 fighter files drew too dark.  The packet alphas above 1 (90 vertices each of Rock's 0051, 0053 and
+## 0055 at 1.2, model.md 2.2 "As above 1") likewise by `vertex_alpha_scale`.
 ## The engine computes per vertex in the node's frame
 ## (light matrix = R^-1 x light); the shader does it in world space, the same dot products.  The texture is modulated in its stored
 ## gamma values and clamped like the GS (`gs_modulate`), the frame buffer's value (GammaFrame).  The env passes (program 3 / 9) keep their own
@@ -164,6 +164,7 @@ uniform float cutoff = 0.0;               // the alpha test (GS TEST_1 ATE), `al
 uniform vec2 uv_offset = vec2(0.0);       // program 5: op 8's offset x the UV scale (`step_uv`)
 uniform float alpha_scale = 1.0;          // a wide texture's (`alpha_scale` of its op): its glb alpha is the GS's byte, At = a x 255 / 128
 uniform float colour_scale = 1.0;         // the op's: the packet colours above 1 (128) = the glb's x it
+uniform float vertex_alpha_scale = 1.0;   // and the packet alphas
 varying vec3 lit;
 varying float va;                         // the vertex alpha (128 = 1): programs 0 / 1 / 2 send the packet's alpha x the node weight
 //BILLBOARD_GLSL
@@ -174,7 +175,7 @@ void vertex() {
 	}
 	UV += uv_offset;
 	COLOR.rgb *= colour_scale;
-	va = COLOR.a;
+	va = COLOR.a * vertex_alpha_scale;
 	vec3 n = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	vec3 l = ambient;
 	if (program == 0) {
@@ -353,7 +354,7 @@ static func gs_blend(mat: BaseMaterial3D) -> bool:
 ## shader's blend and depth: the GS blend's mode, a late blend's plain alpha without z (LATE_BLEND_MODES; the importer's depth
 ## pre-pass hid the layers behind it), the albedo alpha times the scale (the glb's byte gives As = a x 255 / 128 as the lit
 ## shader's `alpha_scale` does; Godot's blend takes an alpha above 1) and the back faces dropped as the lit shader's `cull_back`;
-## the glb's own material, which every instance shares, stays.  A section-0 blend keeps the importer's depth pre-pass: the lit
+## the glb's own material, which every instance shares, stays but for its vertex colour flags (below).  A section-0 blend keeps the importer's depth pre-pass: the lit
 ## shader's z write (SECTION0_DEPTH) needs its mark and redraw passes, without them its clear texels hid the fur behind Rock's.
 ## Regression: Night Terror's wings (a5/0592 .. 0597) drew their flames (`__add`, culled) as opaque sheets in the importer's blend
 ## at half their alpha, both sides, behind the depth pre-pass of the section-1 sheet over them.  Returns the surfaces given a copy.
@@ -371,7 +372,11 @@ static func gs_blend(mat: BaseMaterial3D) -> bool:
 ## alpha-tested material's is the glb's alphaCutoff, 3 / 128, Godot's own; a blend with one (its op's `above`) draws
 ## StageMips.godot's copy, which drops its fragments, in the blend and depth above.  Regression: the glb's was 2 / 128, so the
 ## texels at 2 were drawn, and a blend's test was left out.  A material with packet colours above 1 (its op's `colour_scale`; no
-## billboard's has one) draws StageMips.godot's copy too, which multiplies them back.
+## billboard's has one) draws StageMips.godot's copy too, which multiplies them back.  Every surface of `ops` with vertex colours draws
+## them, decoded from sRGB as the stage's (BoutViewer.apply_gs_blend; the flags go on the glb's own material, whose lit shader
+## reads the colours whatever they say; the env passes, without an op, read none).  Regression: Godot's importer leaves them off a material that is only ever a mesh's
+## first primitive (164 surfaces of the fighters, Rock's skin among them, and 473 of the weapons), and the others' were read as
+## linear values.
 func unlit(root: Node, ops: Dictionary) -> int:
 	StageMips.apply_ops(root, ops)
 	var made := {}
@@ -387,7 +392,10 @@ func unlit(root: Node, ops: Dictionary) -> int:
 			var op: Dictionary = ops.get(mat.resource_name, {})
 			var kind := kind_of(mat)
 			var late := kind == BLEND and int(op.get("section", 0)) != 0
-			var scale := float(op.get("alpha_scale", 1.0))
+			if not op.is_empty() and mi.mesh is ArrayMesh and (mi.mesh as ArrayMesh).surface_get_format(s) & Mesh.ARRAY_FORMAT_COLOR:
+				mat.vertex_color_use_as_albedo = true
+				mat.vertex_color_is_srgb = true
+			var scale := float(op.get("alpha_scale", 1.0)) * float(op.get("vertex_alpha_scale", 1.0))
 			var bright := float(op.get("colour_scale", 1.0))
 			var fresh := not made.has(mat)
 			var levelled := StageMips.levelled(mat)
@@ -410,8 +418,6 @@ func unlit(root: Node, ops: Dictionary) -> int:
 					copy.cull_mode = BaseMaterial3D.CULL_BACK
 				if bright != 1.0:
 					copy.set_meta(StageShade.COLOUR_SCALE, bright)
-					copy.vertex_color_use_as_albedo = true
-					copy.vertex_color_is_srgb = true
 				made[mat] = StageMips.godot(copy, StageMips.of(mat), test) if levelled or test > 0.0 or bright != 1.0 else copy
 			if fresh and op.has("uv"):
 				_animate(uv, mat.resource_name, op.uv, [made[mat]])
@@ -556,6 +562,7 @@ static func _material(mat: BaseMaterial3D, sh: Shader, kind: int, at: int, op: D
 	sm.set_shader_parameter("tex", mat.albedo_texture if mat.albedo_texture else white())
 	sm.set_shader_parameter("alpha_scale", float(op.get("alpha_scale", 1.0)))
 	sm.set_shader_parameter("colour_scale", float(op.get("colour_scale", 1.0)))
+	sm.set_shader_parameter("vertex_alpha_scale", float(op.get("vertex_alpha_scale", 1.0)))
 	sm.set_shader_parameter("mip", StageMips.of(mat))
 	sm.set_shader_parameter("clamp_max", CLAMP)
 	sm.set_shader_parameter("cutoff", alpha_cutoff(op))

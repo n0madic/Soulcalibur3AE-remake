@@ -179,18 +179,24 @@ class _Batches:
         return out
 
 
-def scale_bright_colours(batches: Iterable[_Batches], mats: dict[Any, int], skip: set[int]) -> dict[int, float]:
-    """Divide the vertex colours of every material that has one above 1 by their maximum, in place: Godot's import stores COLOR_0 in
-    8 bits, clips it at 1 and drops the fraction of a step, so the quotients are rounded to whole steps here (of a maximum up to 2
-    one step is about one unit of the GS's colour, 128 = 1).  Returns
-    {material index: maximum}, which the runtime multiplies back (extras.sc3_stage_tex.colour_scales; `scale_lit_colours`).  `skip`: the env passes'
-    materials, which draw no vertex colour."""
+def _colour_parts(batches: Iterable[_Batches], mats: dict[Any, int], skip: set[int]) -> dict[int, list[np.ndarray]]:
+    """{material index: its vertex colour arrays}, the batches' own, but for the materials of `skip`."""
     parts: dict[int, list[np.ndarray]] = collections.defaultdict(list)
     for b in batches:
         for key, d in b.data.items():
             mi = mats.get(key)
             if mi is not None and mi not in skip:
                 parts[mi] += d['col']
+    return parts
+
+
+def scale_bright_colours(batches: Iterable[_Batches], mats: dict[Any, int], skip: set[int]) -> dict[int, float]:
+    """Divide the vertex colours of every material that has one above 1 by their maximum, in place: Godot's import stores COLOR_0 in
+    8 bits, clips it at 1 and drops the fraction of a step, so the quotients are rounded to whole steps here (of a maximum up to 2
+    one step is about one unit of the GS's colour, 128 = 1).  Returns
+    {material index: maximum}, which the runtime multiplies back (extras.sc3_stage_tex.colour_scales; `scale_lit_colours`).  `skip`: the env passes'
+    materials, which draw no vertex colour."""
+    parts = _colour_parts(batches, mats, skip)
     scales = {mi: float(max(c[:, :3].max(initial=0.0) for c in cols)) for mi, cols in parts.items() if cols}
     scales = {mi: s for mi, s in scales.items() if s > 1.0}
     for mi, s in scales.items():
@@ -199,12 +205,29 @@ def scale_bright_colours(batches: Iterable[_Batches], mats: dict[Any, int], skip
     return scales
 
 
+def scale_bright_alphas(batches: Iterable[_Batches], mats: dict[Any, int], skip: set[int]) -> dict[int, float]:
+    """`scale_bright_colours` for the vertex alphas: the divisor is 255 / a whole number of steps, at least the maximum, so an alpha
+    of 1 comes back exactly (an opaque vertex of a blended layer stays opaque)."""
+    parts = _colour_parts(batches, mats, skip)
+    top = {mi: float(max(c[:, 3].max(initial=0.0) for c in cols)) for mi, cols in parts.items() if cols}
+    scales = {mi: 255.0 / np.floor(255.0 / s) for mi, s in top.items() if s > 1.0}
+    for mi, s in scales.items():
+        for c in parts[mi]:
+            c[:, 3] = np.round(c[:, 3] / s * 255) / 255
+    return {mi: float(s) for mi, s in scales.items()}
+
+
 def scale_lit_colours(g, batches: Iterable[_Batches], mats: dict[Any, int], lit: dict[str, dict]) -> None:
-    """`scale_bright_colours` of a fighter or weapon: the maximum goes to the material's constants in `lit` (extras.sc3_light, by
-    name, `light_keys`) as `colour_scale` (FighterLight).  The materials without constants are the env passes'."""
+    """`scale_bright_colours` and `scale_bright_alphas` of a fighter or weapon: the factors go to the material's constants in `lit`
+    (extras.sc3_light, by name, `light_keys`) as `colour_scale` and `vertex_alpha_scale` (FighterLight).  The materials without
+    constants are the env passes'."""
+    batches = list(batches)
     name = [m['name'] for m in g.j['materials']]
-    for mi, s in scale_bright_colours(batches, mats, {i for i, n in enumerate(name) if n not in lit}).items():
-        lit[name[mi]]['colour_scale'] = s
+    skip = {i for i, n in enumerate(name) if n not in lit}
+    for key, scales in (('colour_scale', scale_bright_colours(batches, mats, skip)),
+                        ('vertex_alpha_scale', scale_bright_alphas(batches, mats, skip))):
+        for mi, s in scales.items():
+            lit[name[mi]][key] = s
 
 
 def gs_rgba(rgba, mode):

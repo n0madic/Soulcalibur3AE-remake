@@ -209,6 +209,7 @@ uniform vec2 env_scale = vec2(1.0);
 uniform bool env_culled = false;
 uniform bool own_alpha = false;         // `mask` is the drawn texture itself (mark_model, a low AREF's env passes): its glb alpha
 										// min(2 At, 255) (tools/a2_gstx.decode_texture), At = (a + 1) >> 1 below 0x80, 0x80 at 255
+uniform float av_scale = 1.0;           // the vertex alphas' (FighterLight's `vertex_alpha_scale`)
 uniform int own_shift = 1;              // 0: a wide texture's glb alpha is At itself (FighterLight's `alpha_scale`)
 //LOD_GLSL
 //MASK_GLSL
@@ -260,7 +261,7 @@ void fragment() {
 		discard;
 	}
 	float at = gs_mask(UV, gs_lod(-VERTEX.z, mip));
-	float av = env ? 1.0 : (av_in_rgb ? COLOR.r : COLOR.a);
+	float av = env ? 1.0 : (av_in_rgb ? COLOR.r : COLOR.a * av_scale);
 	float as_ = min(floor(at * av * ALPHA + 0.01), 255.0);
 	if (as_ <= above) {
 		discard;
@@ -419,6 +420,7 @@ func _mark_model(node: Node, drawn: Dictionary, made: Dictionary, side: int) -> 
 					p.set_shader_parameter("own_alpha", true)
 					p.set_shader_parameter("own_shift", 0 if m.op.has("alpha_scale") else 1)
 					p.set_shader_parameter("av_in_rgb", false)
+					p.set_shader_parameter("av_scale", float(m.op.get("vertex_alpha_scale", 1.0)))
 					p.set_shader_parameter("billboard", FighterLight.billboard(m.op))   # placed as its draw
 				made[sm] = pair
 				marks.append({src = sm if m.op.has("uv") else null, clear = pair[0], mask = pair[1], offset = Vector3.ZERO,

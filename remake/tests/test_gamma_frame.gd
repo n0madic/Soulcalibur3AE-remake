@@ -76,7 +76,7 @@ func _compositor() -> void:
 ## themselves).  The exceptions are the two shaders of the viewer's --light=off alone, whose camera has no GammaFrame:
 ## FighterLight.UNLIT_BILLBOARD_SHADER (the billboard draws' material) and StageMips.GODOT_SHADER (Godot's material at the GS's
 ## mip level: the stage's and the fighters' mip-mapped materials); they decode their texture as the Godot materials they are
-## drawn with.
+## drawn with.  StageTex.LINEAR_GLSL, which converts the env passes' result, goes into the --light=off shaders alone (test_stage_tex.gd).
 func _shaders() -> void:
 	var count := 0
 	for dir in DIRS:

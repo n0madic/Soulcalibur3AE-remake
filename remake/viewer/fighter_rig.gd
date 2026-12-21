@@ -328,9 +328,9 @@ func bind_unlit() -> void:
 	light.unlit(node, light_ops())
 
 
-## The fighter's and weapon's env passes (env_passes); false without any.
-func bind_env() -> bool:
-	env = env_passes(node, extras, side)
+## The fighter's and weapon's env passes (env_passes); false without any.  `linear`: under --light=off (StageTex.linear).
+func bind_env(linear := false) -> bool:
+	env = env_passes(node, extras, side, linear)
 	return env != null
 
 
@@ -341,11 +341,11 @@ func bind_env() -> bool:
 ## black patches on the metal of the select's previews and the viewer's P2).  The blended passes (additive, Cd x As) take their
 ## section's render priority (FighterLight.priority) for the fighter of side `side` (0 = P1); the weapon's are named
 ## `weapon_env_..` (tools/sc3_gltf.py env_materials).
-static func env_passes(root: Node, ex: Dictionary, side := 0) -> StageTex:
+static func env_passes(root: Node, ex: Dictionary, side := 0, linear := false) -> StageTex:
 	var e: Array = ex.get("sc3_env", [])
 	if e.is_empty():
 		return null
-	var t := StageTex.new({"env": e})
+	var t := StageTex.new({"env": e}, linear)
 	StageMips.apply_ops(root, ex.get("sc3_light", {}).get("materials", {}))   # the passes' base level as FighterLight draws it
 	t.bind(root)
 	for p in t.env:
