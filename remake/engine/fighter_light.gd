@@ -35,7 +35,8 @@ const UV_PROGRAM := 5                     # the unlit program of the draws after
 enum { OPAQUE, MASK, BLEND, ADD, SUB, MUL }
 ## The extra render modes of each kind (the base is `unshaded, cull_disabled, depth_draw_opaque`): BLEND (section 0) writes
 ## the depth of every fragment it draws, those below alpha 1 too (the game's section-0 draws: ZMSK 0, TEST_1 0x50000 without an
-## alpha test, draw 25's alpha > 2 / 128 the cutoff; formats/model.md 2.2 "Draw sections"), the others are the GS equations
+## alpha test; formats/model.md 2.2 "Draw sections"; TODO: Rock's draw 25 (0051, 0053, 0055) alone tests alpha > 2 / 128, and a
+## glTF BLEND material holds no cutoff, so its transparent texels write their z here), the others are the GS equations
 ## Cs*As+Cd, Cd-Cs*As and Cd*As.  Under a section-0 blend's fragment lies what buffer set 0 drew before it, else the frame's
 ## background: sc3_frame's first draw fills the viewport's colour and z (StageBackground), and set 0 comes before the stage
 ## (model.md 2.2 "Draw sections"), whose surfaces behind the blend's z it hides.  Godot draws every opaque surface, the stage's
@@ -207,6 +208,7 @@ void fragment() {
 ## shade's factor 1 - A alone.  MUL is left as it is (the frame under it is shaded, S A (1 - its factor) short).
 const SHADED := {BLEND: "c = sdw_shade(c);", ADD: "c *= 1.0 - sdw_alpha;", SUB: "c *= 1.0 - sdw_alpha;"}
 const MASK_SHADE := "\tif (sdw_masked(SCREEN_UV, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX)) {\n\t\t%s\n\t}"
+## TODO: the GS drops alpha <= 2 (TEST_1 0x5002d: GREATER 2), this test alpha < 2 / 128, so a texel at 2 itself is drawn.
 const ALPHA_TEST := "\tif (a < cutoff) {\n\t\tdiscard;\n\t}"
 const ALPHA_OUT := ALPHA_TEST + "\n\tALPHA = a;"
 ## Cd x As takes no Cs: the multiplying kind's colour is the texel's alpha (tools/sc3_gltf.py `gs_rgba` put it in the RGB) x the

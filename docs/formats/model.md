@@ -341,7 +341,9 @@ order whatever their depths, and a section-0 blend is drawn with the opaque scen
 behind it). **Port**: `a5_parse.draw_sections` gives each draw its `section`; `sc3_gltf.light_keys` puts it into the material's
 `extras.sc3_light.materials` entry (a texture drawn in two sections gets two materials) and `env_keys` / `env_materials` into the
 env passes (`section`, `_s<n>` names); `FighterLight` draws a section-0 blend writing the depth of every fragment it draws (`depth_draw_always`: the game's draw writes
-z everywhere, TEST_1 0x50000 with no alpha test; draws 25 alone test alpha > 2 / 128, 0x5002d, the material's cutoff), its
+z everywhere, TEST_1 0x50000 with no alpha test; Rock's draw 25 (0051, 0053, 0055 and their other voice language 0231, 0233, 0235)
+alone tests alpha > 2 / 128, 0x5002d, which the port leaves out, `TODO:`s of `FighterLight` and `_depth`: a glTF `BLEND` material holds no cutoff; the layer covers about 50 pixels of a view, the
+test moves at most one of them [C data + C render; corrected 2026-12-21: "0x5002d, the material's cutoff"]), its
 shadow mask taken at its own point (it wrote its z; a late blend takes the opaque scene's behind it) [C code; corrected:
 "with the depth pre-pass (its opaque texels write depth)", the fragments below alpha 1 wrote none], and a late one without
 depth, and gives the layers the render priority `FighterLight.priority`: -7 .. -1 for
@@ -355,12 +357,20 @@ left at its old depth or a farther one; corrected 2026-12-20: they held every su
 blended layers of sections 1 / 2 included (Night Terror's wing sheet `weapon_tex_610`, 0592, the most of them); not measured again
 on the save states, `work/captures` was not at hand].  Each surface writes the depth of the faces its own draw shows
 (`render_state.gd` `_draw_culled`, the side pictures' rule of 3.2: both sides of a draw that is not `culled`), as the lit frame
-does: against that frame's own depth buffer, read after the transparent pass, 45 views of nine fighters in front of 0008 agree
-within 0.0005 of w (one step of the picture) but on 11 pixels, nearer by a section-0 alpha-tested layer's whole sheet (149 such
-draws over the fighters with their default weapons and the weapons alone; a `TODO:` of `_depth`: with the alpha test in, none is
-off). Before, every back face was dropped: 826 pixels of those views had no depth (Ivy's blade segments, Abyss's cape) and 1,005
-that of what lies behind (inside Maxi's collar) [C render: rest pose, the port's lit frame, not the game's z buffer nor a save
-state; corrected 2026-12-21: "hold the draws that write z alone", their back faces missing].
+does, and an alpha-tested layer the depth of the texels its test passes (`_depth_layer`: a copy of its lit shader that writes
+its depth in place of its colour), as the game does (TEST_1 0x5002d: ATST GREATER 2, AFAIL KEEP, a texel that fails writes
+neither the colour nor the z [C data]; the port's test, the lit frame's too, drops alpha < 2 / 128 and draws a texel at 2 itself, 7,871
+of the 146 alpha-tested textures' texels, a `TODO:` of `FighterLight`): against that frame's own depth buffer, read after the transparent pass, 85 views of
+seventeen fighters in front of 0008 agree on every pixel within 0.0005 of w (one step of the picture), and so does every one of
+the 219 alpha-tested surfaces of the 168 fighter and 233 weapon files (155 materials, all of section 0) drawn alone, seen from four sides (7 of the 900 views show nothing of it). An
+env pass writes its whole sheet's depth (every one of the DVD's 4,922: TEST_1 0x50000, no alpha test), over an alpha-tested
+surface too (0158, 0160 and 0162, whose sheet there shows no hole) [C data]. Before, every back face was dropped: 826 pixels of the
+first 45 views had no depth (Ivy's blade segments, Abyss's cape) and 1,005 that of what lies behind (inside Maxi's collar); and
+an alpha-tested layer wrote its whole sheet's, the holes of its texture too: 11 pixels of those views and 645 of the other 40
+(0051, 0083, 0085, 0156, 0158, 0160, 0162, 0182) nearer than the lit frame's or over nothing [C render: rest pose, the port's lit
+frame, not the game's z buffer nor a save state; corrected 2026-12-21: "hold the draws that write z alone", their back faces
+missing; corrected 2026-12-21: "but on 11 pixels, nearer by a section-0 alpha-tested layer's whole sheet (149 such draws ...)",
+which counted materials, the fighters' default weapons' alone among the weapons'].
 
 **Section 2: the EE's triangles** [C code (B03 = A10 for every function named here) + C state + C data, 2026-11-28]: the
 section-2 lists are not drawn by VU1. The tuple `(5, 0x605)` before them calls FUN_00108800(6): bit 1 sends the draw stream's
@@ -549,15 +559,16 @@ meshes are the fighters' and take back their own materials; not on a save state]
 As about 0.97) stays his; its pixels lie below the port pictures' alpha 255 [C render: rest pose, eight fighters in front of
 0008 in three views at the render's supersampling, and every such layer of four fighters alone; not on a save state]. The
 multiplying env passes still draw their whole sheets (up to 4 of Night Terror's pixels of a view; a `TODO:`), and the floors of
-`SC3_STATE_RENDER` were measured on the sheets. Its depth pictures drop the same faces (2.2 "Draw
-sections") and still write a section-0 alpha-tested layer's depth over its whole sheet (a `TODO:` of `_depth`). It leaves
+`SC3_STATE_RENDER` were measured on the sheets. Its depth pictures drop the same faces and test the same texels' alpha (2.2
+"Draw sections"). It leaves
 the billboards out of its depth pictures with every other draw of sections 1 / 2: they write no z (2.2 "Draw sections")
 [corrected 2026-12-20: "Not drawn: the flat and depth pictures of `tests/render_state.gd`"; corrected 2026-12-20: "The side
 pictures of `tests/render_state.gd` draw them turned the same way, in the side's colour"; corrected 2026-12-20: "57 .. 606 of
 them", "the port's flames over the empty frame, which its port pictures mark with alpha 255"; corrected 2026-12-20: "The
 side pictures still draw the add / sub draws that are no billboards as whole sheets in the side's colour"; corrected
 2026-12-21: "which `_flat` still draws as whole sheets, as the alpha-tested ones"; corrected 2026-12-21: "The side colour's
-own material still culls the back faces that the lit shader of an opaque surface draws"].
+own material still culls the back faces that the lit shader of an opaque surface draws"; corrected 2026-12-21: "and still write
+a section-0 alpha-tested layer's depth over its whole sheet"].
 Draw entries with `w0 = 0x0089080b` repeat the geometry of the previous entry with one shared descriptor: the sphere env map pass of 2.2.
 The pass is told by its program, not by w0 [C data, 2026-11-27; corrected: the exporter matched `0x0089080b` only]: 13 passes of
 weapons 0384, 0424, 0425, 0481, 0483, 0484, 0487, 0535 and 0561 have `w0 = 0x0489080b` (op 0x0b's mode bit 2) and program 9, the env

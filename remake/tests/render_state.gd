@@ -17,8 +17,8 @@ extends SceneTree
 ## where they cover the pixel, _flat; the state's stage drawn in
 ## STAGE_COLOUR in front of them where the game's stage hides them, _stage),
 ## <state>_depth_<age>.png (each fighter pixel's view depth w in 16 bits, R high and G low byte over 0 .. DEPTH_RANGE, B 255,
-## of the draws that write the game's z, both sides of a surface the game does not cull: the depth the game's effects are tested
-## against, tools/draw_records.py; the blended layers of sections 1 / 2 write none, _depth); the port and nored pictures carry the fighters' shadows
+## of the draws that write the game's z, both sides of a surface the game does not cull, the texels an alpha test passes: the
+## depth the game's effects are tested against, tools/draw_records.py; the blended layers of sections 1 / 2 write none, _depth); the port and nored pictures carry the fighters' shadows
 ## (ShadowPass on the state's volumes as that age's frame drew them, its eased values taken back from the saved ones,
 ## ShadowState.volumes, without those the GS drops, ShadowVolumes.gs_kept);
 ## A state outside the bout (the extract's `flow_scene`: the title) draws its stage alone.
@@ -47,16 +47,11 @@ const BUKI_SLOT := 0x17                   # buki_1: the weapon's skinned part's 
 const EE_HUGE := 1e30                     # matrix elements this large are the EE's largest float (_huge)
 const DEPTH_RANGE := 32.0                 # the depth pictures' w at 0xffff (tools/draw_records.py DEPTH_RANGE)
 # the view depth w (engine view z = -Godot's view z) in 16 bits: the bytes as frame-buffer values (GammaFrame)
-const DEPTH_SHADER := """
-shader_type spatial;
-render_mode unshaded;
-uniform float range = 32.0;
-void fragment() {
-	float v = floor(clamp(-VERTEX.z / range, 0.0, 1.0) * 65535.0 + 0.5);
+const DEPTH_UNIFORM := "uniform float range = 32.0;"
+const DEPTH_ALBEDO := """	float v = floor(clamp(-VERTEX.z / range, 0.0, 1.0) * 65535.0 + 0.5);
 	float hi = floor(v / 256.0);
-	ALBEDO = vec3(hi / 255.0, (v - hi * 256.0) / 255.0, 1.0);
-}
-"""
+	ALBEDO = vec3(hi / 255.0, (v - hi * 256.0) / 255.0, 1.0);"""
+const DEPTH_SHADER := "shader_type spatial;\nrender_mode unshaded;\n" + DEPTH_UNIFORM + "\nvoid fragment() {\n" + DEPTH_ALBEDO + "\n}\n"
 # a draw a picture leaves out (the side pictures' add / sub draws, _flat; the depth pictures' draws without z, _depth; the
 # port pictures' alpha pass's add / sub draws, _cover): no colour, no depth
 const NONE_SHADER := """
@@ -67,14 +62,14 @@ void fragment() {
 }
 """
 const LIT_ALBEDO := "\tALBEDO = c;"      # FighterLight.SHADER's colour out and an alpha-blended kind's alpha out (ALPHA_OUT),
-const LIT_ALPHA := "\n\tALPHA = a;"       # which the side pictures' layers replace (_side_layer)
+const LIT_ALPHA := "\n\tALPHA = a;"       # which the side and depth pictures' layers replace (_layer_copy)
 const BLEND_CUT := 0.5                    # an alpha-blended layer owns its pixel in the side pictures from As 64 / 128 on
 
 const LIT_META := &"render_state_lit"     # a mesh's own surface overrides while a picture draws it per surface (_draw_culled)
 const CULL_MODES := {BaseMaterial3D.CULL_BACK: "cull_back", BaseMaterial3D.CULL_FRONT: "cull_front",
 		BaseMaterial3D.CULL_DISABLED: "cull_disabled"}   # a BaseMaterial3D cull mode -> a shader's render_mode word
 
-static var _side_shaders := {}            # a FighterLight lit shader -> its side picture's copy (_side_layer)
+static var _layer_shaders := {}           # [a FighterLight lit shader, the uniform its copy adds] -> the copy (_layer_copy)
 static var _render_mode: RegEx            # a shader's render_mode list (_cull_of)
 var failures := 0
 var _lit_tex: StageTex                    # the lit stage's env passes (_stage with flat false): StageGlow.mark_env
@@ -438,11 +433,9 @@ static func _flat(rig: Dictionary, on: bool) -> void:
 	var layers := {}                      # an alpha-tested / alpha-blended layer's lit material -> its side material
 	if on:
 		none = _shader_material(NONE_SHADER)
-		var light: FighterLight = rig.get("light")
-		for m in (light.mats if light else []):
-			if m.role == FighterLight.DRAW and int(m.kind) in [FighterLight.MASK, FighterLight.BLEND]:
-				layers[m.sm] = null
+		layers = _layers_of(rig, [FighterLight.MASK, FighterLight.BLEND])
 	var side_mat := func(cull: int) -> Material: return _side_mat(sides, cull, colour)
+	var side_layer := func(lit: ShaderMaterial) -> Material: return _side_layer(lit, colour)
 	for n in _meshes(rig):
 		var mi := n as MeshInstance3D
 		if not on:
@@ -451,15 +444,43 @@ static func _flat(rig: Dictionary, on: bool) -> void:
 			continue
 		if _all_of(n, rig.draws.add_sub):
 			n.material_override = none
+		elif not _draw_layer(n, layers, side_layer):
+			_draw_culled(n, side_mat)
+
+
+## The lit materials (FighterLight `bind`'s draws) of the fighter's and its weapon's layers of the kinds `kinds`, each -> null
+## (`_draw_layer` puts its copy there).
+static func _layers_of(rig: Dictionary, kinds: Array) -> Dictionary:
+	var out := {}
+	var light: FighterLight = rig.get("light")
+	for m in (light.mats if light else []):
+		if m.role == FighterLight.DRAW and int(m.kind) in kinds:
+			out[m.sm] = null
+	return out
+
+
+## `n` drawn in the copy `copy_of` (its lit ShaderMaterial -> Material) makes of its lit material, one copy per material in
+## `layers` (`_layers_of`); false, `n` as it was, when it is no instance of one such layer (DrawLayers.split gives every layer
+## an instance of its own; one among other surfaces is logged) or its shader gives no copy.
+static func _draw_layer(n: GeometryInstance3D, layers: Dictionary, copy_of: Callable) -> bool:
+	var mi := n as MeshInstance3D
+	if mi == null or mi.mesh == null:
+		return false
+	var count := mi.mesh.get_surface_count()
+	for s in count:
+		var lit := _lit(mi, s)
+		if not layers.has(lit):
 			continue
-		var lit: Material = _lit(mi, 0) if mi and mi.mesh and mi.mesh.get_surface_count() == 1 else null
-		if lit != null and layers.has(lit):
-			if layers[lit] == null:
-				layers[lit] = _side_layer(lit as ShaderMaterial, colour)
-			if layers[lit] != null:
-				n.material_override = layers[lit]
-				continue
-		_draw_culled(n, side_mat)
+		if count > 1:
+			push_error("render_state: %s draws a layer (%s) among its %d surfaces" % [mi.name,
+					mi.mesh.surface_get_material(s).resource_name, count])
+			return false
+		if layers[lit] == null:
+			layers[lit] = copy_of.call(lit)
+		if layers[lit] != null:
+			n.material_override = layers[lit]
+		return layers[lit] != null
+	return false
 
 
 ## `n` drawn in `mat_of`'s material (a BaseMaterial3D cull mode -> Material) that drops the faces its own draw drops
@@ -539,26 +560,46 @@ static func _cull_of(m: Material) -> int:
 ## takes the pixels where it covers what lies behind it more than that shows through, its texels that pass an alpha test
 ## too, and keeps the lit draw's pass, order (render priority) and depth: a section-0 blend's faint fragment writes its z
 ## and hides what lies behind it as in the game, a late blend draws over the layers drawn before it whatever their depth.
-## `lit`'s uniforms copied; null (logged) for a shader without the colour out.
 ## Regression (the cut by discarding, the copy opaque): a section-0 blend took its strong fragments behind its own faint
 ## ones (Night Terror's body_tex_1510: 342 pixels in a front view).
 static func _side_layer(lit: ShaderMaterial, colour: Color) -> ShaderMaterial:
-	var sh: Shader = _side_shaders.get(lit.shader)
-	if sh == null:
+	var m := _layer_copy(lit, "uniform vec3 side_colour;", {LIT_ALBEDO: "\tALBEDO = side_colour;",
+			LIT_ALPHA: "\n\tALPHA = a < %.4f ? 0.0 : 1.0;" % BLEND_CUT})
+	if m != null:
+		m.set_shader_parameter("side_colour", Vector3(colour.r, colour.g, colour.b))
+	return m
+
+
+## The depth picture's material of an alpha-tested layer drawn in `lit` (FighterLight's lit shader): a copy of that shader that
+## writes its view depth (DEPTH_ALBEDO) in place of its colour, so the texels its alpha test drops write none, as in the game
+## (TEST_1 0x5002d: ATST GREATER 2, AFAIL KEEP: neither the colour nor the z), and it drops the faces the lit draw drops.
+static func _depth_layer(lit: ShaderMaterial) -> ShaderMaterial:
+	var m := _layer_copy(lit, DEPTH_UNIFORM, {LIT_ALBEDO: DEPTH_ALBEDO})
+	if m != null:
+		m.set_shader_parameter("range", DEPTH_RANGE)
+	return m
+
+
+## A copy of `lit` (FighterLight's lit shader of an alpha-tested or alpha-blended layer) with the lines `swaps` replaced and
+## the uniform `uniform` added, `lit`'s uniforms and render priority taken over and none of its passes; null (logged) for a
+## shader without the colour out.
+static func _layer_copy(lit: ShaderMaterial, uniform: String, swaps: Dictionary) -> ShaderMaterial:
+	var key := [lit.shader, uniform]
+	if not _layer_shaders.has(key):
 		var code := lit.shader.code
 		if not LIT_ALBEDO in code:
 			push_error("render_state: a lit shader without its colour out (%s)" % lit.shader.resource_path)
 			return null
-		sh = Shader.new()
-		sh.code = code.replace("shader_type spatial;", "shader_type spatial;\nuniform vec3 side_colour;") \
-				.replace(LIT_ALBEDO, "\tALBEDO = side_colour;") \
-				.replace(LIT_ALPHA, "\n\tALPHA = a < %.4f ? 0.0 : 1.0;" % BLEND_CUT)
-		_side_shaders[lit.shader] = sh
+		code = code.replace("shader_type spatial;", "shader_type spatial;\n" + uniform)
+		for line: String in swaps:
+			code = code.replace(line, swaps[line])
+		var sh := Shader.new()
+		sh.code = code
+		_layer_shaders[key] = sh
 	var m := ShaderMaterial.new()
-	m.shader = sh
+	m.shader = _layer_shaders[key]
 	for u: Dictionary in lit.shader.get_shader_uniform_list():
 		m.set_shader_parameter(u.name, lit.get_shader_parameter(u.name))
-	m.set_shader_parameter("side_colour", Vector3(colour.r, colour.g, colour.b))
 	m.render_priority = lit.render_priority
 	return m
 
@@ -566,26 +607,28 @@ static func _side_layer(lit: ShaderMaterial, colour: Color) -> ShaderMaterial:
 ## Every mesh of the fighter and its weapon drawn as its view depth (DEPTH_SHADER) where it writes the game's z, each surface
 ## without the faces its own draw drops (`_draw_culled`, as in the side pictures: the lit shader draws both sides of a surface
 ## whose op is not culled); a draw of sections 1 / 2 (`draws_of` zless, the billboards among them) draws nothing there
-## (NONE_SHADER), a billboard draw that writes z (none on the DVD) is turned to the camera (`_turned`).  `_flat` with `on` false
-## gives the own materials back.  Regression: the depth pictures held the blended layers of sections 1 / 2, whose pixels the
+## (NONE_SHADER), a billboard draw that writes z (none on the DVD) is turned to the camera (`_turned`), an alpha-tested layer
+## (FighterLight's MASK kind) writes the depth of the texels its test passes (`_depth_layer`), a section-0 blend and an env pass
+## that of their whole sheets, as the game's (TEST_1 0x50000).  `_flat` with `on` false gives the own materials back.  Regression: the depth pictures held the blended layers of sections 1 / 2, whose pixels the
 ## game's effects and shadow volumes are not tested against (model.md 2.2 "Draw sections"), and dropped every back face (Godot's
 ## default cull_back): a back face seen past a fighter's edges or through its openings gave the depth of what lies behind it, or
-## none, and an effect between the two was drawn over it.
-## TODO: a section-0 alpha-tested layer writes its depth over its whole sheet here, its alpha test left out (the lit draw
-## discards the texels below its cutoff; _side_layer's copy of the lit shader would give that): 11 pixels nearer than the lit
-## frame's own depth buffer in 45 views of nine fighters in front of 0008 at rest, the only ones that differ from it.
+## none, and an effect between the two was drawn over it; an alpha-tested layer wrote its whole sheet's depth, the holes
+## of its texture too, and hid an effect behind them.
+## TODO: Rock's section-0 blend with an alpha test (0051, 0053, 0055 draw 25) writes its whole sheet's depth here as its lit
+## draw does (the TODO of FighterLight KIND_MODES); once that takes the cutoff, its layer belongs in `layers` too.
 static func _depth(rig: Dictionary) -> void:
 	var turned := _shader_material(_turned(DEPTH_SHADER))
 	var none := _shader_material(NONE_SHADER)
 	turned.set_shader_parameter("range", DEPTH_RANGE)
 	var depths := {}                      # a cull mode -> the depth material that drops those faces (_depth_mat)
 	var depth_mat := func(cull: int) -> Material: return _depth_mat(depths, cull)
+	var layers := _layers_of(rig, [FighterLight.MASK])   # an alpha-tested layer's lit material -> its depth material
 	for n in _meshes(rig):
 		if _all_of(n, rig.draws.zless):
 			n.material_override = none
 		elif _all_of(n, rig.draws.billboard):
 			n.material_override = turned
-		else:
+		elif not _draw_layer(n, layers, _depth_layer):
 			_draw_culled(n, depth_mat)
 
 

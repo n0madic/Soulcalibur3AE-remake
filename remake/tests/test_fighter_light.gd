@@ -861,7 +861,7 @@ func _unlit_billboard() -> void:
 ## blend's alpha 1 from As BLEND_CUT on and 0 below, a section-0 blend's z written as its lit draw's and none of its passes);
 ## in the depth picture the aura (section 1: the game
 ## writes no z for it, model.md 2.2 "Draw sections") draws nothing, the body and the section-0 layers their depth, each surface
-## without the faces its own draw drops (`_depth_culls`); the env passes of sections 1 / 2 write
+## without the faces its own draw drops (`_depth_culls`), an alpha-tested one where its test passes (`_depth_mask`); the env passes of sections 1 / 2 write
 ## no z either; a billboard of section 0 (none on the DVD) is turned in the depth picture; the own materials come back; the
 ## port pictures' alpha pass (`_cover`) draws nothing of the add / sub draws (`add_sub_of`: the aura, a plain add layer
 ## without an op entry, an env pass bound to add) and the body, a multiplying layer, an alpha-blended layer and an opaque env
@@ -874,14 +874,15 @@ func _unlit_billboard() -> void:
 ## from Godot's blend_add / blend_sub (the add layers over the empty frame 255: the flames, Night
 ## Terror's wing; the add env passes' half-covered base pixels 255; the surface behind a sub layer below 255), and the side
 ## colour's and the depth pictures' materials dropped the back faces the lit shader draws (port alpha 255 and no side past the
-## fighter's edges; the depth of what lies behind them, or none).
+## fighter's edges; the depth of what lies behind them, or none), and an alpha-tested layer wrote its whole sheet's depth, the
+## holes of its texture too.
 func _state_pictures() -> void:
 	var root := _billboard_root()
 	var mi := root.get_child(0) as MeshInstance3D
 	var am := mi.mesh as ArrayMesh
 	var tex := ImageTexture.create_from_image(Image.create(2, 2, false, Image.FORMAT_RGBA8))
 	for n in ["body_tex_20__add", "body_tex_30__mul", "body_tex_40", "body_env_a", "body_env_o", "body_tex_50", "body_tex_60",
-			"body_tex_70", "body_env_oc", "body_tex_90"]:
+			"body_tex_70", "body_env_oc", "body_tex_90", "body_tex_80"]:
 		var arr := []
 		arr.resize(Mesh.ARRAY_MAX)
 		arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
@@ -890,9 +891,9 @@ func _state_pictures() -> void:
 		m.resource_name = n
 		m.albedo_texture = tex
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA   # every layer of its own, as the DVD's env passes
-		if n == "body_tex_50":                               # an alpha test
+		if n in ["body_tex_50", "body_tex_80"]:              # an alpha test, the second one's op culled
 			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-			m.alpha_scissor_threshold = 0.3
+			m.alpha_scissor_threshold = 0.3 if n == "body_tex_50" else 0.6
 		elif n == "body_tex_70":                             # the body's second opaque surface, culled
 			m.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 		elif n == "body_tex_90":                             # a layer without an op: its glb material, both sides
@@ -908,16 +909,17 @@ func _state_pictures() -> void:
 	var ops := {"body_tex_10": {program = 1, section = 0}, "body_tex_1a90__sub": {program = 5, section = 1, billboard = true},
 			"body_tex_30__mul": {program = 1, section = 1}, "body_tex_40": {program = 1, section = 1, alpha_scale = 1.5},
 			"body_tex_50": {program = 1, section = 0}, "body_tex_60": {program = 1, section = 0},
-			"body_tex_70": {program = 1, section = 0, culled = true}}
+			"body_tex_70": {program = 1, section = 0, culled = true},
+			"body_tex_80": {program = 1, section = 0, culled = true, alpha_scale = 1.5}}
 	var fl := FighterLight.new()
 	fl.bind(root, ops, 1)
 	var env_entry := {base = null, dest_alpha = false, base_env = false, scale = [1.0, 1.0]}
 	var env := FighterRig.env_passes(root, {sc3_light = {materials = ops}, sc3_env = [env_entry.merged({material = "body_env_a",
 			add = true}), env_entry.merged({material = "body_env_o"}), env_entry.merged({material = "body_env_oc", culled = true})]},
 			1)
-	check(layers.size() == 10 and env != null and env.env.size() == 3 and int(env.env[0].blend) == StageTex.ENV_ADD
+	check(layers.size() == 11 and env != null and env.env.size() == 3 and int(env.env[0].blend) == StageTex.ENV_ADD
 			and int(env.env[1].blend) == StageTex.ENV_OPAQUE and int(env.env[2].blend) == StageTex.ENV_OPAQUE,
-			"ten layers, an add and two opaque env passes (%s)" % [layers.keys()])
+			"eleven layers, an add and two opaque env passes (%s)" % [layers.keys()])
 	var body_s := {}                                         # glb material name -> its surface of the body's instance
 	for s in mi.mesh.get_surface_count():
 		body_s[mi.mesh.surface_get_material(s).resource_name] = s
@@ -990,6 +992,8 @@ func _state_pictures() -> void:
 		check(none != null and "discard;" in none.shader.code and "depth_draw_never" in none.shader.code,
 				"the aura writes no depth (section 1), %s" % when)
 		_depth_culls(mi, body_s, layers, [lit_both, lit_back], when)
+		_depth_mask(layers["body_tex_50"], "cull_disabled", 0.3, 1.0, when)
+		_depth_mask(layers["body_tex_80"], "cull_back", 0.6, 1.5, when)
 		check(_depth_cull(empty.material_override) == "cull_back", "a mesh without surfaces in the depth material, %s" % when)
 		RenderState._flat(rig, false)
 		check(mi.material_override == null and layer.material_override == null
@@ -998,6 +1002,9 @@ func _state_pictures() -> void:
 				and mi.get_surface_override_material(body_s.get("body_tex_70", 0)) == lit_back and lit_back.next_pass != null
 				and not mi.has_meta(RenderState.LIT_META),
 				"the body's own lit materials back on their surfaces, passes and all, %s" % when)
+		check(layers["body_tex_50"].material_override == null and lit_mask != null and lit_mask.next_pass != null
+				and layers["body_tex_50"].get_surface_override_material(0) == lit_mask,
+				"the alpha-tested layer's own lit material back, its redraw pass along, %s" % when)
 	var env_a := layers.get("body_env_a") as MeshInstance3D
 	var env_sm := env_a.get_surface_override_material(0) if env_a else null
 	check(env_sm is ShaderMaterial and "env_tex" in (env_sm as ShaderMaterial).shader.code, "the add env pass in its env shader")
@@ -1068,11 +1075,36 @@ func _depth_culls(mi: MeshInstance3D, body_s: Dictionary, layers: Dictionary, li
 			"the body's surfaces write the depth of the faces their lit draws show, %s" % when)
 	check(kept.size() == 2 and kept[body_s.get("body_tex_10", 0)] == lit[0] and kept[body_s.get("body_tex_70", 0)] == lit[1],
 			"the body's lit materials kept while it writes its depth, %s" % when)
-	for n in ["body_env_o", "body_tex_50", "body_tex_60", "body_tex_90"]:
+	for n in ["body_env_o", "body_tex_60", "body_tex_90"]:
 		check(_depth_cull(layers[n].material_override) == "cull_disabled",
 				"%s writes the depth of both its sides, as its own draw, %s" % [n, when])
 	check(_depth_cull(layers["body_env_oc"].material_override) == "cull_back",
 			"the culled env pass writes no depth of its back faces, %s" % when)
+
+
+## `_state_pictures`' depth picture of an alpha-tested section-0 layer: a copy of its lit shader that writes its depth in
+## place of its colour (`_depth_layer`), with its alpha test (cutoff `cut`), its culling `cull` and its uniforms, without the lit
+## draw's redraw pass.
+func _depth_mask(layer: MeshInstance3D, cull: String, cut: float, scale: float, when: String) -> void:
+	var lit := layer.get_surface_override_material(0) as ShaderMaterial
+	var sm := layer.material_override as ShaderMaterial
+	var code := sm.shader.code if sm else ""
+	var frag := code.get_slice("void fragment()", 1)
+	var at_test := frag.find("if (a < cutoff) {\n\t\tdiscard;")
+	check(sm != null and sm != lit and "float v = floor(clamp(-VERTEX.z / range" in frag and "ALBEDO = vec3(hi / 255.0" in frag
+			and "ALBEDO = c;" not in frag and "ALPHA" not in frag and at_test > 0 and "uniform float range" in code
+			and sm.get_shader_parameter("range") == RenderState.DEPTH_RANGE,
+			"%s writes its depth where its alpha test passes alone, %s" % [layer.name, when])
+	check(sm != null and lit != null and is_equal_approx(lit.get_shader_parameter("cutoff"), cut)
+			and is_equal_approx(lit.get_shader_parameter("alpha_scale"), scale)
+			and sm.get_shader_parameter("cutoff") == lit.get_shader_parameter("cutoff")
+			and sm.get_shader_parameter("alpha_scale") == lit.get_shader_parameter("alpha_scale")
+			and sm.get_shader_parameter("tex") == lit.get_shader_parameter("tex")
+			and sm.get_shader_parameter("mip") == lit.get_shader_parameter("mip"),
+			"%s tests its lit draw's texels (cutoff, alpha scale, texture, level) in the depth picture, %s" % [layer.name, when])
+	check(sm != null and cull in code and lit != null and cull in lit.shader.code and sm.next_pass == null
+			and lit.next_pass != null and "ALBEDO = c;" in lit.shader.code,
+			"%s drops its lit draw's faces (%s), none of its passes along, its lit shader as it was, %s" % [layer.name, cull, when])
 
 
 ## The cull mode of a depth picture's material (DEPTH_SHADER over DEPTH_RANGE), "" for any other material.
