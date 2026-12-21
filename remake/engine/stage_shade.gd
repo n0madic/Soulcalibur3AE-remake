@@ -25,6 +25,8 @@ extends RefCounted
 ## The alpha test (TEST_1 0x5002d: the GS draws As > 2) drops the fragments below `alpha_cutoff`, a blend's too.
 ## Under --light=off (`bind_unlit`) the stage keeps Godot's materials, those with the game's levels and the blends with an alpha
 ## test in StageMips.godot's copy.
+## TODO: the glb's vertex colours reach 2.0 (stage-geometry.md 4.2), but Godot's import keeps them in 8 bits, clipped at 1: 194,571
+## of the 65 stages' 3,513,587 vertices are darker than their colours, lit or not.
 
 const BRIGHTNESS := 1.0                   # the stage model's context entry type 8 in a bout (1.0000001 -> 1 on 0216 [C capture])
 const CUTOFF := "sc3_cutoff"              # a tested blend's material meta: its `alpha_cutoff` (StageTex.bind)
@@ -87,6 +89,8 @@ void fragment() {
 const BLEND := {BaseMaterial3D.BLEND_MODE_MIX: "blend_mix", BaseMaterial3D.BLEND_MODE_ADD: "blend_add",
 		BaseMaterial3D.BLEND_MODE_SUB: "blend_sub", BaseMaterial3D.BLEND_MODE_MUL: "blend_mul"}
 ## Cd x As: the texel's alpha (in the RGB, tools/sc3_gltf.py `gs_rgba`) x the vertex alpha, as the fighters' (FighterLight.MUL_COLOUR).
+## TODO: the stage export puts that vertex alpha into the colours' RGB, with alpha 1 (sc3_gltf.stage_gltf `colour_uv`), so COLOR.a
+## leaves it out: ten surfaces of 0054, 0061, 0324, 0331, 0372 and 0660 (0372's floor shadow).
 const MUL_COLOUR := "\tc = min(t.rgb * COLOR.a, vec3(1.0));"
 const DEPTH := {BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY: "depth_draw_opaque", BaseMaterial3D.DEPTH_DRAW_ALWAYS: "depth_draw_always",
 		BaseMaterial3D.DEPTH_DRAW_DISABLED: "depth_draw_never"}
@@ -248,9 +252,15 @@ func sync() -> void:
 ## drop fragments for; the others keep theirs (a descriptor without levels: its glb sampler has none, Godot reads the
 ## base level as the GS does), and so do the surfaces with an override (StageTex's env passes).  `sync` keeps the copies'
 ## texture and offset (the flip-books, op 8).  Regression: under --light=off the 670 mip-mapped stage materials read the level
-## Godot picks from the screen derivatives, trilinear.  Returns the count of materials.
+## Godot picks from the screen derivatives, trilinear.  The opaque materials draw in the order of their first use in the stream
+## (their render priorities; `root`'s nodes and their surfaces are in its order): of two opaque draws at one depth the GS shows
+## the later one (ZTST GEQUAL, stage-geometry.md 4.1 "Coplanar opaque draws"), Godot the one its shader's and material's ids
+## put last, which gave 0660 the rubble under its floor's tiles.  Returns the count of materials with a copy.
+## TODO: the lit materials (`bind`) leave such pairs to Godot's order: 0660's floor is right when the stage is the first one
+## loaded, and showed the rubble when the 58 stages before it in the file order were loaded first.
 func bind_unlit(root: Node) -> int:
 	var made := {}
+	var opaque := {}                       # the opaque source materials met so far
 	for mi: MeshInstance3D in ([root] if root is MeshInstance3D else []) + root.find_children("*", "MeshInstance3D", true, false):
 		if mi.mesh == null:
 			continue
@@ -258,13 +268,15 @@ func bind_unlit(root: Node) -> int:
 			var mat := mi.mesh.surface_get_material(s) as BaseMaterial3D
 			if mat == null or mi.get_surface_override_material(s) != null:
 				continue
+			if mat.transparency in [BaseMaterial3D.TRANSPARENCY_DISABLED, BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR] \
+					and not opaque.has(mat):
+				mat.render_priority = mini(Material.RENDER_PRIORITY_MIN + opaque.size(), Material.RENDER_PRIORITY_MAX)
+				opaque[mat] = true
 			var test: float = mat.get_meta(CUTOFF, 0.0)
 			if not StageMips.levelled(mat) and test == 0.0:
 				continue
 			if not made.has(mat):
 				made[mat] = StageMips.godot(mat, StageMips.of(mat), test)
-				if test > 0.0:                          # it reads the vertex colours: decoded, as apply_gs_blend's flagged ones
-					(made[mat] as ShaderMaterial).set_shader_parameter("srgb_colour", true)
 				mats.append({src = mat, sm = made[mat], tex = mat.albedo_texture, offset = mat.uv1_offset, godot = true})
 			mi.set_surface_override_material(s, made[mat])
 	return made.size()

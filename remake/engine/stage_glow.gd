@@ -454,7 +454,7 @@ func _mark(node: Node, by_name: Dictionary, made: Dictionary) -> void:
 				drawn = src
 			if not made.has(drawn):
 				var w: Dictionary = by_name[src.resource_name]
-				var pair := _alpha_pair(drawn, w.tex, StageMips.of(src), w.above, true)
+				var pair := _alpha_pair(drawn, w.tex, StageMips.of(src), w.above, true, 0)   # among the stage's blended layers
 				for sm in pair:
 					sm.set_shader_parameter("uv_scale", src.uv1_scale)
 					sm.set_shader_parameter("uv_offset", src.uv1_offset)

@@ -566,28 +566,27 @@ static func shade_stage(stage_root: Node, stage_extras: Dictionary, off: bool) -
 	return shade
 
 
-## TODO: under --light=off 4,562 surfaces of the stages (1,851 opaque, 307 alpha-tested, 2,404 blended, 1,253 of these with
-## vertex alphas below 1) draw without their vertex colours: Godot 4.7's importer sets vertex_color_use_as_albedo on a
-## primitive's material only when an earlier primitive of the same mesh has COLOR_0, so not on a material that is only ever a
-## first one.  The lit shaders read the colours themselves, and so does StageMips.godot's copy of a blend with an alpha test.
+## What the glb importer leaves off the materials of the stage under `node`: the GS blends glTF cannot express
+## (FighterLight.gs_blend, by the name's suffix, tools/sc3_gltf.py stage_material) and the vertex colours, which every surface
+## that has them draws.  The baked lighting (1 = 128) modulates the texels in their gamma values on the GS; decoding the colour
+## as sRGB makes Godot's linear product match it (exact for a power curve, close for sRGB's).  The lit shaders read the colours
+## whatever the flags say, so these show under --light=off.  Regression: Godot 4.7's importer sets vertex_color_use_as_albedo on
+## a primitive's material only when an earlier primitive of the same mesh has COLOR_0, so a material that is only ever a first
+## one drew without its colours there: 5,911 surfaces of the 65 stages, 4,566 of them with colours other than white.
 static func apply_gs_blend(node: Node) -> void:
 	var mi := node as MeshInstance3D
-	if mi and mi.mesh:
-		for i in mi.mesh.get_surface_count():
-			var mat := mi.mesh.surface_get_material(i) as BaseMaterial3D
+	var mesh := mi.mesh as ArrayMesh if mi else null
+	if mesh:
+		for i in mesh.get_surface_count():
+			var mat := mesh.surface_get_material(i) as BaseMaterial3D
 			if mat == null:
 				continue
-			if mat.resource_name.begins_with("stage_untextured"):
-				# draws without a texture bind (tools/sc3_gltf.py): vertex colours only (0291's rings are white with alpha
-				# 0.1 .. 0), which the importer leaves off for a mesh's first primitive
+			if mat.resource_name == "stage_untextured_blend":      # a blended draw without a texture bind (0291's rings)
+				mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			if mesh.surface_get_format(i) & Mesh.ARRAY_FORMAT_COLOR:
 				mat.vertex_color_use_as_albedo = true
-				if mat.resource_name.ends_with("_blend"):
-					mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			if mat.vertex_color_use_as_albedo:
-				# the baked lighting (1 = 128) modulates the texels in their gamma values on the GS; decoding the colour as
-				# sRGB makes Godot's linear product match it (exact for a power curve, close for sRGB's)
 				mat.vertex_color_is_srgb = true
-			FighterLight.gs_blend(mat)            # the GS blends glTF cannot express (tools/sc3_gltf.py stage_material's suffix)
+			FighterLight.gs_blend(mat)
 	for c in node.get_children():
 		apply_gs_blend(c)
 

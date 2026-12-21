@@ -130,6 +130,7 @@ func _mask() -> void:
 		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 		var m := StandardMaterial3D.new()
 		m.resource_name = n
+		m.render_priority = Material.RENDER_PRIORITY_MIN     # an opaque material's place under --light=off (StageShade.bind_unlit)
 		am.surface_set_material(am.get_surface_count() - 1, m)
 	two.mesh = am
 	two.sorting_offset = 3.0e4                           # the stage's fourth node (BoutViewer.order_stage_nodes)
@@ -178,6 +179,8 @@ func _mask() -> void:
 	check((t0.material_override as ShaderMaterial).shader.code.contains("stencil_mode write, compare_always, 0;")
 			and w1.shader.code.contains("stencil_mode read, write, compare_not_equal, 2;"),
 			"the clear sets the stencil to 0, the write writes where it is not 2 and sets it: the first triangle that passes")
+	check((t0.material_override as ShaderMaterial).render_priority == 0 and w1.render_priority == 0,
+			"the passes sort among the stage's blended layers, whatever the opaque material's own priority")
 	var late := StandardMaterial3D.new()
 	late.render_priority = -1                           # a section-0 pass among FighterLight's stencil passes
 	var lp := g._alpha_pair(late, StageGlow.mask_texture(t), Vector4(0, 0, 1, 1), -1.0, true)

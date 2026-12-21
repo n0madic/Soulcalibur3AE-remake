@@ -749,8 +749,8 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   channel point is the mean of its body node and weapon bone [L]. The stage's vertices are lit like VU1 does with op 0xb's constants and the block of channel 0
   (`engine/stage_shade.gd`, `extras.sc3_light.states` + TEXCOORD_1.x; stage-geometry.md 4.2;
   `viewer_0008_stage0102_vertex_light_off_on.png`); `--light=off` leaves the stage on its vertex colours (its mip-mapped
-  materials at the GS's level, its blends with an alpha test under it, `StageShade.bind_unlit`; the surfaces whose vertex
-  colours Godot's importer leaves off draw without them there, `stage-geometry.md` 4.1). The lightning's `LgtLight` re-colours the lights
+  materials at the GS's level, its blends with an alpha test under it, `StageShade.bind_unlit`; `BoutViewer.apply_gs_blend` sets the
+  vertex colours that Godot's importer leaves off, and the opaque materials draw in the stream's order, `stage-geometry.md` 4.1). The lightning's `LgtLight` re-colours the lights
   (`viewer_0008_stage0592_lightning_light.png`: before a strike / during its flash), and so does the meteor of 0324 / 0331
   (`MeteoSun`, `viewer_0008_stage0324_meteor_light.png`: far, approaching, the strike's flash).
   Colours are multiplied and blended like the GS does, in their stored gamma values: every shader writes the frame buffer's
