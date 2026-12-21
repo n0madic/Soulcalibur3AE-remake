@@ -70,7 +70,10 @@ const LIT_ALBEDO := "\tALBEDO = c;"      # FighterLight.SHADER's colour out and 
 const LIT_ALPHA := "\n\tALPHA = a;"       # which the side pictures' layers replace (_side_layer)
 const BLEND_CUT := 0.5                    # an alpha-blended layer owns its pixel in the side pictures from As 64 / 128 on
 
+const LIT_META := &"render_state_lit"     # a mesh's own surface overrides while the side picture draws it per surface (_flat)
+
 static var _side_shaders := {}            # a FighterLight lit shader -> its side picture's copy (_side_layer)
+static var _render_mode: RegEx            # a shader's render_mode list (_cull_of)
 var failures := 0
 var _lit_tex: StageTex                    # the lit stage's env passes (_stage with flat false): StageGlow.mark_env
 
@@ -404,8 +407,11 @@ func _without_strong(block: Dictionary, ch: int, has_strong: bool) -> Dictionary
 
 
 ## Every mesh of the fighter and its weapon drawn unlit and opaque in its side's colour (`on`), or with its own materials again;
-## an add / sub draw (`add_sub_of`: the GS add and sub blends, Cd + Cs x As and Cd - Cs x As, and the add env passes, Cd + Cs x
-## C; every billboard of the DVD among them, Abyss's aura and Inferno's and Night Terror's flames, 20 add and 4 sub draws)
+## each surface drops the faces its own material drops (`_cull_of` of what it draws: FighterLight's lit shader, cull_back for an
+## op that is `culled`, an env pass's shader, or its glb material; an instance whose surfaces differ takes one side material per
+## surface, its own kept in LIT_META while it draws, `_lit_back`); an add / sub draw (`add_sub_of`: the GS add and sub
+## blends, Cd + Cs x As and Cd - Cs x As, and the add env passes, Cd + Cs x C; every billboard of the DVD among them, Abyss's
+## aura and Inferno's and Night Terror's flames, 20 add and 4 sub draws)
 ## draws nothing (NONE_SHADER): it changes the colour of the pixel behind it and has no surface of its own to show, so the pixel
 ## is the fighter's whose surface lies behind it (the other fighter's, its own, or no fighter's), as the port pictures' alpha
 ## (_cover_picture); an alpha-tested or alpha-blended layer (FighterLight's MASK and BLEND kinds: every one of the DVD's is
@@ -415,42 +421,108 @@ func _without_strong(block: Dictionary, ch: int, has_strong: bool) -> Dictionary
 ## aura disc, wider than Abyss; Night Terror's add-blended wing) and gave the fighter the port's add layers over the empty frame
 ## (the flames, the wing: the colour on black where the game shows it on the stage), while the port pictures' alpha (since
 ## _cover) left them out; the alpha-tested and alpha-blended layers drew their whole sheets, their texels' alpha and alpha
-## test left out (the hair's and the lashes' cards, the cloth's cut-outs over the other fighter).
-## TODO: the side colour's StandardMaterial3D culls back faces, while the lit shader of a surface whose op is not culled draws
-## them (117 of the fighters' 3,987 meshes mix both, so the side material would follow each surface): behind a layer's
-## transparent texels fighter 0008's own back faces read port alpha 255 and no side (5 .. 8 pixels of a three-quarter view).
+## test left out (the hair's and the lashes' cards, the cloth's cut-outs over the other fighter); the side colour's material
+## dropped every back face, while the lit shader draws both sides of a surface whose op is not culled (most of them; 117 of
+## the fighters' 3,987 meshes mix both), so the fighter's back faces seen past its edges and through its layers' transparent
+## texels read port alpha 255 and no side.
 ## TODO: the multiplying env passes (StageTex.ENV_MUL, Cd x Cs: they change the pixel behind them) still draw their whole
 ## sheets (Night Terror's: up to 4 pixels of a view).
 ## TODO: where faint fragments of one late layer overlap, the lit frame adds their alpha past BLEND_CUT and the copy, which
 ## tests each fragment, takes no pixel (fighter 0009's body_tex_2480: 126 pixels of a front view, 0008's body_tex_3380: 296).
 static func _flat(rig: Dictionary, on: bool) -> void:
-	var mat: StandardMaterial3D = null
+	var colour: Color = SIDE_COLOURS[int(rig.ch) - 1]
+	var sides := {}                       # a cull mode -> the side colour's material that drops those faces (_side_mat)
 	var none: ShaderMaterial = null
 	var layers := {}                      # an alpha-tested / alpha-blended layer's lit material -> its side material
 	if on:
-		mat = StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.albedo_color = SIDE_COLOURS[int(rig.ch) - 1]
 		none = _shader_material(NONE_SHADER)
 		var light: FighterLight = rig.get("light")
 		for m in (light.mats if light else []):
 			if m.role == FighterLight.DRAW and int(m.kind) in [FighterLight.MASK, FighterLight.BLEND]:
 				layers[m.sm] = null
 	for n in _meshes(rig):
+		var mi := n as MeshInstance3D
+		if mi != null and (mi.mesh == null or mi.mesh.get_surface_count() == 0):
+			mi = null                     # nothing of its own to follow (Night Terror has an empty mesh)
 		if not on:
 			n.material_override = null
-		elif _all_of(n, rig.draws.add_sub):
+			_lit_back(mi)
+			continue
+		if _all_of(n, rig.draws.add_sub):
 			n.material_override = none
-		else:
-			var mi := n as MeshInstance3D
-			var lit: Material = mi.get_surface_override_material(0) \
-					if mi and mi.mesh and mi.mesh.get_surface_count() == 1 else null
-			if lit != null and layers.has(lit):
-				if layers[lit] == null:
-					layers[lit] = _side_layer(lit as ShaderMaterial, SIDE_COLOURS[int(rig.ch) - 1])
-				n.material_override = layers[lit] if layers[lit] != null else mat
-			else:
-				n.material_override = mat
+			continue
+		var lit: Material = _lit(mi, 0) if mi and mi.mesh.get_surface_count() == 1 else null
+		if lit != null and layers.has(lit):
+			if layers[lit] == null:
+				layers[lit] = _side_layer(lit as ShaderMaterial, colour)
+			n.material_override = layers[lit] if layers[lit] != null else _side_mat(sides, _cull_of(lit), colour)
+			continue
+		if mi == null:
+			n.material_override = _side_mat(sides, BaseMaterial3D.CULL_BACK, colour)
+			continue
+		var culls := []
+		for s in mi.mesh.get_surface_count():
+			culls.append(_cull_of(_lit(mi, s)))
+		if culls.all(func(c: int) -> bool: return c == culls[0]):
+			_lit_back(mi)
+			n.material_override = _side_mat(sides, culls[0], colour)
+			continue
+		n.material_override = null        # one instance, surfaces of both cullings: a side material per surface
+		if not mi.has_meta(LIT_META):
+			var own := []
+			for s in culls.size():
+				own.append(mi.get_surface_override_material(s))
+			mi.set_meta(LIT_META, own)
+		for s in culls.size():
+			mi.set_surface_override_material(s, _side_mat(sides, culls[s], colour))
+
+
+## The side colour's unshaded material that drops the faces `cull` drops (a BaseMaterial3D cull mode), one per mode in `sides`.
+static func _side_mat(sides: Dictionary, cull: int, colour: Color) -> StandardMaterial3D:
+	if not sides.has(cull):
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = colour
+		m.cull_mode = cull
+		sides[cull] = m
+	return sides[cull]
+
+
+## The material surface `s` of `mi` draws in its own pictures: its surface override (FighterLight's lit shader, an env pass's
+## shader), kept in LIT_META while a side picture draws it (_flat), or its glb material.
+static func _lit(mi: MeshInstance3D, s: int) -> Material:
+	var own: Material = (mi.get_meta(LIT_META) as Array)[s] if mi.has_meta(LIT_META) else mi.get_surface_override_material(s)
+	return own if own != null else mi.mesh.surface_get_material(s)
+
+
+## `mi`'s own surface overrides back from LIT_META (_flat), if it holds them.
+static func _lit_back(mi: MeshInstance3D) -> void:
+	if mi == null or not mi.has_meta(LIT_META):
+		return
+	var own: Array = mi.get_meta(LIT_META)
+	for s in own.size():
+		mi.set_surface_override_material(s, own[s])
+	mi.remove_meta(LIT_META)
+
+
+## The faces material `m` drops, as a BaseMaterial3D cull mode: a BaseMaterial3D's own, a shader's render_mode (cull_disabled,
+## cull_front, else Godot's default cull_back: FighterLight's and StageTex's shaders give cull_back to a culled draw).
+static func _cull_of(m: Material) -> int:
+	if m is BaseMaterial3D:
+		return (m as BaseMaterial3D).cull_mode
+	var sm := m as ShaderMaterial
+	if sm == null or sm.shader == null:
+		return BaseMaterial3D.CULL_BACK
+	if _render_mode == null:
+		_render_mode = RegEx.create_from_string("render_mode\\s+([^;]*);")
+	for hit in _render_mode.search_all(sm.shader.code):
+		for t in hit.get_string(1).split(","):
+			match t.strip_edges():
+				"cull_disabled":
+					return BaseMaterial3D.CULL_DISABLED
+				"cull_front":
+					return BaseMaterial3D.CULL_FRONT
+	return BaseMaterial3D.CULL_BACK
 
 
 ## The side picture's material of an alpha-tested or alpha-blended layer drawn in `lit` (FighterLight's lit shader of its
@@ -489,6 +561,9 @@ static func _side_layer(lit: ShaderMaterial, colour: Color) -> ShaderMaterial:
 ## sections 1 / 2, whose pixels the game's effects and shadow volumes are not tested against (model.md 2.2 "Draw sections").
 ## TODO: a section-0 alpha-tested layer writes its depth over its whole sheet here, its alpha test left out (the lit draw
 ## discards the texels below its cutoff; _side_layer's copy of the lit shader would give that).
+## TODO: DEPTH_SHADER drops every back face (Godot's default cull_back), while the lit shader draws both sides of a surface
+## whose op is not culled (_flat follows each surface, `_cull_of`): the back faces seen past a fighter's edges give the depth
+## of what lies behind them, or none.
 static func _depth(rig: Dictionary) -> void:
 	var mat := _shader_material(DEPTH_SHADER)
 	var turned := _shader_material(_turned(DEPTH_SHADER))

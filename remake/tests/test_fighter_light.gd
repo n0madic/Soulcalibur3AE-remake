@@ -853,7 +853,10 @@ func _unlit_billboard() -> void:
 ## tests/render_state.gd's side and depth pictures (`_flat`, `_depth`) of `_billboard_root` split and bound as a state's
 ## fighter is: in the side picture the add / sub draws (`add_sub_of`: the aura's layer, a sub blend, a plain add layer, an env
 ## pass bound to add: each changes the pixel behind it, the surface there owns the pixel) draw nothing, the body, a multiplying
-## layer and an opaque env pass the side colour's StandardMaterial3D, an alpha-blended and an alpha-tested layer a copy of
+## layer, opaque env passes and a glb layer without an op the side colour's StandardMaterial3D that drops the faces their own
+## material drops (`_cull_of`: the lit shader's both sides, a culled op's and a culled env pass's back faces, the glb
+## material's own mode; the body's two opaque surfaces, one culled, each their own, their lit materials kept and given back
+## alike after a second side picture and a depth picture), an alpha-blended and an alpha-tested layer a copy of
 ## their lit shader in the side's colour (`_side_layer`: their uniforms and render priority, the alpha test's cutoff, the
 ## blend's alpha 1 from As BLEND_CUT on and 0 below, a section-0 blend's z written as its lit draw's and none of its passes);
 ## in the depth picture the aura (section 1: the game
@@ -868,13 +871,15 @@ func _unlit_billboard() -> void:
 ## alpha-blended layers' whole sheets, which took the other fighter's pixels behind them (a copy that discarded a blend's
 ## fragments below the cut took a section-0 blend's pixels behind its own faint fragments), and the port pictures' alpha came
 ## from Godot's blend_add / blend_sub (the add layers over the empty frame 255: the flames, Night
-## Terror's wing; the add env passes' half-covered base pixels 255; the surface behind a sub layer below 255).
+## Terror's wing; the add env passes' half-covered base pixels 255; the surface behind a sub layer below 255), and the side
+## colour's material dropped the back faces the lit shader draws (port alpha 255 and no side past the fighter's edges).
 func _state_pictures() -> void:
 	var root := _billboard_root()
 	var mi := root.get_child(0) as MeshInstance3D
 	var am := mi.mesh as ArrayMesh
 	var tex := ImageTexture.create_from_image(Image.create(2, 2, false, Image.FORMAT_RGBA8))
-	for n in ["body_tex_20__add", "body_tex_30__mul", "body_tex_40", "body_env_a", "body_env_o", "body_tex_50", "body_tex_60"]:
+	for n in ["body_tex_20__add", "body_tex_30__mul", "body_tex_40", "body_env_a", "body_env_o", "body_tex_50", "body_tex_60",
+			"body_tex_70", "body_env_oc", "body_tex_90"]:
 		var arr := []
 		arr.resize(Mesh.ARRAY_MAX)
 		arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
@@ -886,6 +891,10 @@ func _state_pictures() -> void:
 		if n == "body_tex_50":                               # an alpha test
 			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 			m.alpha_scissor_threshold = 0.3
+		elif n == "body_tex_70":                             # the body's second opaque surface, culled
+			m.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+		elif n == "body_tex_90":                             # a layer without an op: its glb material, both sides
+			m.cull_mode = BaseMaterial3D.CULL_DISABLED
 		am.surface_set_material(am.get_surface_count() - 1, m)
 	DrawLayers.split(root)
 	var layers := {}                                         # glb material name -> its layer
@@ -896,14 +905,25 @@ func _state_pictures() -> void:
 	var layer := layers.get("body_tex_1a90__sub") as MeshInstance3D
 	var ops := {"body_tex_10": {program = 1, section = 0}, "body_tex_1a90__sub": {program = 5, section = 1, billboard = true},
 			"body_tex_30__mul": {program = 1, section = 1}, "body_tex_40": {program = 1, section = 1, alpha_scale = 1.5},
-			"body_tex_50": {program = 1, section = 0}, "body_tex_60": {program = 1, section = 0}}
+			"body_tex_50": {program = 1, section = 0}, "body_tex_60": {program = 1, section = 0},
+			"body_tex_70": {program = 1, section = 0, culled = true}}
 	var fl := FighterLight.new()
 	fl.bind(root, ops, 1)
 	var env_entry := {base = null, dest_alpha = false, base_env = false, scale = [1.0, 1.0]}
 	var env := FighterRig.env_passes(root, {sc3_light = {materials = ops}, sc3_env = [env_entry.merged({material = "body_env_a",
-			add = true}), env_entry.merged({material = "body_env_o"})]}, 1)
-	check(layers.size() == 8 and env != null and env.env.size() == 2 and int(env.env[0].blend) == StageTex.ENV_ADD
-			and int(env.env[1].blend) == StageTex.ENV_OPAQUE, "eight layers, an add and an opaque env pass (%s)" % [layers.keys()])
+			add = true}), env_entry.merged({material = "body_env_o"}), env_entry.merged({material = "body_env_oc", culled = true})]},
+			1)
+	check(layers.size() == 10 and env != null and env.env.size() == 3 and int(env.env[0].blend) == StageTex.ENV_ADD
+			and int(env.env[1].blend) == StageTex.ENV_OPAQUE and int(env.env[2].blend) == StageTex.ENV_OPAQUE,
+			"ten layers, an add and two opaque env passes (%s)" % [layers.keys()])
+	var body_s := {}                                         # glb material name -> its surface of the body's instance
+	for s in mi.mesh.get_surface_count():
+		body_s[mi.mesh.surface_get_material(s).resource_name] = s
+	var lit_both := mi.get_surface_override_material(body_s.get("body_tex_10", 0)) as ShaderMaterial
+	var lit_back := mi.get_surface_override_material(body_s.get("body_tex_70", 0)) as ShaderMaterial
+	check(body_s.size() == 2 and lit_both != null and lit_back != null and lit_back.next_pass != null
+			and "cull_disabled" in lit_both.shader.code and "cull_back" in lit_back.shader.code,
+			"the body's instance: an opaque surface drawn on both sides and a culled one (%s)" % [body_s.keys()])
 	var add_sub := RenderState.add_sub_of(root, env)
 	check(add_sub.size() == 3 and add_sub.has("body_tex_1a90__sub") and add_sub.has("body_tex_20__add")
 			and add_sub.has("body_env_a"), "the add / sub draws: the aura, the add layer, the add env pass (%s)" % [add_sub.keys()])
@@ -917,20 +937,22 @@ func _state_pictures() -> void:
 	var lit_blend := layers["body_tex_40"].get_surface_override_material(0) as ShaderMaterial
 	var lit_mask := layers["body_tex_50"].get_surface_override_material(0) as ShaderMaterial
 	var lit_early := layers["body_tex_60"].get_surface_override_material(0) as ShaderMaterial
+	var empty := MeshInstance3D.new()                        # a mesh without surfaces (Night Terror has one)
+	empty.mesh = ArrayMesh.new()
+	root.add_child(empty)
 	RenderState._flat(rig, true)
+	check(empty.material_override is StandardMaterial3D, "a mesh without surfaces in the side colour's material")
 	var side := layer.material_override as ShaderMaterial
 	check(side != null and side.shader.code == RenderState.NONE_SHADER and "discard;" in side.shader.code
 			and "depth_draw_never" in side.shader.code and "ALBEDO" not in side.shader.code,
 			"the aura claims no pixel in the side picture, nor hides one")
-	var body := mi.material_override as StandardMaterial3D
-	check(body != null and body.albedo_color == RenderState.SIDE_COLOURS[1]
-			and body.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED, "the body in the side colour's material")
+	_side_culls(mi, body_s, layers, [lit_both, lit_back], "")
+	RenderState._flat(rig, true)
+	_side_culls(mi, body_s, layers, [lit_both, lit_back], " (a second side picture)")
 	for n in ["body_tex_20__add", "body_env_a"]:
 		check(layers[n].material_override is ShaderMaterial
 				and (layers[n].material_override as ShaderMaterial).shader.code == RenderState.NONE_SHADER,
 				"%s claims no pixel in the side picture, nor hides one" % n)
-	for n in ["body_tex_30__mul", "body_env_o"]:
-		check(layers[n].material_override == body, "%s in the side colour's material" % n)
 	var green := Vector3(0, 1, 0)
 	for n in ["body_tex_40", "body_tex_50", "body_tex_60"]:
 		var lit: ShaderMaterial = {body_tex_40 = lit_blend, body_tex_50 = lit_mask, body_tex_60 = lit_early}[n]
@@ -970,6 +992,9 @@ func _state_pictures() -> void:
 	RenderState._flat(rig, false)
 	check(mi.material_override == null and layer.material_override == null
 			and layer.get_surface_override_material(0) is ShaderMaterial, "the own materials back")
+	check(mi.get_surface_override_material(body_s.get("body_tex_10", 0)) == lit_both
+			and mi.get_surface_override_material(body_s.get("body_tex_70", 0)) == lit_back and lit_back.next_pass != null
+			and not mi.has_meta(RenderState.LIT_META), "the body's own lit materials back on their surfaces, passes and all")
 	var env_a := layers.get("body_env_a") as MeshInstance3D
 	var env_sm := env_a.get_surface_override_material(0) if env_a else null
 	check(env_sm is ShaderMaterial and "env_tex" in (env_sm as ShaderMaterial).shader.code, "the add env pass in its env shader")
@@ -977,7 +1002,7 @@ func _state_pictures() -> void:
 	RenderState._cover(rig, cover)
 	for n in ["body_tex_1a90__sub", "body_tex_20__add", "body_env_a"]:
 		check(layers[n].material_override == cover, "the port pictures' alpha pass leaves %s out" % n)
-	for n in ["body_tex_30__mul", "body_tex_40", "body_env_o", "body_tex_50"]:
+	for n in ["body_tex_30__mul", "body_tex_40", "body_env_o", "body_tex_50", "body_env_oc", "body_tex_90"]:
 		check(layers[n].material_override == null, "the port pictures' alpha pass draws %s in its own material" % n)
 	check(mi.material_override == null, "the port pictures' alpha pass draws the body in its own material")
 	RenderState._cover(rig, null)
@@ -1004,6 +1029,30 @@ func _state_pictures() -> void:
 			and mi.material_override.shader.code == RenderState.DEPTH_SHADER,
 			"a billboard that writes z is turned in the depth picture")
 	root.free()
+
+
+## `_state_pictures`' side picture by culling: the body's instance draws its two opaque surfaces in their own side materials
+## (body_tex_10's both sides as its lit shader, body_tex_70's culled back faces), its lit materials `lit` kept in LIT_META,
+## and the one-surface layers in the side colour's material of their own material's culling (the multiplying layer's and
+## the opaque env pass's lit shaders both sides, the culled env pass's back faces dropped, the glb layer's own both sides).
+func _side_culls(mi: MeshInstance3D, body_s: Dictionary, layers: Dictionary, lit: Array, when: String) -> void:
+	var green: Color = RenderState.SIDE_COLOURS[1]
+	var by_cull := func(m: Variant, cull: int) -> bool:
+		var sm := m as StandardMaterial3D
+		return sm != null and sm.albedo_color == green and sm.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED \
+				and sm.cull_mode == cull
+	var both := mi.get_surface_override_material(body_s.get("body_tex_10", 0))
+	var back := mi.get_surface_override_material(body_s.get("body_tex_70", 0))
+	var kept: Array = mi.get_meta(RenderState.LIT_META, [])
+	check(mi.material_override == null and by_cull.call(both, BaseMaterial3D.CULL_DISABLED)
+			and by_cull.call(back, BaseMaterial3D.CULL_BACK), "the body's surfaces each drop their lit draw's faces%s" % when)
+	check(kept.size() == 2 and kept[body_s.get("body_tex_10", 0)] == lit[0] and kept[body_s.get("body_tex_70", 0)] == lit[1],
+			"the body's lit materials kept while it draws its side colour%s" % when)
+	for n in ["body_tex_30__mul", "body_env_o", "body_tex_90"]:
+		check(by_cull.call(layers[n].material_override, BaseMaterial3D.CULL_DISABLED),
+				"%s in the side colour's material, both sides as its own draw%s" % [n, when])
+	check(by_cull.call(layers["body_env_oc"].material_override, BaseMaterial3D.CULL_BACK),
+			"the culled env pass in the side colour's material without its back faces%s" % when)
 
 
 ## The op-8 UV animations in Godot's own shading (the viewer's --light=off, `FighterLight.unlit`, FighterRig.bind_unlit): an
