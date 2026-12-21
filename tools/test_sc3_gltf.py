@@ -315,12 +315,29 @@ class StageMaterialTests(unittest.TestCase):
         img = np.zeros((2, 2, 4), np.uint8)
         img[..., 3] = [[0, 64], [128, 255]]
         g = G.Gltf()
-        for mode, ref in (('opaque', None), ('opaque', 2 / 128), ('blend', None), ('add', None), ('mul', None)):
+        for mode, ref in (('opaque', None), ('opaque', 3 / 128), ('blend', None), ('add', None), ('mul', None)):
             S.stage_material(g, 15, dict(blend=(mode, ref), rgba=img))
         m = g.j['materials']
         self.assertEqual([x['name'] for x in m], ['stage_tex_15'] * 3 + ['stage_tex_15__add', 'stage_tex_15__mul'])
         self.assertEqual([x['alphaMode'] for x in m], ['OPAQUE', 'MASK', 'BLEND', 'BLEND', 'BLEND'])
-        self.assertAlmostEqual(m[1]['alphaCutoff'], 2 / 128)
+        self.assertAlmostEqual(m[1]['alphaCutoff'], 3 / 128)
+
+    def test_blend_alpha_tests_reach_the_runtime(self):
+        # stage-geometry.md 4.1: a blended descriptor with the alpha test 0x5002d (As > 2) names its materials, the UV-animated
+        # blocks' too, with the threshold in extras.sc3_stage_tex.tests; an opaque one has its alphaCutoff (MASK), 0x53001
+        # (ATST NEVER, RGB_ONLY: every pixel's colour is drawn) is no test.  Regression: a blend's test was lost, glTF holds a
+        # cutoff for MASK alone
+        img = np.full((2, 2, 4), 200, np.uint8)
+        states = [(0x44, 0x5002d), (0x44, 0x50000), (0xa, 0x5002d), (0x48, 0x5002d), (0x48, 0x53001), (0x44, None)]
+        descs = [dict(blend=A.blend_state(a, t), alpha=a, test=t, rgba=img, anim=0, w=2, h=2) for a, t in states]
+        g = G.Gltf()
+        mats = {k: S.stage_material(g, k, d) for k, d in enumerate(descs)}
+        uv = {(3, 0x100): (S.stage_material(g, 3, descs[3], None, '_uv0'),
+                           dict(mode=0, cols=0, values=[0.0] * 4, node='node_0000', sphere=None), (1.0, 1.0))}
+        tests = S.stage_tex_extras(g, {}, descs, mats, uv)['tests']
+        self.assertEqual(tests, [dict(materials=['stage_tex_00'], above=2),
+                                 dict(materials=['stage_tex_03__add', 'stage_tex_03_uv0__add'], above=2)])
+        self.assertAlmostEqual(g.j['materials'][mats[2]]['alphaCutoff'], 3 / 128)
 
     def test_env_vectors(self):
         # (n + p x k) x Rn: the rows of the node matrix normalised (scale 2 drops out, the mirror stays); length kept apart
@@ -539,7 +556,7 @@ class FighterMaterialTests(unittest.TestCase):
                           'body_tex_70'])
         self.assertEqual([m[mats[k]]['alphaMode'] for k in sorted(mats)],
                          ['OPAQUE', 'MASK', 'BLEND', 'BLEND', 'BLEND', 'BLEND', 'OPAQUE'])
-        self.assertAlmostEqual(m[mats[0x20]]['alphaCutoff'], 2 / 128)
+        self.assertAlmostEqual(m[mats[0x20]]['alphaCutoff'], 3 / 128)
 
     def test_untextured_state_gets_a_bare_material(self):
         # regression: a draw whose texture pointer holds only ALPHA_1 / TEST_1 (model.md 2.2 "Untextured draws") had no material,
@@ -603,8 +620,8 @@ class FighterMaterialTests(unittest.TestCase):
     def test_alpha_tests_reach_the_light_ops(self):
         # TEST_1 0x5002d (ATST GREATER, AREF 2, AFAIL KEEP) draws a pixel where As > 2: the op's `above`, whatever the blend and
         # the draw section, an untextured draw's too; a draw without a test has none.  Regression: the runtime took the test from
-        # the glTF material alone, whose alphaCutoff (2 / 128, drawn from it on) let the texels at 2 through and which a BLEND
-        # material does not hold (Rock's draw 25, a section-0 blend, wrote the z of its transparent texels)
+        # the glTF material alone, whose alphaCutoff (then 2 / 128, drawn from it on) let the texels at 2 through and which a
+        # BLEND material does not hold (Rock's draw 25, a section-0 blend, wrote the z of its transparent texels)
         img = np.full((2, 2, 4), 200, np.uint8)
         tex = [dict(pos=0x10, rgba=img, alpha=0xa, test=0x50000), dict(pos=0x20, rgba=img, alpha=0xa, test=0x5002d),
                dict(pos=0x30, rgba=img, alpha=0x44, test=0x5002d), dict(pos=0x40, rgba=img, alpha=0x44, test=0x50000),
@@ -613,7 +630,7 @@ class FighterMaterialTests(unittest.TestCase):
         g, above = G.Gltf(), {}
         mats = S._materials(g, tex, 'body', states, above=above)
         self.assertEqual(above, {0x20: 2, 0x30: 2, 0x70: 2})
-        self.assertAlmostEqual(g.j['materials'][mats[0x20]]['alphaCutoff'], 2 / 128)      # the glTF material keeps its own
+        self.assertAlmostEqual(g.j['materials'][mats[0x20]]['alphaCutoff'], 3 / 128)      # the same test for Godot's own material
         entry = dict(uv_anim=None)
         drawn = [(0x10, 0), (0x20, 0), (0x30, 0), (0x30, 1), (0x30, 2), (0x40, 0), (0x50, 0), (0x70, 0), (0x80, 0)]
         model = types.SimpleNamespace(blob=b'', draws=[dict(entry=entry, section=s) for _, s in drawn])
@@ -1695,6 +1712,26 @@ class StageTests(unittest.TestCase):
         self.assertTrue(prims and all('TEXCOORD_1' in p['attributes'] for p in prims))
         ln = G.accessor_array(j, b, prims[0]['attributes']['TEXCOORD_1'])[:, 0]
         self.assertTrue((ln > 0).all())
+
+    def test_stage_0216_alpha_tests(self):
+        # every alpha-tested descriptor of a stage: an opaque one's material is MASK from 3 / 128 on, a blended one's materials
+        # are named in sc3_stage_tex.tests with the threshold 2 (0216: blends and additive layers with texels at 2)
+        with open(os.path.join(os.environ['SC3_A4_DIR'], '0216.bin'), 'rb') as f:
+            data = f.read()
+        st = A.parse_stage(data)
+        j, _ = G.read_glb(S.stage_gltf(data)[0].glb())
+        root = j['nodes'][j['scenes'][0]['nodes'][0]]
+        listed = {n: t['above'] for t in root['extras']['sc3_stage_tex']['tests'] for n in t['materials']}
+        want = {}
+        for m in j['materials']:
+            if m['name'].startswith('stage_tex_'):
+                d = st['descs'][int(m['name'][len('stage_tex_'):].split('_')[0])]
+                n = A.alpha_write(d['test'])
+                if n is not None and n >= 0 and d['blend'][0] != 'opaque':
+                    want[m['name']] = n
+                self.assertEqual(m.get('alphaCutoff'), 3 / 128 if n == 2 and d['blend'][0] == 'opaque' else None, m['name'])
+        self.assertTrue(want)
+        self.assertEqual(listed, want)
 
     def test_stage_node_layers_keep_their_runs(self):
         # regression (2026-12-11): a stage node's batches keyed its draws by material alone, so a layered material drawn again

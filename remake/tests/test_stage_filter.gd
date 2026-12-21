@@ -317,7 +317,7 @@ func _mask_model() -> void:
 		m.albedo_texture = tex
 		if n == "body_tex_20":
 			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-			m.alpha_scissor_threshold = 2.0 / 128.0
+			m.alpha_scissor_threshold = 3.0 / 128.0
 		elif n == "body_tex_30":
 			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		am.surface_set_material(am.get_surface_count() - 1, m)

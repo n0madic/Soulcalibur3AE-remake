@@ -948,12 +948,11 @@ GS_BLEND = {(2, 2, 0): 'opaque', (0, 1, 1): 'blend', (0, 2, 1): 'add', (2, 0, 1)
 
 def blend_state(alpha, test):
     """ALPHA_1 / TEST_1 register values of a descriptor -> (mode, alpha_ref).  mode: 'opaque' | 'blend' | 'add' | 'sub' | 'mul';
-    alpha_ref: alpha-test threshold 0..1 (1.0 = GS alpha 0x80) when TEST_1 enables ATE with GREATER / GEQUAL, else None."""
+    alpha_ref: the lowest As / 128 (1.0 = GS alpha 0x80) TEST_1's alpha test draws, As a whole number: (AREF + 1) / 128 for
+    GREATER, AREF / 128 for GEQUAL; None without a test that drops pixels (`alpha_write`)."""
     mode = 'opaque' if alpha is None else GS_BLEND.get((alpha & 3, (alpha >> 2) & 3, (alpha >> 6) & 3), 'blend')
-    ref = None
-    if test is not None and test & 1 and ((test >> 1) & 7) in (5, 6):      # ATE, ATST = GEQUAL | GREATER
-        ref = ((test >> 4) & 0xFF) / 128.0
-    return mode, ref
+    above = alpha_write(test)
+    return mode, (above + 1) / 128.0 if above is not None and above >= 0 else None
 
 
 GS_ATST_NEVER, GS_ATST_GEQUAL, GS_ATST_GREATER = 0, 5, 6

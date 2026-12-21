@@ -566,6 +566,10 @@ static func shade_stage(stage_root: Node, stage_extras: Dictionary, off: bool) -
 	return shade
 
 
+## TODO: under --light=off 4,562 surfaces of the stages (1,851 opaque, 307 alpha-tested, 2,404 blended, 1,253 of these with
+## vertex alphas below 1) draw without their vertex colours: Godot 4.7's importer sets vertex_color_use_as_albedo on a
+## primitive's material only when an earlier primitive of the same mesh has COLOR_0, so not on a material that is only ever a
+## first one.  The lit shaders read the colours themselves, and so does StageMips.godot's copy of a blend with an alpha test.
 static func apply_gs_blend(node: Node) -> void:
 	var mi := node as MeshInstance3D
 	if mi and mi.mesh:
@@ -574,8 +578,8 @@ static func apply_gs_blend(node: Node) -> void:
 			if mat == null:
 				continue
 			if mat.resource_name.begins_with("stage_untextured"):
-				# draws without a texture bind (tools/sc3_gltf.py): vertex colours only; the importer turns them on only when
-				# some RGB is not white, and 0291's rings are white with alpha 0.1 .. 0
+				# draws without a texture bind (tools/sc3_gltf.py): vertex colours only (0291's rings are white with alpha
+				# 0.1 .. 0), which the importer leaves off for a mesh's first primitive
 				mat.vertex_color_use_as_albedo = true
 				if mat.resource_name.ends_with("_blend"):
 					mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA

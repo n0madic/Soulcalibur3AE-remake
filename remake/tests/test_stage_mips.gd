@@ -180,6 +180,17 @@ func _godot() -> void:
 			"alpha scissor at the material's threshold")
 	check(is_equal_approx(sb.get_shader_parameter("roughness"), 0.75) and is_equal_approx(sb.get_shader_parameter("metallic"), 0.125)
 			and is_equal_approx(sb.get_shader_parameter("specular"), 0.375), "its roughness, metallic and specular")
+	check(StageMips.ALPHA_TEST not in sa.shader.code and StageMips.ALPHA_TEST not in sb.shader.code, "a blend without a test, a scissor: no line")
+	var st := StageMips.godot(a, StageMips.NONE, 3.0 / 128.0)      # a blend's alpha test: glTF and BaseMaterial3D hold none
+	check(st.shader != sa.shader and st.shader.code.contains("\tALPHA *= albedo.a * t.a;" + StageMips.ALPHA_TEST)
+			and st.get_shader_parameter("cutoff") == 3.0 / 128.0 and st.shader.code.get_slice("\n", 2) == modes,
+			"a tested blend drops its fragments below the cutoff, in its own modes")
+	# regression: the test is on As = At x Av, but Godot's importer leaves vertex_color_use_as_albedo off for a material that is
+	# only ever its meshes' first primitive, so the copy tested, and blended, the texel's alpha alone
+	var bare := StandardMaterial3D.new()
+	bare.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	check(StageMips.godot(bare, StageMips.NONE, 3.0 / 128.0).get_shader_parameter("vertex_colour") == true
+			and StageMips.godot(bare, StageMips.NONE).get_shader_parameter("vertex_colour") == false, "a tested blend reads the vertex alphas")
 	var c := StandardMaterial3D.new()            # opaque: no alpha written (ALPHA keeps its start, as Godot's material)
 	c.albedo_texture = tex
 	var sc := StageMips.godot(c, mip)

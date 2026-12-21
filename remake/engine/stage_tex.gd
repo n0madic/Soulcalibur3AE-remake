@@ -95,11 +95,13 @@ var env: Array = []                     # [{material, base, dest_alpha (AD_*), s
 										#   plus_cs, alpha_scale, culled, section, blend: ENV_* (bind), glow: its glow mask or null
 										#   (StageGlow.mark_env), surfaces: [[MeshInstance3D, surface]] the pass draws on (bind)}]
 var mips: StageMips
+var tests: Array = []                   # [{materials: [String], above}] the blended descriptors' alpha tests (StageShade.CUTOFF)
 var _shaders := {}                      # blend x 2 + culled -> Shader
 
 
 func _init(extras: Dictionary) -> void:
 	mips = StageMips.new(extras.get("mips", []))
+	tests = extras.get("tests", [])
 	for e in extras.get("uv", []):
 		var sph: Variant = e.get("sphere")
 		uv.append({material = e.material, mats = [], mode = int(e.mode), cols = int(e.cols),
@@ -133,6 +135,10 @@ func bind(stage_root: Node) -> void:
 	var by_name := {}
 	_collect(stage_root, by_name)
 	mips.apply(by_name)
+	for t: Dictionary in tests:
+		for n: String in t.materials:
+			for mat: BaseMaterial3D in by_name.get(n, []):
+				mat.set_meta(StageShade.CUTOFF, FighterLight.alpha_cutoff(t))
 	for e in uv:
 		e.mats = by_name.get(e.material, [])
 	for b in books:

@@ -12,6 +12,7 @@ func _init() -> void:
 	_rows()
 	_bind()
 	_bind_unlit()
+	_alpha_test()
 	_real()
 	print("OK" if failed == 0 else "FAILED (%d)" % failed)
 	quit(1 if failed else 0)
@@ -196,7 +197,89 @@ func _bind_unlit() -> void:
 	root.free()
 
 
+## The stages' alpha test (stage-geometry.md 4.1: TEST_1 0x5002d draws the pixels of As > 2): the opaque materials' is the glb's
+## cutoff (MASK, 3 / 128), a blend's the meta StageTex.bind gives it from extras.sc3_stage_tex.tests, and the shader drops its
+## fragments of a lower ALPHA, the node's fade in it (the weight scales the vertex alpha before the GS, 3.2); under --light=off
+## the tested blends draw StageMips.godot's copy, levels or not.  A material without a test has no such line.  Regression: the
+## test was a >= 2 / 128 and a blend's was left out, so the texels at 2 / 128 and below were blended.
+func _alpha_test() -> void:
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+	var mesh := ArrayMesh.new()
+	var mats: Array[StandardMaterial3D] = []
+	var names := ["stage_tex_00", "stage_tex_01__add", "stage_tex_02", "stage_tex_03"]
+	for i in 4:
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		mats.append(StandardMaterial3D.new())
+		mats[i].resource_name = names[i]
+		mats[i].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+		mesh.surface_set_material(i, mats[i])
+	mats[1].blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mats[1].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mats[3].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	mats[3].alpha_scissor_threshold = 3.0 / 128.0
+	var test := StageMips.ALPHA_TEST
+	check(test.contains("if (ALPHA < cutoff)") and test.contains("discard;"), "the line drops ALPHA below the cutoff")
+	for off in [false, true]:
+		var root := Node3D.new()
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		root.add_child(mi)
+		StageTex.new({tests = [{materials = ["stage_tex_00", "stage_tex_01__add"], above = 2.0}]}).bind(root)   # 02: no test
+		check(mats.map(StageShade.alpha_cutoff) == [3.0 / 128.0, 3.0 / 128.0, 0.0, 3.0 / 128.0], "the materials' cutoffs")
+		var sh := BoutViewer.shade_stage(root, {} if off else {"sc3_light": {"states": [DECK]}}, off)
+		check(sh.mats.size() == (2 if off else 4), "off %s: the tested blends take a material (%d)" % [off, sh.mats.size()])
+		for i in 4:
+			var sm := mi.get_surface_override_material(i) as ShaderMaterial
+			if sm == null:
+				check(off and i >= 2, "off %s: %s keeps Godot's own material" % [off, names[i]])
+				continue
+			var frag := sm.shader.code.get_slice("void fragment()", 1)
+			check(frag.contains(test) == (i < 2), "off %s: %s, the test's line" % [off, names[i]])
+			check(i == 2 or sm.get_shader_parameter("cutoff") == 3.0 / 128.0, "off %s: %s at 3 / 128" % [off, names[i]])
+			if i < 2:
+				check(frag.find(test) > frag.find("ALPHA *="), "off %s: %s, on the faded alpha" % [off, names[i]])
+				check(not frag.contains("ALPHA_SCISSOR"), "off %s: %s stays blended" % [off, names[i]])
+				check(sm.shader.code.contains("blend_add") == (i == 1), "off %s: %s, its blend" % [off, names[i]])
+				check(not off or sm.get_shader_parameter("vertex_colour") and sm.get_shader_parameter("srgb_colour"),
+						"off %s: %s reads its vertex colours as the stage's flagged materials do, decoded" % [off, names[i]])
+		root.free()
+
+
+## The imported stage's materials (0216): an alpha-tested one's threshold is 3 / 128, and every blended one that the extras list
+## has its cutoff after StageTex.bind.
+func _real_tests() -> void:
+	var path := "res://assets/stage_0216.glb"
+	if not ResourceLoader.exists(path):
+		return
+	var scene := (load(path) as PackedScene).instantiate()
+	var root: Node = scene if scene.name == "stage" else scene.find_child("stage", true, false)
+	var ex: Dictionary = root.get_meta("extras", {}).get("sc3_stage_tex", {})
+	var listed := []
+	for t: Dictionary in ex.get("tests", []):
+		listed.append_array(t.materials)
+	check(not listed.is_empty(), "stage_0216.glb lists its tested blends (re-export the stage)")
+	StageTex.new(ex).bind(root)
+	var masks := 0
+	var blends := 0
+	for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+		for s in mi.mesh.get_surface_count():
+			var mat := mi.mesh.surface_get_material(s) as BaseMaterial3D
+			if mat == null:
+				continue
+			var mask := mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+			var tested := mask or listed.has(mat.resource_name)
+			masks += int(mask)
+			blends += int(tested and not mask)
+			check(is_equal_approx(StageShade.alpha_cutoff(mat), 3.0 / 128.0 if tested else 0.0),
+					"%s: cutoff %s" % [mat.resource_name, StageShade.alpha_cutoff(mat)])
+	check(masks > 0 and blends > 0, "stage_0216.glb: tested surfaces (%d opaque, %d blended)" % [masks, blends])
+	scene.free()
+
+
 func _real() -> void:
+	_real_tests()
 	var path := "res://assets/stage_0102.glb"
 	if not ResourceLoader.exists(path):
 		return

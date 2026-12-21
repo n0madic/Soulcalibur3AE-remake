@@ -175,7 +175,7 @@ passes in states 404 / 750 lie under the hit flash (the measure moves by a pixel
 **GS state of a fighter's / weapon's draw** [C data; 2026-11-25]: the CHAR pack's descriptors (`a2_gstx.parse`: `alpha` = ALPHA_1 0x42, `test` = TEST_1 0x47,
 `a5_parse.Model.textures`) carry the same blend equation and alpha test as the stage's (`stage-geometry.md` 4.1, `a4_parse.blend_state`), and one image
 can have several descriptors with different states, so `sc3_gltf._materials` makes one material per descriptor: in the 555 models of the DVD (body / weapon
-descriptors) opaque `0xa` 8,701 / 1,494 (MASK, ref 2/128, when TEST_1 is `0x5002d`: 241 / 12), blend `0x44` 1,461 / 46, add `0x58` (the env passes) 1,730 / 464 and `0x48`
+descriptors) opaque `0xa` 8,701 / 1,494 (MASK from 3/128 on, As > 2, when TEST_1 is `0x5002d`: 241 / 12), blend `0x44` 1,461 / 46, add `0x58` (the env passes) 1,730 / 464 and `0x48`
 145 / 12, mul `0x89` / `0x09` 57 / 0 (`__mul`: texture RGB := alpha), sub `0x42` 15 / 6.  Before, the converter took the image's alpha channel for
 transparency and drew every other texture opaque, so the faces' eyebrows, lashes, eye shadow and hair edges (blend / add / mul / sub layers) were opaque
 sheets: the brown wedges around the eyes of the select's previews, black or bright blobs and decals fighting the surface under them.
@@ -188,10 +188,14 @@ all), and the shader draws a = As / 128 >= (above + 1) / 128 (`FighterLight.alph
 alpha 0 .. 0x80 [C arithmetic; C render: the lit shader over all 16,641 pairs differs on 53, As = 3 at vertex alphas up to 0x40,
 which Godot's 8-bit vertex colours truncate: the vertex alphas of the tested section-0 draws are 0x80, 285 vertices 0, some of
 the late blends' lie there and lose a fragment of 3 / 128 of its colour] [corrected 2026-12-21:
-"MASK with the `cutoff`", the glb's alphaCutoff 2 / 128, which draws the texels at 2 themselves and which a glTF BLEND does not
-hold].  On 75 views of fifteen fighters 942 pixels are left out, none is added and none comes nearer; an alpha-tested texel at 2
+"MASK with the `cutoff`", the glb's alphaCutoff, then 2 / 128, which draws the texels at 2 themselves and which a glTF BLEND does
+not hold].  On 75 views of fifteen fighters 942 pixels are left out, none is added and none comes nearer; an alpha-tested texel at 2
 was drawn whole (Lizardman's frill, 0080), a late blend's at 2 / 128 of its colour [C render: rest pose].  Godot's own materials
-(the viewer's `--light=off`) and the stages' (`stage-geometry.md` 4.1) still test alpha >= 2 / 128.
+(the viewer's `--light=off`) take the same test: a MASK material's alphaCutoff is (above + 1) / 128 = 3 / 128, and a blend with
+`above` draws `StageMips.godot`'s copy, which drops its fragments below that (`FighterLight.unlit`) [corrected 2026-12-21: they
+tested alpha >= 2 / 128, and a blend's test was left out, port]; on 75 views of the fifteen fighters 10,613 pixels change, each
+where a tested draw has a fragment the new test drops and the old one drew [C render: rest pose].  The stages' is in
+`stage-geometry.md` 4.1.
 
 **Untextured draws** [C data, 2026-11-27]: 244 draws of the DVD's models (235 body, 9 weapon) point their texture pointer at a GIF tag
 that writes only ALPHA_1 and TEST_1 (NLOOP 2, A+D, no TEX0: `a5_parse.state_descriptor`, `Model.states`; 189 such tags, ALPHA `0x44`

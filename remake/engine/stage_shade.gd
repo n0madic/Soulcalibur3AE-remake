@@ -22,9 +22,12 @@ extends RefCounted
 ## shade themselves under the fighters' shadow mask (`shade_kind`: their shaders hold ShadowPass.mask_glsl).  The source
 ## materials stay the state of StageTex's flip-books and op-8 UV offsets: sync() copies their texture and offset.  The texel is
 ## read at the GS's mip level (StageMips: the view depth's LOD with the descriptor's own levels, the base level without).
-## Under --light=off (`bind_unlit`) the stage keeps Godot's materials, those with the game's levels in StageMips.godot's copy.
+## The alpha test (TEST_1 0x5002d: the GS draws As > 2) drops the fragments below `alpha_cutoff`, a blend's too.
+## Under --light=off (`bind_unlit`) the stage keeps Godot's materials, those with the game's levels and the blends with an alpha
+## test in StageMips.godot's copy.
 
 const BRIGHTNESS := 1.0                   # the stage model's context entry type 8 in a bout (1.0000001 -> 1 on 0216 [C capture])
+const CUTOFF := "sc3_cutoff"              # a tested blend's material meta: its `alpha_cutoff` (StageTex.bind)
 const PLAIN := 0                          # state row of the draws without constants
 const COLUMNS := 8                        # A + path, C_0..3, spec colour, spec words, spec +0x1c
 const SHADER := """
@@ -136,7 +139,7 @@ func _material(mat: BaseMaterial3D) -> ShaderMaterial:
 	sm.set_shader_parameter("states", texture)
 	sm.set_shader_parameter("uv_scale", mat.uv1_scale)
 	sm.set_shader_parameter("uv_offset", mat.uv1_offset)
-	sm.set_shader_parameter("cutoff", mat.alpha_scissor_threshold)
+	sm.set_shader_parameter("cutoff", alpha_cutoff(mat))
 	sm.set_shader_parameter("clamp_max", FighterLight.CLAMP)
 	sm.set_shader_parameter("mip", StageMips.of(mat))
 	mats.append({src = mat, sm = sm, tex = mat.albedo_texture, offset = mat.uv1_offset})
@@ -160,10 +163,18 @@ static func shade_kind(mat: BaseMaterial3D) -> int:
 	return -1
 
 
+## The alpha test of a source material as the least a = As / 128 it draws, 0 without one: an alpha-tested opaque one's is the glb's
+## alphaCutoff (tools/sc3_gltf.py `gs_material_params`: As > 2 -> 3 / 128), a blend's, which glTF does not hold, the meta CUTOFF
+## (extras.sc3_stage_tex.tests).  Regression: the glb's was 2 / 128, which drew the texels at 2 themselves, and a blend's test
+## was left out.
+static func alpha_cutoff(mat: BaseMaterial3D) -> float:
+	if mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR:
+		return mat.alpha_scissor_threshold
+	return mat.get_meta(CUTOFF, 0.0)
+
+
 ## The shader of a source material's modes: opaque, alpha scissor, or blended by vertex alpha x texel alpha (x the node's
-## fade, GeometryInstance3D.transparency, which starts ALPHA).
-## TODO: the GS draws As > 2 of a stage descriptor's TEST_1 0x5002d (FighterLight.alpha_cutoff: a >= 3 / 128); the `cutoff` here
-## (StageMips' too) is the glb's alphaCutoff 2 / 128, which draws the texels at 2, and a blend's test is left out.
+## fade, GeometryInstance3D.transparency, which starts ALPHA), the fragments below its alpha test's `cutoff` dropped.
 func shader_for(mat: BaseMaterial3D) -> Shader:
 	var modes := ["cull_disabled", BLEND.get(mat.blend_mode, "blend_mix"),
 			DEPTH.get(mat.depth_draw_mode, "depth_draw_opaque")]
@@ -176,6 +187,8 @@ func shader_for(mat: BaseMaterial3D) -> Shader:
 		BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS:
 			modes.append("depth_prepass_alpha")
 			alpha = "ALPHA *= t.a * COLOR.a;"
+	if alpha.begins_with("ALPHA *= ") and alpha_cutoff(mat) > 0.0:
+		alpha += StageMips.ALPHA_TEST
 	if mat.no_depth_test:
 		modes.append("depth_test_disabled")
 	var kind := shade_kind(mat)
@@ -231,7 +244,8 @@ func sync() -> void:
 
 ## The stage in Godot's own shading (the viewer's --light=off: no states, the stage on its vertex colours alone): every surface
 ## under `root` whose material has the game's mip levels (StageMips' meta: StageTex.bind gave them) draws StageMips.godot's copy
-## of it, read at the GS's level; the others keep theirs (a descriptor without levels: its glb sampler has none, Godot reads the
+## of it, read at the GS's level, and so does a blend with an alpha test (`alpha_cutoff`), which Godot's own material cannot
+## drop fragments for; the others keep theirs (a descriptor without levels: its glb sampler has none, Godot reads the
 ## base level as the GS does), and so do the surfaces with an override (StageTex's env passes).  `sync` keeps the copies'
 ## texture and offset (the flip-books, op 8).  Regression: under --light=off the 670 mip-mapped stage materials read the level
 ## Godot picks from the screen derivatives, trilinear.  Returns the count of materials.
@@ -242,10 +256,15 @@ func bind_unlit(root: Node) -> int:
 			continue
 		for s in mi.mesh.get_surface_count():
 			var mat := mi.mesh.surface_get_material(s) as BaseMaterial3D
-			if mat == null or mi.get_surface_override_material(s) != null or not StageMips.levelled(mat):
+			if mat == null or mi.get_surface_override_material(s) != null:
+				continue
+			var test: float = mat.get_meta(CUTOFF, 0.0)
+			if not StageMips.levelled(mat) and test == 0.0:
 				continue
 			if not made.has(mat):
-				made[mat] = StageMips.godot(mat, StageMips.of(mat))
+				made[mat] = StageMips.godot(mat, StageMips.of(mat), test)
+				if test > 0.0:                          # it reads the vertex colours: decoded, as apply_gs_blend's flagged ones
+					(made[mat] as ShaderMaterial).set_shader_parameter("srgb_colour", true)
 				mats.append({src = mat, sm = made[mat], tex = mat.albedo_texture, offset = mat.uv1_offset, godot = true})
 			mi.set_surface_override_material(s, made[mat])
 	return made.size()

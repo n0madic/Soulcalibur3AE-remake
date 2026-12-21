@@ -1522,7 +1522,7 @@ constants, op 0xc only FBMSK), and the packets' GIFtags (`PRIM = 0x5c`, ABE = 1,
 
 | ALPHA_1 `(A,B,C,D)`, `Cv = (A-B)*C + D` | descriptors (a4 + a2 stages) | mode | glTF / Godot |
 |---|---:|---|---|
-| `Cs` (`A = B = 0`, `D = Cs`; `0x0a`) | 3,416 | opaque | OPAQUE (MASK when TEST_1 has ATE) |
+| `Cs` (`A = B = 0`, `D = Cs`; `0x0a`) | 3,416 | opaque | OPAQUE (MASK when TEST_1 has an alpha test, below) |
 | `(Cs-Cd)*As + Cd` (`0x44`) | 1,595 | blend | BLEND |
 | `Cs*As + Cd` (`0x48`) | 806 | add | BLEND + name suffix `__add` -> `BLEND_MODE_ADD` |
 | `Cs*Ad + Cd` (`0x58`) | 119 | add; the env passes take Ad from the pass under them (4.2) [L] | same; env passes: `stage_tex.gd` env shader |
@@ -1533,6 +1533,33 @@ constants, op 0xc only FBMSK), and the packets' GIFtags (`PRIM = 0x5c`, ABE = 1,
 
 TEST_1 values: `0x50000` (z test GEQUAL, no alpha test) 5,708; `0x5002d` (alpha test GREATER 2/128) 274; `0x53001` (ATST NEVER + AFAIL
 RGB_ONLY = no Z write) 38.
+
+**The alpha test** [C data; port, 2026-12-21]: `0x5002d` draws the pixels of As > 2, a whole number (`model.md` 2.2 "The alpha
+test"), so those of a = As / 128 >= 3 / 128. Of the 269 such descriptors of the 65 stage files 96 are opaque: their material is
+MASK with the alphaCutoff 3 / 128 (`a4_parse.blend_state`). The other 173 (147 `0x44`, 26 `0x48`; none multiplies) and the 5 of
+the select's three backgrounds blend, which glTF cannot give a cutoff:
+`extras.sc3_stage_tex.tests` names their materials (their own and their UV-animated blocks'; no env pass has a test) with the
+threshold `above` 2, `StageTex.bind` puts the cutoff on them (the meta `sc3_cutoff`) and `StageShade`'s shader drops the
+fragments below it, on the alpha a node's weight has faded (3.2: the weight scales the vertex alpha, before the GS) [L]. Under
+`--light=off` those blends draw `StageMips.godot`'s copy with the same line, which reads the vertex colours, decoded as the
+stage's others, also where Godot's importer left them off (176 surfaces, 104 with alphas below 1) [corrected 2026-12-21: the test was a >= 2 / 128, so the texels at 2 (4,162
+of the opaque descriptors, 20,171 of the blended ones on the 65 stages) were drawn, and a blend had none, port]. On 96 lit views
+of sixteen stages the blends' test changes 207,115 pixels by at most 12 levels, all but 58 (one level each) where a tested draw
+has a fragment below 3 / 128, and the opaque ones' 492 pixels, by up to 195; under `--light=off` the blends' test changes 205,293
+by at most 39, all but 54 there [C render: rest pose of the nodes' first frame, no effects; not compared with a picture of the
+game]. Open: the export clips a vertex alpha above 0x80, so the 81 texels at 2 of 0372's descriptor 25, drawn with vertex alphas
+up to 204 (As 3), are left out [C data].
+
+**Vertex colours under `--light=off`** (2026-12-21): Godot 4.7's glTF importer sets `vertex_color_use_as_albedo` on a primitive's
+material only when an earlier primitive of the same mesh has a COLOR_0, so a material that is only ever its meshes' first one
+draws without its vertex colours [C code: `gltf_document.cpp` `_parse_meshes`; C data: the flags of all 319 materials of 0428 and
+0324 follow it]. The lit shaders read the colours themselves. Under `--light=off` 4,562 surfaces of the 65 stages (1,851 opaque,
+307 alpha-tested, 2,404 blended without a test, 1,253 of these with vertex alphas below 1) still lack them, a `TODO:` of
+`BoutViewer.apply_gs_blend`; the 176 tested blends no longer do. In the 37 of 96 views that this changes visibly the mean distance
+of the changed pixels to the lit picture falls from 30.4 to 17.3 levels (over a grey test background, which the lit picture shows
+darker: 0324's and 0331's sky edge grows there, over black it falls too, 0324's 12.1 to 4.4). It grows in two views of 0428,
+whose tested sheets had hidden untested ones that still draw at full alpha (37.3 to 56.9; 23.8 with the vertex colours of every
+blended surface on, a trial) [C render].
 
 **Coplanar opaque draws** (2026-12-11) [C code for the rule; C render for the port; not compared with a picture of the game]:
 with ZTST GEQUAL a later draw at the same Z replaces an earlier one, so where two opaque packets lie on one plane the later one

@@ -29,6 +29,7 @@ func _init() -> void:
 	_mips()
 	_uv_animation()
 	_unlit()
+	_unlit_alpha_test()
 	_billboard()
 	_unlit_billboard()
 	_state_pictures()
@@ -230,7 +231,7 @@ func _alpha_test() -> void:
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS   # the importer's BLEND
 		if n == "body_tex_10":
 			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-			m.alpha_scissor_threshold = 2.0 / 128.0                         # the glb's alphaCutoff
+			m.alpha_scissor_threshold = 0.5                                 # not read: the op decides
 		elif n == "body_tex_60":
 			m.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 		am.surface_set_material(am.get_surface_count() - 1, m)
@@ -777,6 +778,45 @@ func _unlit() -> void:
 	mi.free()
 
 
+## The alpha test under --light=off (the op's `above`, TEST_1 0x5002d: As > 2): an alpha-tested material's is the glb's cutoff,
+## 3 / 128 (tools/sc3_gltf.py `gs_material_params`), Godot's own; a blend's, which neither glTF nor BaseMaterial3D holds, takes
+## StageMips.godot's copy with the test's line, a section-0 one in the importer's depth pre-pass, a late one's plain alpha, a
+## wide texture's on As / 128 (its alpha scale in the colour).  Regression: a blend's test was left out.
+func _unlit_alpha_test() -> void:
+	var pre := BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+	var ops := {"body_tex_10": {program = 1, section = 0, above = 2.0}, "body_tex_20": {program = 1, section = 0, above = 2.0},
+			"body_tex_30": {program = 1, section = 1, above = 2.0, culled = true},
+			"weapon_tex_40__add": {program = 1, section = 2, above = 2.0, alpha_scale = 255.0 / 128.0},
+			"body_tex_50": {program = 1, section = 1}}
+	var am := ArrayMesh.new()
+	for n: String in ops:
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		var mat := StandardMaterial3D.new()
+		mat.resource_name = n
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR if n == "body_tex_10" else pre
+		mat.alpha_scissor_threshold = 3.0 / 128.0
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		am.surface_set_material(am.get_surface_count() - 1, mat)
+	var mi := MeshInstance3D.new()
+	mi.mesh = am
+	check(FighterLight.new().unlit(mi, ops) == 4, "the three tested blends and the late blend get a copy")
+	var got := range(ops.size()).map(func(s: int) -> Material: return mi.get_surface_override_material(s))   # held past mi.free()
+	check(got[0] == null, "an alpha-tested draw keeps its glb material and cutoff")
+	check(got[4] is StandardMaterial3D, "a blend without a test: Godot's own copy")
+	var want := [[1, "depth_prepass_alpha", "cull_disabled", 1.0], [2, "blend_mix", "cull_back", 1.0], [3, "blend_add", "cull_disabled", 255.0 / 128.0]]
+	for w: Array in want:
+		var sm := got[w[0]] as ShaderMaterial
+		var modes := sm.shader.code.get_slice("\n", 2) if sm else ""
+		check(sm != null and sm.shader.code.contains(StageMips.ALPHA_TEST) and sm.get_shader_parameter("cutoff") == 3.0 / 128.0
+				and sm.get_shader_parameter("mip") == StageMips.NONE, "surface %d: drops As <= 2" % w[0])
+		check(w[1] in modes and w[2] in modes and ("depth_prepass_alpha" in modes) == (w[0] == 1), "surface %d: %s" % [w[0], modes])
+		check(sm != null and is_equal_approx((sm.get_shader_parameter("albedo") as Color).a, w[3]), "surface %d: its alpha scale" % w[0])
+	mi.free()
+
+
 ## The billboard nodes (modifier op 0xc0, docs/formats/model.md 3.2 "Modifier programs"; Abyss's aura, Inferno's flames, Night
 ## Terror's wing flames): a surface whose vertices stand at their node's origin with their own positions in CUSTOM0 keeps that
 ## channel through DrawLayers.split and StageGlow's pass instances, its materials (the drawn one and StageGlow's alpha passes) turn
@@ -948,7 +988,7 @@ func _state_pictures() -> void:
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA   # every layer of its own, as the DVD's env passes
 		if n in ["body_tex_50", "body_tex_80"]:              # an alpha test, the second one's op culled
 			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-			m.alpha_scissor_threshold = 2.0 / 128.0          # the glb's alphaCutoff; the lit draw takes its op's `above`
+			m.alpha_scissor_threshold = 3.0 / 128.0          # the glb's alphaCutoff; the lit draw takes its op's `above`
 		elif n == "body_tex_70":                             # the body's second opaque surface, culled
 			m.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 		elif n == "body_tex_90":                             # a layer without an op: its glb material, both sides

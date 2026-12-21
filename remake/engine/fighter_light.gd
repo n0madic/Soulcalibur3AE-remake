@@ -360,9 +360,10 @@ static func gs_blend(mat: BaseMaterial3D) -> bool:
 ## a billboard's material reads its level too (`unlit_billboard`).  Regression: under --light=off their texture was read at the
 ## level Godot picks from the screen derivatives, and without the env passes (--env=off) on Godot's own levels.  The other
 ## materials read their base level as the GS does (TEX1 0x61): the glb sampler follows TEX1 (tools/sc3_gltf.py `_materials`),
-## which Godot's importer gives them as `texture_filter` LINEAR.
-## TODO: the alpha test is the glb's here, alpha >= 2 / 128 of an alpha-tested material: its texels at 2 are drawn, and a blend's
-## test (its op's `above`) is left out; the lit draws take `alpha_cutoff`.
+## which Godot's importer gives them as `texture_filter` LINEAR.  The alpha test is the lit draws' (`alpha_cutoff`): an
+## alpha-tested material's is the glb's alphaCutoff, 3 / 128, Godot's own; a blend with one (its op's `above`) draws
+## StageMips.godot's copy, which drops its fragments, in the blend and depth above.  Regression: the glb's was 2 / 128, so the
+## texels at 2 were drawn, and a blend's test was left out.
 func unlit(root: Node, ops: Dictionary) -> int:
 	StageMips.apply_ops(root, ops)
 	var made := {}
@@ -381,12 +382,13 @@ func unlit(root: Node, ops: Dictionary) -> int:
 			var scale := float(op.get("alpha_scale", 1.0))
 			var fresh := not made.has(mat)
 			var levelled := StageMips.levelled(mat)
+			var test := alpha_cutoff(op) if kind != MASK else 0.0
 			if billboard(op):
 				if fresh:
 					made[mat] = unlit_billboard(mat, op)
 				fit_billboard(mi, s)
 			elif not BLEND_MODES.has(kind) and not late and scale == 1.0 and not culled(op) and not op.has("uv") \
-					and not levelled:
+					and not levelled and test == 0.0:
 				continue
 			elif fresh:
 				var copy := mat.duplicate() as BaseMaterial3D
@@ -397,7 +399,7 @@ func unlit(root: Node, ops: Dictionary) -> int:
 				copy.albedo_color.a *= scale
 				if culled(op):
 					copy.cull_mode = BaseMaterial3D.CULL_BACK
-				made[mat] = StageMips.godot(copy, StageMips.of(mat)) if levelled else copy
+				made[mat] = StageMips.godot(copy, StageMips.of(mat), test) if levelled or test > 0.0 else copy
 			if fresh and op.has("uv"):
 				_animate(uv, mat.resource_name, op.uv, [made[mat]])
 			mi.set_surface_override_material(s, made[mat])
@@ -551,8 +553,8 @@ static func _material(mat: BaseMaterial3D, sh: Shader, kind: int, at: int, op: D
 ## The alpha test of a draw as the shader's `cutoff` on a = As / 128: the GS draws the pixels of As > the op's `above` (extras.sc3_light,
 ## tools/sc3_gltf.py `light_keys`: TEST_1 0x5002d, ATST GREATER, AREF 2, AFAIL KEEP: neither the colour nor the z of the others)
 ## with the whole number As = At x Av >> 7, so those of a >= (above + 1) / 128; 0 (every pixel) for a draw without a test.
-## The glb's alphaCutoff, above / 128, is drawn from it on and serves Godot's own materials alone (`unlit`).  Regression: the
-## shader took that one, so the texels at 2 themselves were drawn, and only an alpha-tested draw's: a blend's test was lost.
+## The glb's alphaCutoff is the same value, for Godot's own alpha-tested materials (`unlit`); a glTF BLEND holds none.  Regression:
+## the shader took the glb's, then above / 128, so the texels at 2 themselves were drawn, and a blend's test was lost.
 static func alpha_cutoff(op: Dictionary) -> float:
 	return (int(op.above) + 1) / float(StageGlow.FULL_ALPHA) if op.has("above") else 0.0
 

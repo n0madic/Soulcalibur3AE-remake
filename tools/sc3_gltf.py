@@ -190,7 +190,7 @@ def gs_rgba(rgba, mode):
 
 def gs_material_params(mode, ref):
     """(glTF alphaMode, material-name suffix, alphaCutoff) of a descriptor's GS state, `a4_parse.blend_state`'s (mode, ref):
-    Cs -> OPAQUE (MASK when the alpha test is on), (Cs-Cd)*As+Cd -> BLEND, Cs*As+Cd / Cd-Cs*As / Cd*As -> BLEND + suffix `__add` /
+    Cs -> OPAQUE (MASK from ref on when the alpha test is on), (Cs-Cd)*As+Cd -> BLEND, Cs*As+Cd / Cd-Cs*As / Cd*As -> BLEND + suffix `__add` /
     `__sub` / `__mul`, which glTF cannot express (remake/viewer/viewer.gd `apply_gs_blend` and remake/engine/fighter_light.gd map the
     suffix to Godot's blend modes)."""
     alpha = ('MASK' if ref is not None else 'OPAQUE') if mode == 'opaque' else 'BLEND'
@@ -244,8 +244,8 @@ def _materials(g, textures, prefix, states=(), mips=None, wide=None, above=None)
     with the positions of the `wide_alpha` textures, whose glb alpha (their levels' too) is the GS's own byte (the runtime
     scales it by WIDE_ALPHA_SCALE, `light_keys`' `alpha_scale`).  `above`: filled with descriptor (or state) pos -> the alpha
     test's threshold (`a4_parse.alpha_write` of TEST_1: the pixels of As > it are drawn) of those whose test drops pixels, blended
-    ones too, whose glTF material holds no cutoff (`light_keys`' `above`; the glb's alphaCutoff serves Godot's own materials,
-    the viewer's --light=off)."""
+    ones too, whose glTF material holds no cutoff (`light_keys`' `above`; an opaque one's alphaCutoff, (above + 1) / 128, is
+    the same test for Godot's own materials, the viewer's --light=off)."""
     mats = {}
 
     def note_test(pos, test):
@@ -1420,7 +1420,10 @@ def stage_tex_extras(g, st, descs, mats, uv_mats, env_mats=None) -> dict[str, An
                  glow has an AREF above 0x80 (`glow_aref`) that the env texture's alpha reaches [C: 0778's shards, the title's
                  glow spots, are env passes of descriptors 25 / 26]
       mips       per mip-mapped descriptor (TEX1 MXL > 0): the names of its materials (its own, its UV-animated blocks', its env
-                 passes') and `mip_extras` of its levels 1 .. MXL (`a2_gstx.mip_images`) (model.md 2.2 "Texture filter")"""
+                 passes') and `mip_extras` of its levels 1 .. MXL (`a2_gstx.mip_images`) (model.md 2.2 "Texture filter")
+      tests      per blended descriptor with the alpha test: the names of its materials (as `mips`') and `above`, the threshold
+                 (`a4_parse.alpha_write` of TEST_1: the pixels of As > it are drawn), which a glTF BLEND material does not hold
+                 (an opaque one's is its alphaCutoff, `gs_material_params`)"""
     name = lambda i: g.j['materials'][i]['name']  # noqa: E731
     uv = [dict(material=name(i), mode=a['mode'], cols=a['cols'], values=a['values'], scale=list(sc), node=a['node'],
                sphere=None if a['sphere'] is None else [float(x) for x in a['sphere']])
@@ -1441,14 +1444,21 @@ def stage_tex_extras(g, st, descs, mats, uv_mats, env_mats=None) -> dict[str, An
         if glow and glow['max'] >= aref:
             x['glow'] = glow
         env.append(x)
-    mips = []
-    for k, d in enumerate(descs):
-        if k not in mats or not d.get('levels'):
-            continue
-        names = [name(mats[k])] + [name(i) for (kk, _), (i, _a, _s) in sorted(uv_mats.items()) if kk == k] + \
+
+    def names(k):
+        """Every material of descriptor `k`: its own, its UV-animated blocks', its env passes'."""
+        return [name(mats[k])] + [name(i) for (kk, _), (i, _a, _s) in sorted(uv_mats.items()) if kk == k] + \
             [name(i) for ek, (i, _e) in sorted((env_mats or {}).items(), key=lambda e: e[1][0]) if ek[1] == k]
-        mips.append(dict(materials=names, **mip_extras(d['tex1'], [stage_rgba(d, lv) for lv in d['levels']])))
-    return dict(uv=uv, flipbooks=books, env=env, mips=mips)
+    mips, tests = [], []
+    for k, d in enumerate(descs):
+        if k not in mats:
+            continue
+        if d.get('levels'):
+            mips.append(dict(materials=names(k), **mip_extras(d['tex1'], [stage_rgba(d, lv) for lv in d['levels']])))
+        above = a4_parse.alpha_write(d.get('test'))
+        if above is not None and above >= 0 and d['blend'][0] != 'opaque':
+            tests.append(dict(materials=names(k), above=above))
+    return dict(uv=uv, flipbooks=books, env=env, mips=mips, tests=tests)
 
 
 def is_env_pass(dr):

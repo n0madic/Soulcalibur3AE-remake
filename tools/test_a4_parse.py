@@ -378,7 +378,11 @@ class TextureTests(unittest.TestCase):
 
     def test_blend_state(self):
         # ALPHA_1 = A | B<<2 | C<<4 | D<<6;  TEST_1 0x5002d = ATE, GREATER, AREF 2;  0x53001 = ATST NEVER, AFAIL RGB only
-        self.assertEqual(A.blend_state(0x44, 0x5002D), ('blend', 2 / 128))     # (Cs-Cd)*As+Cd, alpha test
+        # the second value: the lowest As / 128 the alpha test draws, None without one.  Regression: it was AREF / 128 for GREATER
+        # too, so the glb's alphaCutoff (drawn from it on) let the texels at 2 through
+        self.assertEqual(A.blend_state(0x44, 0x5002D), ('blend', 3 / 128))     # (Cs-Cd)*As+Cd, As > 2
+        self.assertEqual(A.blend_state(0x0A, 0x5000b | 0x80 << 4), ('opaque', 1.0))    # GEQUAL 0x80
+        self.assertEqual(A.blend_state(0x0A, 0x5102D), ('opaque', None))       # AFAIL FB_ONLY: the failing pixels are drawn too
         self.assertEqual(A.blend_state(0x0A, 0x50000), ('opaque', None))       # Cs
         self.assertEqual(A.blend_state(0x48, 0x53001), ('add', None))          # Cs*As+Cd
         self.assertEqual(A.blend_state(0x58, 0x50000), ('add', None))          # Cs*Ad+Cd
