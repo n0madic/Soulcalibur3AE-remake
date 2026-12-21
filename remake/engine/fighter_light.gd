@@ -19,8 +19,10 @@ extends RefCounted
 ## send `vcol.a` x the node weight 0x70001be0 as the vertex alpha, FUN_00109100: As = At x Av; a fighter's weight
 ## is 1: the 1420 lit packets of the fighters in the 12 saved states, tools/light_packets.py [C state]),
 ## and an untextured draw (TME off, `white`) takes c and that alpha alone.
-## TODO: Godot's import clips the packet colours at 1: 11,882 vertices of 21 fighter files and 208 of one weapon are above it and
-## draw too dark, as the stages' did (StageShade.COLOUR_SCALE, tools/sc3_gltf.py `scale_bright_colours`).
+## The packet colours reach 2.0 and Godot's import clips COLOR_0 at 1: the export divides those of a material above 1 by their
+## maximum, its op's `colour_scale` (tools/sc3_gltf.py `scale_lit_colours`), and the shader multiplies it back.  Regression:
+## 10,874 vertices of 21 fighter files drew too dark.
+## TODO: the import clips the vertex alphas too: 90 vertices of Rock's costumes at 1.2 (model.md 2.2 "As above 1") blend at 1.
 ## The engine computes per vertex in the node's frame
 ## (light matrix = R^-1 x light); the shader does it in world space, the same dot products.  The texture is modulated in its stored
 ## gamma values and clamped like the GS (`gs_modulate`), the frame buffer's value (GammaFrame).  The env passes (program 3 / 9) keep their own
@@ -161,6 +163,7 @@ uniform float clamp_max;
 uniform float cutoff = 0.0;               // the alpha test (GS TEST_1 ATE), `alpha_cutoff`: fragments of a below it are not drawn
 uniform vec2 uv_offset = vec2(0.0);       // program 5: op 8's offset x the UV scale (`step_uv`)
 uniform float alpha_scale = 1.0;          // a wide texture's (`alpha_scale` of its op): its glb alpha is the GS's byte, At = a x 255 / 128
+uniform float colour_scale = 1.0;         // the op's: the packet colours above 1 (128) = the glb's x it
 varying vec3 lit;
 varying float va;                         // the vertex alpha (128 = 1): programs 0 / 1 / 2 send the packet's alpha x the node weight
 //BILLBOARD_GLSL
@@ -170,6 +173,7 @@ void vertex() {
 		VERTEX = billboard_vertex(VERTEX, CUSTOM0.xyz, MODEL_MATRIX, INV_VIEW_MATRIX);
 	}
 	UV += uv_offset;
+	COLOR.rgb *= colour_scale;
 	va = COLOR.a;
 	vec3 n = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	vec3 l = ambient;
@@ -366,7 +370,8 @@ static func gs_blend(mat: BaseMaterial3D) -> bool:
 ## which Godot's importer gives them as `texture_filter` LINEAR.  The alpha test is the lit draws' (`alpha_cutoff`): an
 ## alpha-tested material's is the glb's alphaCutoff, 3 / 128, Godot's own; a blend with one (its op's `above`) draws
 ## StageMips.godot's copy, which drops its fragments, in the blend and depth above.  Regression: the glb's was 2 / 128, so the
-## texels at 2 were drawn, and a blend's test was left out.
+## texels at 2 were drawn, and a blend's test was left out.  A material with packet colours above 1 (its op's `colour_scale`; no
+## billboard's has one) draws StageMips.godot's copy too, which multiplies them back.
 func unlit(root: Node, ops: Dictionary) -> int:
 	StageMips.apply_ops(root, ops)
 	var made := {}
@@ -383,6 +388,7 @@ func unlit(root: Node, ops: Dictionary) -> int:
 			var kind := kind_of(mat)
 			var late := kind == BLEND and int(op.get("section", 0)) != 0
 			var scale := float(op.get("alpha_scale", 1.0))
+			var bright := float(op.get("colour_scale", 1.0))
 			var fresh := not made.has(mat)
 			var levelled := StageMips.levelled(mat)
 			var test := alpha_cutoff(op) if kind != MASK else 0.0
@@ -391,7 +397,7 @@ func unlit(root: Node, ops: Dictionary) -> int:
 					made[mat] = unlit_billboard(mat, op)
 				fit_billboard(mi, s)
 			elif not BLEND_MODES.has(kind) and not late and scale == 1.0 and not culled(op) and not op.has("uv") \
-					and not levelled and test == 0.0:
+					and not levelled and test == 0.0 and bright == 1.0:
 				continue
 			elif fresh:
 				var copy := mat.duplicate() as BaseMaterial3D
@@ -402,7 +408,11 @@ func unlit(root: Node, ops: Dictionary) -> int:
 				copy.albedo_color.a *= scale
 				if culled(op):
 					copy.cull_mode = BaseMaterial3D.CULL_BACK
-				made[mat] = StageMips.godot(copy, StageMips.of(mat), test) if levelled or test > 0.0 else copy
+				if bright != 1.0:
+					copy.set_meta(StageShade.COLOUR_SCALE, bright)
+					copy.vertex_color_use_as_albedo = true
+					copy.vertex_color_is_srgb = true
+				made[mat] = StageMips.godot(copy, StageMips.of(mat), test) if levelled or test > 0.0 or bright != 1.0 else copy
 			if fresh and op.has("uv"):
 				_animate(uv, mat.resource_name, op.uv, [made[mat]])
 			mi.set_surface_override_material(s, made[mat])
@@ -545,6 +555,7 @@ static func _material(mat: BaseMaterial3D, sh: Shader, kind: int, at: int, op: D
 	sm.shader = sh
 	sm.set_shader_parameter("tex", mat.albedo_texture if mat.albedo_texture else white())
 	sm.set_shader_parameter("alpha_scale", float(op.get("alpha_scale", 1.0)))
+	sm.set_shader_parameter("colour_scale", float(op.get("colour_scale", 1.0)))
 	sm.set_shader_parameter("mip", StageMips.of(mat))
 	sm.set_shader_parameter("clamp_max", CLAMP)
 	sm.set_shader_parameter("cutoff", alpha_cutoff(op))

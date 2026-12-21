@@ -733,6 +733,24 @@ class HitShapeTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get('SC3_A5_DIR'), 'set SC3_A5_DIR to validate the real files')
 class FighterTests(unittest.TestCase):
+    def test_fighter_0051_bright_colours(self):
+        # packet colours above 1 (128) go out divided by their material's `colour_scale` (extras.sc3_light), in whole steps of
+        # Godot's 8 bits; regression: its import clipped them at 1
+        with open(os.path.join(os.environ['SC3_A5_DIR'], '0051.bin'), 'rb') as f:
+            j, b = G.read_glb(S.fighter_gltf(f.read())[0].glb())
+        ops = next(n['extras']['sc3_light'] for n in j['nodes'] if 'sc3_light' in n.get('extras', {}))['materials']
+        scales = {k: v['colour_scale'] for k, v in ops.items() if 'colour_scale' in v}
+        self.assertAlmostEqual(scales['body_tex_2590'], 1.8, 5)
+        self.assertTrue(all(1.0 < v <= 2.0 for v in scales.values()))
+        for m in j['meshes']:
+            for p in m['primitives']:
+                name = j['materials'][p['material']]['name']
+                c = G.accessor_array(j, b, p['attributes']['COLOR_0'])[:, :3].astype(np.float64) * 255
+                if name in ops:
+                    self.assertLessEqual(c.max(), 255.0)
+                if name in scales:
+                    np.testing.assert_array_equal(np.floor(c), np.round(c))
+
     @classmethod
     def setUpClass(cls):
         d = os.environ['SC3_A5_DIR']

@@ -48,6 +48,7 @@ import io
 import os
 import struct
 import sys
+from collections.abc import Iterable
 from typing import Any
 
 import numpy as np
@@ -176,6 +177,34 @@ class _Batches:
                 attrs.update(TEXCOORD_2=C[:, :2], TEXCOORD_3=C[:, 2:])
             out.append(dict(attributes=attrs, indices=np.concatenate(d['tris']), material=materials.get(key)))
         return out
+
+
+def scale_bright_colours(batches: Iterable[_Batches], mats: dict[Any, int], skip: set[int]) -> dict[int, float]:
+    """Divide the vertex colours of every material that has one above 1 by their maximum, in place: Godot's import stores COLOR_0 in
+    8 bits, clips it at 1 and drops the fraction of a step, so the quotients are rounded to whole steps here (of a maximum up to 2
+    one step is about one unit of the GS's colour, 128 = 1).  Returns
+    {material index: maximum}, which the runtime multiplies back (extras.sc3_stage_tex.colour_scales; `scale_lit_colours`).  `skip`: the env passes'
+    materials, which draw no vertex colour."""
+    parts: dict[int, list[np.ndarray]] = collections.defaultdict(list)
+    for b in batches:
+        for key, d in b.data.items():
+            mi = mats.get(key)
+            if mi is not None and mi not in skip:
+                parts[mi] += d['col']
+    scales = {mi: float(max(c[:, :3].max(initial=0.0) for c in cols)) for mi, cols in parts.items() if cols}
+    scales = {mi: s for mi, s in scales.items() if s > 1.0}
+    for mi, s in scales.items():
+        for c in parts[mi]:
+            c[:, :3] = np.round(c[:, :3] / s * 255) / 255
+    return scales
+
+
+def scale_lit_colours(g, batches: Iterable[_Batches], mats: dict[Any, int], lit: dict[str, dict]) -> None:
+    """`scale_bright_colours` of a fighter or weapon: the maximum goes to the material's constants in `lit` (extras.sc3_light, by
+    name, `light_keys`) as `colour_scale` (FighterLight).  The materials without constants are the env passes'."""
+    name = [m['name'] for m in g.j['materials']]
+    for mi, s in scale_bright_colours(batches, mats, {i for i, n in enumerate(name) if n not in lit}).items():
+        lit[name[mi]]['colour_scale'] = s
 
 
 def gs_rgba(rgba, mode):
@@ -792,6 +821,7 @@ def fighter_gltf(char_bytes, name='fighter', voice_alt=None):
                 bt.add(key, pos, nrm, a5.packet_uv(pk, sc), T, J, W,
                        col=_packet_colour(pk), uv2=np.tile([1.0, 0.0], (k, 1)), wound=wound, custom=custom)
                 nv += k
+    scale_lit_colours(g, [bt], mats, lit)
     skin = g.skin([bnodes[b] for b in joint_bones], [np.linalg.inv(B[b]) for b in joint_bones], name=name + '_skin')
     g.node(name + '_mesh', parent=root, mesh=g.mesh(name + '_mesh', bt.primitives(mats)), skin=skin)
     info: dict[str, Any] = dict(bind_residual=residual, vertices=nv, bones=len(joint_bones), springs=len(swing['springs']),
@@ -846,12 +876,8 @@ def weapon_gltf(weap_bytes, name='weapon'):
     for i in valid:
         make(i)
     rigid = {}
-    for wi, wb in sorted(_weapon_batches(w, wkeys).items()):
-        nm = 'weapon_' + w.bones[wi]['name']
-        g.node(nm, parent=nodes[wi], mesh=g.mesh(nm, wb.primitives(wm)))
-        rigid[nm] = w.bones[wi]['name']
+    rigid_batches = _weapon_batches(w, wkeys)
     jidx = {i: k for k, i in enumerate(valid)}
-    skin = g.skin([nodes[i] for i in valid], [np.linalg.inv(Bw[i]) for i in valid], name=name + '_skin')
     sb, nv = _Batches(True, in_order=True), 0
     for di, d in enumerate(w.draws):
         sc = a5.draw_uv_scale(w, d['entry'])
@@ -861,6 +887,12 @@ def weapon_gltf(weap_bytes, name='weapon'):
             sb.add(wkeys[di], P, N, np.asarray(UV, float) * sc, T, J, W, col=_packet_colour(pk),
                    uv2=np.tile([1.0, 0.0], (len(P), 1)), wound=wound)
             nv += len(pk['verts'])
+    scale_lit_colours(g, [*rigid_batches.values(), sb], wm, lit)
+    for wi, wb in sorted(rigid_batches.items()):
+        nm = 'weapon_' + w.bones[wi]['name']
+        g.node(nm, parent=nodes[wi], mesh=g.mesh(nm, wb.primitives(wm)))
+        rigid[nm] = w.bones[wi]['name']
+    skin = g.skin([nodes[i] for i in valid], [np.linalg.inv(Bw[i]) for i in valid], name=name + '_skin')
     ex: dict[str, Any] = dict(bones=bones, rigid=rigid, swing=weapon_swing(w), ik_mode=a5.ik_mode(w))
     prims = sb.primitives(wm)
     if prims:
@@ -1550,26 +1582,6 @@ def skin_extras(skin, parts, batch) -> dict[str, Any]:
     return dict(array=skin['array'], palette=skin['palette'], surfaces=surfaces)
 
 
-def scale_bright_colours(batches: dict[int, _Batches], mats: dict[Any, int], skip: set[int]) -> dict[int, float]:
-    """Divide the vertex colours of every material that has one above 1 by their maximum, in place: Godot's import stores COLOR_0 in
-    8 bits, clips it at 1 and drops the fraction of a step, so the quotients are rounded to whole steps here (of a maximum up to 2
-    one step is about one unit of the GS's colour, 128 = 1).  Returns
-    {material index: maximum} (extras.sc3_stage_tex.colour_scales, the runtime multiplies it back).  `skip`: the env passes'
-    materials, which draw no vertex colour."""
-    parts: dict[int, list[np.ndarray]] = collections.defaultdict(list)
-    for b in batches.values():
-        for key, d in b.data.items():
-            mi = mats.get(key)
-            if mi is not None and mi not in skip:
-                parts[mi] += d['col']
-    scales = {mi: float(max(c[:, :3].max(initial=0.0) for c in cols)) for mi, cols in parts.items() if cols}
-    scales = {mi: s for mi, s in scales.items() if s > 1.0}
-    for mi, s in scales.items():
-        for c in parts[mi]:
-            c[:, :3] = np.round(c[:, :3] / s * 255) / 255
-    return scales
-
-
 def stage_gltf(a4_bytes, name='stage', intro=None, panorama=None):
     st = a4_parse.parse_stage(a4_bytes)
     if st['errors']:
@@ -1683,7 +1695,7 @@ def stage_gltf(a4_bytes, name='stage', intro=None, panorama=None):
             skins[i][k].append(part)
             rest[i] = np.eye(4)
             nv += n
-    scales = scale_bright_colours(batches, {**mats, **{key: v[0] for key, v in uv_mats.items()}, **run_mats},
+    scales = scale_bright_colours(batches.values(), {**mats, **{key: v[0] for key, v in uv_mats.items()}, **run_mats},
                                   {v[0] for v in env_mats.values()})
     root = g.node(name)
     # one glTF node per draw node of the draw stream, geometry baked at the node's rest matrix; the runtime

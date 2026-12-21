@@ -12,6 +12,7 @@ var failures := 0
 
 
 func _init() -> void:
+	_bright_colours()
 	_constants()
 	_programs()
 	_fog_less()
@@ -1352,3 +1353,57 @@ func _textured(root: Node) -> Dictionary:
 			if mat != null and mat.albedo_texture != null:
 				seen[mat] = mat.albedo_texture.resource_path.get_file().contains("_tex_2b10")
 	return seen
+
+
+## The packet colours above 1 (128): the export divides a material's by its op's `colour_scale` (tools/sc3_gltf.py
+## `scale_bright_colours`), the lit shader, its extra passes and --light=off multiply it back.  Regression: Godot's import clips
+## COLOR_0 at 1, so 10,874 vertices of 21 fighters drew too dark.
+func _bright_colours() -> void:
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+	arr[Mesh.ARRAY_COLOR] = PackedColorArray([Color.WHITE, Color.WHITE, Color.WHITE])
+	var ops := {"body_tex_10": {"program": 1, "section": 0}, "body_tex_20": {"program": 1, "section": 0, "colour_scale": 1.5}}
+	for off in [false, true]:
+		var root := Node3D.new()
+		for n: String in ops:
+			var mat := StandardMaterial3D.new()          # no vertex colour flag: the importer's first primitives
+			mat.resource_name = n
+			var mesh := ArrayMesh.new()
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+			mesh.surface_set_material(0, mat)
+			var mi := MeshInstance3D.new()
+			mi.mesh = mesh
+			root.add_child(mi)
+		var light := FighterLight.new()
+		if off:
+			light.unlit(root, ops)
+		else:
+			light.bind(root, ops)
+		var plain := (root.get_child(0) as MeshInstance3D).get_surface_override_material(0) as ShaderMaterial
+		var bright := (root.get_child(1) as MeshInstance3D).get_surface_override_material(0) as ShaderMaterial
+		check(plain == null if off else plain.get_shader_parameter("colour_scale") == 1.0, "off %s: no colour_scale, x 1" % off)
+		check(bright != null and bright.get_shader_parameter("colour_scale") == 1.5
+				and bright.shader.code.contains("COLOR.rgb *= colour_scale;"), "off %s: the colours x their scale" % off)
+		if off:
+			check(bright != null and bright.get_shader_parameter("vertex_colour") == true
+					and bright.get_shader_parameter("srgb_colour") == true, "--light=off: the copy reads the colours, decoded")
+		elif bright:
+			check(bright.next_pass != null and (bright.next_pass as ShaderMaterial).get_shader_parameter("colour_scale") == 1.5,
+					"the set-0 redraw too")
+		root.free()
+	var path := "res://assets/fighter_0051.glb"
+	if not ResourceLoader.exists(path):
+		return
+	var scene := (load(path) as PackedScene).instantiate()
+	var real := {}
+	for n in [scene] + scene.find_children("*", "", true, false):
+		real.merge(n.get_meta("extras", {}).get("sc3_light", {}).get("materials", {}))
+	var top := 0.0
+	for mi: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
+		for s in mi.mesh.get_surface_count():
+			if mi.mesh.surface_get_material(s).resource_name == "body_tex_2590":
+				for c: Color in mi.mesh.surface_get_arrays(s)[Mesh.ARRAY_COLOR]:
+					top = maxf(top, maxf(c.r, maxf(c.g, c.b)) * float(real.body_tex_2590.get("colour_scale", 1.0)))
+	check(absf(top - 1.8) < 0.01, "0051's +0x2590 reaches 1.8 after the import: %.2f (re-export the fighter)" % top)
+	scene.free()
