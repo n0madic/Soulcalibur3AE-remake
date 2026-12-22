@@ -495,7 +495,50 @@ speed growing 0.005 a frame to 0.05 (0.25 with button 4)); synthetic tests in `t
 camera at +0x120 (FUN_00131f88, rates 0) and adds each weighted sub-camera (FUN_00132770 with its share of the weights so far):
 eye, smoothed target, distances, rate and projection by weight; the pitch and then the yaw by quaternion slerp (two separate
 slerps toward the sub-camera's pitch alone and yaw alone), the roll linearly; the view offsets +0xd0 / +0xd8 by weight; the
-shake +0x300..+0x308 (with +0x310) moves eye and target; the root keeps the projection +0, eye +0x10, target +0x20, distance +0xf0.
+shake +0x300..+0x308 (with +0x310) moves the drawn view only ("The shake" below); the root keeps the projection +0, eye +0x10,
+target +0x20, distance +0xf0.
+
+**The shake** (2026-12-23) [C code, A10 addresses (B03 in brackets); C capture where marked]: one shake for the whole bout.  Its state lies in the views object
+(A10 0x445820 [0x445220], `+0x10` = the camera root = the render context + 0x470), a vec4 per word group, x = across the view, y = up, z = along it: the
+current amplitudes `+0x70`, the pending ones `+0x80`, on `+0x90`, a counter `+0x98` that nothing reads, the parity `+0x9c` (0, no
+writer), three words `+0xa0 / +0xa4 / +0xa8` that would hold the sign on the other parity (no arcade writer, 0 in every capture), the
+decays `+0xb0`, fresh `+0xc0`, the steps `+0xc4`, the step last written into the root `+0xc8`.
+* **Start**: FUN_00227a68 [0x227580] (across), FUN_00227ae0 [0x2275f8] (up), FUN_00227b58 [0x227670] (along), each `(amplitude,
+  decay)`: an amplitude below -1 stores the axis' decay alone; |amplitude| <= 0.007 switches the shake off; one below the axis' current
+  |amplitude| is dropped; else pending := 0.75 x amplitude, decay, steps := 0, fresh and on := 1.  Metres; no random draw anywhere.
+* **Update**: FUN_00227bd0 [0x2276e8], once a frame before the root's blend.  A fresh start takes all **three** pending amplitudes,
+  so a shake on one axis ends the others'.  Then from the third update on, on each odd value of the frame counter
+  (A10 0x399b90 [0x399590]) the amplitudes change their sign and shrink by decay^1.2 (60 / 50; decay itself at 50 Hz): each value holds two frames.
+  Under 0.0005 on every axis the shake ends.  The amplitudes go to the root's `+0x300 / +0x304 / +0x308`, on to `+0x310`, and `+0x314`
+  is 1 on the third update alone.  A quirk: a start on the frame after another shake's first update finds `+0xc8` = `+0xc4` = 1 and
+  leaves the root still for one frame.
+* **Callers the arcade reaches**: the motion commands 15 / 16 / 17 (argument / 1000, decay argument or 0.5 / 0.65 / 0.5; -1 = the
+  decay alone) and 6022 / 6025 (fifth argument / 1000, up), of either fighter's scripts, the K.O. replay's
+  included; the round set-up FUN_001b1128 [0x1b1168] starts one of amplitude 0, which ends any.  A later call in a frame wins if it is not
+  weaker on its own axis.  **Not reached**: the wall contact of the world step (FUN_001dccb0 [0x1dcc90], 0.2 / decay 0.9) under battle rule 6, the
+  earthquake of ARENAMAN (both console-only) and the sound commands 2008 .. 2012 / 2020 / 2021 through FUN_002806c0.  The wall
+  hit's own FUN_002806c0 passes the shake 0 and starts none: every start of `shake_wall1.json`, a bout with a slam, is a script's command
+  [C capture] (motion 0x246a with 16 at 30, 0x2476 with 6022's 40 and 16 at 10).  A slam shakes the picture through the reaction's scripts: of the motions
+  that set value 9 to the slam 0x11, 0x2006 calls 15 at 100, 0x200e 15 at 50 and 0x200f 16 at 40 [C data; L: none of them captured, that bout's
+  slam was 0x2000, which calls none].
+* **What it moves**: the frame's camera function FUN_0012a118 blends the root twice.  FUN_00135808 with the shake (a level move by across and
+  along on the view's yaw, up on world y; eye and target together, so the view does not turn) builds the view matrix that is drawn; FUN_00135bd0
+  right after it blends again without, and leaves the root's eye `+0x10`, target `+0x20` and the context's `+0x480` still.  So the
+  picture shakes, and what reads the eye (the pads' screen sides, the look, the lights, the hit sparks, the victory camera, the sound's place)
+  does not [C code + capture].  Every sub-camera and phase of a bout shakes alike; the select never does.
+* Three effect tasks (the spark mesh's init FUN_002a5e10 [0x2a5858], FUN_002b1840 [0x2b1288], FUN_002b1fe8 [0x2b1a30]) call FUN_00135808 for the view's axes and so leave
+  the moved eye in the root until the next blend [C code]; not ported (`TODO:` in `camera_shake.gd`; centimetres, for the rest of one frame).
+* The root's `+0x314` sets the sign of the view matrix' word +0xc and with it the instance flag 0x40000000 of what is drawn
+  (`formats/stage-geometry.md` 3.2): the shake would kick the bounce records 0xc, of which the DVD has none [C code + data].
+
+Ported: `remake/engine/camera_shake.gd` (`CameraShake`: the state in the bout's memory, `command` from both sides' scripts through
+`MotionVM.on_effect`, `stop` in `RoundFlow`'s set-up, `step` from `BoutCameras.step`), the drawn view in `CameraBlend.transform`, the
+still eye in `BoutCameras.eye`.  **Checked against the game** [C capture]: `shake_wall1.json` (`tools/motion_capture.py --world --shake`,
+scenario `wall_hit`): all 10 starts of its scripts and every one of 1,118 frames' state equal; `camera_shake1.json` (an attract bout), `camera_shake2.json`
+(`wall_hit`, `tools/camera_capture.py --pads`) and `camera_shake3.json` (shakes along the view, written into the state by `--start-shakes 2`'s words since no
+captured bout called 17): all 175 updates equal bit for bit and, within 0.2 mm, in the 95 samples read without a change, the root's eye still (20 of them taken
+inside the second blend, the root's own eye not yet written) and the context's drawn eye the port's moved one: this frame's in 61, the one
+of the update before in 32 (the context read before its blend), 2 after a skipped frame or on a moving camera not to be told.  `tests/test_camera_shake.gd` (`SC3_SHAKE_CAPTURE`).
 
 Ported: `remake/engine/throw_camera.gd` (`ThrowCamera`: the throw slot, the fader, the fade tasks, the MotionCamera; checked on
 synthetic worlds only, `tests/test_throw_camera.gd`), `remake/engine/camera_blend.gd` (`CameraBlend`; the viewer's showcase

@@ -148,9 +148,9 @@ Typical patterns (fighter Mitsurugi):
 
 | id | name | arguments | effect | tag | uses (packages) |
 |---:|---|---|---|---|---:|
-| 15 | `CAMERA_SHAKE_A` | amp(/1000, -1 = default), [decay(half/100)] | camera shake type A (0x227a68) + pad rumble 0x1e93d8 | L | 4587 (46) |
-| 16 | `CAMERA_SHAKE_B` | amp(/1000), [decay(half/100)] | camera shake type B (0x227ae0) + pad rumble | L | 18647 (47) |
-| 17 | `CAMERA_SHAKE_C` | amp(/1000), [decay(half/100)] | camera shake type C (0x227b58) + pad rumble | L | 328 (28) |
+| 15 | `CAMERA_SHAKE_ACROSS` | amp(/1000, -1 = the decay alone), [decay(half/100)=0.5] | camera shake across the view (`05-rendering-audio-ui.md` 3.2 "The shake"; ported) + pad rumble 0x1e93d8 (empty in B03) [corrected: "type A, -1 = default"] | C | 4587 (46) |
+| 16 | `CAMERA_SHAKE_UP` | amp(/1000, -1 = the decay alone), [decay(half/100)=0.65] | as 15, up (world y) | C | 18647 (47) |
+| 17 | `CAMERA_SHAKE_ALONG` | amp(/1000, -1 = the decay alone), [decay(half/100)=0.5] | as 15, level along the view (positive = toward the target) | C | 328 (28) |
 | 47 | `THROW_CAMERA` | [a], [a, b], [a, b, frames] | the director's throw camera: `sc3_camera_director(fighter, 5, frames (15 by default, at most 15), flags)` with flags = a (one argument) or `a << 16 \| b`; FUN_0021aad8 arms slot 3 (type 12): low half 0x8001 (0x8003: 3 in 4) plays track choice `a` of the fighter's camera sets (KH11 chunk 2), else the orbit with the flag groups (bit 0: a preset 0x4439d0); scripts use (2, -32767), (4, -32767), (97) [corrected: not a HUD popup]; ported (`engine/throw_camera.gd`, `05` 3.2) | C | 250 (26) |
 | 48 | `SET_TRACK_LIMITS` | a/1000, [b(half/100)] | fighter+0x400c = a/1000 (default 0.3), +0x4010 = b/100 (default 1.0) | H | 1087 (27) |
 | 1001 | `CAMERA_FRAME_BOTH` | - | compute a framing point between both fighters' bones (0x209198) | H | 27 (27) |
@@ -233,8 +233,8 @@ Typical patterns (fighter Mitsurugi):
 | 6017 | `BONE_DUST_AIR` | as 6016 | 6016's smokes at the bone itself instead of the floor under it (task vtable 0x4b27f8; section 5; ported) [corrected: "variant of 6016"] | C | 109 (28) |
 | 6018 | `DUST_RING` | bone-set, [size(half)=0.3, speed(half)=0.5, smoke life(half, frames)=60, smokes=6, sound] | a ring of floor smokes at each bone of the set (two one-frame tasks, vtable 0x4b5930, FUN_002a3a18: n / 2 at half speed and n), surface class from the floor as in 6016 [corrected: not a trail] | C | 4294 (35) |
 | 6019 | `DUST_RING_AIR` | as 6018 | 6018's rings at the bone itself instead of the floor under it (ring vtable 0x4b27c0; section 5; ported) [corrected: "the same code as 6018"] | C | 81 (27) |
-| 6022 | `IMPACT_FX` | bone-set(\|0x8000 = weapon point), size(/100, 1..99 else none), strength(/100), [sound, shake/1000] | two rings of 3 / 6 floor smokes (life 30, speeds 0.375 / 0.625 x size, as 6018) at each bone; strength > 0 also hits the breakable stage objects at the point (FUN_001c2ad0 / FUN_00170e38; without a floor polygon a stale code that breaks nothing, `stage-geometry.md` 6); sound (<0x10d), camera shake (0x227ae0) and pad rumble (0x1e93d8) | C | 21329 (29) |
-| 6025 | `IMPACT_FX_B` | as 6022 | 6022 again: the same rings, hit and shake, without its test of the resource id 0x2a and with the sound id 0x10d allowed (section 5; ported but the shake) | C | 257 (27) |
+| 6022 | `IMPACT_FX` | bone-set(\|0x8000 = weapon point), size(/100, 1..99 else none), strength(/100), [sound, shake/1000] | two rings of 3 / 6 floor smokes (life 30, speeds 0.375 / 0.625 x size, as 6018) at each bone; strength > 0 also hits the breakable stage objects at the point (FUN_001c2ad0 / FUN_00170e38; without a floor polygon a stale code that breaks nothing, `stage-geometry.md` 6); sound (<0x10d), camera shake up as command 16 with the decay 0.65 (only with all five arguments and shake > 0) and pad rumble (0x1e93d8, empty in B03) | C | 21329 (29) |
+| 6025 | `IMPACT_FX_B` | as 6022 | 6022 again: the same rings, hit and shake, without its test of the resource id 0x2a and with the sound id 0x10d allowed (section 5; ported) | C | 257 (27) |
 | 6026 | `BONE_LINE_DUST` | bone-set-1, bone-set-2, [scale(half)=0.1, smoke life(half, frames)=60, duration(half, frames)=1, sound] | floor smokes at rest along the line from each bone of set 2 to each of set 1 (task vtable 0x4b5968, FUN_002a3770).  The packs' one call names the same bone twice, so nothing is drawn, and its sound 0 is the empty SE_DUMMY (section 5; ported) [corrected: "effect linking two bone sets (e.g. beams)"] | C | 29 (2) |
 | 6027 | `TEAR` | bone-set, [colour, ALPHA index, size(half)=0.006, tail rate(half)=0.005] | a tear falls from each bone (the scripts: the eye slots 64 / 72), runs out on the floor and leaves a stain (B03 vtables 0x4b5fb8, 0x4b6438; section 5 "The effect commands 5000 .. 6015"; ported) [corrected: "particle burst variant"] | C | 54 (27) |
 
@@ -554,8 +554,8 @@ Typical patterns (fighter Mitsurugi):
   0.375 / 0.625 x size, life 30, n 3 / 6; a3 / 100 > 0 also hits the breakable stage pieces: at the set's first bone (the current array
   as the case finds it: last frame's matrix, this frame's when a hit reaction ran the script after the poses, "The matrices" below; y 0)
   FUN_001c2ad0 finds the polygon and FUN_00170e38 posts a hit of power a3 / 100 on the group code `surface + 32 x
-  word` (`stage-geometry.md` 6; ported: `FighterFx.breaks` -> `StageAnim.break_group`), a4 a sound (0 .. 0x10c), a5 / 1000 a camera shake (0x227ae0;
-  not ported, nor are the commands 15 .. 17) and a pad rumble (0x1e93d8, in B03 the empty FUN_001e8ef0). **6025** (case 0x1789, 257 calls)
+  word` (`stage-geometry.md` 6; ported: `FighterFx.breaks` -> `StageAnim.break_group`), a4 a sound (0 .. 0x10c), a5 / 1000 a camera shake (0x227ae0, up,
+  with command 16's own decay 0.65; only with all five arguments and a5 > 0; `05-rendering-audio-ui.md` 3.2 "The shake"; ported, `CameraShake`) and a pad rumble (0x1e93d8, in B03 the empty FUN_001e8ef0). **6025** (case 0x1789, 257 calls)
   is 6022's code without the test of the resource id `+0x2320` 0x2a, which no arcade fighter has, and with the sound id 0x10d
   allowed too [C code]. **Bit 0x8000 sets** (FUN_0020d368): the low byte names one bone; weapon bones 23..31 are read through the fighter's row
   of table 0x43fd38 (a slot, mostly the bone itself; resource ids 7 / 17 / 27 / 35 / 36 / 38 / 39 / 70 differ); the point along the
@@ -964,7 +964,8 @@ Typical patterns (fighter Mitsurugi):
     - fighter 0x18 (not on the roster): FUN_002139e8 on the sets 0x5f / 0x5b (not ported).
   The restart also forgets 1014's effect light (FUN_00204bb0 [B03 0x2046c8], `EffectLights.forget_sides`) and the stun aura
   (FUN_002109e0 [B03 0x2104f8], `FighterFx.aura_forget`).
-* Commands 15-17 (camera shake A/B/C) also trigger pad rumble (`0x1e93d8`); 49 vibrates explicitly.
+* Commands 15-17 (the camera shake across the view, up and along it: `05-rendering-audio-ui.md` 3.2 "The shake") also trigger pad rumble (`0x1e93d8`, in B03 the empty
+  FUN_001e8ef0); 49 vibrates explicitly.  Argument -1 is no default amplitude: it stores the decay alone [C code] [corrected].
 * Ids in the 4000s and 3002 mostly belong to the event-scene side and are only sparsely used by fighters (a few hundred calls).
 * The **1000 series** commands 1007..1009, 1019, 1021, 1022 write per-side ramps (below, "Light dimming") [corrected: not a screen tint].
 
@@ -1853,7 +1854,7 @@ fighter, and its three motions 0x10e4 .. 0x10e6 are played only by script 0x1047
 ## 6. Open points
 
 * Names of the `vfx`/`screen`/`sound` commands tagged H and of the queries tagged H are descriptive; their parameter lists are documented only as far as the executor reads them.
-* The camera shakes (commands 15 .. 17, a5 of 6022 / 6025) are not ported.  Every command of the 5000 / 6000 series that the
+* Every command of the 5000 / 6000 series that the
   packs call is ported (section 5) and equal to forced captures of the game task by task, 5007 / 5009 of the scenes too; what the tasks draw equals the
   captures' draw records, and for 5000 / 5001 / 5015 / 5017 / 6002 / 6027 the frame's packets and ordering-table slots on save states too.
 * The sprite system FUN_0020c588 is ported for its default emitter (1020 / 1025 kinds 0..13 and 17, trail modes >= 8), its

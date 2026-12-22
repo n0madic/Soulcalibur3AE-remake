@@ -154,7 +154,7 @@ func stage_sounds() -> void:
 	for q in [host.stage_fx.sounds, host.stage_anim.sounds]:
 		if sound:
 			for e in q:
-				play_sound(sound.positional(int(e[0]), e[1], host.camera.global_position, host.cam_target), e[1])
+				play_sound(sound.positional(int(e[0]), e[1], host.game_eye(), host.cam_target), e[1])
 		q.clear()
 
 
@@ -190,7 +190,7 @@ func loop_mix(tasks := true) -> void:
 	var stage_sound := host.stage_sound
 	if stage_sound == null:
 		return
-	var eye := host.camera.global_position
+	var eye := host.game_eye()
 	var motion := host.stage_anim.scene_motion()
 	if tasks:                                             # StgSnd (type 68) is one of the stage's tasks
 		stage_sound.step(1.0 / 59.94, eye, host.stage_anim.world, motion)
@@ -382,7 +382,7 @@ func play_centred(req: Dictionary, channel: AudioStreamPlayer3D = null) -> Audio
 		return null
 	req.pan = 0.0
 	req.volume = 1.0
-	return play_sound(req, host.camera.global_position, channel)
+	return play_sound(req, host.camera.global_position, channel)       # at the listener, a camera shake included
 
 
 ## The BGM after the frame's phases (RoundFlow.bgm, Bgm): a stand-alone bout's own player (BgmPlayer) on the sound's audio_dir,

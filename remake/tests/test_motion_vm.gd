@@ -2088,6 +2088,8 @@ func _capture() -> void:
 	var steps := 0
 	var skipped := 0
 	var limit := OS.get_environment("SC3_MOTION_STEPS").to_int()
+	var shake_on := world_on and react_on and _in_ranges(granges, CameraDirector.VIEWS + CameraShake.STEPS)   # hits start shakes too
+	var shake_phase := _shake_phases(cap, granges) if shake_on else {}
 	for i in frames.size() - 1:
 		if limit > 0 and steps >= limit:
 			break
@@ -2124,6 +2126,12 @@ func _capture() -> void:
 			vm.point_ground = stage.point_on_ground
 		if world_on:
 			_hit_load(vm, cap.tables[int(fb.set)], int(fb.set), int(fb.counter), fa.get("act", []))
+		if shake_on:                                     # the scripts' camera shakes (tools/motion_capture.py --shake)
+			vm.on_effect = func(f: int, id: int, args: PackedInt32Array) -> void:
+				CameraShake.command(vm.m, f, id, args)
+				if verbose > 0 and (CameraShake.IDS.has(id) or id in CameraShake.IMPACTS):
+					var cur := vm.m.u32(f + MotionVM.F_CUR)
+					print("  shake %d: P%d motion 0x%x command %s" % [int(fb.counter), 1 if f == MotionVM.P1 else 2, vm.m.u16(cur + 2), args])
 		vm.fighter_step(MotionVM.P1, active[MotionVM.P1])
 		_posed(vm, nxt, MotionVM.P1)                     # P1's pose of this frame is evaluated before P2's task runs
 		vm.fighter_step(MotionVM.P2, active[MotionVM.P2])
@@ -2143,6 +2151,9 @@ func _capture() -> void:
 		if not scene_first:                              # SC3_MOTION_SCENE=after: the battle scene's update after the tasks
 			vm.battle_update()
 		_compare(vm, nxt, int(fb.counter))
+		if shake_on:
+			vm.on_effect = Callable()
+			_shake_check(vm, nxt, int(fb.counter) + int(shake_phase[int(fb.set)]))
 		if world_on and react_on:
 			_hit_events(vm, nxt, lives, int(fb.counter))
 		if world_on and fb.has("act"):
@@ -2173,7 +2184,57 @@ func _capture() -> void:
 				world_blended, ", without a world step: ", world_skipped,
 				", stage tables: ", world_stage.keys())
 	check(steps > 0, "capture steps")
+	if shake_on:
+		print("  camera shake: %d steps, %d equal; %d shakes started in the game, %d of them equal, %d the port's own" % [
+				shakes.steps, shakes.equal, shakes.game, shakes.started, shakes.own])
+		check(shakes.game > 0 or limit > 0, "the game shakes in this capture")
+		check(shakes.equal == shakes.steps and shakes.own == 0, "every step's shake equals the game's (%d of %d)" % [shakes.equal, shakes.steps])
 	_reset_capture(cap, franges, granges, a5, files)
+
+
+const FRAME_COUNT := 0x399590
+var shakes := {steps = 0, equal = 0, game = 0, started = 0, own = 0}
+
+
+## Each set's frame counter DAT_00399590 minus P1's counter: the most frequent one (a read late in its frame has the next's).
+func _shake_phases(cap: Dictionary, granges: Array) -> Dictionary:
+	var seen := {}
+	var at := 0
+	for r in granges:
+		if FRAME_COUNT >= int(r[0]) and FRAME_COUNT < int(r[1]):
+			at += FRAME_COUNT - int(r[0])
+			break
+		at += int(r[1]) - int(r[0])
+	for fr in cap.frames:
+		var d := _unz(fr.g).decode_s32(at) - int(fr.counter)
+		var of: Dictionary = seen.get_or_add(int(fr.set), {})
+		of[d] = of.get(d, 0) + 1
+	var out := {}
+	for k in seen:
+		out[k] = seen[k].keys().reduce(func(a: int, b: int) -> int: return a if seen[k][a] >= seen[k][b] else b)
+	return out
+
+
+## The shake's words after the step's commands and the next frame's update (the capture reads after it), against the game's.
+func _shake_check(vm: MotionVM, nxt: MotionVM, count: int) -> void:
+	var v := CameraShake.at()
+	var root := vm.m.u32(v + 0x10)
+	if not vm.m.has(root, 0x320):
+		vm.m.alloc(root, 0x320)
+	var mine := vm.m.u32(v + CameraShake.FRESH) != 0
+	CameraShake.step(vm.m, count)
+	var game := nxt.m.u32(v + CameraShake.ON) != 0 and nxt.m.s32(v + CameraShake.STEPS) == 1
+	var off := []
+	for o in range(CameraShake.CURRENT, CameraShake.STATE_END - 4, 4):
+		if vm.m.u32(v + o) != nxt.m.u32(v + o):
+			off.append("+0x%x %x / %x" % [o, vm.m.u32(v + o), nxt.m.u32(v + o)])
+	shakes.steps += 1
+	shakes.equal += 1 if off.is_empty() else 0
+	shakes.game += 1 if game else 0
+	shakes.started += 1 if game and mine and off.is_empty() else 0
+	shakes.own += 1 if mine and not game else 0
+	if not off.is_empty() and verbose > 0:
+		print("  shake %d: %s" % [step_counter, ", ".join(off)])
 
 
 ## The fighter's reset (FighterMotion.round_init, FUN_001d6918) on the captured reset frames: the phase handler runs it for both

@@ -145,6 +145,7 @@ static func battle_bytes() -> PackedByteArray:
 ## HitReact.window_damage), the clips' root motion and turns from the side's libraries.
 func _callables() -> void:
 	vm.on_effect = func(fi: int, id: int, args: PackedInt32Array) -> void:
+		CameraShake.command(m, fi, id, args)              # either side's, a scene's too: one shake for the bout
 		var s = side_of(fi)
 		if s != null:
 			if id == -3 and s.task_2nd != null:

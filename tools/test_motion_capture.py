@@ -83,6 +83,22 @@ class Ranges(unittest.TestCase):
         self.assertEqual(M.fighter_ranges(True, True), M.WORLD_FIGHTER + M.AI_FIGHTER)
         self.assertEqual(M.global_ranges(False, True), M.GLOBAL_RANGES + M.AI_GLOBAL)
 
+    def test_the_shake_takes_the_views_objects_state(self):
+        self.assertEqual(M.global_ranges(True, shake=True), M.WORLD_GLOBAL + M.SHAKE_GLOBAL)
+        (lo, hi), = M.SHAKE_GLOBAL                                # the views object A10 0x445820 (B03 0x445220), up to the last written step +0xc8
+        self.assertEqual((lo + M.DATA_SHIFT['B03'], hi - lo), (0x445220, 0xd0))
+
+    def test_a_scenario_starts_with_its_own_stage_unless_one_is_forced(self):
+        import stage_capture
+        sc = {'name': 'x', 'stage': 11, 'layout': 2, 'tables': [[0], [0]]}
+        for force, layout, want in ((None, 0, (11, 2)), (5, 1, (5, 1))):
+            with mock.patch.object(M, 'P') as p, mock.patch.object(stage_capture, 'force_stage') as fs, contextlib.redirect_stdout(io.StringIO()):
+                p.loaded_pair.return_value = [1, 2]
+                armed, loaded = M.start_scripted(None, 'B03', sc, 1.0, force, layout)
+            self.assertEqual((fs.call_args[0][2], fs.call_args[0][4]), want)
+            self.assertEqual((armed, loaded), (p.arm.return_value, [1, 2]))
+            p.place_fighters.assert_called_once()
+
 
 class Joints(unittest.TestCase):
     """--joints: the chained weapons' joint springs read with every frame (formats/model.md 5.6 "Chained weapons")."""

@@ -1024,7 +1024,7 @@ writes its channel `out` and keeps its own state (timers, phases) in place in th
 | 9 | 0x50 | 232 | **rocking**: while `dt` != 0 the phases `p0..p3` (+0x1c..+0x28, wrapped to [0, 1)) advance per frame by `r_i x k_i x speed(+4) x 60 dt + c_i`, `k` = (0.01, 0.001, 0.001, 0.002), `c` = (0.003, 0.005, 0.001, 0.001), rates `r` = +0xc..+0x18 (random [0, 1) at load when `b2` = 0); translation y +0x30 := `sin(p0) x 0.15 x amp(+8)`, Euler angles +0x38..+0x40 := `sin(p_i) x amp_i` (+0x44..+0x4c, turns); matrix := Euler rotation (FUN_00101638, axis order [L]) with translation (+0x2c, +0x30, +0x34) (0102 ships: speed 0.8, amp 1, 0.008 / 0.004 / 0.006 turns) |
 | 10 | 0x40 | 1 | **pulse**: matrix := scale `1 + s x (+0xc, +0x10, +0x14)`, `s = sin(phase)`; phase steps through one period after every interval; `b2` > 0 plays sound `b2 - 1` (FUN_0027b2b8: SE 0x55 panned by a fighter's screen x, for a fighter with +0x232c = 0x18 and +0x232e = (b2 - 1) & 1) [C code]; the only pulse record of the DVD (0428) has b2 = 0 |
 | 0xb | 0x30 | 3 | **spin about an axis**: angle +0x14 += speed +0x10 x dt (wrapped); matrix := `E^-1 x Euler(angle, +0x18, +0x1c)`, both with translation +0x20, `E` = Euler(0, +0x18, +0x1c) |
-| 0xc | 0x20 | 0 | **bounce**: vec4 `out`.y := height under gravity 9.8 x +4, restitution 0.5, at most 6 bounces; kicked off by instance flag 0x40000000 |
+| 0xc | 0x20 | 0 | **bounce**: vec4 `out`.y := height under gravity 9.8 x +4, restitution 0.5, at most 6 bounces; kicked off by instance flag 0x40000000, the third update of a camera shake (`05-rendering-audio-ui.md` 3.2 "The shake") |
 | 0xd | 0x10 | 0 | **fade**: float := value +0xc that rises by `dt / +8` or falls by `dt / +4` under instance flags 0x16 |
 | 0x11 | 0x20 | 9 | [L] **ticking hand**: matrix := rotY(1 - (phase + f)) (`b2` 2: `1 + ..`), the phase jumps by `+8` every `+0xc` seconds with an eased motion `f` inside the window (+0x10, +0x14) (`b2` bit 0 selects the easing) (0040: second / minute / hour hands, periods 60 / 3600 s) |
 | 0x12 | 0x30 | 275 | **timed float**: value `+0x10` before `+0x20`, cosine ramp to `+0x14` until `+0x24`, held until `+0x28`, ramp back until `+0x2c`; time +8 += dt, wraps at `+0xc` (`b2`: restarts at 0) |
@@ -1035,7 +1035,8 @@ phase 6 handler (B03 0x1a9788) sets that word to 8, the phases 7 and 1 clear it,
 after 4021) ORs 0x28 in (0x20 alone from stage code 0x1a); bit 8 sets op 0xc1's factor to 1 (the only test of the flags in FUN_00106af8),
 which changes only the weight, and the instance motion runs its matrix ops at the forced weight and drops it, so the bit changes
 nothing in B03; bit 0x20 is the time-scale flag the stage objects test (4015) [C code, 2026-11-22]. The other instance flags come from the
-render entry (FUN_00103cd8: byte 7; `| 0x80000000` unless the entry type is 5, `| 0x40000000` when the camera matrix +0xc is negative);
+render entry (FUN_00103cd8: byte 7; `| 0x80000000` unless the entry type is 5, `| 0x40000000` when the camera matrix +0xc is negative: FUN_00135808 sets
+that sign while the camera root's `+0x314` is on, the third update of a camera shake, `05-rendering-audio-ui.md` 3.2 [C code]);
 bit 8 forces full weights, bits 0x16 drive the fade record 0xd. Byte 7 is set by the stage's draw method (FUN_00115b08, table 0x392640
 index 8) as `(not visible to this camera) | (draw-object flags +0x1a & 0x1f)` [C]; the writer of those draw-object flags was not found
 statically (no constant store to +0x1a of that object), and they were 0 in every capture (attract bouts) [L: set by stage-event or

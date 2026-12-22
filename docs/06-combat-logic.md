@@ -483,7 +483,7 @@ One global task `sc3_world_step` (0x1dccb0, runs once per frame after both 1ST t
    the profile 1 and phase 10 (`FUN_001a93d0`) stop it, phase 0x1d starts it: no world step runs in the load and the stage intro (phase 6)
    [C capture `vs_load1.json`: the flag 0 from the load to phase 6, the VS stands unmoved].  The port: `RoundFlow.world_start` /
    `world_stop` / `world_feet`, gating `Bout.world_step` (2026-11-24);
-2. `0x1b8950(...)` **body vs body** test/push-out on the two fighters' body shape lists -> `uVar11`; `0x1bfaa0` -> `0x1c0128` **wall / floor / opponent push** (fighter-vs-stage using the triangle grid of section 5, fighter-vs-fighter separation). Its two outputs set fighter flag `0x26` and value `0x11` = **wall hit** (`0x1b3870(f,0x26,hit,8)`, `0x1b3cd8(f,0x11,hit,8)`) and trigger the wall-hit damage `sc3_apply_damage_pool(f, 100, 0)` with the wall-hit sound/camera shake (`0x227a68`); a re-trigger lockout of `ticks_per_second/10` ticks (6 frames) is applied (`DAT_003e2044`);
+2. `0x1b8950(...)` **body vs body** test/push-out on the two fighters' body shape lists -> `uVar11`; `0x1bfaa0` -> `0x1c0128` **wall / floor / opponent push** (fighter-vs-stage using the triangle grid of section 5, fighter-vs-fighter separation). Its two outputs set fighter flag `0x26` and value `0x11` = **wall hit** (`0x1b3870(f,0x26,hit,8)`, `0x1b3cd8(f,0x11,hit,8)`) and trigger the wall-hit damage `sc3_apply_damage_pool(f, 100, 0)` with a camera shake across the view (`0x227a68`, 0.2 m to the side's hand, decay 0.9; `05-rendering-audio-ui.md` 3.2 "The shake"), all of it only under battle rule 6, which no arcade mode sets [C code: DAT_004659d0's bit test before the branch]; a re-trigger lockout of `ticks_per_second/10` ticks (6 frames) is applied (`DAT_003e2044`);
 3. position integration: `0x1e60b0` (apply displacement), `0x1e6158`, `0x1e6210` (turn to face), `0x1bcce0`, `0x1de698`, `0x1be3d0`;
 4. camera/ring parameters: `DAT_0041a640..48` = midpoint of the two fighters, `DAT_0041a660 = sqrt(dx^2+dz^2)` = fighter distance, `DAT_00419dd8 = atan2(dz,dx)` and the smoothed camera yaw `DAT_00419ddc` (rate-limited to +-0.027777 turns (1/36) per tick and a 0.1-turn cap);
 5. **hit detection** `sc3_collision_test` (0x1b8d80) when both fighters are in a fightable state (`DAT_003e2cd4 == 5 && DAT_00400e54 == 5`), with the four "weapon trail active" flags from `0x1dcbd0(f, 6/7)`;
@@ -636,7 +636,8 @@ frame, colour 0x88 grey, mix blend; done after 30 frames (`remake/engine/hit_bur
 the defaults at the root slot, inside the row loop, at most once per 60 frames per side: DAT_0053e7f0[side] against DAT_00399590)
 runs too since 2026-10-19 (`viewer._wall_blast`, the wind root's `add_blast`); the wall hit's sound argument is 0 (none) and its
 size argument 0x32. Not ported: the other rows and modes of FUN_002806c0 (also used by sound commands of the 2000 range; kind 0
-the floor dust FUN_0029e558, on grass the blades FUN_002813a8 except in mode 7) and its camera shake FUN_00227ae0.
+the floor dust FUN_0029e558, on grass the blades FUN_002813a8 except in mode 7).  Its last argument is a camera shake (FUN_00227ae0), 0 for
+the wall hit [C code + capture]; the scripts of some slam reactions call the shake commands (`05-rendering-audio-ui.md` 3.2 "The shake") [C data].
 
 **The probes' reset** (2026-11-23) **[C code, A10 listing]**: FUN_001be8a0(fighter) calls FUN_001bbf20(0x425df0, slot) for a slot
 below 2, which zeroes the side's last points (0x425df0 + 0x310 slot, 0x31 vec4, w included), contacts (0x426518 + 0xc4 slot),

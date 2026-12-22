@@ -121,9 +121,9 @@ func _blend() -> void:
 	m.w32(ROOT + CameraBlend.SHAKE_ON, 1)
 	m.wf(ROOT + CameraBlend.SHAKE + 4, 0.1)
 	CameraBlend.blend(m, ROOT)
-	check(is_equal_approx(m.f32(ROOT + 0x14), 0.1), "the shake lifts the eye (%f)" % m.f32(ROOT + 0x14))
+	check(m.f32(ROOT + 0x14) == 0.0, "the shake leaves the root's eye (%f)" % m.f32(ROOT + 0x14))   # camera_shake2.json
 	var t := CameraBlend.transform(m, ROOT)
-	check(t.origin.is_equal_approx(Vector3(2.0, 0.1, 0.0)), "the transform starts at the blended eye")
+	check(t.origin.is_equal_approx(Vector3(2.0, 0.1, 0.0)), "the drawn view starts at the blended eye lifted by the shake")
 
 
 func _orbit() -> void:

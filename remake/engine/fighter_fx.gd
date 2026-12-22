@@ -86,7 +86,7 @@ extends RefCounted
 ##   resource's set (AURA_SETS; none for fighter 0x19), one on set 0x72 with the streak block {1, 1.4} and the sprite trail
 ##   FUN_00213500 of kind 10 on set 0x5d (scale 0.5, time 2, endless).  The other levels (0, the battle rule's 8 / 9) draw
 ##   nothing.  The game's 1010 point is one global (DAT_0043f1f4); the port's is the side's.
-## Not ported: the shakes; the sounds are BoutSound's, the other effect commands CommandFx's and EffectLights'.
+## The shakes (15 .. 17 too) are CameraShake's, the sounds BoutSound's, the other effect commands CommandFx's and EffectLights'.
 
 const TICK := 1.0                         # DAT_00399570 at 60 Hz (the scheduler's +0x3c)
 const SMOKE_MAX := 20                     # DAT_00469638 < 0x14

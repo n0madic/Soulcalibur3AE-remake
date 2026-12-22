@@ -15,7 +15,7 @@ extends RefCounted
 ## particle: counter += 0.6, position += velocity, velocity += (0, 0.0005, 0) in the burst's frame, scale += 0.09, its cell
 ## = min(counter, 31) of the 8 x 4 flip book; the burst ends when every counter reached 32.
 ## Not ported: the other rows / modes (FUN_0029e558's sprite-system sparks for mode 0, the counts of DAT_004650c8), the wind gust
-## FUN_001ef180, the water splash FUN_002813a8, the camera shake and the sound (no audio in the remake).
+## FUN_001ef180, the water splash FUN_002813a8, the camera shake (the wall hit asks for none; CameraShake runs the commands') and the sound.
 
 const WALL := {count = 7, sprite = 36, half = 0.1, scale = 0.3, grow = 0.09, speed = 0.03, spread = 0.05, ring = 10.0,
 		rise = 0.00049999997, cell0 = 15.0, cells = 31, end = 32.0, rate = 0.59999996, alpha = 254.0, fade = 5.0,

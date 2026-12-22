@@ -759,11 +759,12 @@ func _skip(k: int, limit: int) -> bool:
 
 ## FUN_001b1128 [B03 0x1b1168] (phase 1's frame 0 after the battle start: sc3_phase1_round_intro: FUN_001e38a0 on both,
 ## FUN_001aef60(1); phase 7's frame 0 the same; the match reset with 0), as `next_round` does it for the later rounds: both
-## fighters reset; outside the memory profile 1 the world stops (FUN_001ddbb0) and nothing more; else the clock, the placement
+## fighters reset, the camera shake ended; outside the memory profile 1 the world stops (FUN_001ddbb0) and nothing more; else the clock, the placement
 ## FUN_001aefc8, with `start` (its argument) the world's start (`world_start`), the mode's round set-up.  [C code]
 func _round_setup(r: int, mid: Vector2, start := false) -> void:
 	for f in fighters:
 		reset_fighter(f)
+	CameraShake.stop(m)
 	if vm.gs16(MotionVM.G_MODE) != BattleLoad.PROFILE_RUN:
 		world_stop()
 		return

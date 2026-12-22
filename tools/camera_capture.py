@@ -3,7 +3,7 @@
 
 The camera views object 0x445820 (A10; +0x10 = the camera root) blends up to 8 sub-cameras (root +0xf8 + 4 k, weight +0x8c each,
 FUN_00135598 / FUN_00135d60); the GameCamera (vtable 0x4b3dc8, update FUN_002291d8 + FUN_00132b20) follows the fighters.  Per
-frame (a new P1 counter): the views object, the root, every sub-camera (0x400 bytes), the director's mode DAT_00445808 and its
+frame (a new P1 counter): the views object, the root, the camera shake's state (`shake`: views +0x70 .. +0xcf), every sub-camera (0x400 bytes), the director's mode DAT_00445808 and its
 slot table 0x443a70, both fighters' blocks the GameCamera reads, the globals it reads and the render context head (camera position
 +0x30, view direction +0x40) with its camera matrix.  The counter is read again after the blocks: a frame whose counter moved during
 the reads is marked `ok = false`.  Blocks are stored as hex.
@@ -15,6 +15,8 @@ the reads is marked `ok = false`.  Blocks are stored as hex.
          --throw: as --director, only the frames where the throw camera (slot 3, type 12) is on;
          --vsync: step on the VSync count DAT_00399590 (each frame's `v`) instead of P1's counter, which stands still while a round
          is set up;
+         --pads FILE:NAME: that scenario's scripted bout (tools/pad_script.py, B03; first installed before the first bout), every frame
+         of it, as --director --vsync;
          --settle --delay 0.006: the director's slots, the cameras and the fighters' blocks are read twice, and `ok` asks that nothing
          changed between: a read while the game works on the frame mixes two steps)
 """
@@ -34,7 +36,10 @@ A10_SHIFT = {'A10': 0, 'B03': -0x600}         # data addresses: B03 = A10 - 0x60
 FIGHTERS = (0x3dd980, 0x3fbb00)                # A10
 VIEWS, DIRECTOR, SLOTS, CTX_PTR = 0x445820, 0x445808, 0x443a70, 0x398a08
 CTX_OFF, CTX_HEAD = 0xd90, 0x80
-SUBCAMS, SUB_BYTES, ROOT_BYTES = 8, 0x400, 0x200
+SUBCAMS, SUB_BYTES, ROOT_BYTES = 8, 0x400, 0x320          # the root up to its shake words +0x300 .. +0x314
+SHAKE_OFF, SHAKE_BYTES = 0x70, 0x60            # the views object's camera shake (FUN_00227bd0 [B03 0x2276e8]): `shake`
+SHAKE_DECAYS = (0.5, 0.65, 0.5)                # the commands' defaults (A10 0x419df8)
+SHAKE_EVERY, SHAKE_AMPLITUDES = 45, (0.09, 0.06, 0.12)   # --start-shakes
 VSYNCS = 0x399590                              # A10: the VSyncs since the boot
 F_BLOCKS = {'f0': (0x0, 0x20), 'f400': (0x400, 0x420), 'f1540': (0x1540, 0x1550), 'f2300': (0x2300, 0x2600),
             'f3b30': (0x3b30, 0x3b40), 'f3d60': (0x3d60, 0x3de0), 'f4370': (0x4370, 0x44a0), 'fb90': (0xb90, 0xb94),
@@ -84,6 +89,7 @@ def capture(pine, build, frames, timeout, only_game=False, director=False, throw
         b.add('root', root, ROOT_BYTES)
         b.add('ctx', ctx, CTX_HEAD)
         b.add('dir', DIRECTOR + sh, 4)
+        b.add('shake', VIEWS + sh + SHAKE_OFF, SHAKE_BYTES)
         for key, (lo, hi) in G_BLOCKS.items():
             b.add(key, lo + sh, (SLOT_TABLE if director and key == 'slots' else hi - lo))
         for k, f in enumerate((p1, p2)):
@@ -91,7 +97,7 @@ def capture(pine, build, frames, timeout, only_game=False, director=False, throw
                 b.add((k, key), f + lo, hi - lo)
         r2 = b.run(pine)
         again = Batch()
-        again.ranges = [x for x in b.ranges if isinstance(x[0], tuple) or x[0] in ('root', 'dir', 'slots')]
+        again.ranges = [x for x in b.ranges if isinstance(x[0], tuple) or x[0] in ('root', 'dir', 'slots', 'shake')]
         b = Batch()
         subs = [u32(r2['root'], 0xf8 + 4 * k) for k in range(SUBCAMS)]
         for k, s in enumerate(subs):
@@ -132,7 +138,7 @@ def capture(pine, build, frames, timeout, only_game=False, director=False, throw
             rec['v'] = t
         for key in ('views', 'ctxp'):
             rec[key] = r[key].hex()
-        for key in ('root', 'ctx', 'dir', *G_BLOCKS):
+        for key in ('root', 'ctx', 'dir', 'shake', *G_BLOCKS):
             rec[key] = r2[key].hex()
         rec['f'] = [{key: r2[(k, key)].hex() for key in F_BLOCKS} for k in range(2)]
         for k in range(2):
@@ -163,6 +169,29 @@ def capture(pine, build, frames, timeout, only_game=False, director=False, throw
     return out
 
 
+def shake_start(axis: int, amplitude: float) -> list[tuple[int, list[int]]]:
+    """The writes (offset in the views object, u32 words) that start a camera shake, as FUN_00227a68 / 227ae0 / 227b58 leave its state
+    (`remake/engine/camera_shake.gd`); the on word last, which lets the next update take the rest."""
+    pending = [0.0] * 3
+    pending[axis] = 0.75 * amplitude
+    u32s = lambda v: list(struct.unpack('<%dI' % len(v), struct.pack('<%df' % len(v), *v)))  # noqa: E731
+    return [(0x80, u32s(pending)), (0xb0, u32s(SHAKE_DECAYS)), (0xc0, [1, 0]), (0x90, [1])]
+
+
+def shake_hook(pine, build: str, axis: int):
+    """`capture`'s hook that starts a shake on `axis` (0 across, 1 up, 2 along) every SHAKE_EVERY kept frames: no captured bout runs command 17."""
+    from pad_script import write_words
+    n = 0
+
+    def hook(_rec) -> None:
+        nonlocal n
+        n += 1
+        if n % SHAKE_EVERY == SHAKE_EVERY // 2:
+            for off, words in shake_start(axis, SHAKE_AMPLITUDES[n // SHAKE_EVERY % len(SHAKE_AMPLITUDES)]):
+                write_words(pine, VIEWS + A10_SHIFT[build] + off, words)
+    return hook
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -177,9 +206,23 @@ def main(argv):
     c.add_argument('--vsync', action='store_true', help="step on the VSync count, not on P1's counter")
     c.add_argument('--settle', action='store_true', help='read what the cameras step on twice, `ok` only without a change')
     c.add_argument('--delay', type=float, default=STEP_DELAY, help="seconds from a new count to the reads: past the game's own work on the frame")
+    c.add_argument('--pads', metavar='FILE:NAME', help="capture that scenario's scripted bout (tools/pad_script.py), every frame")
+    c.add_argument('--start-shakes', type=int, choices=(0, 1, 2), metavar='AXIS',
+                   help='write a camera shake (0 across, 1 up, 2 along the view) into the state every %d frames' % SHAKE_EVERY)
     a = ap.parse_args(argv[1:])
-    frames = capture(Pine(), a.build, a.frames, a.timeout, a.only_game, a.director or a.throw, a.throw, vsync=a.vsync,
-                     delay=a.delay, settle=a.settle)
+    pine = Pine()
+    if a.pads:
+        import motion_capture as M
+        import pad_script as P
+        scenario, = P.load_scenarios(a.pads)
+        try:                                             # a load cut short by PINE must not leave its script armed
+            M.start_scripted(pine, a.build, scenario, a.timeout)
+            frames = capture(pine, a.build, a.frames, a.timeout, director=True, keep_all=True, vsync=True, delay=a.delay, settle=a.settle)
+        finally:
+            P.clear(pine)
+    else:
+        frames = capture(pine, a.build, a.frames, a.timeout, a.only_game, a.director or a.throw, a.throw, vsync=a.vsync,
+                         delay=a.delay, settle=a.settle, hook=None if a.start_shakes is None else shake_hook(pine, a.build, a.start_shakes))
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     with open(a.out, 'w') as f:
         json.dump(frames, f)

@@ -731,7 +731,7 @@ func _setup_vm() -> void:
 		cameras.demo_slot = 0
 		if enbu_id < 0:
 			enbu_id = Roster.resource_id(demo_id)
-	bout.player_pads(humans, func() -> Vector3: return camera.global_position)   # the keys' sides read the screen's directions, off the last view
+	bout.player_pads(humans, game_eye)             # the keys' sides read the screen's directions, off the last view
 	if battle_hud == null and hud_layer:
 		battle_hud = BoutHud.new()
 		hud_layer.add_child(battle_hud)
@@ -754,7 +754,7 @@ func _setup_vm() -> void:
 			(g as WeaponGlare).attach(self)
 	if not legend_stats.is_empty():                      # the Legend mode's bout (game mode 0x1b): this fighter the human
 		bout.legend(legend_stats, side, int(legend_hud.get("rank", 0)))
-		bout.karma.eye = func() -> Vector3: return camera.global_position     # the last frame's view (FUN_0022c5b0)
+		bout.karma.eye = game_eye                        # the last frame's view (FUN_0022c5b0)
 		if karma_hud == null and battle_hud:
 			karma_hud = LegendKarmaHud.new()
 			battle_hud.add_child(karma_hud)
@@ -791,7 +791,7 @@ func _setup_vm() -> void:
 		add_child(warp_view)
 	command_fx.rng = bout.vm.rng
 	command_fx.ground = _ground
-	sparks.eye = func() -> Vector3: return camera.global_position if camera else Vector3.ZERO
+	sparks.eye = game_eye
 	sparks.on_trail_hit = func(o: int, slot: int) -> void:
 		var tfx: FighterFx = _fx_of(o)
 		if tfx:
@@ -888,7 +888,7 @@ func _flow_return() -> void:
 			flow_result.image = img
 	if cameras.bout_cam and camera:
 		parked = BoutCamera.park(bout.m, cameras.bout_cam.cam, GameFlow.TITLE_DIM, GameFlow.TITLE_FLOOR)
-		parked.eye = camera.global_position
+		parked.eye = game_eye()
 	var scene := flow_scene
 	flow_scene = ""
 	next_bout = null
@@ -962,7 +962,7 @@ func _vm_tick() -> void:
 	if m.has(fc, 4):                                      # the game's frame counter DAT_00399590
 		m.w32(fc, vm_frames)
 	if camera:
-		bout.vm.camera_eye = camera.global_position       # look mode 2's target (the render context +0x480)
+		bout.vm.camera_eye = game_eye()                      # look mode 2's target (the render context +0x480)
 	var poses := [rigs[0].pose, rigs[1].pose]             # each fighter's pose evaluation, after its motion part
 	poses[side] = _held_pose
 	var replay := bout.round.replay                       # the K.O. replay: last frame's whole pose into the frame it recorded
@@ -970,7 +970,7 @@ func _vm_tick() -> void:
 		for k in 2:
 			replay.host_frame(k, rigs[k].capture())
 	if camera:
-		bout.round.replay_eye = camera.global_position
+		bout.round.replay_eye = game_eye()
 	var pad2 := p2_record.pad(1 - side, pad_tick) if p2_record else p2_pad
 	pad2 |= Pad.held(1, &"bout")
 	var pads := PackedInt32Array([0, 0])
@@ -1011,7 +1011,7 @@ func _vm_tick() -> void:
 	p2_point = rigs[1 - side].fm.position()
 	if not frozen:                                        # the weapon scales and the mechanisms' helper list
 		for r in rigs:
-			r.after_world(camera.global_position if camera else Vector3.ZERO)
+			r.after_world(game_eye())
 	if battle_hud:                                        # scene 8's HUD task after the round's phases (FUN_002df680)
 		battle_hud.step(bout.vm, bout.round.fighters)
 		battle_hud.start_texts(bout.round.music_title, bout.round.skip_prompt, vm_frames, bout.round.replay_text,
@@ -1654,7 +1654,8 @@ func _light_frame(present := true) -> void:
 	var cam := camera.global_transform
 	var fwd := -cam.basis.z
 	lights.view = engine_view(cam)
-	lights.cam_pos = Vector4(cam.origin.x, cam.origin.y, cam.origin.z, 1)
+	var eye := game_eye()                                 # FUN_00145378 reads the render context +0x480
+	lights.cam_pos = Vector4(eye.x, eye.y, eye.z, 1)
 	lights.cam_yaw = 0.75 - atan2(fwd.z, fwd.x) / TAU     # render context +0x5d4 [C capture]
 	lights.cam_pitch = asin(clampf(-fwd.y, -1.0, 1.0)) / TAU  # +0x5d0 [C capture]
 	if stage_anim and not stage_anim.motions.is_empty():
@@ -2115,6 +2116,11 @@ func _update_root() -> void:
 	if rig.motion_node and not root_motion:
 		# keep the height of the root slot, drop the travel in the ground plane
 		rig.motion_node.position = Vector3(0, rig.motion_node.position.y, 0)
+
+
+## The view's eye as the game's logic reads it (BoutCameras.eye); without a camera the origin.
+func game_eye() -> Vector3:
+	return cameras.eye(camera) if camera else Vector3.ZERO
 
 
 func _update_camera() -> void:

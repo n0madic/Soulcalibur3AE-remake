@@ -38,6 +38,8 @@ var start_cam := 0                     # the battle start's camera (_start_camer
 var start_slot := 0                    # the intro track's / great camera's / showcase's slot object (ThrowCamera.setup_track /
                                        # round_intro / showcase_start)
 var showcase_phase := 0                # the phase whose frame 0 last started the showcase (1 or 2)
+var drives := false                    # `apply` put a game camera's view on the viewer's camera
+var still_eye := Vector3.ZERO          # ... from this eye, the shake apart
 var demo_slot := 0                   # the demonstration's camera track's slot object (director mode 0x11), 0 before phase 0x14's frame 0
 
 
@@ -86,6 +88,8 @@ func setup() -> void:
 ## after it), else the throw camera; the a4 track slot, the showcase.
 func step() -> void:
 	var m := bout.m
+	if _runs():                                           # one shake update a frame, before the root's blend
+		CameraShake.step(m, m.u32(BoutCamera.g(ThrowCamera.FRAME_COUNT)))
 	if bout_cam:                                          # the GameCamera after the fighters' tasks [L: task order]
 		bout_cam.update()
 		if not _load_camera() and not _replay_camera() and not _ring_camera() and not _victory_camera() and not _ending_camera() \
@@ -101,13 +105,26 @@ func step() -> void:
 		CameraBlend.blend(m, DIRECTOR_AT)                 # the root's blend (only sub-camera 3 weighted)
 
 
-## The director's blend on `camera` (its transform and the GS's field of view) when a game camera runs; false: the viewer's own.
+## The director's blend on `camera` (its transform with the shake, the GS's field of view) when a game camera runs; false: the
+## viewer's own.
 func apply(camera: Camera3D) -> bool:
-	if director.is_empty() and intro_slot == 0 and bout_cam == null:
+	drives = _runs()
+	if not drives:
 		return false
+	still_eye = bout.m.v3(DIRECTOR_AT + 0x10)
 	camera.global_transform = CameraBlend.transform(bout.m, DIRECTOR_AT)
 	BoutCamera.set_gs_fov(camera, CameraBlend.fov(bout.m, DIRECTOR_AT))
 	return true
+
+
+## A game camera holds the views: the GameCamera's set, a track slot or the showcase.
+func _runs() -> bool:
+	return bout_cam != null or intro_slot != 0 or not director.is_empty()
+
+
+## The eye the game's logic reads (the root's +0x10, the render context's +0x480) of the view last put on `camera`: without the shake.
+func eye(camera: Camera3D) -> Vector3:
+	return still_eye if drives else camera.global_position
 
 
 ## The blended view's target (the root's +0x20: FUN_00135d60 for the stage sounds' mix).

@@ -273,7 +273,8 @@ func tasks_step() -> void:
 ## fade into phase 2]: `keep_game` does so (phase 2's frame 0 after the round intro); the viewer's own set-ups give it 1.
 static func setup_bout(mem: EeMem, root: int, game_cam: int, keep_game := false) -> void:
 	var table := g(CameraDirector.SLOTS)
-	for r in [[g(CameraDirector.VIEWS), 0x80], [table, 0x1d94], [g(0x4435a0), 0x20], [g(0x445870), 0x10], [g(0x443a30), 0x30],
+	CameraShake.ready(mem)
+	for r in [[table, 0x1d94], [g(0x4435a0), 0x20], [g(0x445870), 0x10], [g(0x443a30), 0x30],
 			[root, 0x320], [root + 0x1000, 0x300], [root + 0x1400, 0x300]]:
 		if not mem.has(r[0], r[1]):
 			mem.alloc(r[0], r[1])
@@ -562,7 +563,8 @@ const READY := 0x8c                       # the fader's +0x8c: the track file is
 ## `file`, the keys from `file` + 0x48) on it, looped.  Returns the slot object.
 static func setup_track(mem: EeMem, root: int, file: int, panorama := false) -> int:
 	var table := g(CameraDirector.SLOTS)
-	for r in [[g(CameraDirector.VIEWS), 0x80], [table, 0x1d94], [g(0x4435a0), 0x20], [g(0x445870), 0x10], [root, 0x320],
+	CameraShake.ready(mem)
+	for r in [[table, 0x1d94], [g(0x4435a0), 0x20], [g(0x445870), 0x10], [root, 0x320],
 			[root + 0x1400, 0x300]]:
 		if not mem.has(r[0], r[1]):
 			mem.alloc(r[0], r[1])

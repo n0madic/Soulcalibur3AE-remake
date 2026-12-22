@@ -6,8 +6,11 @@ extends RefCounted
 ## sub-camera k (+0xf8 + 4 k, weight +0x8c): the eye +0x10, the smoothed target +0x100, the distances +0x60 / +0x110, the rate
 ## +0x74 and the projection +4 by weight; the smoothed and the goal pitch and yaw by quaternion slerp toward the sub-camera at
 ## its share of the weights so far (pitch and yaw in two separate slerps), the roll linearly; the view offsets +0xd0 / +0xd8 by
-## weight.  The root's shake +0x300 / +0x304 / +0x308 (on with +0x310) moves the eye and target sideways / up / forward.  The
-## root then holds the projection +0, the eye +0x10, the target +0x20 and the distance +0xf0.
+## weight.  The root then holds the projection +0, the eye +0x10, the target +0x20 and the distance +0xf0.
+## The game blends twice a frame (FUN_0012a118): FUN_00135808 moves the eye by the root's shake +0x300 / +0x304 / +0x308 (on with
+## +0x310, CameraShake), across / up / along the view, and makes the drawn view matrix (the context's +0x44c); FUN_00135bd0 blends
+## again without it and leaves the root [C capture camera_shake1.json: the root's eye is the still one, the context's the moved one].
+## So `blend` is the still root, which the game's logic reads, and `transform` the drawn view.
 
 const CAM := 0x120                       # the root's own camera
 const SHAKE := 0x300
@@ -57,8 +60,6 @@ static func blend(m: EeMem, root: int) -> bool:
 		off_z = f(off_z + f(f(BoutCamera._wrap_half(m.f32(sub + 0xd8)) * w) / total))
 	m.wf(rc + 0xd0, BoutCamera.frac(off_x))
 	m.wf(rc + 0xd8, BoutCamera.frac(off_z))
-	if m.has(root + SHAKE_ON, 4) and m.u32(root + SHAKE_ON) != 0:
-		_shake(m, root, rc)
 	for i in 3:
 		m.wf(root + 0x10 + 4 * i, m.f32(rc + 0x10 + 4 * i))
 		m.wf(root + 0x20 + 4 * i, m.f32(rc + 0x100 + 4 * i))
@@ -95,32 +96,27 @@ static func _add(m: EeMem, t: float, w: float, rc: int, sub: int) -> void:
 	m.wf(rc + 4, f(m.f32(rc + 4) + f(m.f32(sub + 4) * w)))
 
 
-## The shake: +0x304 up, +0x300 across the view, +0x308 along it (the yaw's sine / cosine), eye and smoothed target alike.
-static func _shake(m: EeMem, root: int, rc: int) -> void:
-	var yaw := m.f32(rc + 0x124)
-	var s := BoutCamera.sin_t(yaw)
-	var c := BoutCamera.sin_t(f(yaw + 0.25))
+## How far the shake moves the drawn eye: +0x304 up, +0x300 across the view, +0x308 along it (the smoothed yaw's sine / cosine).
+static func shake_offset(m: EeMem, root: int) -> Vector3:
+	if not m.has(root + SHAKE_ON, 4) or m.u32(root + SHAKE_ON) == 0:
+		return Vector3.ZERO
+	var yaw := m.f32(root + CAM + 0x124)
 	var across := m.f32(root + SHAKE)
 	var up := m.f32(root + SHAKE + 4)
 	var along := m.f32(root + SHAKE + 8)
+	var d := Vector3.ZERO
 	if absf(up) > SHAKE_MIN:
-		m.wf(rc + 0x14, f(m.f32(rc + 0x14) + up))
-		m.wf(rc + 0x104, f(m.f32(rc + 0x104) + up))
+		d.y = up
 	if absf(across) > SHAKE_MIN:
-		_move(m, rc, f(-across * c), f(across * s))
+		d.x = f(-across * BoutCamera.sin_t(f(yaw + 0.25)))
+		d.z = f(across * BoutCamera.sin_t(yaw))
 	if absf(along) > SHAKE_MIN:
-		var s2 := BoutCamera.sin_t(f(yaw - 0.25))
-		var c2 := BoutCamera.sin_t(yaw)
-		_move(m, rc, f(-along * c2), f(along * s2))
+		d.x = f(d.x + f(-along * BoutCamera.sin_t(yaw)))
+		d.z = f(d.z + f(along * BoutCamera.sin_t(f(yaw - 0.25))))
+	return d
 
 
-static func _move(m: EeMem, rc: int, dx: float, dz: float) -> void:
-	for o in [0x10, 0x100]:
-		m.wf(rc + o, f(m.f32(rc + o) + dx))
-		m.wf(rc + o + 8, f(m.f32(rc + o + 8) + dz))
-
-
-## The blended view as a Godot camera transform: from the root's eye along the smoothed pitch / yaw (FUN_00133090's sense),
+## The drawn view as a Godot camera transform: from the root's eye, moved by the shake, along the smoothed pitch / yaw (FUN_00133090's sense),
 ## rolled by +0x128 [L: the view matrix FUN_00132138 itself is not ported].
 static func transform(m: EeMem, root: int) -> Transform3D:
 	var rc := root + CAM
@@ -130,7 +126,7 @@ static func transform(m: EeMem, root: int) -> Transform3D:
 	var dir := Vector3(BoutCamera.sin_t(yaw) * cp, BoutCamera.sin_t(f(p + 0.5)), BoutCamera.sin_t(f(yaw + 0.25)) * cp)
 	var eye := Vector3(m.f32(root + 0x10), m.f32(root + 0x14), m.f32(root + 0x18))
 	var t := Transform3D.IDENTITY.looking_at(dir if dir.length() > 0.0 else Vector3.FORWARD, Vector3.UP)
-	t.origin = eye
+	t.origin = eye + shake_offset(m, root)
 	var roll := m.f32(rc + 0x128)
 	if roll != 0.0:
 		t.basis = t.basis * Basis(Vector3.BACK, roll * TAU)

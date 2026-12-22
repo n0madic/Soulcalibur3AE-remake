@@ -1626,7 +1626,7 @@ The frequency table of the query ids used by all 54 packages is `docs/data/mscri
 
 ### 6.4 Command executor (native 2/3 -> `sc3_cmd_exec`, 0x174e18) **[C]** - all 122 ids used by the scripts are specified in `formats/motion-commands.md` (`data/mscript_commands.csv`)
 One 98 KB function (`switch` as a binary decision tree on `args[0]`, argc in `param_1`); the same function executes the *event-scene script* commands (a3 package `Sn...` functions) - it is shared.
-Command ids seen in motion scripts by frequency: 2000 (sound `0x27b4b0`), 1006/1010/1014/1008 (spawn effects, `0x213868`), 2001, 14, 2015, 6016, 6022, 11, 16 (`0x227ae0` camera shake/zoom?), 6, 13, 42, 62, 1007, 1019, 40, 1003, 1004, 1000, 24, 18, 28, 27 ...
+Command ids seen in motion scripts by frequency: 2000 (sound `0x27b4b0`), 1006/1010/1014/1008 (spawn effects, `0x213868`), 2001, 14, 2015, 6016, 6022, 11, 16 (`0x227ae0` camera shake, up), 6, 13, 42, 62, 1007, 1019, 40, 1003, 1004, 1000, 24, 18, 28, 27 ...
 Ids 1000-1999 = screen/effect objects, 2000-2999 = sound/voice, 3000+ channel state, 4000+ scene objects, 5000+/6000+ bone-attached emitters and particle systems; small ids (< 100) = fighter-state/physics/combat commands
 (velocities, tracking, stun clock, damage release, throws, input consumption) - decoded, see the command document.
 

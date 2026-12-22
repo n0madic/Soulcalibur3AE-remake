@@ -103,7 +103,8 @@ static func fresh_camera(mem: EeMem, cam: int) -> void:
 ## in the AttentionCamera state FUN_00134120 leaves (the values the attract's sub-camera 3 holds, camera_director1.json),
 ## the showcase slot (type 6, active) and the request.  Returns [director, slot object, camera].
 static func setup(mem: EeMem, at: int, request: int, rng: GameRng = null) -> Array:
-	for r in [[g(VIEWS), 0x80], [g(SLOTS), 0x1d90], [g(REQUEST) & ~0xf, 0x10], [at, 0x320], [at + 0x1000, 0x300]]:
+	CameraShake.ready(mem)
+	for r in [[g(SLOTS), 0x1d90], [g(REQUEST) & ~0xf, 0x10], [at, 0x320], [at + 0x1000, 0x300]]:
 		if not mem.has(r[0], r[1]):
 			mem.alloc(r[0], r[1])
 	var cam := at + 0x1000

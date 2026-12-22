@@ -42,6 +42,8 @@ request +0x22a0 and the floor / pause words (A10 0x4e50f8 .. 0x4e5108), and per 
 `joint_layouts[frame['joints']]` (swing_capture.discover, run again when a weapon list head +0xbd4 moves; a failed walk is
 retried every JOINT_RETRY frames, its frames without `j`).
 
+`--shake` adds the camera views object 0x445820 .. 0x4458f0 with its shake's state (05-rendering-audio-ui.md 3.2 "The shake").
+
 `--pads FILE:NAME[,NAME...]` (B03 only) runs scenarios of tools/pad_script.py, one attract bout each, into one capture (a set
 per bout): the stub replaces the AI's pads of the scripted sides,
 the scenario's stage (and fighters, written at the same moment) is forced, the life scale is set to the plain one once the
@@ -94,6 +96,8 @@ AI_INDEX, BRAIN, BRAIN_SIZE = 0x44c300, 0x44c328, 0x1ad8
 # --joints: the spring context head (chain lists, the joint springs' mode / weight) and the reset request; the floor / pause words
 JOINT_FIGHTER = [(0x0bc0, 0x0bf0), (0x22a0, 0x22c0)]
 JOINT_GLOBAL = [(0x4e50f8, 0x4e5108)]
+# --shake: the camera views object with its shake (+0x70 .. +0xcb, FUN_00227bd0; 05-rendering-audio-ui.md 3.2 "The shake")
+SHAKE_GLOBAL = [(0x445820, 0x4458f0)]
 F_WEAPON_LIST = SW.F_CTX + SW.CTX_WEAPON_CHAINS          # the weapon chain list's head (the joint springs hang there)
 JOINT_RETRY = 30                                         # frames between two walks of a list that failed
 LIBC_RAND = 0x4b0b90
@@ -125,8 +129,9 @@ def fighter_ranges(world: bool = False, ai: bool = False, joints: bool = False) 
     return (WORLD_FIGHTER if world else FIGHTER_RANGES) + (AI_FIGHTER if ai else []) + (JOINT_FIGHTER if joints else [])
 
 
-def global_ranges(world: bool = False, ai: bool = False, joints: bool = False) -> list[tuple[int, int]]:
-    return (WORLD_GLOBAL if world else GLOBAL_RANGES) + (AI_GLOBAL if ai else []) + (JOINT_GLOBAL if joints else [])
+def global_ranges(world: bool = False, ai: bool = False, joints: bool = False, shake: bool = False) -> list[tuple[int, int]]:
+    return (WORLD_GLOBAL if world else GLOBAL_RANGES) + (AI_GLOBAL if ai else []) + (JOINT_GLOBAL if joints else []) \
+        + (SHAKE_GLOBAL if shake else [])
 
 
 def joint_layout(pine, build) -> list[list[int]] | None:
@@ -254,13 +259,14 @@ def settle(pine, b: Batch, counter: int) -> dict[Any, bytes] | None:
 
 
 def capture(pine, build, frames, timeout, index, world=False, on_frame=None, ai_index: dict[str, int] | None = None,
-            joints=False) -> dict[str, Any]:
+            joints=False, shake=False) -> dict[str, Any]:
     """`on_frame(blocks)`: called with each kept frame's blocks {'p1', 'p2', 'g'} (tools/pad_script.py keeps the life scale);
-    `ai_index` (a1_index): capture the AI state too (--ai); `joints`: the joint springs (--joints)."""
+    `ai_index` (a1_index): capture the AI state too (--ai); `joints`: the joint springs (--joints); `shake`: the
+    camera shake (--shake)."""
     s = DATA_SHIFT[build]
     ai = ai_index is not None
     franges = fighter_ranges(world, ai, joints)
-    granges = global_ranges(world, ai, joints)
+    granges = global_ranges(world, ai, joints, shake)
     p1, p2 = FIGHTERS[build]['fighters']
     sets, key = [], None
     jlays, jcur, jheads, jnext = [], None, None, 0       # joint layouts, the current one's index, the heads it was walked at
@@ -444,25 +450,33 @@ def merge(caps) -> dict[str, Any]:
     return out
 
 
-def scripted_bout(pine, a, sc, index, a1=None):
-    """Load a scenario, force its stage / fighters, fix the life scale, capture the bout, clear the script."""
+def start_scripted(pine, build: str, sc, timeout: float, stage: int | None = None, layout: int = 0) -> tuple[Any, Any]:
+    """Load a scenario into the next attract bout: its stage (or `stage`), fighters, life scale and places; (what P.arm gives, the
+    loaded pair).  The caller clears the script (P.clear), whatever happens here."""
     print(P.describe(sc))
-    try:
-        P.load(pine, sc)                             # inside the try: a load cut short by PINE must not leave its script armed
-        stage, layout = (a.force, a.layout) if a.force is not None else (sc.get('stage'), sc.get('layout', 0))
-        if 'fighters' in sc and not P.force_fighters_early(pine, sc, a.timeout):
-            raise P.PadScriptError('no attract bout picked within %g s' % a.timeout)
-        if stage is not None:
-            from stage_capture import force_stage
-            print('forced stage %d over %d' % (stage, force_stage(pine, a.build, stage, a.timeout, layout)))
-        armed = P.arm(pine, a.timeout)
-        loaded = P.loaded_pair(pine)
-        if not P.forced_loaded(sc, loaded):
-            print('warning: the attract loaded its own pair (resources %#x / %#x): the forced ids %s run on its models and packs'
-                  % (loaded[0], loaded[1], sc['fighters']))
-        P.place_fighters(pine, sc)
+    P.load(pine, sc)
+    if stage is None:
+        stage, layout = sc.get('stage'), sc.get('layout', 0)
+    if 'fighters' in sc and not P.force_fighters_early(pine, sc, timeout):
+        raise P.PadScriptError('no attract bout picked within %g s' % timeout)
+    if stage is not None:
+        from stage_capture import force_stage
+        print('forced stage %d over %d' % (stage, force_stage(pine, build, stage, timeout, layout)))
+    armed = P.arm(pine, timeout)
+    loaded = P.loaded_pair(pine)
+    if not P.forced_loaded(sc, loaded):
+        print('warning: the attract loaded its own pair (resources %#x / %#x): the forced ids %s run on its models and packs'
+              % (loaded[0], loaded[1], sc['fighters']))
+    P.place_fighters(pine, sc)
+    return armed, loaded
+
+
+def scripted_bout(pine, a, sc, index, a1=None):
+    """Run a scenario's bout (start_scripted), capture it, clear the script."""
+    try:                                             # a load cut short by PINE must not leave its script armed
+        armed, loaded = start_scripted(pine, a.build, sc, a.timeout, a.force, a.layout)
         franges = fighter_ranges(a.world, a.ai, a.joints)
-        granges = global_ranges(a.world, a.ai, a.joints)
+        granges = global_ranges(a.world, a.ai, a.joints, a.shake)
         s = DATA_SHIFT[a.build]
 
         def keep_life(blk):
@@ -475,7 +489,7 @@ def scripted_bout(pine, a, sc, index, a1=None):
                 print('poked at fight frame %d' % sc['poked'])
 
         frames = a.frames or sc.get('frames') or max(len(t) for t in sc['tables']) + PAD_MARGIN
-        cap = capture(pine, a.build, frames, a.timeout, index, a.world, keep_life, a1, a.joints)
+        cap = capture(pine, a.build, frames, a.timeout, index, a.world, keep_life, a1, a.joints, a.shake)
         st = P.status(pine)
         cap['pads'] = [dict(scenario=sc['name'], sets=[0, len(cap['tables']) - 1], tables=sc['tables'], armed=armed, poked=sc.get('poked'), loaded=loaded,
                             slots=st['slots'], intact=st['installed'] and st['intact'] and P.check_tables(pine, sc))]
@@ -620,6 +634,7 @@ def main(argv):
     c.add_argument('--standard', action='store_true', help='start a Standard run first (tools/results_capture.py) and capture its bouts')
     c.add_argument('--training', action='store_true', help='start a training bout and capture it CPU mode by CPU mode (needs --ai)')
     c.add_argument('--joints', action='store_true', help='also the chained weapons\' joint springs (Maxi, Ivy, Aurelia, Li Long)')
+    c.add_argument('--shake', action='store_true', help='also the camera shake\'s state (the views object 0x445820)')
     s = sub.add_parser('summary')
     s.add_argument('path')
     a = ap.parse_args(argv[1:])
@@ -662,7 +677,8 @@ def main(argv):
                 from stage_capture import force_stage
                 print('forced stage %d over %d' % (a.force, force_stage(pine, a.build, a.force, a.timeout, a.layout)))
                 time.sleep(a.settle)
-            cap = capture(pine, a.build, a.frames or DEFAULT_FRAMES, a.timeout, index, a.world, ai_index=a1, joints=a.joints)
+            cap = capture(pine, a.build, a.frames or DEFAULT_FRAMES, a.timeout, index, a.world, ai_index=a1, joints=a.joints,
+                          shake=a.shake)
     finally:
         pine.close()
     with open(a.out, 'w') as f:
