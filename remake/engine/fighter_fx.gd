@@ -10,6 +10,11 @@ extends RefCounted
 ##   `(d + dir) s`; later frames lay smokes along p -> q every `0.075 L s'` metres (at most 10, s' = s (0.625 + 0.75 r),
 ##   velocity (d + dir) s', only where there is a floor, FUN_0037fa20).  The scripts use it at the foot contacts (bone sets
 ##   17 / 21 = the ankles, 96 = both): D = 1 makes one puff.
+## * 6017 `BONE_FX_AIR` (case 0x1781): 6016's task in the air (vtable B03 0x4b21f8): p and q are the bone's own places, not on the
+##   floor, and the later smokes need no floor under them (`air`); one floor under p or q is still needed (FUN_00379bb0).
+## * 6026 `LINE_FX` (case 0x178a: set a1, set a2, then s, L, D, the sound of 6016): a task per pair of bones (vtable B03 0x4b5368, update
+##   FUN_002a31b8 [A10 0x2a3770]): while D > 0 resting smokes from a2's bone to a1's, both on the floor, every `0.0375 L s'` metres.  The one call of the
+##   packs (29 times, 0620 and 0635) names the weapon's slot 23 twice (23 and 0x8017): no way between, no smoke.
 ## * The smoke (FUN_0029f158 -> the class of the floor's surface under the point, FUN_001bf720 = collision polygon byte +0xc
 ##   >> 3: 0 stone `SmokSto`, 1 pebble, 2 wood, 3 soil, 4 water, 5 grass, 6 wire, 7 metal, 8 carpet, 9 ice, 10 lava, 11 sand;
 ##   none -> wood): at most 20 live (DAT_00469638), only when the stage has that surface's texture record (types 32..43,
@@ -21,12 +26,12 @@ extends RefCounted
 ##   v x= 0.9; p += v; y kept >= floor + size / 2 (FUN_0037ef20); alpha = sin(life / L / 4 turn).  On stage id 19 (0344, the
 ##   rain) wood and metal take the wet classes `SmokWoWa` / `SmokMeWa`: life L / 4, velocity min(0.075, 0.75 |v|), half size
 ##   `s + 0.025 s (L + life / 2)` (shrinking), no wind.
-## * 6018 / 6019 `DUST_RING` (same code) and 6022 `IMPACT_FX`: per bone two ring tasks (vtable 0x4b5930, update
+## * 6018 / 6019 `DUST_RING` and 6022 / 6025 `IMPACT_FX` (the same code but the sound's bound and fighter id 0x2a): per bone two ring tasks (vtable 0x4b5930, update
 ##   FUN_002a3a18) that live one frame: at the bone's floor point (FUN_003800b0: y = floor + size / 2) `n` smokes of size
 ##   `size (1 - 0.25 r)` and life `L` around a circle, angle r0 + i / n + (r - 0.5) / 8 turns, velocity `speed (0.75 + 0.25 r)`
-##   along it (FUN_00100ae0).  6018: size a2 (0.3), speed a3 (0.5; the inner ring half), life a4 (60), n a5 (6; inner n / 2).
+##   along it (FUN_00100ae0); 6019's rings (vtable B03 0x4b21c0, FUN_0037a088) stand at the bone itself (`air`).  6018: size a2 (0.3), speed a3 (0.5; the inner ring half), life a4 (60), n a5 (6; inner n / 2).
 ##   6022: size a2 / 100 (only 1..99), speeds 0.375 / 0.625 x size, life 30, n 3 / 6; a3 / 100 > 0 also hits the stage's
-##   breakable pieces (`breaks`: the first bone of the set at last frame's pose, y 0; the host finds the polygon's group code,
+##   breakable pieces (`breaks`: the first bone of the set as the command found it, last frame's pose or, with `posed`, this one's, y 0; the host finds the polygon's group code,
 ##   FUN_001c2ad0 / FUN_00170e38, and calls StageAnim.break_group), a4 a sound, a5 / 1000 a camera shake and rumble.
 ## Bone sets with bit 0x8000 (FUN_0020d368): the low byte names one bone; a weapon bone 23..31 is read through the fighter's row
 ## of table 0x43fd38 (resource id +0x2324: a matrix-array slot, mostly the bone itself).  The game also computes a point along
@@ -81,7 +86,7 @@ extends RefCounted
 ##   resource's set (AURA_SETS; none for fighter 0x19), one on set 0x72 with the streak block {1, 1.4} and the sprite trail
 ##   FUN_00213500 of kind 10 on set 0x5d (scale 0.5, time 2, endless).  The other levels (0, the battle rule's 8 / 9) draw
 ##   nothing.  The game's 1010 point is one global (DAT_0043f1f4); the port's is the side's.
-## Not ported: the sounds and shakes, the other effect commands.
+## Not ported: the shakes; the sounds are BoutSound's, the other effect commands CommandFx's and EffectLights'.
 
 const TICK := 1.0                         # DAT_00399570 at 60 Hz (the scheduler's +0x3c)
 const SMOKE_MAX := 20                     # DAT_00469638 < 0x14
@@ -110,9 +115,12 @@ const WEAPON_SLOTS := {7: [23, 23, 25, 26, 27, 28, 29, 30, 31], 17: [23, 23, 25,
 const SET_FIRST := {88: 0, 89: 0, 90: 0, 91: 2, 92: 2, 93: 2, 94: 14, 95: 14, 96: 14, 97: 8, 98: 12, 99: 16, 100: 20, 101: 14, 102: 14, 103: 14,
 	104: 5, 105: 14, 106: 27, 107: 2, 108: 2, 109: 2, 110: 2, 111: 9, 112: 13, 113: 14, 114: 2}
 const BONE_FX := 6016
+const BONE_FX_AIR := 6017
 const DUST_RING := 6018
-const DUST_RING_B := 6019
+const DUST_RING_AIR := 6019
 const IMPACT_FX := 6022
+const IMPACT_FX_B := 6025
+const LINE_FX := 6026
 const TRAIL := 1000
 const TRAIL_NATURAL := 1024
 const TRAIL_STOP := 1004
@@ -196,6 +204,7 @@ const SOUND_MAX := 0x10d
 const DIR := -0.75                        # the bone's x axis x -0.75 (FUN_002a30d8)
 const FIRST := 1.125                      # D0 - 1.125 tick < D: the first frame
 const STEP := 0.074999996                 # 0.025 x 3 x L: the spacing of the trail smokes per metre of size
+const LINE_STEP := 0.037499998            # 0.025 x 1.5 x L (B03 FUN_002a31b8)
 const TRAIL_MAX := 10
 const TRAIL_LO := 0.625
 const TRAIL_SPAN := 0.75
@@ -215,9 +224,9 @@ const SURF_METAL := 7
 const FLIPS := [1, 2, 3, 0]                  # FUN_002a2b38: random & 3 -> sprite +0x4d (bit 0 u, bit 1 v: FUN_00110d30's UV
                                              # corners 0123 / 1032 / 2301 / 3210 for 0 .. 3 [C code])
 
-var tasks: Array = []                     # [{slot, s, life, t, t0, colour}]
-var rings: Array = []                     # [{slot, size, speed, life, n, colour}] (one frame each)
-var pending_breaks: Array = []            # [{slot, power}] from 6022 this frame
+var tasks: Array = []                     # [{slot, to (6026's second bone, else -1), air, s, life, t, t0, colour}]
+var rings: Array = []                     # [{slot, air, size, speed, life, n, colour}] (one frame each)
+var pending_breaks: Array = []            # [{slot, power, posed}] from 6022 / 6025 this frame
 var breaks: Array = []                    # [{at: Vector3, power}] of the last step, for the host's breakables
 var smoke: Array = []                     # [{p, v, size, base, grow, life, life0, turn, spin, flip, colour, wet, tex}]
 var textures := {}                        # surface class -> [Texture2D] (StageFx.smoke)
@@ -300,8 +309,9 @@ static func set_slots(k: int, res := 0) -> Array:
 
 
 ## An effect command of the motion VM (MotionVM.on_effect: args[0] = the id; `times` = the running channel's frame and
-## length and the attack's end frame or -1 when it ran, FighterMotion).  Returns true when it is ported.
-func command(args: PackedInt32Array, times := Vector3(0.0, 0.0, -1.0)) -> bool:
+## length and the attack's end frame or -1 when it ran, FighterMotion; `posed`: it ran after this frame's pose, CommandFx.Source).
+## Returns true when it is ported.
+func command(args: PackedInt32Array, times := Vector3(0.0, 0.0, -1.0), posed := false) -> bool:
 	if args.is_empty():
 		return false
 	match args[0]:
@@ -335,12 +345,14 @@ func command(args: PackedInt32Array, times := Vector3(0.0, 0.0, -1.0)) -> bool:
 	if args.size() < 2:
 		return false
 	match args[0]:
-		BONE_FX:
+		BONE_FX, BONE_FX_AIR:
 			return _bone_fx(args)
-		DUST_RING, DUST_RING_B:
+		DUST_RING, DUST_RING_AIR:
 			return _dust_ring(args)
-		IMPACT_FX:
-			return _impact(args)
+		IMPACT_FX, IMPACT_FX_B:
+			return _impact(args, posed)
+		LINE_FX:
+			return _line_fx(args)
 	return false
 
 
@@ -350,7 +362,20 @@ func _bone_fx(args: PackedInt32Array) -> bool:
 	var life := (EeMem.half(args[3]) if argc > 3 else DEF_LIFE)
 	var t := (EeMem.half(args[4]) if argc > 4 else DEF_TIME)
 	for slot in set_slots(args[1], resource_id):
-		tasks.append({slot = int(slot), s = s, life = life, t = t, t0 = t, colour = Color(1, 1, 1, 1)})
+		tasks.append({slot = int(slot), to = -1, air = args[0] == BONE_FX_AIR, s = s, life = life, t = t, t0 = t, colour = Color.WHITE})
+	return true
+
+
+## 6026 (case 0x178a): a task for each bone of the first set with each of the second.
+func _line_fx(args: PackedInt32Array) -> bool:
+	if args.size() < 3 or args.size() > 7:
+		return true
+	var s := EeMem.half(args[3]) if args.size() > 3 else DEF_SCALE
+	var life := EeMem.half(args[4]) if args.size() > 4 else DEF_LIFE
+	var t := EeMem.half(args[5]) if args.size() > 5 else DEF_TIME
+	for slot in set_slots(args[1], resource_id):
+		for to in set_slots(args[2], resource_id):
+			tasks.append({slot = int(slot), to = int(to), air = false, s = s, life = life, t = t, t0 = t, colour = Color.WHITE})
 	return true
 
 
@@ -361,18 +386,19 @@ func _dust_ring(args: PackedInt32Array) -> bool:
 	var speed := EeMem.half(args[3]) if argc > 3 else RING_SPEED
 	var life := EeMem.half(args[4]) if argc > 4 else RING_LIFE
 	var n := (args[5] & 0xffff) if argc > 5 else RING_COUNT
+	var air := args[0] == DUST_RING_AIR
 	for slot in set_slots(args[1], resource_id):
-		rings.append({slot = int(slot), size = size, speed = speed * 0.5, life = life, n = (n >> 1) & 0xff, colour = Color.WHITE})
-		rings.append({slot = int(slot), size = size, speed = speed, life = life, n = n & 0xff, colour = Color.WHITE})
+		rings.append({slot = int(slot), air = air, size = size, speed = speed * 0.5, life = life, n = (n >> 1) & 0xff, colour = Color.WHITE})
+		rings.append({slot = int(slot), air = air, size = size, speed = speed, life = life, n = n & 0xff, colour = Color.WHITE})
 	return true
 
 
-## 6022 (case 0x1786): size a2 / 100 when 1..99, else no smoke; strength a3 / 100 > 0 hits the breakables.
-func _impact(args: PackedInt32Array) -> bool:
+## 6022 / 6025 (cases 0x1786 / 0x1789): size a2 / 100 when 1..99, else no smoke; strength a3 / 100 > 0 hits the breakables.
+func _impact(args: PackedInt32Array, posed: bool) -> bool:
 	if args.size() > 3 and args[3] * 0.01 > 0.0:
 		var first := set_slots(args[1], resource_id)
 		if not first.is_empty():
-			pending_breaks.append({slot = int(first[0]), power = args[3] * 0.01})
+			pending_breaks.append({slot = int(first[0]), power = args[3] * 0.01, posed = posed})
 	var size := -0.25
 	if args.size() > 2 and args[2] - 1 >= 0 and args[2] - 1 < 99:
 		size = args[2] * 0.01
@@ -380,7 +406,7 @@ func _impact(args: PackedInt32Array) -> bool:
 		return true
 	for slot in set_slots(args[1], resource_id):
 		for k in 2:
-			rings.append({slot = int(slot), size = size, speed = size * IMPACT_SPEEDS[k], life = IMPACT_LIFE,
+			rings.append({slot = int(slot), air = false, size = size, speed = size * IMPACT_SPEEDS[k], life = IMPACT_LIFE,
 					n = IMPACT_COUNTS[k], colour = Color.WHITE})
 	return true
 
@@ -727,10 +753,10 @@ func _trails_step(cur: Dictionary, slot_world: Callable) -> void:
 	trails = keep
 
 
-## FUN_002a3a18: one frame of a ring task, `n` smokes around the bone's floor point.
+## FUN_002a3a18: one frame of a ring task, `n` smokes around the bone's floor point or (`air`) the bone.
 func _ring_step(rg: Dictionary, now: Transform3D, ground: Callable) -> void:
 	var g: Vector2 = ground.call(now.origin.x, now.origin.z)
-	var p := Vector3(now.origin.x, g.x + rg.size * 0.5, now.origin.z)
+	var p := now.origin if rg.air else Vector3(now.origin.x, g.x + rg.size * 0.5, now.origin.z)
 	var n: int = rg.n
 	var a := rng.libc_float()                    # drawn before the count's test
 	if n == 0:
@@ -749,28 +775,33 @@ func _ring_step(rg: Dictionary, now: Transform3D, ground: Callable) -> void:
 func step(slot_world: Callable, ground: Callable, wind: StageWind = null) -> void:
 	var cur := {}
 	var keep: Array = []
-	_init_new()
-	var live := smoke.duplicate()                 # the smokes made this frame start moving on the next [L]
 	for slot in TRACKED:                          # every frame: a new task's first frame needs last frame's matrix
 		cur[slot] = slot_world.call(slot)
 	for tk in tasks:
-		if not cur.has(tk.slot):
-			cur[tk.slot] = slot_world.call(tk.slot)
+		for slot: int in [tk.slot, tk.to]:
+			if slot >= 0 and not cur.has(slot):
+				cur[slot] = slot_world.call(slot)
 	for tk in tasks:
 		if tk.t <= 0.0:
 			continue
 		tk.t -= TICK
 		keep.append(tk)
-		_bone_step(tk, cur[tk.slot], _prev.get(tk.slot, cur[tk.slot]), ground)
+		if tk.to < 0:
+			_bone_step(tk, cur[tk.slot], _prev.get(tk.slot, cur[tk.slot]), ground)
+		else:
+			_line_step(tk, cur[tk.to], cur[tk.slot], ground)
 	tasks = keep
 	breaks.clear()
-	for pb in pending_breaks:                       # the command ran before this frame's pose: last frame's matrices
-		var at: Vector3 = (_prev.get(pb.slot, cur.get(pb.slot, slot_world.call(pb.slot))) as Transform3D).origin
+	for pb in pending_breaks:                       # the case reads the array it finds: last frame's unless the pose was written
+		var at := (slot_world.call(pb.slot) as Transform3D if pb.posed else last_world(pb.slot, slot_world)).origin
 		breaks.append({at = Vector3(at.x, 0.0, at.z), power = pb.power})
 	pending_breaks.clear()
 	for rg in rings:
 		_ring_step(rg, cur[rg.slot] if cur.has(rg.slot) else slot_world.call(rg.slot), ground)
 	rings.clear()
+	_init_new()
+	for sm in smoke.duplicate():                    # the ones made in this pass too: their tasks stand behind it [C capture]
+		_smoke_step(sm, ground, wind)
 	_trails_step(cur, slot_world)
 	var now := func(s: int) -> Transform3D: return cur[s] if cur.has(s) else slot_world.call(s)
 	var last := func(s: int) -> Transform3D: return _prev[s] if _prev.has(s) else now.call(s)
@@ -785,8 +816,6 @@ func step(slot_world: Callable, ground: Callable, wind: StageWind = null) -> voi
 			ih.free_draw()
 	inhales = live_inhales
 	_prev = cur
-	for sm in live:
-		_smoke_step(sm, ground, wind)
 	_draw()
 
 
@@ -795,43 +824,64 @@ func _on_floor(m: Transform3D, s: float, ground: Callable) -> Vector3:
 	return Vector3(m.origin.x, g.x + s * 0.5, m.origin.z)
 
 
-func _bone_step(tk: Dictionary, now: Transform3D, last: Transform3D, ground: Callable) -> void:
-	var s: float = tk.s
-	var p := _on_floor(now, s, ground)
-	var q := _on_floor(last, s, ground)
+## FUN_0037f4a0 and its two copies: a point without a floor takes the other's height; [p, q], or nothing with no floor under either.
+static func _over_floor(p: Vector3, q: Vector3, ground: Callable) -> PackedVector3Array:
 	var fp: float = (ground.call(p.x, p.z) as Vector2).x
 	var fq: float = (ground.call(q.x, q.z) as Vector2).x
-	if fp < 0.0:                                  # FUN_0037f4a0
+	if fp < 0.0:
 		if fq < 0.0:
-			return
+			return []
 		p.y = q.y
 	elif fq < 0.0:
 		q.y = p.y
-	var d := q - p
-	var dist := d.length()
-	d = d / dist if dist > 0.0 else Vector3.ZERO  # the EE's 1 / 0 is the largest float: 0 x it = 0
-	var dir := now.basis.x * DIR
-	if tk.t0 - TICK * FIRST < tk.t:
-		spawn(s, tk.life, p, (d + dir) * s, tk.colour, int((ground.call(p.x, p.z) as Vector2).y))
+	return [p, q]
+
+
+func _bone_step(tk: Dictionary, now: Transform3D, last: Transform3D, ground: Callable) -> void:
+	var s: float = tk.s
+	var ends := _over_floor(now.origin if tk.air else _on_floor(now, s, ground), last.origin if tk.air else _on_floor(last, s, ground), ground)
+	if ends.is_empty():
 		return
-	var spacing: float = tk.life * STEP
+	var p := ends[0]
+	var way := ends[1] - p
+	var dist := way.length()
+	var d := way / dist if dist > 0.0 else Vector3.ZERO  # the EE's 1 / 0 is the largest float: 0 x it = 0
+	var push := d + now.basis.x * DIR
+	if tk.t0 - TICK * FIRST < tk.t:
+		spawn(s, tk.life, p, push * s, tk.colour, int((ground.call(p.x, p.z) as Vector2).y))
+		return
+	_lay(tk, p, d, dist, STEP, push, ground)
+
+
+## B03 FUN_002a31b8: resting smokes on the floor between two bones.
+func _line_step(tk: Dictionary, from: Transform3D, to: Transform3D, ground: Callable) -> void:
+	var ends := _over_floor(_on_floor(from, tk.s, ground), _on_floor(to, tk.s, ground), ground)
+	if ends.is_empty():
+		return
+	var way := ends[1] - ends[0]
+	_lay(tk, ends[0], way.normalized(), way.length(), LINE_STEP, Vector3.ZERO, ground)
+
+
+## The smokes from `p` along `d` over `dist` metres, `step_size` x life x size apart, each with the velocity `push` x its size.
+func _lay(tk: Dictionary, p: Vector3, d: Vector3, dist: float, step_size: float, push: Vector3, ground: Callable) -> void:
+	var spacing: float = tk.life * step_size
 	if spacing <= 0.0 or dist <= 0.0:
 		return
 	var along := 0.0
 	for n in TRAIL_MAX:
-		var s2 := s * (rng.libc_float() * TRAIL_SPAN + TRAIL_LO)
+		var s2: float = tk.s * (rng.libc_float() * TRAIL_SPAN + TRAIL_LO)
 		var pt := p + d * along
 		var g: Vector2 = ground.call(pt.x, pt.z)
-		if g.x >= 0.0:                            # FUN_0037fa20
-			spawn(s2, tk.life, pt, (d + dir) * s2, tk.colour, int(g.y))
+		if tk.air or g.x >= 0.0:                  # FUN_0037fa20; 6017's class takes every point
+			spawn(s2, tk.life, pt, push * s2, tk.colour, int(g.y))
 		along += spacing * s2
 		if along >= dist:
 			break
 
 
 ## FUN_0029f158 and the class constructors (FUN_002a12f8 ..: libc rand's odd bit and the spin's r): a smoke of the surface
-## class at p; its init (FUN_002a2b38: the texture, the turn and the mirror) runs with the scheduler's next pass, `_init_new`
-## [L: the new task's state 1 -> 2].  Returns false when none is made.
+## class at p; its init (FUN_002a2b38: the texture, the turn and the mirror) and first update run in the pass that makes it, behind the
+## tasks before it (`_init_new`) [C capture].  Returns false when none is made.
 func spawn(s: float, life: float, p: Vector3, v: Vector3, colour: Color, surface: int) -> bool:
 	var k := surface if surface >= 0 and surface < StageFx.SMOKE_CLASSES else SURF_WOOD
 	var texs: Array = textures.get(k, [])
@@ -851,7 +901,7 @@ func spawn(s: float, life: float, p: Vector3, v: Vector3, colour: Color, surface
 	return true
 
 
-## FUN_002a2b38, every smoke made since the last pass in its order: a texture of the class (libc rand % count), the turn
+## FUN_002a2b38, every smoke made since the last call in its order: a texture of the class (libc rand % count), the turn
 ## (libc r) and the mirror (libc rand & 3).
 func _init_new() -> void:
 	for sm: Dictionary in smoke:
@@ -892,8 +942,6 @@ func _draw() -> void:
 	for t in meshes:
 		used[t] = 0
 	for sm in smoke:
-		if not sm.has("half"):
-			continue
 		var t: Texture2D = sm.tex
 		if not meshes.has(t):
 			meshes[t] = _host.billboards(_parent, t, SMOKE_MAX, true)

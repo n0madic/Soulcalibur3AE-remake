@@ -19,6 +19,9 @@ func _init() -> void:
 	_limits()
 	_wet()
 	_rings()
+	_air()
+	_impact()
+	_line()
 	_trail_tables()
 	_trail_splines()
 	_trail_command()
@@ -105,7 +108,8 @@ func _command() -> void:
 	check(not fx.command(PackedInt32Array([6000, 14, 1, 2, 3])), "6000 is not ported")
 
 
-## First frame of a D = 1 task: one smoke at the foot's floor point, the velocity made horizontal and reversed.
+## First frame of a D = 1 task: one smoke at the foot's floor point, the velocity made horizontal and reversed.  Its init and first update run
+## in the pass that makes it (regression: they waited for the next one; the captures' new smokes have one frame of their life gone).
 func _puff() -> void:
 	var fx := _fx()
 	floors = 0.0
@@ -120,18 +124,19 @@ func _puff() -> void:
 	var sm: Dictionary = fx.smoke[0]
 	var s := 0.099975586
 	# p = (0.1, s / 2, 0), q = (0, s / 2, 0): d = (-1, 0, 0), dir = -0.75 x: v = -1.75 s x -> init: |v| / 2 > s / 2 -> s / 2 along +x
-	check(sm.p.is_equal_approx(Vector3(0.1, s * 0.5, 0.0)), "puff at the floor point: %s" % sm.p)
-	check(sm.v.is_equal_approx(Vector3(s * 0.5, 0.0, 0.0)), "init velocity: %s" % sm.v)
-	fx.step(_slot, _ground)
-	check(fx.tasks.is_empty(), "the task ends after D")
-	near(sm.life, 59.0, "life")
-	near(sm.half, s + s * FighterFx.GROWTH, "growth")
 	var vx := s * 0.5 * FighterFx.DRAG
 	var vy := -FighterFx.SINK * FighterFx.DRAG
-	near(sm.v.x, vx, "drag")
+	near(sm.life, 59.0, "life")
+	near(sm.half, s + s * FighterFx.GROWTH, "growth")
+	near(sm.v.x, vx, "the init's speed and one drag")
 	near(sm.v.y, vy, "sink")
+	near(sm.p.x, 0.1 + vx, "away from the floor point")
 	near(sm.p.y, maxf(s * 0.5 + vy, sm.size * 0.5), "kept above the floor")
 	near(sm.alpha, sin(59.0 / 60.0 * 0.25 * TAU), "alpha")
+	fx.step(_slot, _ground)
+	check(fx.tasks.is_empty() and fx.smoke.size() == 1, "the task ends after D")
+	near(sm.life, 58.0, "one frame of its life a pass")
+	near(sm.v.x, vx * FighterFx.DRAG, "drag")
 	for i in 60:
 		fx.step(_slot, _ground)
 	check(fx.smoke.is_empty(), "the smoke dies after its life")
@@ -193,11 +198,11 @@ func _rings() -> void:
 	check(fx.smoke.size() == 9 and fx.rings.is_empty(), "6018: 9 smokes in one frame: %d" % fx.smoke.size())
 	var size := 0.14990234                                    # half 12492
 	for sm in fx.smoke:
-		check(sm.life == 30.0, "6018 life a4")
+		check(sm.life == 29.0, "6018 life a4, one frame gone")
 		check(sm.base >= size * 0.75 - 1e-6 and sm.base <= size + 1e-6, "6018 size: %f" % sm.base)
-		near(sm.p.y, size * 0.5, "ring at floor + size / 2")
-		var out := Vector3(sm.p.x - 1.0, 0.0, sm.p.z - 2.0)
-		check(out.length() < 1e-6, "ring smokes start at the point")
+		var from: Vector3 = sm.p - sm.v
+		check(Vector2(from.x - 1.0, from.z - 2.0).length() < 1e-6, "ring smokes start at the point")
+		check(sm.p.y >= size * 0.5 - FighterFx.SINK and sm.p.y < size, "ring at floor + size / 2: %f" % sm.p.y)
 	fx.step(_slot, _ground)
 	for sm in fx.smoke:
 		var r := Vector2(sm.p.x - 1.0, sm.p.z - 2.0).length()
@@ -206,7 +211,7 @@ func _rings() -> void:
 	im.command(PackedInt32Array([6022, 14, 25, 100, 98, 50]))
 	im.step(_slot, _ground)
 	check(im.smoke.size() == 9, "6022: 3 + 6 smokes")
-	check(im.smoke.all(func(sm): return sm.life == 30.0 and sm.base <= 0.25 + 1e-6 and sm.base >= 0.1875 - 1e-6), "6022 size / life")
+	check(im.smoke.all(func(sm): return sm.life == 29.0 and sm.base <= 0.25 + 1e-6 and sm.base >= 0.1875 - 1e-6), "6022 size / life")
 	var none := _fx()
 	check(none.command(PackedInt32Array([6022, 14, 0, 100])) and none.rings.is_empty(), "6022 size 0: no smoke")
 	# the breakable hit: the set's first slot at last frame's pose, on the floor plane y 0, strength a3 / 100
@@ -221,6 +226,97 @@ func _rings() -> void:
 	br.command(PackedInt32Array([6022, 96, 100]))
 	br.step(_slot, _ground)
 	check(br.breaks.is_empty(), "no strength, no break")
+
+
+## 6017 / 6019: 6016's and 6018's smokes at the bone itself.  Regression: 6019 was taken for 6018, its smokes lay on the floor.
+func _air() -> void:
+	var fx := _fx()
+	floors = 0.0
+	foot = Transform3D(Basis.IDENTITY, Vector3(0.0, 1.2, 0.0))
+	fx.step(_slot, _ground)
+	foot = Transform3D(Basis.IDENTITY, Vector3(0.0, 1.5, 0.0))
+	check(fx.command(PackedInt32Array([6017, 17, 11878, 21376, 15360, 94])), "6017 is ported")
+	fx.step(_slot, _ground)
+	check(fx.smoke.size() == 1 and (fx.smoke[0].p - fx.smoke[0].v).is_equal_approx(foot.origin), "6017's smoke starts at the bone: %s" % [fx.smoke])
+	# the way back (0, -1, 0) and the x axis x -0.75 give 1.25 x s: over the s / 2 the init allows, along the level part alone
+	near(fx.smoke[0].v.x, fx.smoke[0].base * 0.5 * FighterFx.DRAG, "6017's speed")
+	# no floor under either point: nothing; under one: the other's height is its own too, and the way is level
+	for bare: Array in [[-1.0, -1.0, INF], [0.0, -1.0, 1.5], [-1.0, 0.0, 1.2]]:
+		var one := _fx()
+		var under := func(x: float, _z: float) -> Vector2: return Vector2(bare[0] if x > 0.1 else bare[1], 0)
+		one._prev[17] = Transform3D(Basis.IDENTITY, Vector3(0.0, 1.2, 0.0))
+		foot = Transform3D(Basis.IDENTITY, Vector3(0.2, 1.5, 0.0))
+		one.command(PackedInt32Array([6017, 17]))
+		one.step(_slot, under)
+		check(one.smoke.is_empty() if bare[2] == INF else one.smoke.size() == 1 and is_equal_approx(one.smoke[0].p.y - one.smoke[0].v.y, bare[2]),
+				"6017 with the floors %s: %s" % [bare, one.smoke])
+	# the trail behind a fast bone lies on the line between its two places
+	var far := _fx()
+	foot = Transform3D(Basis.IDENTITY, Vector3(0.0, 2.0, 0.0))
+	far.step(_slot, _ground)
+	far.command(PackedInt32Array([6017, 17, 11878, 19712, 18432]))      # L 20, D 8
+	far.step(_slot, _ground)
+	var n := far.smoke.size()
+	foot = Transform3D(Basis.IDENTITY, Vector3(0.6, 2.8, 0.0))
+	far.step(_slot, _ground)
+	check(far.smoke.size() >= n + 5, "a trail over a metre: %d" % (far.smoke.size() - n))
+	for sm in far.smoke.slice(n):
+		var from: Vector3 = sm.p - sm.v
+		near((from - Vector3(0.0, 2.0, 0.0)).cross(Vector3(0.6, 0.8, 0.0)).length(), 0.0, "a trail smoke on the bone's way")
+	var ring := _fx()
+	foot = Transform3D(Basis.IDENTITY, Vector3(1.0, 0.9, 2.0))
+	ring.command(PackedInt32Array([6019, 14, 13516, 14540, 20352, 6]))
+	check(ring.rings.size() == 2 and ring.rings[0].n == 3 and ring.rings[1].n == 6, "6019: rings of 3 and 6")
+	ring.step(_slot, func(_x: float, _z: float) -> Vector2: return Vector2(-40.0, -1))
+	check(ring.smoke.size() == 9, "6019 asks for no floor: %d" % ring.smoke.size())
+	check(ring.smoke.all(func(sm: Dictionary) -> bool: return (sm.p - sm.v).is_equal_approx(foot.origin)), "6019's smokes start at the bone")
+
+
+## 6025 is 6022 again; the point either hits the breakables at comes from the matrices the script finds: the frame before's, or this frame's
+## when it runs after the poses (a hit reaction's).  Regression: always the frame before's.
+func _impact() -> void:
+	floors = 0.0
+	for id: int in [6022, 6025]:
+		for posed: bool in [false, true]:
+			var fx := _fx()
+			foot = Transform3D(Basis.IDENTITY, Vector3(0.4, 0.9, -0.2))
+			fx.step(_slot, _ground)
+			foot = Transform3D(Basis.IDENTITY, Vector3(5.0, 0.9, 5.0))
+			check(fx.command(PackedInt32Array([id, 14, 20, 70, 94, 50]), Vector3(0, 0, -1), posed), "%d is ported" % id)
+			fx.step(_slot, _ground)
+			var want := Vector3(5.0, 0.0, 5.0) if posed else Vector3(0.4, 0.0, -0.2)
+			check(fx.breaks.size() == 1 and (fx.breaks[0].at as Vector3).is_equal_approx(want) and is_equal_approx(fx.breaks[0].power, 0.7),
+					"%d's hit, posed %s: %s" % [id, posed, fx.breaks])
+			check(fx.smoke.size() == 9 and fx.smoke.all(func(sm: Dictionary) -> bool: return sm.life == 29.0 and sm.base <= 0.2 + 1e-6 and sm.p.y < 0.2),
+					"%d: 3 + 6 smokes on the floor" % id)
+	var none := _fx()
+	none.command(PackedInt32Array([6025, 0x8017, 0, 70, 0, 0]))
+	check(none.rings.is_empty() and none.pending_breaks.size() == 1, "6025 of size 0: the hit alone")
+
+
+## 6026: resting smokes on the floor between two bones.  The scripts' only call names one bone twice: no smoke (its sound alone).
+func _line() -> void:
+	var at := {14: Vector3(0.0, 0.9, 0.0), 17: Vector3(0.0, 0.4, 5.0)}
+	var place := func(s: int) -> Transform3D: return Transform3D(Basis.IDENTITY, at.get(s, Vector3(3.0, 1.0, 0.0)))
+	var fx := _fx()
+	floors = 0.0
+	check(fx.command(PackedInt32Array([6026, 23, -32745, 12902, 20352, 15360, 0])), "6026 is ported")
+	check(fx.tasks.size() == 1 and fx.tasks[0].slot == 23 and fx.tasks[0].to == 23, "the packs' call: bone 23 with itself")
+	fx.step(place, _ground)
+	fx.step(place, _ground)
+	check(fx.smoke.is_empty() and fx.tasks.is_empty(), "the packs' call makes no smoke")
+	fx.command(PackedInt32Array([6026, 14, 17, 12902, 20352, 15360]))                  # s 0.2, L 30: 1.125 x their size apart
+	fx.step(place, _ground)
+	check(fx.smoke.size() == FighterFx.TRAIL_MAX, "ten smokes at most: %d" % fx.smoke.size())
+	var last := 6.0
+	for sm in fx.smoke:
+		check(sm.base >= 0.2 * 0.625 - 1e-4 and sm.base <= 0.2 * 1.375 + 1e-4, "6026 size: %f" % sm.base)
+		check(sm.v.x == 0.0 and sm.v.z == 0.0 and sm.p.x == 0.0 and sm.p.z < last and sm.p.z >= 0.0, "a resting smoke from the second bone on: %s" % sm.p)
+		check(sm.p.y > 0.09 and sm.p.y < 0.2, "over the floor: %f" % sm.p.y)
+		last = sm.p.z
+	near(fx.smoke[0].p.z, 5.0, "the first at the second set's bone")
+	fx.step(place, _ground)
+	check(fx.smoke.size() == FighterFx.TRAIL_MAX, "one frame of it")
 
 
 var blade := Transform3D.IDENTITY             # the weapon slots' world matrix in the trail tests

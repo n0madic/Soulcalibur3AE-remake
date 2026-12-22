@@ -44,8 +44,11 @@ func _initialize() -> void:
 	_inhale()
 	_rocks()
 	_sweat()
+	_tear()
+	_disc()
 	_twister()
 	await _viewer()
+	await _dust_scripts()
 	BoutHarness.dispose_all()
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
@@ -704,6 +707,73 @@ func _sweat() -> void:
 	check(moved.v[0].is_equal_approx(Vector3(0.075, 0, 0)), "0.075 of the bone's movement")
 
 
+## 6027's drop on the scripts' own arguments: it falls from the eye slot as the command found it, its tail growing; on the floor the tail
+## runs out while the drop spreads, and a stain comes and goes.
+func _tear() -> void:
+	var c := _host(5)
+	var fx := FighterFx.new({})
+	fx._prev[72] = Transform3D(Basis.IDENTITY, Vector3(0.1, 0.05, 0.0))
+	var who := CommandFx.Source.new(fx, func(_s: int) -> Transform3D: return Transform3D(Basis.IDENTITY, Vector3(9, 9, 9)), func(_s: int) -> Transform3D: return Transform3D.IDENTITY)
+	check(c.command(PackedInt32Array([6027, 72, 192, 4, 5144, 4120]), who), "6027 is this host's")
+	check(c.unported.is_empty(), "its ALPHA index 4 is known")
+	var t: FxTear = null
+	c.step()
+	t = c.groups[0][0]
+	var rate := EeMem.half(4120)
+	check(t.blend == FxDraw.LIGHT and t.colour == Color.WHITE and _near(t.size, EeMem.half(5144), 1e-9), "white, 0x49, its size (%s)" % t.colour)
+	check(_near(t.at.x, 0.1) and _near(t.at.y, 0.048) and _near(t.v.y, -0.002) and _near(t.tail, 0.0185 + rate, 1e-7), "its first step from the last pass's slot: %s" % t.at)
+	var n := 1
+	while not t.down and n < 20:
+		c.step()
+		n += 1
+	check(n == 7 and t.at.y == 0.0 and _near(t.tail, 0.0185 + 7.0 * rate, 1e-6), "on the floor after 7 steps: %d" % n)
+	check(c.groups[0].size() == 2 and c.groups[0][1] is FxTear.Stain, "a stain")
+	var stain: FxTear.Stain = c.groups[0][1]
+	check(_near(stain.at.y, 0.001, 1e-6) and _near(stain.size, t.size * 2.0 + 0.002, 1e-7) and stain.left == 59.0, "twice its size, run in the pass that makes it")
+	var size := t.size
+	c.step()
+	check(_near(t.size, size + 0.001, 1e-7) and _near(t.tail, 0.0185 + 4.5 * rate, 1e-6), "the drop spreads, the tail runs out")
+	for i in 60:
+		c.step()
+	check(_near(stain.alpha, 0.0, 1e-6), "the stain is gone at the end of its life")
+	c.step()
+	check(c.groups[0].is_empty(), "the end: %s" % [c.groups])
+	# the draw: no disc while it falls, a line back along its way; the alpha goes with the distance to the camera, frame after frame
+	var d := FxDraw.new()
+	var fall := FxTear.new(Vector3.ZERO, Color.WHITE, FxDraw.LIGHT, 0.0009, 0.0005)
+	fall.v = Vector3(0, -0.004, 0)
+	d.begin(Transform3D(Basis.IDENTITY, Vector3(0, 0, 4)))
+	fall.draw(d)
+	check(d.items.size() == 1 and d.items[0].verts[1].is_equal_approx(Vector3(0, 0.0185, 0)) and d.items[0].colours[7] == 0.0, "its tail above it")
+	check(fall.colour.a == 1.0, "nearer than 5 m it keeps its alpha")
+	for k in 2:
+		d.begin(Transform3D(Basis.IDENTITY, Vector3(0, 0, 7)))
+		fall.draw(d)
+		check(_near(fall.colour.a, pow(0.8, k + 1), 1e-6) and _near(d.items[0].colours[3], fall.colour.a, 1e-6), "at 7 m a fifth of it goes each frame")
+	fall.size = 0.01
+	d.begin(Transform3D(Basis.IDENTITY, Vector3(0, 0, 16)))
+	fall.draw(d)
+	check(fall.colour.a == 0.0 and d.items.size() == 2 and _near(d.items[0].colours[7], 0.64, 1e-6), "past 15 m nothing is left, the disc a frame behind")
+
+
+## FxDraw.disc: twelve triangles about the centre, round in the frame's pixels; the blend 0x49 writes no colour of its own.
+func _disc() -> void:
+	var d := FxDraw.new()
+	d.begin(Transform3D(Basis.IDENTITY, Vector3(0, 0, 5)), 0.35)
+	d.disc(FxDraw.LIGHT, Vector3.ZERO, 0.0009, Color.WHITE, Color.WHITE)
+	check(d.items.is_empty(), "none smaller than 0.001")
+	d.disc(FxDraw.LIGHT, Vector3.ZERO, 0.02, Color(1, 1, 1, 0), Color(1, 1, 1, 0.5))
+	var it := d.items[0]
+	check(it.sheet == FxDraw.BLANK and it.blend == FxDraw.LIGHT and it.verts.size() == 36, "a fan of twelve")
+	for i in 12:
+		check(it.extra[12 * i] == 0.0 and it.extra[12 * i + 1] == 0.0 and it.colours[12 * i + 3] == 0.0 and it.colours[12 * i + 7] == 0.5, "the centre clear, the rim not")
+		var rim := Vector2(it.extra[12 * i + 4], it.extra[12 * i + 5]) * GsDepth.CONTEXT_ASPECT
+		check(_near(rim.length(), 0.02, 1e-6) and _near(fposmod(-rim.angle() / TAU * 12.0 - i + 0.5, 12.0), 0.5, 1e-3), "rim vertex %d clockwise from the right: %s" % [i, rim])
+	var code := d._material(FxDraw.BLANK, FxDraw.LIGHT, ImageTexture.new()).shader.code
+	check(code.contains("blend_premul_alpha") and code.contains("ALPHA = -ALPHA") and not d._material(FxDraw.BLANK, FxDraw.ADD, ImageTexture.new()).shader.code.contains("-ALPHA"),
+			"Cd As + Cd")
+
+
 ## Two motions of the common pack run their own commands in the viewer's bout (skipped without the assets).
 ## 5007 and 5009.  Regression: the call only pulled the grass, the whirl it draws was missing.
 func _twister() -> void:
@@ -765,7 +835,8 @@ func _viewer() -> void:
 		print("the viewer's bout skipped (run make import)")
 		return
 	# [motion, frames, the effects it starts]
-	for k: Array in [[0x10c3, 30, [CommandFx.MESH]], [0x1156, 130, [CommandFx.WARP]], [0x1144, 270, [CommandFx.STAR, CommandFx.BEAM]]]:
+	for k: Array in [[0x10c3, 30, [CommandFx.MESH]], [0x1156, 130, [CommandFx.WARP]], [0x1144, 270, [CommandFx.STAR, CommandFx.BEAM]],
+			[0x11c8, 485, [CommandFx.TEAR]]]:
 		var v: Node = load("res://viewer/viewer.gd").new()
 		v.start_motion = k[0]
 		root.add_child(v)
@@ -784,8 +855,48 @@ func _viewer() -> void:
 					seen[CommandFx.STAR] = true
 				elif t is FxBeam:
 					seen[CommandFx.BEAM] = true
+				elif t is FxTear:
+					seen[CommandFx.TEAR] = true
 		for id: int in k[2]:
 			check(seen.has(id), "motion 0x%x starts %d" % [k[0], id])
 		BoutHarness.stop_sounds(v)
 		root.remove_child(v)
 		v.free()
+
+
+## Attacks of pack 0635 (Nightmare) run the dust commands in the viewer's bout: [motion on channel 1, frames, command].  6017's smokes
+## stand on the blade, not on the floor; 6026's task joins the blade's slot with itself (0x154 lays 6018's rings beside it).  Skipped without the assets.
+func _dust_scripts() -> void:
+	const FILES := ["res://assets/stage_0216.glb", "res://assets/fighter_0092.glb", "res://assets/motions_0635.glb"]
+	if FILES.any(func(f: String) -> bool: return not ResourceLoader.exists(f)):
+		print("the dust commands of pack 0635 skipped (run make import)")
+		return
+	BoutViewer.next_bout = BoutSetup.files(FILES[0], FILES[1], FILES[2])
+	var v: Node = load("res://viewer/viewer.gd").new()
+	root.add_child(v)
+	v.set_process(false)
+	await process_frame                                     # its _ready
+	var fm: FighterMotion = v.rigs[0].fm
+	for k: Array in [[0xe7, 12, FighterFx.BONE_FX_AIR], [0x154, 45, FighterFx.LINE_FX], [0x174, 40, FighterFx.IMPACT_FX_B]]:
+		v.fxs[0].smoke.clear()
+		fm.vm.motion_start(0.0, fm.f, 1, k[0], -1, -1, 0, 1)
+		var made := -1
+		var high := 0.0
+		for i in int(k[1]):
+			var before: int = v.fxs[0].smoke.size()
+			v._process(BoutViewer.FRAME)
+			if fm.effects.any(func(e: Array) -> bool: return (e[2] as PackedInt32Array)[0] == k[2]):
+				made = v.fxs[0].smoke.size() - before
+				for sm: Dictionary in v.fxs[0].smoke.slice(before):
+					high = maxf(high, sm.p.y)
+				break
+		check(made >= 0, "motion 0x%x calls %d" % [k[0], k[2]])
+		check(made > 0, "0x%x: %d smokes in the frame of %d" % [k[0], made, k[2]])
+		if k[2] == FighterFx.LINE_FX:
+			var lines: Array = v.fxs[0].tasks.filter(func(t: Dictionary) -> bool: return t.to >= 0)
+			check(lines.size() == 1 and lines[0].slot == 23 and lines[0].to == 23, "6026 from the blade to itself: %s" % [lines])
+		if k[2] == FighterFx.BONE_FX_AIR:
+			check(high > 0.3, "6017's smoke in the air: %f" % high)
+	check(await BoutHarness.drain_sounds(self, v), "the sounds let go")
+	root.remove_child(v)
+	v.free()

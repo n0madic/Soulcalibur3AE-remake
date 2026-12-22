@@ -115,10 +115,13 @@ func _requests() -> void:
 				and pl.attenuation_model == AudioStreamPlayer3D.ATTENUATION_DISABLED,
 				"at the game's volume x the bus's gain and its pitch (%f dB, want %f)" % [pl.volume_db, linear_to_db(g)])
 	check(run.spawned == 1 and run.smoke.smoke.size() == 1, "the dust goes to FighterFx (%d)" % run.spawned)
+	var puff: Dictionary = run.smoke.smoke[0]
+	check(puff.life == StageAnim.FLOCK_DUST_LIFE and puff.p == p, "the animals' dust moves from the next frame on: %s" % puff)
 	bgm.buses.set_slider(0.0, SoundBus.SLIDERS - 1, 1)     # GameFlow.menu_sliders: slider 4 at 0 in one frame
 	bgm.buses.frame()
 	anim.sounds.append([SOUND, AT])
 	run.frame(anim, cam, TARGET)
+	check(puff.life == StageAnim.FLOCK_DUST_LIFE - 1.0 and puff.p.x < p.x, "then by one frame: %s" % puff)
 	check(run.played == 2 and (run.players[-1] as AudioStreamPlayer3D).volume_db == StageRun.SILENT_DB,
 			"slider 4 at 0: keyed on, silent (%f dB)" % (run.players[-1] as AudioStreamPlayer3D).volume_db)
 	_free(v)

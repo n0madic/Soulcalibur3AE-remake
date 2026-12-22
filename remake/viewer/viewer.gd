@@ -208,7 +208,7 @@ var grass_pool: GrassPool           # the particle pool "Grass" (FUN_002813a8: t
 var hit_burst: HitBurst             # FUN_002806c0's bursts (StagePush's wall hit)
 var sparks: HitSparks               # the hit sparks (FUN_001dc878 from the defender's 2ND task) on the shared effect group
 var effect_objects: EffectObjects   # their shock waves and spark meshes (the same group)
-var command_fx: CommandFx           # the motion scripts' effect commands 5000 .. 6015 (the same group)
+var command_fx: CommandFx           # the motion scripts' effect commands 5000 .. 6015 and 6027 (the same group)
 var warp_view: FrameWarpView        # command 5015's lens and rings over the 3D frame
 var vm_frames := 0                  # VM ticks (the frame counter DAT_00399590 of the blast gate)
 var last_blast := [-1000, -1000]    # per side: the frame of its last WindLBom blast (DAT_0053e7f0[side])
@@ -1039,7 +1039,7 @@ func _vm_tick() -> void:
 		if effect_lights == null or not effect_lights.held():
 			fx.aura_step(m.u16(fi + MotionVM.F_VALUES + 2 * 0x13))
 		fx.step(r.slot_world, _ground, wind if wind and wind.enabled else null)
-		for br in fx.breaks:                            # 6022's hit on the breakable pieces of the polygon's group
+		for br in fx.breaks:                            # 6022's and 6025's hit on the breakable pieces of the polygon's group
 			var code := _break_code(br.at.x, br.at.z)
 			if code >= 0 and stage_anim:
 				stage_anim.break_group(code, br.at, br.power, camera.global_transform)
@@ -1242,8 +1242,9 @@ func _forward_effects() -> void:
 	for s in rigs.size():
 		if fxs[s] and not fx_off:
 			for e in rigs[s].fm.effects:
-				if not fxs[s].command(e[2], e[3]) and command_fx:
-					command_fx.command(e[2], _fx_source(s, e[4]))
+				var who := _fx_source(s, e[4])
+				if not fxs[s].command(e[2], e[3], who.posed) and command_fx:
+					command_fx.command(e[2], who)
 	if effect_lights:
 		for s in rigs.size():
 			var fm := rigs[s].fm

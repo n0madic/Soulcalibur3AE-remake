@@ -1,18 +1,20 @@
 extends SceneTree
-## The motion commands' effects 5000 .. 6015 (engine/command_fx.gd) vs the game (docs/formats/motion-commands.md 5 "The effect commands
-## 5000 .. 6015"): with SC3_COMMAND_CAPTURE=<absolute paths of tools/sprite_capture.py commands json files, comma-separated>
+## The motion commands' effects 5000 .. 6015 and 6027 (engine/command_fx.gd) and the dust of 6016 .. 6026 (engine/fighter_fx.gd) vs the
+## game (docs/formats/motion-commands.md 5 "The effect commands 5000 .. 6015", "The dust commands", "The tear"): with SC3_COMMAND_CAPTURE=<absolute paths of tools/sprite_capture.py commands json files, comma-separated>
 ## * every pair of reads of one task (address and serial +0x34): the port's task with the first read's fields, stepped as many
 ##   updates as the task's clock moved, equals the second read (what libc rand draws in the update apart);
 ## * the fields a command sets for good equal those of one of the port's tasks for the calls the capture forced (its `calls`), for the
 ##   captured fighters;
 ## * a task's point at its first update is a matrix of its fighters: of the frame before for what the command's case reads, of the
 ##   frame itself for what the task's init or update reads, and for a script that ran after the pose (a hit reaction's);
+## * the smokes a dust task made in its frame start at the task's bones, with the port's speed for their size;
 ## * 5007 / 5009 (`--calls`, commands_twister1.json): a whirl's new arcs from the state of libc rand in their frame, and type 65's grass
 ##   (StageGrass): each blade's way under the pull, the count, the blades gone and put back.
 ##
 ##   SC3_COMMAND_CAPTURE=/abs/path/commands_forced3.json godot --headless --path remake --script res://tests/test_command_capture.gd
 
 const SERIAL := 0x34
+const STATE := 0x24                     # a task's: 0 before its init
 const CLOCK := 0x2c
 const BLEND := 0x50
 const RECORD := 0x70                    # the sprite record of the tasks that hold one
@@ -72,6 +74,8 @@ const INSIDE_MAX := 2                   # pairs of a kind and capture with a rec
 var failures := 0
 var counts := {}
 var verbose := 0
+var discs_drawn := 0                    # of the state's tears
+var split := false                       # the frame's pair of reads caught the smokes' pass half done
 var insides := {}                       # kind -> pairs a record read inside its update takes out
 var leftovers := {6: {}, 7: {}}           # the texture coordinates the states' shells hold in the records nothing writes them in
 var image := PackedByteArray()          # SC3_B03_IMAGE: the sprites' UV tables; without it their UVs are not compared
@@ -192,6 +196,7 @@ func _capture(cap: Dictionary) -> void:
 	var first := {}
 	for i in reads.size():
 		_whirl_step(frames, reads, i, first)
+		split = i + 1 < reads.size() and _smokes_split(reads[i], reads[i + 1])
 		for key: String in reads[i]:
 			var r: Read = reads[i][key]
 			if not first.has(key):
@@ -202,6 +207,8 @@ func _capture(cap: Dictionary) -> void:
 			var next: Read = (reads[i + 1] as Dictionary).get(key) if i + 1 < reads.size() else null
 			if next and next.kind == r.kind and next.frame - r.frame in range(0, MAX_STEPS + 1):
 				_pair(r, next, reads[i + 1])
+		if i > 0 and int(frames[i]["counter"]) == int(frames[i - 1]["counter"]) + 1 and frames[i]["clean"] and frames[i - 1]["clean"]:
+			_births(frames[i], reads[i], reads[i - 1])
 	if cap.has("calls"):
 		_fields(cap["calls"], frames, reads)
 	for kind: String in insides:
@@ -295,6 +302,16 @@ func _pair(a: Read, b: Read, all_b: Dictionary) -> void:
 			_whirl_arc(a, b, at)
 		"grass":
 			_grass(a, b, all_b, at)
+		"tear":
+			_tear(a, b, at)
+		"stain":
+			_stain(a, b, at)
+		_:
+			if a.kind.begins_with("smoke_"):
+				if split:
+					_count("smoke: a read inside the pass")
+				else:
+					_smoke(a, b, at)
 
 
 ## What the game draws of the task `b` by its header and records, as FxDraw's items: the sprite records `picks`, or the strip or fan.
@@ -1205,6 +1222,175 @@ func _dust_drawn(b: Read, at: String) -> void:
 		_same_item("rock dust", out.items[i], game[i], at)
 
 
+## 6027's drop: the speed counts its updates in the air, the size those on the floor.  The alpha is the draws' (the camera's distance), so
+## taken from the later read.
+func _tear(a: Read, b: Read, at: String) -> void:
+	var fallen := roundi((a.f(0x64) - b.f(0x64)) / FxTear.GRAVITY)
+	var lain := roundi((b.f(0x88) - a.f(0x88)) / FxTear.SPREAD)
+	if fallen + lain < 1 or fallen + lain > MAX_STEPS:
+		_count("tear: no update between the reads" if fallen + lain == 0 else "tear: clock off the frame")
+		return
+	var lands := a.b[0x94] == 0 and b.b[0x94] == 1
+	var t := FxTear.new(a.v(0x50), a.colour(0x70), a.u(0x80), a.f(0x88), a.f(0x90))
+	t.v = a.v(0x60)
+	t.tail = a.f(0x8c)
+	t.down = a.b[0x94] == 1
+	ground = b.f(0x54) if lands else NO_FLOOR
+	_run(t, fallen + lain)
+	near3("tear place", t.at, b.v(0x50), at)
+	near3("tear speed", t.v, b.v(0x60), at)
+	near("tear size", t.size, b.f(0x88), at)
+	near("tear tail", t.tail, b.f(0x8c), at)
+	check(int(t.down) == b.b[0x94], "tear on the floor", at)
+	check(b.f(0x7c) <= a.f(0x7c), "tear alpha only falls", at)
+	if lands:
+		_count("tear: lands")
+
+
+func _stain(a: Read, b: Read, at: String) -> void:
+	var n := _steps(a.kind, a.f(CLOCK), b.f(CLOCK), -1.0)
+	if n <= 0:
+		return
+	var t := FxTear.Stain.new(a.v(0xb0) - Vector3(0.0, FxTear.Stain.LIFT, 0.0), a.f(0xd0), a.colour(0xc0), a.u(BLEND))
+	t.left = a.f(CLOCK)
+	_run(t, n)
+	near("stain size", t.size, b.f(0xd0), at)
+	near("stain alpha", t.alpha, b.data[0].decode_float(V_COLOUR + 12), at)
+	_drawn(t, b, at)
+
+
+## A smoke on (FUN_002a2990); the wind it takes is not in the capture: its speed's share of it is what the game's has over the port's, up to
+## WIND_MOST, so a pair more than an update apart is looked at only when it has none.
+const WIND_MOST := 0.05                 # metres a frame: a hit's blast on the smokes beside it reaches 0.025
+
+func _smoke(a: Read, b: Read, at: String) -> void:
+	var n := _steps("smoke", a.f(CLOCK), b.f(CLOCK), -1.0)
+	if n <= 0 or a.kind.ends_with("_wet"):
+		return
+	if a.b[STATE] == 0:                                        # an animal's: the stage makes it after the effects' pass
+		_count("smoke: read before its init")
+		return
+	if a.v(RECORD) == b.v(RECORD):
+		_inside("smoke")
+		return
+	var fx := FighterFx.new({})
+	var sm := {p = a.v(RECORD), v = a.v(0xd0), size = a.f(0xf8), base = 0.0, grow = a.f(0xfc), life = a.f(CLOCK), life0 = a.f(0x104),
+			turn = a.f(RECORD + R_TURN), spin = a.f(0x100), colour = a.colour(0xe0), alpha = 0.0, wet = false}
+	for i in n:
+		fx._smoke_step(sm, func(_x: float, _z: float) -> Vector2: return Vector2(NO_FLOOR, 0.0), null)
+	if sm.life != b.f(CLOCK) or absf(sm.alpha - b.f(RECORD + R_COLOUR + 12)) > EPS:
+		_inside("smoke")
+		return
+	var gust := b.v(0xd0) - (sm.v as Vector3)
+	check(gust.length() < WIND_MOST, "smoke wind", "%s: %s" % [at, gust])
+	if gust.length() > EPS:
+		_count("smoke: in the wind")
+		if n > 1:
+			return
+	sm.p += gust
+	var rest := b.f(RECORD + 4)
+	if rest > sm.p.y + EPS:                                    # held above its floor
+		_count("smoke: on the floor")
+		sm.p.y = rest
+	var level := Vector3(1, 0, 1)
+	var behind := (b.v(RECORD) - (sm.p as Vector3)) * level
+	if n == 1 and (behind - b.v(0xd0) * level).length() < 0.1 * (b.v(0xd0) * level).length():        # `a`'s place is one update older than its clock
+		_inside("smoke")
+		return
+	near3("smoke place", sm.p, b.v(RECORD), at)
+	near("smoke size", sm.half, b.f(RECORD + R_HALF), at)
+	near("smoke turn", sm.turn, b.f(RECORD + R_TURN), at)
+
+
+## Did only some of the smokes run between the reads?  Then one of the frames was read inside the tasks' pass.
+func _smokes_split(reads: Dictionary, next: Dictionary) -> bool:
+	var ran := {}
+	for key: String in reads:
+		var a: Read = reads[key]
+		var b: Read = next.get(key)
+		if b and a.kind.begins_with("smoke_") and a.b[STATE] != 0 and 0.0 < a.f(CLOCK):
+			ran[a.f(CLOCK) - b.f(CLOCK)] = true
+	return ran.size() > 1
+
+
+## The smokes a frame's dust tasks made (`old`: the reads of the frame before): a new one's start +0xc0 and size (its growth / FighterFx.GROWTH) are
+## the constructor's, its speed that of its first update, which runs in the pass that makes it (its clock is one below its life).  In the
+## air (6017, 6019) it starts at the bone itself, else over the bone's place on the floor.
+func _births(frame: Dictionary, now: Dictionary, old: Dictionary) -> void:
+	var makers: Array = now.values().filter(func(r: Read) -> bool: return r.kind.begins_with("dust"))
+	if makers.is_empty():
+		return
+	var mats := {}
+	for array: String in ["now", "before"]:
+		mats[array] = [0, 1].map(func(s: int) -> PackedByteArray: return Marshalls.base64_to_raw(frame["mats"][array][s]))
+	for key: String in now:
+		var r: Read = now[key]
+		if not r.kind.begins_with("smoke_") or old.has(key) or r.kind.ends_with("_wet"):
+			continue
+		if r.f(CLOCK) != r.f(0x104) - 1.0:                         # not run yet, or an update later
+			_count("smoke: first read off its first update")
+			continue
+		for m: Read in makers:
+			if m.kind == "dust_line" and m.f(0x6c) == r.f(0x104):      # 6026's call: both its bones are one
+				check(Vector2(r.f(0xd0), r.f(0xd8)) != Vector2.ZERO, "dust_line: makes no smoke", "frame %d" % r.frame)
+		var why := ""
+		var least := INF
+		for m: Read in makers:                                     # the two rings of a command stand on one bone
+			for side in 2:
+				var off := _born(m, r, mats.now[side], mats.before[side])
+				if off < least:
+					least = off
+					why = m.kind
+		if why == "":
+			_count("smoke: of no dust task on the frame's matrices")          # another effect's, or a task that ended in the frame
+			continue
+		check(least <= BORN_EPS, "%s: its smoke's speed" % why, "frame %d: %f of it off" % [r.frame, least])
+
+
+const BORN_EPS := 2e-3
+
+
+## How far the smoke `r` is from the speed of one that the dust task `m` makes on these matrices of a fighter, its share; INF when it starts elsewhere.
+func _born(m: Read, r: Read, now: PackedByteArray, before: PackedByteArray) -> float:
+	var ring := m.kind.begins_with("dust_ring")
+	var air := m.kind.ends_with("_air")
+	var slot := _slot(m, 0x90 if ring else 0x78)
+	if slot < 0 or m.kind == "dust_line" or m.f(0x80 if ring else 0x6c) != r.f(0x104):
+		return INF
+	var p := vec(now, slot * SLOT_SIZE + 0x30)
+	var q := vec(before, slot * SLOT_SIZE + 0x30)
+	if ring or not air:
+		return _born_at(m, r, p, q, vec(now, slot * SLOT_SIZE))
+	var least := INF
+	for ends: Array in [[p, q], [Vector3(p.x, q.y, p.z), q], [p, Vector3(q.x, p.y, q.z)]]:       # no floor under one: the other's height
+		least = minf(least, _born_at(m, r, ends[0], ends[1], vec(now, slot * SLOT_SIZE)))
+	return least
+
+
+func _born_at(m: Read, r: Read, p: Vector3, q: Vector3, axis: Vector3) -> float:
+	var ring := m.kind.begins_with("dust_ring")
+	var air := m.kind.ends_with("_air")
+	var flat := Vector3.ONE if air else Vector3(1, 0, 1)
+	var size := r.f(0xfc) / FighterFx.GROWTH
+	if not air and r.f(0xc4) <= 0.0:                             # a step's own: it starts on the floor (0 and -0.02 here), not over it
+		return INF
+	var from := (r.v(0xc0) - p) * flat
+	var push := 0.0
+	if ring:
+		if from.length() > PLACE_EPS:
+			return INF
+		push = m.f(0x7c) * (FighterFx.RING_SHRINK - size / m.f(0x78))
+	else:
+		var way := (q - p) * flat
+		var d := way.normalized()
+		var along := from.dot(d)
+		if along < -PLACE_EPS or along > way.length() + PLACE_EPS or (from - d * along).length() > PLACE_EPS:
+			return INF
+		push = (d + axis * FighterFx.DIR).length() * size
+	var want := minf(push * 0.5, size * 0.5) * FighterFx.DRAG
+	return absf(Vector2(r.v(0xd0).x, r.v(0xd0).z).length() - want) / want
+
+
 func _mesh(a: Read, b: Read, at: String) -> void:
 	var n := _steps(a.kind, a.f(CLOCK), b.f(CLOCK), -1.0)
 	if n <= 0:
@@ -1313,6 +1499,9 @@ func _fields(calls: Array, frames: Array, reads: Array) -> void:
 					_count("%s: a hit's own wave" % own[0])
 					continue
 				_count("%s: a wave of 6001" % own[0])
+			if own[0] == "dust_ring" and not made.get(own[0], {}).has(_text(own[1])):
+				_count("dust_ring: the bouts' own call")              # 6018 / 6022, which the capture does not force
+				continue
 			check(made.get(own[0], {}).has(_text(own[1])), "%s fields" % own[0], "frame %d: %s" % [r.frame, _text(own[1])])
 
 
@@ -1348,9 +1537,24 @@ func _own(r: Read) -> Array:
 			return [r.kind, [r.f(0xdc), r.f(0xe0), r.f(0xe4), r.f(0xe8), r.b[0x68], r.u(BLEND)] + _rgb(r.colour(0xc0)) + [r.f(0xcc)]]
 		"sweat":
 			return ["sweat", [r.f(0x80), r.f(0x88)] + _rgb(r.colour(0x70))]
+		"tear":
+			if r.b[0x94] == 0:                                   # on the floor it grows
+				return ["tear", [r.f(0x88) * TINY, r.f(0x90) * TINY, r.u(0x80)] + _rgb(r.colour(0x70))]
+		"dust_air", "dust_line":
+			return [r.kind, [r.f(0x68), r.f(0x6c), r.f(0x70), _slot(r, 0x78), _slot(r, 0x80) if r.kind == "dust_line" else 0]]
+		"dust_ring", "dust_ring_air":
+			return [r.kind, [r.f(0x78), r.f(0x7c), r.f(0x80), r.b[0x88], _slot(r, 0x90)]]
 		"pillar", "pillar_polar":
 			return [r.kind, [r.f(0xd4), r.f(0xdc), r.f(0xe4), r.f(0xec), r.b[0x68], r.u(BLEND)] + _rgb(r.colour(0xc0))]
 	return []
+
+
+## The matrix slot of a dust task's bone (0x8017: the weapon's slot 23 of every fighter).
+static func _slot(r: Read, o: int) -> int:
+	return int((FighterFx.set_slots(r.b.decode_u16(o)) + [-1])[0])
+
+
+const TINY := 100.0                                         # the tear's sizes are below _text's step
 
 
 ## [[kind, fields]] of the port's tasks for one call.
@@ -1360,8 +1564,14 @@ func _made(args: PackedInt32Array, fighter: int, resource: int) -> Array:
 	fx.resource_id = resource
 	var here := func(_slot: int) -> Transform3D: return Transform3D.IDENTITY
 	var h := _host()
-	h.command(args, CommandFx.Source.new(fx, here, here))
 	var out := []
+	if fx.command(args):
+		for tk: Dictionary in fx.tasks:
+			out.append(["dust_line" if tk.to >= 0 else "dust_air" if tk.air else "dust", [tk.s, tk.life, tk.t0, tk.slot, maxi(tk.to, 0)]])
+		for rg: Dictionary in fx.rings:
+			out.append(["dust_ring_air" if rg.air else "dust_ring", [rg.size, rg.speed, rg.life, rg.n, rg.slot]])
+		return out
+	h.command(args, CommandFx.Source.new(fx, here, here))
 	for g: Array in h.groups:
 		for t: FxTask in g.duplicate():
 			if t is FxBeam:                                     # its init doubles the alpha alone
@@ -1389,6 +1599,8 @@ func _made(args: PackedInt32Array, fighter: int, resource: int) -> Array:
 							+ [p.colour.a]])
 			elif t is FxSweat:
 				out.append(["sweat", [t.speed, t.life] + _rgb(t.colour)])
+			elif t is FxTear:
+				out.append(["tear", [t.size * TINY, t.rate * TINY, t.blend] + _rgb(t.colour)])
 			elif t is FxShapes.Pillar:
 				out.append(["pillar_polar" if t.polar else "pillar", [t.rise, t.spread, t.widen, t.life, t.sheet, t.blend] + _rgb(t.colour)])
 	return out
@@ -1400,6 +1612,8 @@ const DEPTH := 0x7c                     # the header's +0x2c: 1 / a strip's key 
 const FRAME_OFF := Vector2(2048.0 - 320.0, 2048.0 - 224.0)   # the GS's XYOFFSET
 const SPRITE_EPS := 0.2                 # pixels
 const LINE_EPS := 0.1                   # pixels: a line's ends are 1/16 apart
+const DISC_EPS := 0.18                  # a disc's: the centre and the rim are cut to 1/16 one after the other
+const LINE_VERTS := 6                    # FxDraw.line: two triangles
 const GS_SPAN := 4096.0
 
 
@@ -1410,6 +1624,7 @@ func _state(data: Dictionary, name: String) -> void:
 	var strips: Array = data.draws.clipped + data.draws.tasks.filter(func(t: Dictionary) -> bool:
 			return int(t.type) == 9 and _sheet_of(t.texture) == FxDome.DISC_SHEET)
 	var drops := 0
+	discs_drawn = 0
 	var cut: Array[FxDraw.Item] = []                       # the draw type 20's items
 	for e: Dictionary in data.draws.commands:
 		var r := Read.new()
@@ -1434,7 +1649,10 @@ func _state(data: Dictionary, name: String) -> void:
 				_star_sprites(r, out, data, at)
 			"sweat":
 				drops += _sweat_drawn(r, out, data, at)
-	check(drops == data.draws.lines.size(), "the frame's lines are the sweat's", "%s: %d, the game %d" % [name, drops, data.draws.lines.size()])
+			"tear":
+				drops += _tear_drawn(r, out, data, at)
+	check(discs_drawn == data.draws.get("discs", []).size(), "the frame's discs are the tears'", "%s: %d" % [name, discs_drawn])
+	check(drops == data.draws.lines.size(), "the frame's lines are the sweat's and the tears'", "%s: %d, the game %d" % [name, drops, data.draws.lines.size()])
 	_same_packets(cut, data.draws.packets, name)
 
 
@@ -1595,11 +1813,57 @@ func _sweat_drawn(r: Read, out: FxDraw, data: Dictionary, at: String) -> int:
 		t.lives.append(r.f(o + 0x20))
 		t.totals.append(r.f(o + 0x24))
 	t.draw(out)
-	var viewproj := Marshalls.base64_to_raw(data.fx_camera.viewproj)
+	_lines_drawn("sweat", out.items, data, at)
+	return out.items.size()
+
+
+## The tear's line in the frame's packets.  The state's alpha has the frame's fade by the camera's distance in it: the draw starts from the
+## one before, and the disc, which only shows on the floor, has that one's.
+func _tear_drawn(r: Read, out: FxDraw, data: Dictionary, at: String) -> int:
+	var t := FxTear.new(r.v(0x50), r.colour(0x70), r.u(0x80), r.f(0x88), r.f(0x90))
+	t.v = r.v(0x60)
+	t.tail = r.f(0x8c)
+	t.down = r.b[0x94] == 1
+	var far := out.camera.origin.distance_to(t.at)
+	if FxTear.FADE_FROM < far and far < FxTear.FADE_TO:
+		t.colour.a /= 1.0 - (far - FxTear.FADE_FROM) / (FxTear.FADE_TO - FxTear.FADE_FROM)
+		_count("tear: fades")
+	t.draw(out)
+	near("tear fades by the camera's distance", t.colour.a, r.f(0x7c), at)
+	var lines := out.items.filter(func(it: FxDraw.Item) -> bool: return it.verts.size() == LINE_VERTS)
+	_lines_drawn("tear", lines, data, at)
 	for it in out.items:
+		if it.verts.size() == 3 * FxDraw.DISC_SIDES:
+			_disc_drawn(it, out, data, at)
+	return lines.size()
+
+
+## The disc `it` is one of the frame's packets: its centre, its rim's vertices, their colours and its slot.
+func _disc_drawn(it: FxDraw.Item, out: FxDraw, data: Dictionary, at: String) -> void:
+	var viewproj := Marshalls.base64_to_raw(data.fx_camera.viewproj)
+	var found := false
+	for d: Dictionary in data.draws.discs:
+		var same := int(d.alpha) == it.blend and absi(int(d.slot) - it.bucket) <= 1
+		for i in FxDraw.DISC_SIDES:
+			for k in 3:
+				var v := 3 * i + k
+				var p: Array = d.points[0 if k == 0 else i + k]
+				var shown := _on_frame(it.verts[v] + out.camera.basis.x * it.extra[4 * v] + out.camera.basis.y * it.extra[4 * v + 1], viewproj)
+				same = same and (Vector2(p[0], p[1]) - shown).length() < DISC_EPS
+				for c in 4:
+					same = same and absf(it.colours[4 * v + c] * (255.0 if c < 3 else 128.0) - float(p[2][c])) <= 1.01
+		found = found or same
+	check(found, "tear's disc is a packet of the frame", at)
+	discs_drawn += 1
+
+
+## Each line of `items` with its ends on the GS's coordinates is one of the frame's packets.
+func _lines_drawn(kind: String, items: Array, data: Dictionary, at: String) -> void:
+	var viewproj := Marshalls.base64_to_raw(data.fx_camera.viewproj)
+	for it: FxDraw.Item in items:
 		var ends := [_on_frame(it.verts[0], viewproj), _on_frame(it.verts[1], viewproj)]
 		if ends.any(_off_frame):
-			_count("sweat: a line off the frame")
+			_count("%s: a line off the frame" % kind)
 			continue
 		var found := false
 		for l: Dictionary in data.draws.lines:
@@ -1611,8 +1875,7 @@ func _sweat_drawn(r: Read, out: FxDraw, data: Dictionary, at: String) -> int:
 					var port := it.colours[4 * k + c] * (255.0 if c < 3 else 128.0)
 					same = same and absf(port - float(e[2][c])) <= 1.01
 			found = found or same
-		check(found, "sweat's line is a packet of the frame", "%s: %s" % [at, ends])
-	return out.items.size()
+		check(found, "%s's line is a packet of the frame" % kind, "%s: %s" % [at, ends])
 
 
 ## Both sprites of every spark, the white one and the coloured one, are packets of the frame.

@@ -1961,7 +1961,7 @@ then ntri  x 64 B  polygons     { 3 x { f32 x, y, z; u32 attr },  f32 nx, ny, nz
   eye floor when `+100` is neither 1 nor 2: 0, or the K.O. replay's 3, `05` 2) and the throw camera's keys FUN_0022acb0 (the floor under the eye, at least 0, plus the height).
   Mode 2 (ring-out taken): the point query FUN_00283540, the hit burst FUN_001c0b30 and FUN_002a5388, the bouncing pickup a hit
   spills under a battle rule, which vanishes on a ring-out floor (next item).
-  FUN_001bf720 (the smoke's surface class, 14 calls) and FUN_001c2ad0 (the breakable code, the 6022 handler) always ask mode 0.
+  FUN_001bf720 (the smoke's surface class, 14 calls) and FUN_001c2ad0 (the breakable code, the handlers of 6022 / 6025) always ask mode 0.
   No caller asks for the highest polygon over the point: a ray from above meets a kind-3 ring-edge polygon (below) wherever one
   lies over the point. The remake asks the same queries on the table (`StagePush.floor_at` / `ground_at` / `break_code_at` /
   `ring_level_at`, `test_start.gd`, `test_viewer.gd`).
@@ -2030,7 +2030,7 @@ then ntri  x 64 B  polygons     { 3 x { f32 x, y, z; u32 attr },  f32 nx, ny, nz
   with n = 0x00, 0x01, 0x05, 0x28, 0x39, 0x61, 0x69, 0x71, ...), word 1 = 1 for floors/0 for walls (0x10/0x11 seen), word 2 = `0xffff0000 | polygon index`
   [L for the meaning]. Normals are unit length; floors have `n = (0, 1, 0)`, ring-out/outer walls are axis-aligned boxes at the `minX..maxX` boundary.
 * **Breakable group code** [C code; C on the data]: the high word of a polygon's third attribute (`+0x2e`) is 0xffff, 0 or a group
-  word 1..13. A hit on the polygon (FUN_001c2ad0 -> FUN_00170e38: command 6022, and FUN_002806c0 with power 1 for the sound argument 0x62, which only the unused motion commands 2008..2012 / 2020 / 2021 pass [C code]) posts code `surface`
+  word 1..13. A hit on the polygon (FUN_001c2ad0 -> FUN_00170e38: the commands 6022 / 6025, and FUN_002806c0 with power 1 for the sound argument 0x62, which only the unused motion commands 2008..2012 / 2020 / 2021 pass [C code]) posts code `surface`
   (word 0xffff) or `surface + 32 x word` (none for word 0), which FUN_00170760 matches against the byte 5 group of the breakable
   pieces (type 8): every one of the 27 stages with breakables carries their groups among its codes (0130: stone floor 0, soil 3;
   0102: the wooden deck 2). So the pieces are the debris of a floor material. The stage glb carries the codes as

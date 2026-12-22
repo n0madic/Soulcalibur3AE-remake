@@ -248,13 +248,18 @@ CMDS = {
     6015: ('vfx', 'SPARK_MESH', 'bone-set, [colour, ALPHA index, size(half)=0.025, speed(half)=0.1, life(half)=40]',
         'the hits\' spark mesh, 15 sparks, at each bone (\'SHEfClDs\', B03 FUN_002a5740; section 5 "The effect commands 5000 .. 6015"; ported)', 'C', '0x128bb0'),
     6016: ('vfx', 'BONE_DUST', 'bone-set, [scale(half)=0.1, smoke life(half, frames)=60, duration(half, frames)=1, sound]', 'floor dust under each bone of the set (task vtable 0x4b59b8, FUN_002a30d8): a smoke of the floor surface class (FUN_0029f158, 12 classes `SmokSto`..`SmokSand`, stage textures types 32..43) on the first frame, then along the bone path while the duration lasts; optional sound id (<0x10e, 0x27b4b0) [corrected: not a generic bone effect]', 'C', '0x2a30d8'),
-    6017: ('vfx', 'BONE_FX_B', 'bone-set, ...4-5 args', 'variant of 6016', 'L', '0x128bb0'),
+    6017: ('vfx', 'BONE_DUST_AIR', 'as 6016',
+        '6016\'s smokes at the bone itself instead of the floor under it (task vtable 0x4b27f8; section 5; ported) [corrected: "variant of 6016"]', 'C', '0x2a30d8'),
     6018: ('vfx', 'DUST_RING', 'bone-set, [size(half)=0.3, speed(half)=0.5, smoke life(half, frames)=60, smokes=6, sound]', 'a ring of floor smokes at each bone of the set (two one-frame tasks, vtable 0x4b5930, FUN_002a3a18: n / 2 at half speed and n), surface class from the floor as in 6016 [corrected: not a trail]', 'C', '0x2a3a18'),
-    6019: ('vfx', 'DUST_RING_B', 'as 6018', 'the same code as 6018 (case 0x1783 shares it)', 'C', '0x2a3a18'),
+    6019: ('vfx', 'DUST_RING_AIR', 'as 6018',
+        '6018\'s rings at the bone itself instead of the floor under it (ring vtable 0x4b27c0; section 5; ported) [corrected: "the same code as 6018"]', 'C', '0x2a3a18'),
     6022: ('vfx', 'IMPACT_FX', 'bone-set(|0x8000 = weapon point), size(/100, 1..99 else none), strength(/100), [sound, shake/1000]', 'two rings of 3 / 6 floor smokes (life 30, speeds 0.375 / 0.625 x size, as 6018) at each bone; strength > 0 also hits the breakable stage objects at the point (FUN_001c2ad0 / FUN_00170e38; without a floor polygon a stale code that breaks nothing, `stage-geometry.md` 6); sound (<0x10d), camera shake (0x227ae0) and pad rumble (0x1e93d8)', 'C', '0x2a3a18'),
-    6025: ('vfx', 'IMPACT_FX_B', 'same as 6022', 'variant of 6022', 'L', '0x128bb0'),
-    6026: ('vfx', 'BONE_LINK_FX', 'bone-set-1, bone-set-2, ...6 args', 'effect linking two bone sets (e.g. beams)', 'L', '0x128bb0'),
-    6027: ('vfx', 'PARTICLE_BURST_D', 'bone-set, colour, kind, ...5 args', 'particle burst variant', 'L', '0x128bb0'),
+    6025: ('vfx', 'IMPACT_FX_B', 'as 6022',
+        '6022 again: the same rings, hit and shake, without its test of the resource id 0x2a and with the sound id 0x10d allowed (section 5; ported but the shake)', 'C', '0x2a3a18'),
+    6026: ('vfx', 'BONE_LINE_DUST', 'bone-set-1, bone-set-2, [scale(half)=0.1, smoke life(half, frames)=60, duration(half, frames)=1, sound]',
+        'floor smokes at rest along the line from each bone of set 2 to each of set 1 (task vtable 0x4b5968, FUN_002a3770).  The packs\' one call names the same bone twice, so nothing is drawn, and its sound 0 is the empty SE_DUMMY (section 5; ported) [corrected: "effect linking two bone sets (e.g. beams)"]', 'C', '0x2a3770'),
+    6027: ('vfx', 'TEAR', 'bone-set, [colour, ALPHA index, size(half)=0.006, tail rate(half)=0.005]',
+        'a tear falls from each bone (the scripts: the eye slots 64 / 72), runs out on the floor and leaves a stain (B03 vtables 0x4b5fb8, 0x4b6438; section 5 "The effect commands 5000 .. 6015"; ported) [corrected: "particle burst variant"]', 'C', '0x128bb0'),
 }
 
 

@@ -13,7 +13,8 @@ const SE_COMMANDS := [2000, 2022]   # PLAY_SE, PLAY_SE_LOOP (FUN_0027b4b0)
 const SE_STOP_LOOP := 2023
 const SE_STOP := 2013
 const VOICE_LINE := 2001                # FUN_0027bc90: voice id, [variant]
-const DUST_SOUND := {6016: [6, 0x10d], 6018: [6, 0xffff], 6022: [4, 0x10d]}   # sc3_cmd_exec: the argument and the highest id
+const DUST_SOUND := {6016: [5, 0x10d], 6017: [5, 0x10d], 6018: [6, 0xffff], 6019: [6, 0xffff], 6022: [4, 0x10c], 6025: [4, 0x10d],
+	6026: [6, 0x10d]}                   # sc3_cmd_exec: the argument and the highest id
 const VOICE_SEQ := 2015                 # FUN_00278588: group, [variant + 1] (none = the group's next)
 const SURFACES := 0x425d20           # DAT_00425d20 (s32 [side]): the surface class under each fighter (StagePush)
 
@@ -93,6 +94,15 @@ static func surface(m: EeMem, s: int) -> int:
 
 ## One side's sound commands (FUN_0027b4b0 at the fighter, the looping one in the side's handle, 2023 / 2013 stop): SE side `s`,
 ## the fighter's surface DAT_00425d20[s], its own attack state.
+## The SE id a dust or impact command asks FUN_0027b4b0 for, -1 none.
+static func dust_sound(args: PackedInt32Array) -> int:
+	var how: Array = DUST_SOUND.get(args[0], [])
+	if how.is_empty() or args.size() <= int(how[0]):
+		return -1
+	var id := EeMem.s16v(args[how[0]])
+	return id if id <= int(how[1]) else -1
+
+
 func _side_sounds(fm: FighterMotion, s: int, node: Node3D, seq: VoiceSeq) -> void:
 	var under := surface(fm.m, s)
 	for e in fm.effects:
@@ -106,11 +116,9 @@ func _side_sounds(fm: FighterMotion, s: int, node: Node3D, seq: VoiceSeq) -> voi
 				if sound_loops[s] and sound_loops[s] != p:
 					(sound_loops[s] as AudioStreamPlayer3D).stop()
 				sound_loops[s] = p
-		elif DUST_SOUND.has(id) and a.size() > DUST_SOUND[id][0]:      # the dust / impact commands' sound (FUN_0027b4b0)
-			var sid := EeMem.s16v(a[DUST_SOUND[id][0]])
-			if sid >= 0 and sid <= int(DUST_SOUND[id][1]):
-				for r in sound.request(sid, s, under, sound_state(fm.m, fm.f, s)):
-					play_sound(r, node.global_position + Vector3(0, 0.5, 0))
+		elif dust_sound(a) >= 0:
+			for r in sound.request(dust_sound(a), s, under, sound_state(fm.m, fm.f, s)):
+				play_sound(r, node.global_position + Vector3(0, 0.5, 0))
 		elif id == VOICE_LINE and a.size() > 1:
 			voice_line(a[1], a[2] if a.size() > 2 else 0, s)
 		elif id == VOICE_SEQ and a.size() > 1 and seq:

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Make the running game's fighters call the effect commands 5000 .. 5022 and 6000 .. 6015 all the time, for a capture of effects the attract's
-bouts leave out (tools/sprite_capture.py commands --force): the constant arguments of the motion scripts' commands are rewritten in
+"""Make the running game's fighters call the effect commands 5000 .. 5022, 6000 .. 6015, 6017, 6019 and 6025 .. 6027 all the time, for a capture of
+effects the attract's bouts leave out (tools/sprite_capture.py commands --force): the constant arguments of the motion scripts' commands are rewritten in
 both fighters' packs in RAM (B03, through PINE).
 
 The calls are the packs' own (`command_calls`, every distinct call with constant arguments alone), so nothing of the scripts is
@@ -22,7 +22,8 @@ from pine_dump import WRITE32  # noqa: E402
 from swing_capture import BUILDS, read  # noqa: E402
 
 mv = kh.mv
-COMMANDS = frozenset((*range(5000, 5023), *range(6000, 6016)))   # 5023 resets the skeleton's size: no effect
+COMMANDS = frozenset((*range(5000, 5023), *range(6000, 6016), 6017, 6019, 6025, 6026, 6027))   # 5023 resets the skeleton's size: no
+                                         # effect; the bouts call 6016, 6018 and 6022 on their own
 F_PACK = 0x4274                          # the fighter's motion pack: its chunk 0
 HEAD = 0x2000                            # the bytes that tell the packs apart
 PUSH_OPS = (0x9, 0xb)                    # op and a big-endian s16

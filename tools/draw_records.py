@@ -198,6 +198,8 @@ R_ALPHA_1, R_TEX1_1, R_TEX0_1, R_CLAMP_1 = 0x42, 0x14, 0x06, 0x08   # context 1'
 # -> its slot (QWC SPRITE_QWC) [GIF PACKED, NLOOP 1, NREG 12, REGS SPRITE_REGS: NOP, NOP, A+D ALPHA_2 (the record's), RGBAQ,
 # then ST / XYZF2 of the four corners, a strip; PRIM 0x54, 0x254 in context 2] [C: the eighteen states, every shown record's
 # packet in the newest frame's table]
+DISC_TAG = (0x3126c00000000001, 0x41e)      # a disc's: PRIM 5 Gouraud, blended, context 2; A+D ALPHA_2, the centre's RGBAQ, XYZ2
+DISC_RIM = 13                               # then a tag's loops of RGBAQ, XYZ2: the rim, its first vertex once more at the end
 LINE_TAG = (0x5164c00000008001, 0x4141e)  # a line's GIF tag: PRIM 1 Gouraud, blended, context 2; A+D ALPHA_2, 2 x (RGBAQ, XYZ2)
 SPRITE_REGS, SPRITE_NREG, SPRITE_QWC, SPRITE_CORNERS = (0x42421eff, 0x4242), 12, 13, 4
 SP_ALPHA, SP_RGBA, SP_FIRST = 3, 4, 5    # qwords from the packet's tag: its A+D, RGBAQ, first corner's ST
@@ -574,21 +576,33 @@ def newest_clipped(ee: bytes, fx_set: int) -> list[dict[str, Any]]:
     return out
 
 
+def newest_discs(ee: bytes) -> list[dict[str, Any]]:
+    """The untextured discs (FUN_00123a98, command 6027's tear on the floor) in the linked ordering table, the records' frame:
+    [{slot, alpha, points: [[frame x, y, [r, g, b, a]] of the centre and the rim's DISC_RIM vertices]}]."""
+    return _untextured(ee, DISC_TAG, [2, *range(5, 5 + 2 * DISC_RIM, 2)], 'points')
+
+
 def newest_lines(ee: bytes) -> list[dict[str, Any]]:
     """The untextured lines (FUN_00121d50, command 6002's drops) in the linked ordering table, the records' frame: [{slot, alpha,
     ends: [[frame x, y, [r, g, b, a]] of both ends]}]."""
+    return _untextured(ee, LINE_TAG, [2, 4], 'ends')
+
+
+def _untextured(ee: bytes, gif_tag: tuple[int, int], at: list[int], name: str) -> list[dict[str, Any]]:
+    """The packets of the linked ordering table that start with `gif_tag`, their ALPHA_2 behind it and a colour and a vertex at each
+    of the qwords `at`."""
     q = np.frombuffer(ee[:len(ee) // 16 * 16], '<u4').reshape(-1, 4)
     tables = _ordering_tables(q)
     if not tables:
         return []
     sent = _chain(ee, max(tables, key=lambda t: _linked(ee, t)))
-    tag = np.frombuffer(struct.pack('<2Q', *LINE_TAG), '<u4')
+    tag = np.frombuffer(struct.pack('<2Q', *gif_tag), '<u4')
     out = []
     for k in (int(k) for k in np.nonzero((q == tag).all(1))[0]):
         if 16 * (k - 1) not in sent:
             continue
-        ends = [[*(float(q[k + j + 1, c]) / FTOI4 - XY_OFFSET[c] for c in (0, 1)), [int(v) for v in q[k + j]]] for j in (2, 4)]
-        out.append(dict(slot=sent[16 * (k - 1)], alpha=int(q[k + 1, 0]), ends=ends))
+        points = [[*(float(q[k + j + 1, c]) / FTOI4 - XY_OFFSET[c] for c in (0, 1)), [int(v) for v in q[k + j]]] for j in at]
+        out.append({'slot': sent[16 * (k - 1)], 'alpha': int(q[k + 1, 0]), name: points})
     return out
 
 
@@ -617,7 +631,7 @@ def extract(ee: bytes, build: str = 'B03') -> dict[str, Any]:
     weapon trail's and a wave piece's with what rebuilds its strip (`ribbon`, `trail`, `piece`); `picture`: the effects'
     packets of the picture's frame (picture_strips); `others`: the pool's other sprite draw types (OTHER_SPRITES); `clipped`: the
     type-20 tasks as those of type 9; `commands`: the motion commands' own effect tasks (sprite_capture.COMMAND_EFFECTS) as a
-    `capture_commands` frame has them; `lines`: newest_lines; `packets`: newest_clipped;
+    `capture_commands` frame has them; `lines`: newest_lines; `discs`: newest_discs; `packets`: newest_clipped;
     `sprites`: the sprites of picture_strips' newest table."""
     base = pool_base(u32(ee, sprite_addrs(build)['manager']))
     fx_set = u32(ee, FX_SET)
@@ -672,7 +686,7 @@ def extract(ee: bytes, build: str = 'B03') -> dict[str, Any]:
                 rec['colours'] = colours
         out.append(rec)
     draws: dict[str, Any] = dict(fx_set=fx_set, tasks=out, others=sorted(others), clipped=clipped,
-                                 commands=command_effects(ee, base, build), lines=newest_lines(ee),
+                                 commands=command_effects(ee, base, build), lines=newest_lines(ee), discs=newest_discs(ee),
                                  packets=newest_clipped(ee, fx_set),
                                  sprites=[s for s in picture_strips(ee, fx_set, newest=True) or [] if s.get('sprite')])
     if sf is not None:

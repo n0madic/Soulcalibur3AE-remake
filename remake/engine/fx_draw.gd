@@ -2,7 +2,7 @@ class_name FxDraw
 extends RefCounted
 ## The draws of the motion scripts' effects (CommandFx) in the order of the game's ordering table: sprites (draw types 3 / 5,
 ## FUN_00112028 / FUN_00110d30) and textured strips and fans (types 9 / 20, FUN_00113388 / FUN_00113f40) of the effect set's
-## sheets (B03 addresses; docs/formats/motion-commands.md 5 "The effect commands 5000 .. 6015").
+## sheets, lines and discs without a texture (B03 addresses; docs/formats/motion-commands.md 5 "The effect commands 5000 .. 6015").
 ##
 ## A frame's draws are collected (`begin`, `sprite`, `strip`, `line`), sorted by the table's bucket (FUN_0010d868: 0.12 x the key x
 ## 8168, the far ones first, in a bucket the last linked first; the key 1 / w x the scale of a sprite, 1 / a strip's mean depth) and
@@ -12,7 +12,9 @@ extends RefCounted
 const ADD := 0x48                         # ALPHA_1: Cs As + Cd
 const SUB := 0x42                         # Cd - Cs As
 const MIX := 0x44                         # (Cs - Cd) As + Cd
-const BLENDS := {ADD: "blend_add", SUB: "blend_sub", MIX: "blend_mix"}
+const LIGHT := 0x49                       # Cd As + Cd: the frame lit up, whatever the colour
+## LIGHT in Godot's premultiplied blend ALBEDO + Cd (1 - ALPHA): ALPHA = -As.
+const BLENDS := {ADD: "blend_add", SUB: "blend_sub", MIX: "blend_mix", LIGHT: "blend_premul_alpha"}
 const COLOUR_MAX := 255.0 / 128.0
 const KEY_SCALE := 0.12
 const BUCKETS := 8168.0
@@ -29,6 +31,8 @@ const BLANK := -1
 const CLIP_SPAN := 2040.0                 # pixels from the frame's centre: FUN_00113f40 cuts a lost vertex' triangles here (FUN_001079d8)
 const CLIP_NEAR := 0.08 * 1.01
 const TURN_BACK := 1e-4                   # the least step between two runs' depths
+const DISC_SIDES := 12
+const DISC_LEAST := 0.0009999999          # FUN_00123a98 draws none smaller
 
 const SHADER := """
 shader_type spatial;
@@ -48,8 +52,10 @@ void fragment() {
 	vec4 t = texture(tex, UV);
 	ALBEDO = min(t.rgb * colour.rgb, vec3(1.0));
 	ALPHA = t.a * colour.a;
+	LIGHT_ONLY
 }
 """
+const LIGHT_CODE := "ALBEDO = vec3(0.0); ALPHA = -ALPHA;"
 
 
 ## One draw.
@@ -132,6 +138,33 @@ func line(blend: int, a: Vector3, b: Vector3, from: Color, to: Color) -> void:
 		it.uvs.append(Vector2(0.5, 0.5))
 		it.colours.append_array([c.r, c.g, c.b, c.a])
 		it.extra.append_array([side.x * k[3] * k[1], side.y * k[3] * k[1], 1.0, 0.0])
+
+
+## A disc (FUN_00123e68, FUN_00123a98: a fan of twelve triangles, no texture, the line's colours) of radius `size` around `at`, `centre` in
+## the middle to `rim`: a circle in the frame's pixels, size x the context's +0x380 / w both ways, without the sprites' +0x388 / +0x38c.
+func disc(blend: int, at: Vector3, size: float, centre: Color, rim: Color, z := 1.0) -> void:
+	var w := _depth(at)
+	var lim := GsDepth.reach(half_tan)
+	var eye := _seen(at)
+	if size < DISC_LEAST or w <= NEAR_W or not GsDepth.on_frame(eye, lim):
+		return
+	var it := Item.new()
+	for i in DISC_SIDES:
+		var ends := []
+		for k in [i, i + 1]:
+			var sc := VuTrig.sincos(float(k % DISC_SIDES) / DISC_SIDES)
+			ends.append(Vector2(sc.y, -sc.x) * size / GsDepth.CONTEXT_ASPECT)          # the frame's y runs down
+		if ends.any(func(q: Vector2) -> bool: return not GsDepth.on_frame(eye + Vector3(q.x, q.y, 0.0), lim)):
+			continue                                              # a rim vertex off the GS's coordinates
+		for c: Array in [[Vector2.ZERO, centre], [ends[0], rim], [ends[1], rim]]:
+			var q: Vector2 = c[0]
+			var tone: Color = c[1]
+			it.verts.append(at)
+			it.uvs.append(Vector2(0.5, 0.5))
+			it.colours.append_array([tone.r, tone.g, tone.b, tone.a])
+			it.extra.append_array([q.x, q.y, z, 0.0])
+	if not it.verts.is_empty():
+		_add(it, BLANK, blend, z / w)
 
 
 ## A strip (PRIM 4) or fan (`fan`, PRIM 5) of world vertices with their UVs and colours; `z` its record's +0x28, its last `hidden`
@@ -324,7 +357,7 @@ func _material(sheet: int, blend: int, tex: Texture2D) -> ShaderMaterial:
 	if not _materials.has(key):
 		var sh := Shader.new()
 		sh.code = GsDepth.with_funcs(SHADER.replace("BLEND", BLENDS[blend]).replace("COLOUR_MAX", "%.7f" % COLOUR_MAX)
-				.replace("NEAR_FADE_W", "%.1f" % GsDepth.NEAR_FADE))
+				.replace("LIGHT_ONLY", LIGHT_CODE if blend == LIGHT else "").replace("NEAR_FADE_W", "%.1f" % GsDepth.NEAR_FADE))
 		var mat := ShaderMaterial.new()
 		mat.shader = sh
 		mat.render_priority = StageFx.EFFECT_PRIORITY

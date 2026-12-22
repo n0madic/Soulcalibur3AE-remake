@@ -51,11 +51,12 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     (the same plus the hit effects' tasks, dimming and factors, window shots of
 #                                                     new waves / lights; replay: SC3_EFFECT_CAPTURE on tests/test_effect_capture.gd)
 #   tools/sprite_capture.py commands --force work/dvd/ex/a5 --frames 900 --timeout 400 --out work/captures/commands_forced3.json
-#                                                     (the tasks of the motion commands 5000 .. 6015, their data and both fighters'
+#                                                     (the tasks of the motion commands 5000 .. 6027, their data and both fighters'
 #                                                     matrices.  The attract's bouts call almost none of them: --force has
 #                                                     force_commands.py rewrite the constant arguments of both fighters' motion
 #                                                     scripts in RAM to every call of the packs (--ids 5017,6012: some
-#                                                     commands alone); restart the emulator after it;
+#                                                     commands alone; --kinds tear,stain: only these tasks, every step of a bout
+#                                                     makes dust and smokes); restart the emulator after it;
 #                                                     replay: SC3_COMMAND_CAPTURE on tests/test_command_capture.gd; a save state
 #                                                     taken meanwhile, state_capture.py extract: SC3_COMMAND_STATES on the same)
 #   tools/sprite_capture.py capture --build B03 --frames 900 --out work/captures/aura_training1.json   (while P1 charges in

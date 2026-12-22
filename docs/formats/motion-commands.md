@@ -230,13 +230,13 @@ Typical patterns (fighter Mitsurugi):
 | 6014 | `ROCKS` | bone-set, [size(half)=0.25, speed(half)=0.1, life(half)=60] | at each bone's floor six rocks that bounce and split ('SHEfRoBr'), twelve specks of dust ('SHEfRoSp') and a disc of the pillar (B03 FUN_002af0f0, FUN_002a6310, FUN_002a6bb0; section 5 "The effect commands 5000 .. 6015"; ported) | C | 16 (1) |
 | 6015 | `SPARK_MESH` | bone-set, [colour, ALPHA index, size(half)=0.025, speed(half)=0.1, life(half)=40] | the hits' spark mesh, 15 sparks, at each bone ('SHEfClDs', B03 FUN_002a5740; section 5 "The effect commands 5000 .. 6015"; ported) | C | 164 (27) |
 | 6016 | `BONE_DUST` | bone-set, [scale(half)=0.1, smoke life(half, frames)=60, duration(half, frames)=1, sound] | floor dust under each bone of the set (task vtable 0x4b59b8, FUN_002a30d8): a smoke of the floor surface class (FUN_0029f158, 12 classes `SmokSto`..`SmokSand`, stage textures types 32..43) on the first frame, then along the bone path while the duration lasts; optional sound id (<0x10e, 0x27b4b0) [corrected: not a generic bone effect] | C | 44710 (50) |
-| 6017 | `BONE_FX_B` | bone-set, ...4-5 args | variant of 6016 | L | 109 (28) |
+| 6017 | `BONE_DUST_AIR` | as 6016 | 6016's smokes at the bone itself instead of the floor under it (task vtable 0x4b27f8; section 5; ported) [corrected: "variant of 6016"] | C | 109 (28) |
 | 6018 | `DUST_RING` | bone-set, [size(half)=0.3, speed(half)=0.5, smoke life(half, frames)=60, smokes=6, sound] | a ring of floor smokes at each bone of the set (two one-frame tasks, vtable 0x4b5930, FUN_002a3a18: n / 2 at half speed and n), surface class from the floor as in 6016 [corrected: not a trail] | C | 4294 (35) |
-| 6019 | `DUST_RING_B` | as 6018 | the same code as 6018 (case 0x1783 shares it) | C | 81 (27) |
+| 6019 | `DUST_RING_AIR` | as 6018 | 6018's rings at the bone itself instead of the floor under it (ring vtable 0x4b27c0; section 5; ported) [corrected: "the same code as 6018"] | C | 81 (27) |
 | 6022 | `IMPACT_FX` | bone-set(\|0x8000 = weapon point), size(/100, 1..99 else none), strength(/100), [sound, shake/1000] | two rings of 3 / 6 floor smokes (life 30, speeds 0.375 / 0.625 x size, as 6018) at each bone; strength > 0 also hits the breakable stage objects at the point (FUN_001c2ad0 / FUN_00170e38; without a floor polygon a stale code that breaks nothing, `stage-geometry.md` 6); sound (<0x10d), camera shake (0x227ae0) and pad rumble (0x1e93d8) | C | 21329 (29) |
-| 6025 | `IMPACT_FX_B` | same as 6022 | variant of 6022 | L | 257 (27) |
-| 6026 | `BONE_LINK_FX` | bone-set-1, bone-set-2, ...6 args | effect linking two bone sets (e.g. beams) | L | 29 (2) |
-| 6027 | `PARTICLE_BURST_D` | bone-set, colour, kind, ...5 args | particle burst variant | L | 54 (27) |
+| 6025 | `IMPACT_FX_B` | as 6022 | 6022 again: the same rings, hit and shake, without its test of the resource id 0x2a and with the sound id 0x10d allowed (section 5; ported but the shake) | C | 257 (27) |
+| 6026 | `BONE_LINE_DUST` | bone-set-1, bone-set-2, [scale(half)=0.1, smoke life(half, frames)=60, duration(half, frames)=1, sound] | floor smokes at rest along the line from each bone of set 2 to each of set 1 (task vtable 0x4b5968, FUN_002a3770).  The packs' one call names the same bone twice, so nothing is drawn, and its sound 0 is the empty SE_DUMMY (section 5; ported) [corrected: "effect linking two bone sets (e.g. beams)"] | C | 29 (2) |
+| 6027 | `TEAR` | bone-set, [colour, ALPHA index, size(half)=0.006, tail rate(half)=0.005] | a tear falls from each bone (the scripts: the eye slots 64 / 72), runs out on the floor and leaves a stain (B03 vtables 0x4b5fb8, 0x4b6438; section 5 "The effect commands 5000 .. 6015"; ported) [corrected: "particle burst variant"] | C | 54 (27) |
 
 ### scene
 
@@ -503,8 +503,8 @@ Typical patterns (fighter Mitsurugi):
   next bone, `0x20d2c0` the count), then a colour code resolved by `0x2076b8` (`0xfe` = default; values 0..0xff index the table `PTR_DAT_0043a498`, negative = fixed colours at `0x439630`),
   an index of the ALPHA table B03 `0x439e50`, half-float sizes and speeds, and for some a sheet (FUN_0029d258). Each selected bone spawns one or more scheduler tasks
   (`0x128bb0`) whose vtable identifies the effect class. Every command of the two families that a motion pack of the arcade calls is
-  specified below ("The effect commands 5000 .. 6015", 6016 / 6018 / 6019 / 6022 here) but 6017 and 6025 .. 6027 [corrected: "the
-  exact particle parameters are not specified"; `a3` is the ALPHA index, not a particle kind].
+  specified below ("The effect commands 5000 .. 6015" with 6027; 6016 .. 6019, 6022, 6025 and 6026 here) [corrected: "the exact
+  particle parameters are not specified"; `a3` is the ALPHA index, not a particle kind].
 * **6016 `BONE_DUST`** [C code; the first update runs in the pass that makes the task, `sc3_task_run`, "The effect commands 5000 .. 6015"]: one task per bone of the set (vtable 0x4b59b8, update
   FUN_002a30d8; arguments scale `s` = 0.1, smoke life `L` = 60 frames, duration `D` = 1 frame by default). The bone set's numbers are
   **matrix-array slots** (fighter +0xb94 / +0xb98 = this / last frame's world matrices; slot b + 2 = body bone b, so 17 / 21 are the
@@ -519,22 +519,45 @@ Typical patterns (fighter Mitsurugi):
   texture of the record, random turn and mirror) of half size s that grows 0.025 s a frame, turns 0.001 (+ a spin 0 or -(0.5..1) x
   0.005), takes the stage wind x (1 - sin(life / L / 4 turn)) / 8, sinks (v.y -= 0.00025 down to -0.01), is damped x 0.9, stays over
   the floor and fades with alpha sin(life / L / 4 turn); its start velocity is horizontal, reversed, of length min(|v| / 2, s / 2).
+  **A smoke's init and first update run in the pass that makes it** [C capture `commands_forced7.json`,
+  `commands_forced9.json`, `commands_forced10.json`: of 189 smokes first seen beside a dust or ring task 158 have lost one frame of their
+  life, 31 two (the read before was two updates back), none is whole] [corrected: the next frame, L], as those of the fighters' steps; the stage animals' dust
+  (FUN_00169918) is made after the effects' pass and moves from the next frame on [C capture].
   On stage id 19 (0344) wood and metal floors take wet classes (`SmokWoWa` / `SmokMeWa`): life L / 4, length min(0.075, 0.75 |v|),
   shrinking size `s + 0.025 s (L + life / 2)`, no wind. The dispatcher (`sc3_cmd_exec` case 0x1780, B03) makes none for the
   resource id `+0x2320` 0x2a and, in scene 0x2d (`DAT_0041a708`, a console-only scene), none while the fighter's body is not drawn
   (its `+0x22d0` object's `+0x69` != 1) [C code, 2026-12-08]; neither reaches the arcade (0x2a is no id of its roster), and the port
   has neither. The scripts issue it at foot contacts (Mitsurugi: the step of his A / B
   attacks, landings): `docs/samples/remake/viewer_0008_stage0216_bone_fx_dust_on_off.png` (0.25 s / 0.5 s, on / off).
-* **6018 / 6019 `DUST_RING`, 6022 `IMPACT_FX`** [C code]: per bone of the set two ring tasks (vtable 0x4b5930, update FUN_002a3a18)
+  The sound is the **last** argument, a5 of the full call (0 .. 0x10d, FUN_0027b4b0) [C code]; the port read the word after it, so the
+  dust of 6016 made no sound until 2026-12-22.
+* **6017 `BONE_DUST_AIR`** (case 0x1781; 109 calls, 29 different) [C code + capture]: 6016's task and update with other places (vtable
+  B03 0x4b21f8, B03 addresses here): p / q = the slot's own position this / last frame (FUN_00379c70, FUN_00379e78), at any height, and the
+  later smokes need no floor under them (0x37a080 answers 1).  The floor still decides at the task's two points (FUN_00379bb0): none
+  under both = nothing, none under one = it takes the other's height.  The surface class is that of the floor below, the arguments and
+  the sound are 6016's.  Equal to the game on `commands_forced7.json` and `commands_forced9.json` (places, speeds, the tasks' fields);
+  `docs/samples/remake/fx_6017_6019_6025_dust.png` (6017 at the hand, 6019 at slot 14, a metre up, 6025 on the floor; with, without, difference x 4).
+* **6026 `BONE_LINE_DUST`** (case 0x178a; 29 calls in the packs 0620 and 0635) [C code + capture]: a task for every pair of a bone of
+  the sets a1 and a2 (B03: vtable 0x4b5368, update FUN_002a31b8).  Every frame while D > 0 it lays up to 10 smokes at rest from a2's bone to
+  a1's, both at `floor + s / 2`, every `0.0375 L s'` m, `s'` as above, where there is a floor.  The packs have one call,
+  `(6026, 23, 0x8017, 12902, 20352, 15360, 0)`: both sets name slot 23, the way between them is 0 and the loop makes **no smoke**
+  (two tasks in `commands_forced7.json`, none made one), and its sound 0 is `SE_DUMMY`, 7 ms of samples below 75 of 32768.  So **6026 has no
+  visible or audible effect in the arcade**.  The port runs it all the same (`FighterFx.LINE_FX`).
+* **6018 `DUST_RING`, 6019 `DUST_RING_AIR`, 6022 / 6025 `IMPACT_FX`** [C code]: per bone of the set two ring tasks (vtable 0x4b5930, update FUN_002a3a18)
   that run one frame: at the bone's floor point (FUN_003800b0: y = floor + size / 2; surface class of the floor) `n` smokes (the
   6016 smoke above) of size `size (1.75 - k)` and life `L`, `k = 0.75 + 0.25 r`, along a circle: angle `r0 + i / n + (r - 0.5) / 8`
   turns, velocity `speed k` along it (FUN_00100ae0 sin / cos), which the smoke's init turns into a horizontal pull of length
-  min(|v| / 2, size / 2) back across the point. 6018 / 6019 (the same code): size a2 (0.3), speed a3 (0.5; the inner ring at half),
-  life a4 (60), n a5 (6; the inner ring n / 2), sound a6. 6022: size a2 / 100 only for 1..99 (100 = no dust), the rings' speeds
-  0.375 / 0.625 x size, life 30, n 3 / 6; a3 / 100 > 0 also hits the breakable stage pieces: at the set's first bone (last frame's
-  matrix, y 0) FUN_001c2ad0 finds the polygon and FUN_00170e38 posts a hit of power a3 / 100 on the group code `surface + 32 x
-  word` (`stage-geometry.md` 6; ported: `FighterFx.breaks` -> `StageAnim.break_group`), a4 a sound, a5 / 1000 a camera shake (0x227ae0)
-  and rumble. **Bit 0x8000 sets** (FUN_0020d368): the low byte names one bone; weapon bones 23..31 are read through the fighter's row
+  min(|v| / 2, size / 2) back across the point. 6018: size a2 (0.3), speed a3 (0.5; the inner ring at half),
+  life a4 (60), n a5 (6; the inner ring n / 2), sound a6. **6019** (81 calls) is 6018 but for its rings' class: vtable B03 0x4b21c0,
+  whose FUN_0037a088 [B03] gives the bone's own position where 6018's FUN_003800b0 [A10] puts it on the floor [C code + capture: the smokes of
+  `commands_forced10.json` start at the bones] [corrected: "the same code"; the port laid 6019's rings on the floor]. 6022: size a2 / 100 only for 1..99 (100 = no dust), the rings' speeds
+  0.375 / 0.625 x size, life 30, n 3 / 6; a3 / 100 > 0 also hits the breakable stage pieces: at the set's first bone (the current array
+  as the case finds it: last frame's matrix, this frame's when a hit reaction ran the script after the poses, "The matrices" below; y 0)
+  FUN_001c2ad0 finds the polygon and FUN_00170e38 posts a hit of power a3 / 100 on the group code `surface + 32 x
+  word` (`stage-geometry.md` 6; ported: `FighterFx.breaks` -> `StageAnim.break_group`), a4 a sound (0 .. 0x10c), a5 / 1000 a camera shake (0x227ae0;
+  not ported, nor are the commands 15 .. 17) and a pad rumble (0x1e93d8, in B03 the empty FUN_001e8ef0). **6025** (case 0x1789, 257 calls)
+  is 6022's code without the test of the resource id `+0x2320` 0x2a, which no arcade fighter has, and with the sound id 0x10d
+  allowed too [C code]. **Bit 0x8000 sets** (FUN_0020d368): the low byte names one bone; weapon bones 23..31 are read through the fighter's row
   of table 0x43fd38 (a slot, mostly the bone itself; resource ids 7 / 17 / 27 / 35 / 36 / 38 / 39 / 70 differ); the point along the
   weapon the function also computes is overwritten by the slot's origin in these callers [C code].
   Mitsurugi's landing 0x1018: `docs/samples/remake/viewer_0008_stage0216_dust_ring_0x1018_0_2s_0_35s_0_6s_off.png`.
@@ -1658,14 +1681,20 @@ tells it from theirs (10).  With `SC3_B03_IMAGE` too the port draws the captured
 colours, ALPHA, Z scales and vertices equal the task's draw header and records on every read compared (the beam's shape needs the camera, which
 the captures have not).
 
-What reaches the screen is checked on 15 save states taken while the forced commands ran (`work/captures/states_commands`, extracted by
+6017, 6019 and 6025 .. 6027 are checked the same way on `commands_forced7.json` .. `commands_forced10.json` (2220 frames; `--ids`, `--kinds`): 6027's
+tears and stains step by step from their making to their end, the dust tasks' fields, and each smoke of theirs step by step from its start on the
+task's place (but for the wind of a hit's blast, up to 0.025 m a frame, which the capture has not).  6016, 6018 and 6022 make the same smokes in every bout.
+
+What reaches the screen is checked on 23 save states taken while the forced commands ran (`work/captures/states_commands`, extracted by
 `tools/state_capture.py`; `SC3_COMMAND_STATES` on the same test) [C state]: the port draws each live task through the state's camera, and
 
 * the shells and discs of 5001's domes (21) and its rings (95), 5017's beam (3) and every draw of types 9 and 20 stand in the ordering-table slot of the
   game's packet, with its place, texture coordinates, colour and Z scale; each state holds as many packets of draw type 20 (40 in all)
   as the port draws, the triangles cut at the frame's edge included;
 * 5000's sprites (332) are sprite packets of the frame within 0.1 pixels, and 6002's lines (634, every line of the 15 frames) have the
-  packets' ends, colours, alphas and slots.
+  packets' ends, colours, alphas and slots;
+* on eight more states with 6027 alone (`c_tear_*`), the tears' 15 lines and 5 discs are untextured packets of the frame, slot, ALPHA 0x49 and
+  alphas equal, a disc's rim within 0.18 pixels; the alpha kept in the task is (1 - (d - 5) / 10) to the number of frames it was drawn.
 
 5007 and 5009 (the Twister), which no motion pack calls, are checked on calls put into the scripts' place by hand
 (`tools/sprite_capture.py commands --calls`, `work/captures/commands_twister1.json`: attract bouts, the first on stage 0522, 243 whirls) [C capture]:
@@ -1719,7 +1748,7 @@ the 15 states.  The rule holds for every effect that goes through these function
 `gs_lost`: the billboards, the trails, streaks, petals, rain and lightning, the glare, the select's smoke) and on the CPU (`FxDraw`, the shock
 wave's fans, the glare's flash); `tests/render_frame_edge.gd` with a display.
 "Sheet p12" is the sheet with its CLUT base moved by 12 (FUN_00119240).  The ALPHA table B03 0x439e50 by index: 0x48 (add), 0x42
-(subtract), 0x89, 9, 0x49, 0x44 (mix), 1, 0x54, 0x2a; the packs pass 0 and 1.  Floor = FUN_001c28b0 under the point; r = a libc `rand` in 0 .. 1.
+(subtract), 0x89, 9, 0x49 (Cd As + Cd: the frame behind lit up), 0x44 (mix), 1, 0x54, 0x2a; the packs pass 0, 1 and, 6027, 4.  Floor = FUN_001c28b0 under the point; r = a libc `rand` in 0 .. 1.
 
 * **5000 glitter** (FUN_002dfdb0, FUN_002dfe48, FUN_002e00c8): on the set's **first** bone alone, for `frames` frames, min((min(frames + 2, 62)) / 3, 30)
   slots.  Every third frame a free slot takes the velocity 0.8 (r - 0.5) on each axis and a life of 0.5 + r / 2 **seconds**.  Each
@@ -1795,10 +1824,23 @@ wave's fans, the glare's flash); `tests/render_frame_edge.gd` with a display.
   of 5001's shape with its axis along the frame's **x** (x and y of the ring's vertices swapped), turned about it, 0.25 high, sheet 0x10, colour (0.8, 0.8, 1), ALPHA 0x48, w bias 1.05: a frame its alpha (from 0.5) x 0.87, its
   size + 0.02, its turn - 0.05; it ends under 0.05, after 16 drawn frames [C code + capture].
 * **6015 spark mesh** (FUN_002a5740 with no base velocity): the hits' ("The spark mesh" above) with the command's colour, ALPHA, size, speed and life.
+* **6027 the tear** (case 0x178b; FUN_002a8cf0, FUN_002a9150, FUN_002a9460; argc 2 .. 6) [C code + capture + state]: a drop in the shared
+  group 2 at each bone of the set.  Every pack that has it calls it twice, `(6027, 72 | 64, 192, 4, 5144, 4120)`: the eye slots, white, ALPHA
+  index 4 = 0x49, size 0.00099945, rate 0.0005.  Defaults: size `+0x88` 0.006, rate `+0x90` 0.005, colour (0, 0.5, 1) with argc 2, ALPHA 0x44
+  up to argc 3; the tail `+0x8c` starts at 0.0185.  *Falling*: the tail grows by the rate, the speed `+0x60` by -0.002 along y, then the place `+0x50`
+  moves; the first step below the floor puts it on the floor (`+0x94` = 1) and makes the stain.  *On the floor*: the tail shrinks by 2.5
+  rates, the size grows by 0.001; a tail below 0 ends it.  *Drawn* each frame, both parts without a texture in the ordering table: a disc
+  (FUN_00123e68, FUN_00123a98: twelve triangles about the centre, alpha 0 there, the colour on the rim, a radius of size x the context's `+0x380` / w
+  pixels both ways; none for a size below 0.001, so the packs' tear has its disc on the floor alone), then a line from the place back along the
+  speed over the tail's length, alpha 0 at its end (FUN_00121e70).  Between the two the colour's alpha is multiplied, **for good**, by
+  1 - (d - 5) / 10 for a distance d of 5 .. 15 m to the camera's eye (0 beyond), so a tear seen from afar fades frame after frame.
+* **6027's stain** (class B03 0x4b6438: FUN_002b2a80, FUN_002b2e50): sheet 0x26 flat on the floor + 0.001, four corners, half size 2 x the drop's at
+  the landing, + 0.002 a frame, for 60 frames, alpha = the colour's x sin(left / 60 / 2 turns); the drop's colour and ALPHA.
+  In the viewer (`--motion=0x11c8`, frames 480 on) it brightens the boards under the eye: `docs/samples/remake/fx_6027_tear_0x11c8.png`.
 
 **Ported**: `remake/engine/command_fx.gd` (`CommandFx`: one host for both fighters, its three groups, the dispatch) with a task class per
 effect (`fx_star.gd`, `fx_dome.gd`, `fx_swarm.gd`, `fx_blast.gd`, `fx_beam.gd`, `fx_inhale.gd`, `fx_shapes.gd`, `fx_rocks.gd`,
-`fx_sweat.gd` on `fx_task.gd`), drawn in the table's order by `fx_draw.gd`; `tests/test_command_fx.gd`.  The K.O. replay runs the mirrored commands
+`fx_sweat.gd`, `fx_tear.gd` on `fx_task.gd`), drawn in the table's order by `fx_draw.gd`; `tests/test_command_fx.gd`.  The K.O. replay runs the mirrored commands
 again (06 2 "The replay's event stream") after it wrote the frame's matrices (FUN_001b2540), so there a case reads its own frame's
 (`Source.seen`).  5007 and 5009, the scenes' Twister, run in the same host (`fx_twister.gd`, `CommandFx.twister`, which `StageGrass` reads).  **Left out**, each because no
 motion pack of the arcade reaches it: 5002, 5011, 5016, 5020 .. 5022, 6003 .. 6011 and 6013 have no call in the KH11 packs or the a3
@@ -1811,9 +1853,9 @@ fighter, and its three motions 0x10e4 .. 0x10e6 are played only by script 0x1047
 ## 6. Open points
 
 * Names of the `vfx`/`screen`/`sound` commands tagged H and of the queries tagged H are descriptive; their parameter lists are documented only as far as the executor reads them.
-* 6017 (109 calls, 28 packs), 6025 (257, 27), 6026 (29, 2) and 6027 (54, 27) are not decoded; the rest of the 5000 / 6000 series that the
+* The camera shakes (commands 15 .. 17, a5 of 6022 / 6025) are not ported.  Every command of the 5000 / 6000 series that the
   packs call is ported (section 5) and equal to forced captures of the game task by task, 5007 / 5009 of the scenes too; what the tasks draw equals the
-  captures' draw records, and for 5000 / 5001 / 5015 / 5017 / 6002 the frame's packets and ordering-table slots on save states too.
+  captures' draw records, and for 5000 / 5001 / 5015 / 5017 / 6002 / 6027 the frame's packets and ordering-table slots on save states too.
 * The sprite system FUN_0020c588 is ported for its default emitter (1020 / 1025 kinds 0..13 and 17, trail modes >= 8), its
   streaks (FUN_00207da0: 1006), its ribbons (FUN_00208c50: 1018 on the 1010 point, 1020 kinds 14..16), 1018's mirrored flash
   (FUN_0020c140, class 23, draw type 22), its quads (FUN_0020f648, classes 0x18 / 0x1d) and bursts (FUN_00208650: 1029); the

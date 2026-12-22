@@ -32,7 +32,7 @@ after each shot (`shots`): the game's look of the hit effects beside the port's 
     python3 -I tools/sprite_capture.py capture --frames 600 --out work/captures/sprite_attract1.json [--build B03]
         [--shots work/captures/effect_shots --max-shots 12]
     python3 -I tools/sprite_capture.py commands --frames 1200 --out work/captures/commands_attract1.json
-        (the tasks of the motion commands 5000 .. 6015, COMMAND_EFFECTS, with the matrices and the rand state: capture_commands)
+        (the tasks of the motion commands 5000 .. 6027, COMMAND_EFFECTS, with the matrices and the rand state: capture_commands)
     python3 -I tools/sprite_capture.py commands --force work/dvd/ex/a5 --stage 30 --every 200 \
         --calls "5007,0,0x3c00,0;5009,0,0;5009,0,1" --out work/captures/commands_twister1.json
         (calls no motion pack holds, on the stage with the grass they pull)
@@ -57,14 +57,20 @@ A10 = dict(manager=0x398a0c, ctx_ptr=0x398a08, follow=0x43f7f4, classes=0x43e270
 # A10 vtables (task +0x4c) of the hit effects' tasks (B03 = - 0x600)
 EFFECTS = {0x4b6828: 'wave', 0x4b6738: 'wave_up', 0x4b6648: 'wave_down', 0x4b63f8: 'mesh', 0x4b63c8: 'mesh_piece'}
 # A10 vtables of the motion commands' own effect tasks (5000 .. 6015, docs/formats/motion-commands.md 5 "The effect commands
-# 5000 .. 6015"; 6015's mesh and pieces have the hits' classes)
+# 5000 .. 6015"; 6015's mesh and pieces have the hits' classes; the dust of 6016 .. 6026 with the smokes it makes, a class a
+# surface (`smoke_wood_wet` / `smoke_metal_wet`: the rain's), and 6027's tear and stain)
 COMMAND_EFFECTS = {0x4bbde8: 'star', 0x4bbff8: 'dome', 0x4bbe48: 'dome_rings', 0x4bc508: 'aura', 0x4bc538: 'aura_glow', 0x4bc7a8: 'blast_puff',
                    0x4bc748: 'blast_point', 0x4bc778: 'blast_chip', 0x4bc718: 'blast_burst', 0x4bc6e8: 'blast_light',
                    0x4bc6b8: 'blast_flame', 0x4bc838: 'mist_puff', 0x4bc808: 'mist', 0x4bc0e8: 'warp_count', 0x4bc0b8: 'warp_lens',
                    0x4bc088: 'warp_ring', 0x4bc8c8: 'beam', 0x4bc8f8: 'inhale', 0x4bc928: 'inhale_specks', 0x4b67b0: 'cone_up',
                    0x4b66c0: 'cone_down', 0x4b6738: 'flame_up', 0x4b6648: 'flame_down', 0x4b6618: 'sweat', 0x4b64e8: 'pillar',
                    0x4b6520: 'pillar_polar', 0x4b6428: 'rock_dust', 0x4b6888: 'rock', 0x4b63f8: 'mesh', 0x4b63c8: 'mesh_piece',
-                   0x4bc598: 'twister', 0x4bc568: 'whirl', 0x4bbe18: 'whirl_arc', 0x4bc868: 'grass'}   # 5007 / 5009; the blades they pull
+                   0x4bc598: 'twister', 0x4bc568: 'whirl', 0x4bbe18: 'whirl_arc', 0x4bc868: 'grass',   # 5007 / 5009; the blades they pull
+                   0x4b59b8: 'dust', 0x4b27f8: 'dust_air', 0x4b5968: 'dust_line', 0x4b5930: 'dust_ring', 0x4b27c0: 'dust_ring_air',
+                   0x4b5fb8: 'smoke_stone', 0x4b5f48: 'smoke_pebble', 0x4b5ed8: 'smoke_wood', 0x4b5e68: 'smoke_wood_wet',
+                   0x4b5df8: 'smoke_soil', 0x4b5d88: 'smoke_water', 0x4b5d18: 'smoke_grass', 0x4b5ca8: 'smoke_wire',
+                   0x4b5c38: 'smoke_metal', 0x4b5bc8: 'smoke_metal_wet', 0x4b5b58: 'smoke_carpet', 0x4b5ae8: 'smoke_ice',
+                   0x4b5a78: 'smoke_lava', 0x4b5a08: 'smoke_sand', 0x4b65b8: 'tear', 0x4b6a38: 'stain'}
 # A10 update functions (task +0x14) of the effect tasks whose vtable is the tasks' shared base (A10 0x4b1790, B03 0x4b1190):
 # the effect light FUN_00205130 (B03 FUN_00204c48)
 EFFECT_UPDATES = {0x205130: 'light'}
@@ -113,7 +119,7 @@ DATA_KINDS = {k: [(PIECE_DATA, VERTS)] for k in ('cone_up', 'cone_down', 'flame_
     'pillar': [(PIECE_DATA, 0x680)], 'pillar_polar': [(PIECE_DATA, 0x680)],
     'blast_burst': [(PIECE_DATA, 12 * 0x50), (0x11c, 12 * 0x20)], 'mist_puff': [(PIECE_DATA, 12 * 0x50), (0x114, 12 * 0x20)],
     'inhale_specks': [(PIECE_DATA, 20 * 0x50), (0x148, 20 * 0x20)],
-    'whirl_arc': [(PIECE_DATA, 14 * 0x40)], 'grass': [(PIECE_DATA, 400 * 0x40)]}
+    'whirl_arc': [(PIECE_DATA, 14 * 0x40)], 'grass': [(PIECE_DATA, 400 * 0x40)], 'stain': [(PIECE_DATA, 4 * 0x40)]}
 IDS = (0, 4, 8, 12)                      # [P1 id, P1 resource, P2 id, P2 resource] in the 16 bytes read from +0x2320 of each
 
 
@@ -371,12 +377,21 @@ def parse_calls(text: str) -> list[tuple[int, ...]]:
     return [tuple(int(x, 0) for x in c.split(',')) for c in text.split(';') if c]
 
 
-def capture_commands(pine, frames, timeout, forcer=None) -> dict[str, Any]:
+def command_kinds(names: str) -> dict[int, str]:
+    """{B03 vtable: kind} of COMMAND_EFFECTS, of the comma-separated kinds `names` alone when it is not empty."""
+    want = {n.strip() for n in names.split(',') if n.strip()}
+    if want - set(COMMAND_EFFECTS.values()):
+        raise ValueError('no such kinds: %s' % ', '.join(sorted(want - set(COMMAND_EFFECTS.values()))))
+    return {a + DATA_SHIFT['B03']: k for a, k in COMMAND_EFFECTS.items() if not want or k in want}
+
+
+def capture_commands(pine, frames, timeout, forcer=None, kind_names='') -> dict[str, Any]:
     """B03: every live task of COMMAND_EFFECTS, frame by frame while there is one (and the frame before the first): its record
     around its data (DATA_KINDS), the libc rand state before and after, both fighters' ids, motions and their current and previous
-    matrix arrays (+0xb94, +0xb98).  With `forcer` (force_commands.Forcer) the fighters' scripts call the commands all the time."""
+    matrix arrays (+0xb94, +0xb98); `kind_names`: those kinds alone (`command_kinds`; every step of a bout makes dust and smokes).
+    With `forcer` (force_commands.Forcer) the fighters' scripts call the commands all the time."""
     A = addrs('B03')
-    kind_of = {a + DATA_SHIFT['B03']: k for a, k in COMMAND_EFFECTS.items()}
+    kind_of = command_kinds(kind_names)
     fighters = FIGHTERS['B03']['fighters']
     base = pool_base(wait_manager(pine, A['manager'], timeout))
     out, last, live, seen, t0, forced = [], None, False, set(), time.time(), 0.0
@@ -502,6 +517,7 @@ def main(argv):
     k.add_argument('--force', metavar='A5_DIR', help="rewrite the fighters' motion scripts in RAM to call the commands of the "
                    'packs in A5_DIR (work/dvd/ex/a5) all the time (tools/force_commands.py)')
     k.add_argument('--ids', default='', help='with --force: only these commands, comma-separated')
+    k.add_argument('--kinds', default='', help='only the tasks of these kinds (COMMAND_EFFECTS), comma-separated')
     k.add_argument('--calls', default='', help="with --force: these calls instead of the packs' (5007 and 5009, which none calls), "
                    "'5007,0,0x3c00,0;5009,1,0x4000', the arguments as s16 (half floats by their bits)")
     k.add_argument('--every', type=int, default=0, help='with --force: rewrite one run of calls in so many (force_commands.EVERY)')
@@ -524,7 +540,7 @@ def main(argv):
             if a.stage is not None:
                 from stage_capture import force_stage
                 force_stage(pine, 'B03', a.stage, a.timeout, a.layout)
-            cap = capture_commands(pine, a.frames, a.timeout, forcer)
+            cap = capture_commands(pine, a.frames, a.timeout, forcer, a.kinds)
             if forcer:
                 cap['calls'] = forcer.calls
         else:

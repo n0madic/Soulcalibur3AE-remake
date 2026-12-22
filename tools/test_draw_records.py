@@ -1142,7 +1142,7 @@ class PictureStrips(unittest.TestCase):
         self.assertIsNone(D.picture_strips(bytes(ee), SET))
         self.assertIsNone(D.picture_strips(bytes(memory()), SET))
 
-    def test_the_newest_tables_clipped_strips_and_lines(self):
+    def test_the_newest_tables_clipped_strips_lines_and_discs(self):
         ee = memory()
         ordering_table(ee, OT_NEW)
         at = 0x680000                               # FUN_00113f40's: a ref to the texture, the ALPHA_2 alone, four vertices, two killed
@@ -1165,11 +1165,23 @@ class PictureStrips(unittest.TestCase):
         struct.pack_into('<4I', ee, line + 0x60, 0x7010, 0x7820, 1, 0)
         struct.pack_into('<I', ee, OT_NEW + 16 * 8 + 4, line)
         ee[0x6a0000:0x6a0070] = ee[line:line + 0x70]                                     # an older frame's, linked no more
+        disc = 0x6b0000                             # FUN_00123a98's: the centre, a tag, thirteen vertices of the rim
+        struct.pack_into('<IIQ', ee, disc, D.DMA_NEXT << 28 | 0x1f, OT_NEW + 16 * 11, 0)
+        struct.pack_into('<QQ', ee, disc + 0x10, *D.DISC_TAG)
+        struct.pack_into('<QQ', ee, disc + 0x20, 0x49, D.R_ALPHA_2)
+        struct.pack_into('<8I', ee, disc + 0x30, 255, 255, 255, 0, 0x7000, 0x7800, 1, 0)
+        struct.pack_into('<QQ', ee, disc + 0x50, 0x200000000000800d, 0x41)
+        for k in range(D.DISC_RIM):
+            struct.pack_into('<8I', ee, disc + 0x60 + 0x20 * k, 255, 255, 255, 48, 0x7000 + 16 * k, 0x7800, 1, 0)
+        struct.pack_into('<I', ee, OT_NEW + 16 * 10 + 4, disc)
         self.assertEqual(D.newest_clipped(bytes(ee), SET), [dict(slot=5, prim=0x25d, alpha=0x42, texture=['fx', 1, 0], triangles=1)])
         x, y = D.XY_OFFSET
         self.assertEqual(D.newest_lines(bytes(ee)), [dict(slot=8, alpha=0x44, ends=[
             [0x700 - x, 0x780 - y, [255, 255, 255, 98]], [0x701 - x, 0x782 - y, [0, 127, 255, 0]]])])
-        self.assertEqual((D.newest_clipped(bytes(memory()), SET), D.newest_lines(bytes(memory()))), ([], []))
+        self.assertEqual(D.newest_discs(bytes(ee)), [dict(slot=10, alpha=0x49, points=[
+            [0x700 - x, 0x780 - y, [255, 255, 255, 0]], *([0x700 + k - x, 0x780 - y, [255, 255, 255, 48]] for k in range(13))])])
+        self.assertEqual((D.newest_clipped(bytes(memory()), SET), D.newest_lines(bytes(memory())), D.newest_discs(bytes(memory()))),
+                         ([], [], []))
 
     def test_the_reset_tables_sprites_are_the_pictures(self):
         ee = memory()

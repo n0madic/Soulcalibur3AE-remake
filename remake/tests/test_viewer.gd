@@ -1234,6 +1234,12 @@ func _sound_state_checks() -> void:
 	var st: Dictionary = BoutSound.sound_state(m, MotionVM.P2, 1)
 	check(st.cls == 11 and st.sub == 21 and st.hit_class == 31 and st.fid == 2 and st.side == 1, "the requester's own state: %s" % st)
 	check(st.opp.cls == 10 and st.opp.fid == 1 and st.opp.side == 0, "its opponent on the other side: %s" % st.opp)
+	# regression: 6016's sound was read behind its last argument, so none played; 6022 took 0x10d too, and 6017, 6019, 6025, 6026 were left out
+	for k: Array in [[[6016, 17, 11878, 21376, 15360, 94], 94], [[6016, 17, 11878, 21376, 15360], -1], [[6017, 13, 10526, 19712, 17664, 37], 37],
+			[[6018, 14, 0, 0, 0, 6, 104], 104], [[6019, 5, 13926, 14745, 20352, 6, 12], 12], [[6022, 14, 20, 0, 0x10c], 0x10c], [[6022, 14, 20, 0, 0x10d], -1],
+			[[6025, -32745, 20, 0, 0x10d, 0], 0x10d], [[6025, 14, 20, 0, 0x10e, 0], -1], [[6025, 14, 20, 0, -1, 0], -1],
+			[[6026, 23, -32745, 12902, 20352, 15360, 0], 0], [[6027, 64, 192, 4, 5144, 4120], -1]]:
+		check(BoutSound.dust_sound(PackedInt32Array(k[0])) == k[1], "the sound of %s: %d" % [k[0], BoutSound.dust_sound(PackedInt32Array(k[0]))])
 	# regression: the other fighter's 2023 (stop its loop) was ignored, so its 2022 loop played on for ever
 	var fm := FighterMotion.new()
 	fm.m = m
@@ -1265,6 +1271,19 @@ func _source_checks(w: BoutViewer) -> void:
 			var o := 1 - s
 			check(own.is_equal_approx(now[s] if posed >> s & 1 else before[s]), "side %d's own matrix with %d posed: %s" % [s, posed, own])
 			check(foe.is_equal_approx(now[o] if posed >> o & 1 else before[o]), "side %d's opponent with %d posed: %s" % [s, posed, foe])
+	# regression: 6022's hit on the breakables was always at the frame before's matrix
+	for id: int in [FighterFx.IMPACT_FX, FighterFx.IMPACT_FX_B]:
+		for posed in 2:
+			w.fxs[0].pending_breaks.clear()
+			var fm: FighterMotion = w.rigs[0].fm
+			var theirs := [fm.effects, w.rigs[1].fm.effects]
+			fm.effects = [[fm.f, id, PackedInt32Array([id, 0x8000 | SLOT, 0, 100, -1, 0]), Vector3(0, 0, -1), posed]]
+			w.rigs[1].fm.effects = []
+			w._forward_effects()
+			fm.effects = theirs[0]
+			w.rigs[1].fm.effects = theirs[1]
+			check(w.fxs[0].pending_breaks == [{slot = SLOT, power = 1.0, posed = posed == 1}], "%d's hit, posed %d: %s" % [id, posed, w.fxs[0].pending_breaks])
+	w.fxs[0].pending_breaks.clear()
 	for s in 2:
 		w.fxs[s]._prev[SLOT] = kept[s]
 

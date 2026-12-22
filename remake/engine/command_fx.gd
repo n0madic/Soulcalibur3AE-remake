@@ -1,6 +1,6 @@
 class_name CommandFx
 extends RefCounted
-## The effects of the motion scripts' commands 5000 .. 5023 and 6000 .. 6015 (docs/formats/motion-commands.md 5 "The effect commands
+## The effects of the motion scripts' commands 5000 .. 5023, 6000 .. 6015 and 6027 (docs/formats/motion-commands.md 5 "The effect commands
 ## 5000 .. 6015"; sc3_cmd_exec's cases, B03 addresses): tasks (FxTask) on the bones of the command's set, in the effect root's
 ## shared group 2 and the sides' own groups, one host for both fighters.  A case that reads the bone itself sees the
 ## matrices the command found (`Source.seen`), a task's init and update those of the frame.  Ported:
@@ -18,6 +18,7 @@ extends RefCounted
 ## * 6012 (set, [colour, ALPHA, height, rate, far radius, rate, base radius, rate, life, sheet]): the pillar (FxShapes.Pillar).
 ## * 6014 (set, [size, speed, life]): rocks, dust (FxRocks) and a pillar.
 ## * 6015 (set, [colour, ALPHA, size, speed, life]): the spark mesh (FxShapes.SparkMesh).
+## * 6027 (set, [colour, ALPHA, size, rate]): a tear (FxTear); the dust of 6016 .. 6026 is FighterFx's.
 ## An argument count below a command's full one leaves the rest at the defaults of its case.  The draws go through one FxDraw in the
 ## order of the game's ordering table.  libc `rand` is drawn in the order of the game's passes within each group; the lens's
 ## rings and the hit effects (EffectObjects) draw apart, so in a frame with both the values change hands, the state after it not.
@@ -38,13 +39,14 @@ const SWEAT := 6002
 const PILLAR := 6012
 const ROCKS := 6014
 const MESH := 6015
+const TEAR := 6027
 
 const TICK := 1.0                         # the effect root's dt (+0x3c)
 const SHARED := 0                         # the effect root's group 2; the sides' (2 side + 4) follow
 const GROUPS := 3
 const COLOUR_KEEP := 0xfe                 # the command's default colour
-## Table 0x439e50 (an ALPHA register per index); the scripts pass 0 and 1.
-const ALPHAS := {0: FxDraw.ADD, 1: FxDraw.SUB, 5: FxDraw.MIX}
+## Table 0x439e50 (an ALPHA register per index); the scripts pass 0, 1 and (6027) 4.
+const ALPHAS := {0: FxDraw.ADD, 1: FxDraw.SUB, 4: FxDraw.LIGHT, 5: FxDraw.MIX}
 const DEGREE := 0.0027777776              # 1 / 360
 const PER_SECOND := 0.016666666           # 1 / 60
 
@@ -163,6 +165,8 @@ func command(args: PackedInt32Array, who: Source) -> bool:
 			_rocks(args, who)
 		MESH:
 			_mesh(args, who)
+		TEAR:
+			_tear(args, who)
 		_:
 			return false
 	return true
@@ -340,6 +344,17 @@ func _sweat(args: PackedInt32Array, who: Source) -> void:
 		tone = colour_of(args[2], Vector4(0.0, 1.0, 1.0, 1.0), who.fx.fighter_id)
 	for slot: int in who.slots(args[1]):
 		add(FxSweat.new(who.world.bind(slot), who.before(slot).origin, tone, _half(args, 3, 0.049999997), _half(args, 4, 15.0)))
+
+
+func _tear(args: PackedInt32Array, who: Source) -> void:
+	if args.size() > 6:
+		return
+	var tone := Color(0.0, 0.5, 1.0)
+	if args.size() > 2:
+		tone = colour_of(args[2], Vector4(0.0, 1.0, 1.0, 1.0), who.fx.fighter_id)
+	var blend := _blend(args, 3) if args.size() > 3 else FxDraw.MIX
+	for slot: int in who.slots(args[1]):
+		add(FxTear.new(who.seen(slot).origin, tone, blend, _half(args, 4, FxTear.SIZE), _half(args, 5, FxTear.RATE)))
 
 
 ## The one script passes a set with FighterFx.SET_MIDPOINT: the slot of `set_slots` (FUN_0020ce80; the point it gives beside the slot

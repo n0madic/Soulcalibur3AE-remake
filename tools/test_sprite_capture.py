@@ -149,6 +149,11 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(set(C.DATA_KINDS) - set(C.COMMAND_EFFECTS.values()), set())
         self.assertEqual(len(set(C.COMMAND_EFFECTS.values())), len(C.COMMAND_EFFECTS))          # a name a class
 
+    def test_the_kinds_a_capture_keeps(self):
+        self.assertEqual(set(C.command_kinds('').values()), set(C.COMMAND_EFFECTS.values()))
+        self.assertEqual(C.command_kinds('tear, stain'), {0x4b5fb8: 'tear', 0x4b6438: 'stain'})             # B03's vtables
+        self.assertRaises(ValueError, C.command_kinds, 'tear,tears')
+
     def test_calls_of_no_pack(self):
         self.assertEqual(C.parse_calls('5007,0,0x3c00,-16384;5009,1,0x4000'), [(5007, 0, 0x3c00, -16384), (5009, 1, 0x4000)])
         self.assertEqual(C.parse_calls(''), [])

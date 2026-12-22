@@ -184,12 +184,13 @@ func frame(anim: StageAnim, camera: Camera3D, target: Vector3, drawn := true) ->
 		for e in q:
 			_play(int(e[0]), e[1], cam.origin, target)
 		q.clear()
-	for sm in anim.smokes:                             # FUN_00169918's dust: the floor class under it (FUN_001bf6f8)
+	smoke.step(func(_s: int) -> Transform3D: return Transform3D.IDENTITY, _ground, wind)
+	for sm in anim.smokes:                             # FUN_00169918's dust: the floor class under it (FUN_001bf6f8); it moves from the
+		# next frame on, the stage's tasks run after the effects' [C capture]
 		var p: Vector3 = sm.p
 		if smoke.spawn(float(sm.s), float(sm.life), p, sm.v, sm.colour, int(_ground(p.x, p.z).y)):
 			spawned += 1
 	anim.smokes.clear()
-	smoke.step(func(_s: int) -> Transform3D: return Transform3D.IDENTITY, _ground, wind)
 	for lp in loops:                                    # FUN_00279958: each loop voice's volume and place
 		var m := stage_sound.mix(int(lp[0]), cam.origin, target, motion)
 		var pl: AudioStreamPlayer3D = lp[1]
