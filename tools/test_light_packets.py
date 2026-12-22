@@ -169,7 +169,7 @@ class StageScene(Scene):
                        '400': affine(np.eye(3), (-3.0, 0.0, 1.0)), '500': affine(np.eye(3), (2.0, 1.0, -1.0))}
         self.before = affine(rot((1, 0, 0), 0.0099), (0.0, 0.0614, 0.001))       # 200 / 300 in the picture's frame
         decoy = affine(rot((1, 0, 0), 0.0105), (0.0, 0.05, 0.0))
-        far = affine(np.eye(3), (2.0, 1.5, -1.0))
+        far = affine(np.eye(3), (2.0, 1.0 + 2.0 * L.FAR_POS, -1.0))
         for kind, age, at in (('new', 0, self.NEW), ('pic', 1, self.PIC)):
             self.at = at
             self.put_fighters(kind, age)
@@ -181,6 +181,125 @@ class StageScene(Scene):
                 self.put(stage_packet(w['400'], vp, True))
             else:
                 self.put(stage_packet(decoy, vp, False))
+
+
+class StageLightScene(StageScene):
+    """StageScene with the stage's lit blocks drawn from channel 0's block at the stage's brightness, both other than the
+    newest frame's in the picture's: per node a plain draw (its ambient the block's alone) and one of the full ambient, and a
+    packet of a fighter's block at a stage node's world."""
+    BRIGHT = dict(new=0.88, pic=0.92)
+
+    def __init__(self):
+        super().__init__()
+        self.state[0], self.picture[0] = block(3), block(13)
+        for kind, end in (('new', self.NEW), ('pic', self.PIC)):
+            self.at = end + 0x8000
+            view, proj = self.cams[kind]
+            blk = (self.state if kind == 'new' else self.picture)[0]
+            fighter = (self.state if kind == 'new' else self.picture)[1]
+            w = self.worlds if kind == 'new' else dict(self.worlds, **{'200': self.before, '300': self.before})
+            for k in ('100', '200'):
+                for ambient in (0.0, 1.0):       # no material of factor 1 (regression: 0216's lamps kept the newest colours)
+                    b = bytearray(packet(w[k], view @ proj, dict(blk, cols=blk['cols'] * (0.8, 0.5, 1.6)), L.eye_of(view), np.zeros(3),
+                                         PROGRAM1_SLOT, ambient=(ambient,) * 3))
+                    at = 4 + L.AMBIENT
+                    lit = np.frombuffer(bytes(b[at:at + 12]), '<f4') * self.BRIGHT[kind]
+                    b[at:at + 12] = lit.astype('<f4').tobytes()
+                    self.put(bytes(b))
+            self.put(packet(w['100'], view @ proj, fighter, L.eye_of(view), np.zeros(3), PROGRAM1_SLOT))
+
+    def data(self) -> dict:
+        d = super().data()
+        ev = bytearray(base64.b64decode(d['eval']))
+        for o, v in ((L.B_WAVE, 1.0), (L.B_DIM, self.BRIGHT['new']), (L.B_SHARE, 1.0)):
+            struct.pack_into('<f', ev, o, v)
+        return dict(d, eval=b64(bytes(ev)))
+
+
+class PictureStageLightTest(unittest.TestCase):
+    """light_packets.picture_stage_light.  Regression: the comparison drew the stage with the newest frame's block and
+    brightness; a strong hit's dimming, one frame on, made `strong_000416_d6`'s stage 4.5 % darker than the picture's."""
+
+    def setUp(self):
+        self.scene = StageLightScene()
+        self.data = self.scene.data()
+        self.moved = {k: self.scene.before for k in ('200', '300')}
+
+    def test_block_and_brightness(self):
+        out = L.picture_stage_light(bytes(self.scene.ee), self.data, self.scene.worlds, self.moved)
+        self.assertAlmostEqual(out['brightness'], StageLightScene.BRIGHT['pic'], places=5)
+        got = L.block_of(bytes(L.BLOCK) + base64.b64decode(out['block']), 0)
+        for name in ('dirs', 'cols'):
+            np.testing.assert_allclose(got[name][1:], self.scene.picture[0][name][1:], atol=TOL, err_msg=name)
+        np.testing.assert_allclose(got['ambient'], self.scene.picture[0]['ambient'], atol=TOL)
+        self.assertLess(out['check'], TOL)
+        self.assertNotIn('brightness', out['kept'])
+
+    def test_flat_node(self):
+        """A node shrunk to nothing gives no light directions."""
+        flat = np.diag([0.0, 1.0, 1.0, 1.0])
+        self.assertEqual(L._volume(flat), 0.0)
+        self.assertAlmostEqual(L._volume(self.scene.worlds['100']), 1.0)
+
+    def test_camera_lost(self):
+        """Without the picture's camera its packets cannot be told: the state's light stays."""
+        data = dict(self.data, viewproj=self.data['fx_camera']['viewproj'])
+        self.assertIsNone(L.picture_stage_light(bytes(self.scene.ee), data, self.scene.worlds, self.moved))
+
+    def test_without_stage_packets(self):
+        self.assertIsNone(L.picture_stage_light(bytes(Scene().ee), self.data, {}, {}))
+
+
+class PictureCameraTest(unittest.TestCase):
+    """light_packets.picture_viewproj.  Regression: `s0750_900` and `s0578_900` hold the newest frame's camera in both of the
+    context's buffers; the comparison stood there, up to 7 pixels off the picture, and `s0578_900` was not even reported."""
+
+    def setUp(self):
+        self.scene = StageScene()
+        for kind, end in (('new', self.scene.NEW), ('pic', self.scene.PIC)):
+            view, proj = self.scene.cams[kind]
+            self.scene.at = end + 0x8000
+            self.scene.put(stage_packet(np.eye(4), view @ proj, False))
+            self.scene.put(stage_packet(affine(np.eye(3), (1.0, 0.0, 0.0)), view @ proj, True))      # rigid too: no bone fits it
+        self.data = dict(self.scene.data(), proj=b64(self.scene.cams['pic'][1].astype('<f4').tobytes()))
+
+    def find(self, **kw) -> bytes | None:
+        return L.picture_viewproj(bytes(self.scene.ee), dict(self.data, **kw))
+
+    def test_found(self):
+        got = self.find(viewproj=self.data['fx_camera']['viewproj'])
+        self.assertEqual(b64(got), self.data['viewproj'])          # bit for bit: the packet is the matrix
+
+    def test_the_context_has_it(self):
+        self.assertIsNone(self.find())
+
+    def test_no_whole_camera(self):
+        """No node of the identity's world, or another focal length: none is given."""
+        lost = self.data['fx_camera']['viewproj']
+        self.assertIsNone(L.picture_viewproj(bytes(StageScene().ee), dict(self.data, viewproj=lost)))
+        self.assertIsNone(self.find(viewproj=lost, proj=b64(Scene.proj(2.0).astype('<f4').tobytes())))
+
+
+class PointersTest(unittest.TestCase):
+    """light_packets.pointers_late.  Regression: a state saved before the context's camera pointers turned (3 of the 42 of
+    2026-12-22) gave the newest frame's camera as the picture's, and its light blocks found no packet."""
+
+    def setUp(self):
+        self.scene = Scene()
+        self.data = self.scene.data()
+
+    def late(self, **kw) -> bool:
+        return L.pointers_late(bytes(self.scene.ee), dict(self.data, **kw))
+
+    def test_the_pointers_have_turned(self):
+        self.assertFalse(self.late())
+
+    def test_the_pointers_name_the_newest_frame(self):
+        new, pic = self.data['fx_camera'], dict(viewproj=self.data['viewproj'], view=self.data['picture_view'])
+        self.assertTrue(self.late(viewproj=new['viewproj'], fx_camera=pic))
+
+    def test_one_camera_in_both_buffers(self):
+        self.assertFalse(self.late(viewproj=self.data['fx_camera']['viewproj']))
 
 
 class HalfVectorTest(unittest.TestCase):
@@ -254,7 +373,7 @@ class PacketTest(unittest.TestCase):
         for ch in L.CHANNELS:
             res = out[str(ch)]
             self.assertEqual((res['pairs'], res['unlit'], res['diffuse'], res['program1'], res['program2'], res['kept']),
-                             (PER_FRAME, 1, 6, 1, 5, []))
+                             (PER_FRAME, 1, 7, 1, 5, ['brightness']))
             self.assertLess(res['check'], TOL)
             ev = bytes(L.BLOCK + L.BLOCK_SIZE * ch) + base64.b64decode(res['block'])
             got, want = L.block_of(ev, ch), self.scene.picture[ch]
@@ -318,7 +437,29 @@ class PictureNodesTest(unittest.TestCase):
                               for f in self.data['fighters']])
         out = L.picture_nodes(bytes(self.scene.ee), data, self.scene.worlds)
         self.assertEqual((out['world'], out['drawn'], out['lost']), ({}, 0, []))
+        self.assertFalse(out['camera_lost'])
         self.assertEqual(L.picture_nodes(bytes(self.scene.ee), self.data, {})['world'], {})
+
+    def test_camera_lost(self):
+        """Both camera buffers of the newest frame (0792 at counter 330): its fighters' packets are found, the picture's are not."""
+        data = dict(self.data, viewproj=self.data['fx_camera']['viewproj'])
+        out = L.picture_nodes(bytes(self.scene.ee), data, self.scene.worlds)
+        self.assertEqual((out['world'], out['camera_lost']), ({}, True))
+        self.assertFalse(L.picture_nodes(bytes(self.scene.ee), self.data, self.scene.worlds)['camera_lost'])
+
+    def test_far(self):
+        """A node past MOVED_ROT / MOVED_POS takes its packet when nothing else is near.  Regression: 0792's tumbling shards
+        (65 nodes, 0.2 / 0.45 a frame) kept the newest frame's place, up to 4 pixels off the picture."""
+        def world(x: float, turn: float = 0.0) -> np.ndarray:
+            m = np.eye(4)
+            m[0, :2], m[1, :2], m[3, 0] = (np.cos(turn), np.sin(turn)), (-np.sin(turn), np.cos(turn)), x
+            return m
+        nodes = np.array([world(0.0), world(20.0), world(40.0), world(41.0)])
+        packs = np.array([world(20.4, 0.1), world(0.3, 0.15), world(40.5), world(60.0)])
+        self.assertEqual(L._far(nodes, packs), [(0, 1), (1, 0)])         # 40 and 41 share their nearest packet: unclear
+        self.assertEqual(L._far(nodes[:1], packs[3:]), [])                # farther than FAR_POS
+        self.assertEqual(L._far(nodes[:0], packs), [])
+
 
 if __name__ == '__main__':
     unittest.main()

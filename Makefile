@@ -53,6 +53,8 @@ TEMPLATES     ?= $(GODOT_DATA)/export_templates/$(GODOT_VERSION)
 RELEASE_BIN    = godot_release$(if $(filter windows,$(HOST_PLATFORM)),.console.exe)
 RENDER_THREAD ?=
 THREAD_ARGS    = $(if $(RENDER_THREAD),--render-thread $(RENDER_THREAD))
+# BENCH_FIXED=1: one VM tick in every drawn frame, so that two builds measure the same frames (remake/README.md "Speed")
+FIXED_ARGS     = $(if $(BENCH_FIXED),--fixed-fps 60)
 VIEWER_SCENE  := res://viewer/viewer.tscn
 BENCH_FRAMES  ?= 900
 BENCH_SCENE   ?= --training --camera=bout
@@ -268,8 +270,8 @@ ios:
 
 # A bout's frame times (FrameBench): the fight phase's frames of the viewer's bout, the report on the output.
 bench:
-	SC3_BENCH=$(BENCH_FRAMES) $(GODOT) --path remake $(THREAD_ARGS) $(VIEWER_SCENE) -- $(BENCH_SCENE)
+	SC3_BENCH=$(BENCH_FRAMES) $(GODOT) --path remake $(THREAD_ARGS) $(FIXED_ARGS) $(VIEWER_SCENE) -- $(BENCH_SCENE)
 
 bench-release: release-engine
 	@printf '[application]\n\nrun/main_scene="%s"\n' "$(VIEWER_SCENE)" > $(RELEASE)/override.cfg
-	cd $(RELEASE) && SC3_BENCH=$(BENCH_FRAMES) ./$(RELEASE_BIN) $(THREAD_ARGS) -- $(BENCH_SCENE)
+	cd $(RELEASE) && SC3_BENCH=$(BENCH_FRAMES) ./$(RELEASE_BIN) $(THREAD_ARGS) $(FIXED_ARGS) -- $(BENCH_SCENE)

@@ -154,6 +154,23 @@ class NodeStreamTests(unittest.TestCase):
                                  dict(world=self.W[2], weight=None, blocks=[0x280], section=1),
                                  dict(world=self.W[3], weight=None, blocks=[0x2c0], section=1)])
 
+    def test_nodes_of_the_null_program_draw_nothing(self):
+        # (5, mode) with bit 1 and without bit 2 selects the null VU1 program (0xc290019): the lists under it draw nothing (0442's
+        # nodes 371 / 372, 0564's 76).  Regression: they went out as any other node's
+        m, h = self.blob()
+        gs, state = 0x100, 0x100 + 4 + 8 + 8 + 8                    # the first (5) and the (0x14) before the first list
+        self.assertEqual((m[gs], m[state]), (5, 0x14))
+        for mode in range(8):
+            b = bytearray(m)
+            b[state:state + 12] = bytes((5, mode, 0, 0)) * 3
+            for first in (1, 3):                                       # the mode in force at the list counts
+                b[gs + 1] = first
+                blocks, draw_block, nodes = A.node_streams(bytes(b), h)
+                null = mode in (2, 3)
+                self.assertEqual(sorted(blocks), [] if null else [0x200, 0x220, 0x280, 0x2c0], (first, mode))
+                self.assertEqual(sorted(draw_block), [] if null else [0x208, 0x228, 0x23c, 0x288, 0x2c8], (first, mode))
+                self.assertEqual([n['world'] for n in nodes], [self.W[0], self.W[2], self.W[3]], 'the nodes keep their numbers')
+
     def test_stage_anim_carries_the_streams(self):
         m, h = self.blob()
         an = A.stage_anim(m, h)
@@ -194,6 +211,22 @@ class NodeStreamTests(unittest.TestCase):
         m = A.draw_mesh(dict(packet=pk[0]['start'], matrix=np.eye(4)), packets)
         assert m is not None
         self.assertIs(m['pos'].dtype, np.dtype('<f4'))
+
+    def test_normal_rows(self):
+        # FUN_001023a8: each row of the node's matrix on its own, so a sheared matrix leaves a normal leaning and longer than 1
+        M = np.array([[0.0, 3.0, 0.0, 0.0], [0.0, 2.0, 2.0, 0.0], [0.0, 0.0, 0.0, 0.0], [1.0, 1.0, 1.0, 1.0]])
+        h = 0.5 ** 0.5
+        np.testing.assert_allclose(A.normal_rows(M), [[0, 1, 0], [0, h, h], [0, 0, 0]])
+        n = np.array([0.6, 0.8, 0.0]) @ A.normal_rows(M)
+        np.testing.assert_allclose(n, [0.0, 0.6 + 0.8 * h, 0.8 * h])
+        self.assertGreater(np.linalg.norm(n), 1.29)
+
+    def test_turned_worlds(self):
+        # a file matrix alone keeps its rows; a mover's target, an array's element and a program's product do not, a fade does
+        anim = dict(movers=[dict(target=0x100)], motions=[dict(pair=0x200)], programs=[[[1, 0, 0, 0]], [[1, 0, 0, 0], [0x42, 0, 0, 0]]],
+                    stream=[[1], [3, 0x80], [6, 1], [3, 0x100], [6, 2], [3, 0x240], [6, 3], [12, 0x300, 0], [6, 4], [4], [6, 5],
+                            [3, 0x80], [19, 0, 0], [6, 6], [19, 0, 1], [6, 7], [3, 0x80], [6, 8]])
+        self.assertEqual(A.turned_worlds(anim), {2, 3, 4, 7})
 
 
 def upload_prog(dbp, w, h, data_off):
@@ -267,6 +300,8 @@ class TextureTests(unittest.TestCase):
         d = A.decode_textures(pk, dict(pack_start=0, footer=len(pk)))[0][0]
         self.assertEqual([tuple(f[0, 0]) for f in d['frames']], [(255, 0, 0, 255), (0, 255, 0, 255)])
         np.testing.assert_array_equal(d['frames'][0], d['rgba'])
+        np.testing.assert_array_equal(d['raw_frames'][0], d['raw_alpha'])      # each frame's GS alphas (sc3_gltf.stage_rgba)
+        self.assertEqual(len(d['raw_frames']), 2)
 
     def test_raw_alpha_beside_the_scaled(self):
         # the GS's own alpha (0x80) beside the material's 255 (the glow masks, sc3_gltf.glow_masks)
@@ -290,9 +325,20 @@ class TextureTests(unittest.TestCase):
 
     def test_uv_anims(self):
         # op 8 after the block's op 6 (its bounding sphere) and bind: mode 1 (8 columns; t, n, speed); a block whose op 8 is all
-        # zero has none; a block without op 6 has no sphere
-        m = bytearray(0x200)
-        h = dict(draw_start=0x180)
+        # zero has none; a block without op 6 has no sphere.  A block with an op 9 moves by the command of the UV table (the draw
+        # stream's first tuple 0xb) that stores the pair it loads.  Regression: op 9's pair was taken for a constant (0, 0), so
+        # the blocks of 22 stages (0372's sea) stood still
+        m = bytearray(0x300)
+        h = dict(draw_start=0x180, words=[0] * 20)
+        h['words'][A.DRAW_STREAM] = 0x240
+        struct.pack_into('<BBHI', m, 0x240, A.DRAW_LIST, 0, 0, 0x1a0)
+        struct.pack_into('<BBBB4x3f2f', m, 0x1a0, 8, 0x1c, 1, 4, 2.0, 16.0, 8.0, 0.0, 0.0)          # stores at 0x1a0 + 8 + 12
+        struct.pack_into('<BBBB4x4f2f', m, 0x1bc, 8, 0x20, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)     # never moves: at 0x1d4
+        struct.pack_into('<BBBB4x4f', m, 0x1dc, 8, 0x18, 0, 0, 1.0, 0.0, 0.0, 0.0)                  # stores nothing
+        m[0x1a7] = m[0x1c3] = 1
+        for blk, pair in ((0x140, 0x1b4), (0x160, 0x1d4)):
+            struct.pack_into('<BBHI', m, blk, 4, 8, 0, blk + 0x10)
+            struct.pack_into('<BBHI', m, blk + 8, A.OP_UV_LOAD, 8, 0, pair)
         for blk, mode, cols, vals, sph in ((0x10, 1, 8, (15.0, 32.0, 30.0), (1.0, -2.0, 3.0, 4.5)),
                                            (0x60, 0, 0, (0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0)),
                                            (0x100, 0, 0, (0.5, 0.0, 0.25, 0.0), None)):
@@ -303,9 +349,11 @@ class TextureTests(unittest.TestCase):
                 o += 0x14
             struct.pack_into('<BBHIIff', m, o, 3, 0x14, 0x0601, 0, 0, 1.0, 1.0)
             struct.pack_into('<BBBB4x%df' % len(vals), m, o + 0x14, 8, 8 + 4 * len(vals), mode, cols, *vals)
-        self.assertEqual(A.uv_anims(bytes(m), h, [0x10, 0x60, 0x100]),
-                         {0x10: dict(mode=1, cols=8, values=[15.0, 32.0, 30.0], sphere=(1.0, -2.0, 3.0, 4.5)),
-                          0x100: dict(mode=0, cols=0, values=[0.5, 0.0, 0.25, 0.0], sphere=None)})
+        self.assertEqual(A.uv_table(bytes(m), h), {0x1b4: 0x1a0, 0x1d4: 0x1bc})
+        self.assertEqual(A.uv_anims(bytes(m), h, [0x10, 0x60, 0x100, 0x140, 0x160]),
+                         {0x10: dict(mode=1, cols=8, values=[15.0, 32.0, 30.0], at=0x48, sphere=(1.0, -2.0, 3.0, 4.5), table=False),
+                          0x100: dict(mode=0, cols=0, values=[0.5, 0.0, 0.25, 0.0], at=0x124, sphere=None, table=False),
+                          0x140: dict(mode=1, cols=4, values=[2.0, 16.0, 8.0], at=0x1a8, sphere=None, table=True)})
 
     def test_block_states(self):
         # op 1 arg byte 2 = program; op 0xb flags 1 | 8: one index for flag 1, then the env index into the third table of the
@@ -323,17 +371,61 @@ class TextureTests(unittest.TestCase):
         struct.pack_into('<BBBBHH', m, 0x18, A.OP_LIGHTS, 8, 1 | A.LIGHT_ENV, 0, 7, 1)
         struct.pack_into('<BBBB', m, 0x20, A.OP_PROGRAM, 4, 0x83, 0)
         self.assertEqual(A.env_table(bytes(m), h), [(0.0, 0.0, 0.0), (0.5, 0.25, 1.0)])
-        self.assertEqual(A.block_states(bytes(m), h, [0x10]), {0x10: dict(program=0x83, env=(0.5, 0.25, 1.0), light=None)})
+        self.assertEqual(A.block_states(bytes(m), h, [0x10]), {0x10: dict(program=0x83, env=(0.5, 0.25, 1.0), light=None, fog=True)})
         # a lit block (0102's deck: op 1 0x81, op 0xb 0x83 mode 4 = colour 0 + the ambient, colour 1 x the diffuse colours)
         struct.pack_into('<BBBBHH', m, 0x18, A.OP_LIGHTS, 8, 3, 4, 0, 1)
         m[0x22] = 0x81
         light = A.block_states(bytes(m), h, [0x10])[0x10]['light']
         self.assertEqual((light['program'], light['flags'], light['mode']), (1, 3, 4))
+        self.assertFalse(A.block_states(bytes(m), h, [0x10])[0x10]['fog'], 'mode bit 2: no fog')
         self.assertEqual((light['ambient'], light['diffuse'], light['spec']), ([0.0, 0.0, 0.0, 1.0], [1.0, 0.5, 0.25, 1.0], None))
         m[0x22] = 0x85                                                          # index 5 (UV offset): vc x vf19
         self.assertEqual(A.block_states(bytes(m), h, [0x10])[0x10]['light']['program'], 0)
         m[1] = 5                                                                # version 9005: no tables
         self.assertEqual(A.env_table(bytes(m), h), [])
+
+    def test_skinned_draws_carry_their_state(self):
+        # a skinned node's list holds op 1 / 0xb / 8 before the chain (op 5) as a rigid block does, each list its own.
+        # Regression: they were left out, and the skinned draws (0102's sails) went out unlit, without fog and without UV moves
+        m = bytearray(0x400)
+        m[0:2] = bytes((9, 14))
+        struct.pack_into('<I', m, 0x48, 0x60)
+        struct.pack_into('<4H', m, 0x60, 1, 0, 0, 0)
+        struct.pack_into('<4I', m, 0x70, 0x80, 0, 0, 0)
+        struct.pack_into('<4f', m, 0x80, 1.0, 0.5, 0.25, 1.0)
+        struct.pack_into('<BBHIIff', m, 0x100, 3, 0x14, 0, 0x900, 0, 0.5, 2.0)
+        struct.pack_into('<BBBB', m, 0x114, A.OP_PROGRAM, 4, 0xc1, 0)
+        struct.pack_into('<BBBBHH', m, 0x118, A.OP_LIGHTS, 8, 2, 0, 0, 0)       # diffuse colour 0, mode 0: fogged
+        struct.pack_into('<BBBB4x4f', m, 0x120, 8, 0x18, 0, 0, 0.0, 0.0, 0.5, 0.0)
+        struct.pack_into('<BBHI', m, 0x138, 5, 8, 0, 0x200)
+        struct.pack_into('<BBHIIff', m, 0x180, 3, 0x14, 0, 0x940, 0, 1.0, 1.0)  # a second list without a state of its own
+        struct.pack_into('<BBHI', m, 0x194, 5, 8, 0, 0x200)
+        struct.pack_into('<II8x', m, 0x200, A.DMA_REF << 28 | 7, 0x240)
+        struct.pack_into('<II8x', m, 0x210, A.DMA_RET << 28, 0)
+        struct.pack_into('<I', m, 0x240, A.VIF_UNPACK_V4_32 << 24)
+        struct.pack_into('<4I', m, 0x244, 1, 0, 0, 1)                          # one vertex; vf14.w: the flip word
+        struct.pack_into('<4f3fI', m, 0x254, 1.0, 2.0, 3.0, 1.0, 0.0, 1.0, 0.0, A.SKIN_LAST | 4)
+        struct.pack_into('<3fI4f', m, 0x274, 0.5, 0.25, 1.0, A.SKIN_NO_KICK, 128.0, 64.0, 32.0, 128.0)
+        # section 2's lists call their packets by op 2 {2, 0x18, u16 qwc; f32 x 4; u32 packet}, 0564's swinging ropes.
+        # Regression: only the chains of op 5 were read
+        struct.pack_into('<BBHIIff', m, 0x1a0, 3, 0x14, 0, 0x980, 0, 1.0, 1.0)
+        struct.pack_into('<BBBB', m, 0x1b4, A.OP_PROGRAM, 4, 0x41, 0)
+        struct.pack_into('<BBH4fI', m, 0x1b8, 2, 0x18, 7, 0.0, 0.0, 0.0, 0.0, 0x240)
+        a, b, c = A.skin_parts(bytes(m), dict(lists=[0x100, 0x180, 0x1a0]))
+        self.assertEqual((c['program'], c['off'], c['desc'], c['packet'], c['flip']), (0x41, 0x1b8, 0x980, 0x240, 1))
+        self.assertEqual((c['pos'].tolist(), c['slots'].tolist()), (a['pos'].tolist(), a['slots'].tolist()))
+        self.assertEqual((a['program'], a['fog'], a['off'], a['flip'], a['desc'], a['uvscale']), (0xc1, True, 0x138, 1, 0x900, (0.5, 2.0)))
+        self.assertEqual((a['light']['program'], a['light']['diffuse']), (1, [1.0, 0.5, 0.25, 1.0]))
+        self.assertEqual(a['uv_anim'], dict(mode=0, cols=0, values=[0.0, 0.0, 0.5, 0.0], at=0x128, sphere=None, table=False))
+        self.assertEqual((a['slots'].tolist(), a['adc'].tolist(), a['col'].tolist()), ([1], [True], [[128.0, 64.0, 32.0, 128.0]]))
+        self.assertEqual((b['program'], b['light'], b['fog'], b['uv_anim'], b['desc']), (None, None, False, None, 0x940))
+
+    def test_a_normal_of_exponent_255_is_a_number(self):
+        # the VU knows no NaN: 0414's node 162 holds twelve normals of 0xffc00000 x 3.  Regression: they went out as NaN, and
+        # Godot drew their triangles without a normal
+        got = A.vu_numbers(np.array([0xffc00000, 0x7fc00000, 0x7f800000, 0x3f800000], '<u4').view('<f4'))
+        self.assertEqual(got.tolist(), [-A.VU_BIG, A.VU_BIG, A.VU_BIG, 1.0])
+        self.assertTrue(np.isfinite(np.float32(A.VU_BIG) ** 2 * 3))
 
     def test_stage_object_record(self):
         # {u8 2, u8 nt, u8 np, u8 type; u32 matrix; f32 a, b; nt x {kind, descriptor}; np x u32 point}
@@ -388,6 +480,7 @@ class TextureTests(unittest.TestCase):
         self.assertEqual(A.blend_state(0x58, 0x50000), ('add', None))          # Cs*Ad+Cd
         self.assertEqual(A.blend_state(0x42, 0x50000), ('sub', None))          # Cd-Cs*As
         self.assertEqual(A.blend_state(0x89, 0x50000), ('mul', None))          # Cd*As
+        self.assertEqual(A.blend_state(0x09, 0x50000), ('over', None))         # Cs+Cd*As (0102's gate shadow; regression: 'mul')
         self.assertEqual(A.blend_state(None, None), ('opaque', None))
         pk = make_pack(101, 0x48)
         self.assertEqual(A.decode_textures(pk, dict(pack_start=0, footer=len(pk)))[0][0]['blend'], ('add', None))
@@ -623,10 +716,10 @@ class RealFiles(unittest.TestCase):
         self.assertEqual((nd, miss, anim), (5946, 0, 68))     # 68 descriptors show frame 0 of a flip-book (56 tracks)
 
     def test_texture_animation(self):
-        # every flip-book track has its draw tuple (0x14) and counter; 1,942 blocks animate their UVs (op 8), each with its op 6
-        # (the bounding sphere the walker tests first) before the op 8
+        # every flip-book track has its draw tuple (0x14) and counter; 1,942 blocks animate their UVs with an op 8 of their own,
+        # each with its op 6 (the bounding sphere the walker tests first) before it, 759 of 22 stages by the UV table (op 9)
         files = A.load_dir(os.environ['SC3_A4_DIR'])
-        books = uv = 0
+        books = uv = table = tables = 0
         for slot, b in files.items():
             if A.parse_container(b):
                 st = A.parse_stage(b)
@@ -635,9 +728,33 @@ class RealFiles(unittest.TestCase):
                     if d['anim'] is not None:
                         self.assertIn(d['anim'], st['flipbooks'], slot)
                         self.assertEqual(len(d['frames']), st['flipbooks'][d['anim']]['count'], slot)
-                uv += len({d['block'] for d in st['draws'] if d['uv_anim']})
-                self.assertTrue(all(d['uv_anim']['sphere'] is not None for d in st['draws'] if d['uv_anim']), slot)
-        self.assertEqual((books, uv), (56, 1942))
+                anims = {d['block']: d['uv_anim'] for d in st['draws'] if d['uv_anim']}
+                uv += sum(not a['table'] for a in anims.values())
+                table += sum(a['table'] for a in anims.values())
+                tables += any(a['table'] for a in anims.values())
+                self.assertTrue(all((a['sphere'] is None) == a['table'] for a in anims.values()), slot)
+        self.assertEqual((books, uv, table, tables), (56, 1942, 759, 22))
+
+    def test_fog_follows_the_micro_program(self):
+        # op 0xb's mode bit 2 clear (the draw takes the GS fog) <=> op 1's index 0 .. 5 (no 0x80) <=> the packet's PRIM has FGE
+        fge = 0x20
+        files = A.load_dir(os.environ['SC3_A4_DIR'])
+        n = collections.Counter()
+        for slot, b in files.items():
+            if A.parse_container(b):
+                st = A.parse_stage(b, deep=False)
+                table = A.split(b)[A.CHUNK_LIGHT]
+                on = struct.unpack_from('<H', table, 2)[0] != 0 and max(struct.unpack_from('<2f', table, 0x14)) >= 0.01
+                prim = {p['start']: p['prim'] for p in st['packets']}
+                for d in st['draws']:
+                    if d['program'] is None:
+                        continue
+                    self.assertEqual(d['fog'], d['program'] & 0x80 == 0, (slot, d['off']))
+                    self.assertEqual(d['fog'], bool(prim[d['packet']] & fge), (slot, d['off']))
+                    n['fogged'] += d['fog']
+                    n['on'] += d['fog'] and on
+                n['stages'] += on
+        self.assertEqual((n['fogged'], n['on'], n['stages']), (35305, 29730, 41))
 
     def test_stage_objects(self):
         # 274 effect records (stage-geometry.md 3.1); every lens flare (type 4) has its sun as point 0 and textures
@@ -711,9 +828,14 @@ class RealFiles(unittest.TestCase):
 
     def test_every_draw_has_a_node(self):
         files = A.load_dir(os.environ['SC3_A4_DIR'])
-        draws = [d for b in files.values() if A.parse_container(b) for d in A.parse_stage(b, deep=False)['draws']]
-        self.assertEqual(len(draws), 82617)
-        self.assertEqual([d['off'] for d in draws if d['block'] is None], [])
+        n, undrawn = 0, collections.Counter()
+        for slot, b in files.items():
+            if A.parse_container(b):
+                st, m = A.parse_stage(b, deep=False), split(b)[A.CHUNK_MODEL]
+                commands = A.scan_commands(m, st['header'], st['packets'])
+                n += len(commands)
+                undrawn[slot] = len({d['off'] for d in commands} - {d['off'] for d in st['draws']})
+        self.assertEqual((n, +undrawn), (82617, {442: 8, 564: 2}))       # the null program's nodes alone (test_section_2)
 
     def test_stage_anim_of_every_stage(self):
         files = A.load_dir(os.environ['SC3_A4_DIR'])
@@ -740,6 +862,24 @@ class RealFiles(unittest.TestCase):
             an = A.parse_stage(f.read(), deep=False)['anim']
         reads_pair = [e for p in an['programs'] for e in p if e[1] == 1 and e[4] == an['motions'][0]['pair'] + 0x40]
         self.assertEqual(len(reads_pair), 160)                                  # the floating platform of 0428
+
+    def test_section_2(self):
+        # 0564's ropes: three nodes of seven op-2 packets swing with the sails' springs; the static set of the node after them
+        # and 0442's two nodes stand under the null program
+        got = {}
+        for slot, null in (('0564', [76]), ('0442', [371, 372])):
+            with open(os.path.join(os.environ['SC3_A4_DIR'], slot + '.bin'), 'rb') as f:
+                b = f.read()
+            st, m = A.parse_stage(b, deep=False), split(b)[A.CHUNK_MODEL]
+            self.assertEqual(st['errors'], [])
+            nodes = A.node_streams(m, st['header'])[2]
+            self.assertEqual({i: nodes[i]['blocks'] for i in null}, {i: [] for i in null})
+            self.assertFalse(set(null) & {dr['node'] for dr in st['draws']})
+            self.assertNotIn(None, {dr['node'] for dr in st['draws']})
+            got[slot] = {i: [len(p['counts']) for p in A.skin_parts(m, n['skin'])] for i, n in enumerate(nodes)
+                         if n['section'] == 2 and 'skin' in n}
+        self.assertEqual({k: sum(v.values(), []) for k, v in got.items()}, {'0564': [32, 30, 32, 32, 14, 33, 31], '0442': []})
+        self.assertEqual(sorted(got['0564']), [73, 74, 75])
 
     def test_gimmick_round_weights(self):
         files = A.load_dir(os.environ['SC3_A4_DIR'])

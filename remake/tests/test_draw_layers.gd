@@ -256,6 +256,13 @@ func _stage_nodes() -> void:
 	for k in range(1, keys.size()):
 		check(keys[k] > keys[k - 1], "sort offset %d past offset %d in float32 (%.3f, %.3f)" % [k, k - 1, keys[k], keys[k - 1]])
 	check(near.mesh.get_surface_count() == 0 and near.get_child_count() == 1, "a node of one blended draw: one layer")
+	# a section-2 node's layers sort with the effects, by the depth of what they draw (formats/model.md 2.2 "Section 2")
+	var ropes := _stage_node(root, "node_0664", [["rope", b]])
+	nodes.append({"name": "node_0664", "section": 2})
+	BoutViewer.order_stage_nodes(root, {"nodes": nodes})
+	var rope := ropes.get_child(0) as MeshInstance3D
+	check(rope.get_meta(DrawLayers.SECTION_META) == 2 and rope.sorting_offset == 0.0 and rope.sorting_use_aabb_center,
+			"section 2: sorted by its own depth (%f)" % rope.sorting_offset)
 	_skinned_layers(root, skinned)
 	root.free()
 	g.sync()
@@ -309,7 +316,7 @@ static func _skin_extras(n: int) -> Dictionary:
 			infl.append_array([1.0, float(v % 3), 10.0 + s, float(v) / 2.0])
 		surfaces.append({"counts": Marshalls.raw_to_base64(PackedByteArray([1, 1, 1])),
 			"slots": Marshalls.raw_to_base64(PackedByteArray([0, 0, 0])), "infl": b64f.call(infl), "uv": b64f.call([0, 0, 1, 0, 0, 1]),
-			"col": b64f.call([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]),
+			"col": b64f.call([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]), "uv2": b64f.call([0, 0, 0, 0, 0, 0]),
 			"tris": Marshalls.raw_to_base64(PackedInt32Array([0, 1, 2]).to_byte_array())})
 	return {"array": 0, "palette": [0], "surfaces": surfaces}
 
@@ -329,7 +336,7 @@ func _no_lod() -> void:
 ## add) split into their draws' order, and StageAnim skins each layer at the file pose over its imported surface's points.
 func _stage_skinned() -> void:
 	for want: Array in [["0550", "node_0062", ["stage_tex_54", "stage_tex_55", "stage_tex_56"]],
-			["0640", "node_0240", ["stage_tex_113", "stage_tex_114__add"]]]:
+			["0640", "node_0240", ["stage_tex_113", "stage_tex_114_env35__add"]]]:
 		var path := "res://assets/stage_%s.glb" % want[0]
 		if not ResourceLoader.exists(path):
 			print("SKIP: no %s" % path)

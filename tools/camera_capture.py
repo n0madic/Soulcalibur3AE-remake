@@ -12,7 +12,11 @@ the reads is marked `ok = false`.  Blocks are stored as hex.
         (--only-game: only the frames where the GameCamera has weight, the bouts; the other sub-cameras keep 0x140 bytes;
          --director: only the frames where another sub-camera has weight, with the whole slot table 0x443a70 (8 slots x 0x340
          + the pointers +0x1d70), every sub-camera whole, each slot's record pointer +0x18 (0x40 bytes) and each fighter's object +0xb94 (0x200);
-         --throw: as --director, only the frames where the throw camera (slot 3, type 12) is on)
+         --throw: as --director, only the frames where the throw camera (slot 3, type 12) is on;
+         --vsync: step on the VSync count DAT_00399590 (each frame's `v`) instead of P1's counter, which stands still while a round
+         is set up;
+         --settle --delay 0.006: the director's slots, the cameras and the fighters' blocks are read twice, and `ok` asks that nothing
+         changed between: a read while the game works on the frame mixes two steps)
 """
 import argparse
 import json
@@ -31,12 +35,13 @@ FIGHTERS = (0x3dd980, 0x3fbb00)                # A10
 VIEWS, DIRECTOR, SLOTS, CTX_PTR = 0x445820, 0x445808, 0x443a70, 0x398a08
 CTX_OFF, CTX_HEAD = 0xd90, 0x80
 SUBCAMS, SUB_BYTES, ROOT_BYTES = 8, 0x400, 0x200
+VSYNCS = 0x399590                              # A10: the VSyncs since the boot
 F_BLOCKS = {'f0': (0x0, 0x20), 'f400': (0x400, 0x420), 'f1540': (0x1540, 0x1550), 'f2300': (0x2300, 0x2600),
             'f3b30': (0x3b30, 0x3b40), 'f3d60': (0x3d60, 0x3de0), 'f4370': (0x4370, 0x44a0), 'fb90': (0xb90, 0xb94),
             'f22c0': (0x22c0, 0x22d0)}
 ARRAYS, ARRAY_STRIDE, ARRAY_BYTES = 0x54d0, 0x4000, 0x40 * 24   # the current matrix array (+0xb90), slots -1 .. 22
 G_BLOCKS = {'g3995': (0x399500, 0x3995c0), 'g419d': (0x419d00, 0x419e40), 'g41a6': (0x41a640, 0x41a680),
-            'g425d': (0x425d80, 0x425dc0), 'g4659': (0x465fd0, 0x4662a0), 'g5239': (0x5239f0, 0x5239f8),
+            'g425b': (0x425b50, 0x425b60), 'g425d': (0x425d80, 0x425dc0), 'g4659': (0x465fd0, 0x4662a0), 'g5239': (0x5239f0, 0x5239f8),
             'g5237': (0x5237b0, 0x5237c0), 'g41b3': (0x41b310, 0x41b318),
             'slots': (SLOTS, SLOTS + 0x400)}
 STEP_DELAY = 0.003
@@ -50,23 +55,27 @@ def u32(b, o=0):
     return struct.unpack_from('<I', b, o)[0]
 
 
-def capture(pine, build, frames, timeout, only_game=False, director=False, throw=False, hook=None, keep_all=False):
+def capture(pine, build, frames, timeout, only_game=False, director=False, throw=False, hook=None, keep_all=False, vsync=False,
+            delay=STEP_DELAY, settle=False):
     """The frames of the capture; `hook(rec)` (optional) sees each kept record once it is stored, `keep_all` keeps the frames of a
-    director capture where no other sub-camera has weight yet (tools/ending_capture.py)."""
+    director capture where no other sub-camera has weight yet (tools/ending_capture.py), `vsync` steps on the VSync count,
+    `settle` reads what the cameras step on twice (`ok` only without a change)."""
     sh = A10_SHIFT[build]
     p1, p2 = (f + sh for f in FIGHTERS)
+    clock = VSYNCS + sh if vsync else p1 + F_COUNTER
     out, last, t0 = [], None, time.time()
     while len(out) < frames and time.time() - t0 < timeout:
         b = Batch()
         b.add('c', p1 + F_COUNTER, 4)
+        b.add('t', clock, 4)
         b.add('views', VIEWS + sh, 0x80)
         b.add('ctxp', CTX_PTR + sh, 4)
         r = b.run(pine)
-        c = u32(r['c'])
-        if c == last:
+        c, t = u32(r['c']), u32(r['t'])
+        if t == last:
             continue
-        last = c
-        time.sleep(STEP_DELAY)
+        last = t
+        time.sleep(delay)
         root = u32(r['views'], 0x10)
         ctx = u32(r['ctxp']) + CTX_OFF
         if not (0x100000 <= root < 0x2000000 and 0x100000 <= ctx < 0x2000000):
@@ -81,6 +90,8 @@ def capture(pine, build, frames, timeout, only_game=False, director=False, throw
             for key, (lo, hi) in F_BLOCKS.items():
                 b.add((k, key), f + lo, hi - lo)
         r2 = b.run(pine)
+        again = Batch()
+        again.ranges = [x for x in b.ranges if isinstance(x[0], tuple) or x[0] in ('root', 'dir', 'slots')]
         b = Batch()
         subs = [u32(r2['root'], 0xf8 + 4 * k) for k in range(SUBCAMS)]
         for k, s in enumerate(subs):
@@ -101,8 +112,13 @@ def capture(pine, build, frames, timeout, only_game=False, director=False, throw
                     b.add(('rec', k), rec_at, 0x40)
             for k, f in enumerate((p1, p2)):
                 b.add(('fo', k), f + F_OBJ, 4)
-        b.add('c2', p1 + F_COUNTER, 4)
+        b.add('t2', clock, 4)
         r3 = b.run(pine)
+        settled = True
+        if settle:
+            again.ranges += [x for x in b.ranges if x[0] == 't2' or x[0][0] == 'sub']
+            first = {**r2, **r3}
+            settled = all(first[key] == v for key, v in again.run(pine).items())
         r4 = {}
         if director:
             b2 = Batch()
@@ -111,7 +127,9 @@ def capture(pine, build, frames, timeout, only_game=False, director=False, throw
                 if 0x100000 <= obj < 0x2000000:
                     b2.add(k, obj, F_OBJ_BYTES)
             r4 = b2.run(pine)
-        rec: dict[str, Any] = {'c': c, 'ok': u32(r3['c2']) == c, 'root_at': root, 'subs': subs}
+        rec: dict[str, Any] = {'c': c, 'ok': u32(r3['t2']) == t and settled, 'root_at': root, 'subs': subs}
+        if vsync:
+            rec['v'] = t
         for key in ('views', 'ctxp'):
             rec[key] = r[key].hex()
         for key in ('root', 'ctx', 'dir', *G_BLOCKS):
@@ -156,8 +174,12 @@ def main(argv):
     c.add_argument('--only-game', action='store_true', help='keep only the frames where the GameCamera has weight')
     c.add_argument('--director', action='store_true', help='keep only the frames where another sub-camera has weight, whole slots')
     c.add_argument('--throw', action='store_true', help='with --director: only the frames where the throw camera (slot 3, type 12) is on')
+    c.add_argument('--vsync', action='store_true', help="step on the VSync count, not on P1's counter")
+    c.add_argument('--settle', action='store_true', help='read what the cameras step on twice, `ok` only without a change')
+    c.add_argument('--delay', type=float, default=STEP_DELAY, help="seconds from a new count to the reads: past the game's own work on the frame")
     a = ap.parse_args(argv[1:])
-    frames = capture(Pine(), a.build, a.frames, a.timeout, a.only_game, a.director or a.throw, a.throw)
+    frames = capture(Pine(), a.build, a.frames, a.timeout, a.only_game, a.director or a.throw, a.throw, vsync=a.vsync,
+                     delay=a.delay, settle=a.settle)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     with open(a.out, 'w') as f:
         json.dump(frames, f)

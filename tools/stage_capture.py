@@ -102,8 +102,7 @@ def layout(m, h) -> dict[str, Any]:
                                              if o + 0x14 <= len(m) and m[o] == A.NODE_MOTION]))]
     arrays = {}
     for pp in an['arrays']:
-        first, base, end = struct.unpack_from('<3I', m, pp)
-        arrays[pp] = (min(first, base) - 0x40, end + (end - base))     # double-buffered: `current` alternates base / end
+        arrays[pp] = A.array_range(m, an['springs'], pp)
     in_arrays = {a for lo, hi in arrays.values() for a in range(lo, hi, 0x40)}
     movers = layout_movers(m, h, struct.unpack_from('<%dI' % h.get('node_count', 0), m, A.NODE_TABLE))
     return dict(movers=movers, arrays={str(pp): r for pp, r in arrays.items()},footer=h.get('footer'), xf=h['words'][A.XF_STREAM], motions=motions,

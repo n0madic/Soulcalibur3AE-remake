@@ -57,6 +57,8 @@ const GROUND_MODE := 1                    # FUN_0022acb0's floor query mode: ski
 
 var d: CameraDirector
 var xfade: CrossFade                       # the picture cross-fade a format-0 track's cut can start (RoundFlow.xfade), null none
+var scene_inverse := Callable()            # () -> Transform3D: the stage's instance motion M^-1 as the frame before left it (the render
+                                        # context's +0x414), which the tracks of a flagged segment play in; none: the world
 var m: EeMem
 var tasks: Array = []                     # FUN_0021a208's fade tasks {cam, start, to, frames, n}
 var ground := Callable():                 # (x, z) -> the stage floor's height under the point (FUN_001c28d8 in GROUND_MODE), else 0;
@@ -1722,7 +1724,9 @@ func _vec(at: int, scale: float) -> Vector3:
 ## FUN_00225870 (format 0: 0x18-byte keys, eye +0x20, target +0x2c, metres) and FUN_002252d0 (format 1: 0x20-byte keys, eye
 ## +0x2c, target +0x20 in mm, fov +0x38 (radians under 15), roll +0x3c radians; the table's cuts).  Format 0 cross-fades
 ## (FUN_0014e368(30), CrossFade) when its segment changes from one whose record type (+10 of the table's 8-byte row) is 2 while
-## the heaviest sub-camera is a MotionCamera (type 7, `heaviest_type`) [C code, B03 FUN_00225388].
+## the heaviest sub-camera is a MotionCamera (type 7, `heaviest_type`) [C code, B03 FUN_00225388].  A segment whose row's first s16
+## (format 1: the table's first row's) is not 0 takes its keys through the scene's M^-1 before the cut: the surroundings of a stage
+## with an instance motion, which the camera then moves with (0040, 0250, 0564, 0592) [C capture track_intro1.json].
 func _play_keys(o: int, list: int, table_at: int, size: int, fmt1: bool) -> void:
 	var cam := d.view(m.s32(o + 0x20))
 	var table := m.u32(o + table_at)
@@ -1747,6 +1751,12 @@ func _play_keys(o: int, list: int, table_at: int, size: int, fmt1: bool) -> void
 	var eb := _vec(ab[1] + eye_off, scale)
 	var ta := _vec(ab[0] + tgt_off, scale)
 	var tb := _vec(ab[1] + tgt_off, scale)
+	if m.s16(table + 8 + (0 if fmt1 else 8 * int(where[0]))) != 0 and scene_inverse.is_valid():
+		var inv: Transform3D = scene_inverse.call()
+		ea = inv * ea
+		eb = inv * eb
+		ta = inv * ta
+		tb = inv * tb
 	if fmt1:
 		if ea.distance_to(eb) > JUMP or ta.distance_to(tb) > JUMP or _cut(table, frame):
 			wa = 0.0 if wa < wb else 1.0

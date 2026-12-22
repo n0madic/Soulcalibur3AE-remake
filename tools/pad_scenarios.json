@@ -1599,6 +1599,26 @@
    "p2": [
     "3000 5"
    ]
+  },
+  "circle": {
+   "note": "P1 walks round P2, whose pad stays neutral: an idle fighter does not turn after its opponent (docs/07 7.1)",
+   "p1": [
+    "20 5",
+    "300 8",
+    "60 5"
+   ],
+   "p2": [
+    "380 5"
+   ],
+   "fighters": [
+    1,
+    1
+   ],
+   "stage": 2,
+   "costumes": [
+    0,
+    1
+   ]
   }
  }
 }

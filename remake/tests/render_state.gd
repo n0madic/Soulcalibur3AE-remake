@@ -13,8 +13,8 @@ extends SceneTree
 ## arrays differ in most states), <state>_nored_<age>.png without the
 ## strong hit's light (_without_strong) and <state>_side_<age>.png (each fighter unlit in its side's colour, SIDE_COLOURS: which
 ## fighter each pixel shows, for fitting and comparing the fighters one by one, the add / sub draws left out: each one adds or
-## subtracts its colour on the pixel behind it, the pixel shows the surface behind; the alpha-tested and alpha-blended layers
-## where they cover the pixel, _flat; the state's stage drawn in
+## subtracts its colour on the pixel behind it, the pixel shows the surface behind; the alpha-blended layers by their share of
+## the pixel, _flat, _owners; the state's stage drawn in
 ## STAGE_COLOUR in front of them where the game's stage hides them, _stage),
 ## <state>_depth_<age>.png (each fighter pixel's view depth w in 16 bits, R high and G low byte over 0 .. DEPTH_RANGE, B 255,
 ## of the draws that write the game's z, both sides of a surface the game does not cull, the texels an alpha test passes: the
@@ -22,8 +22,10 @@ extends SceneTree
 ## (ShadowPass on the state's volumes as that age's frame drew them, its eased values taken back from the saved ones,
 ## ShadowState.volumes, without those the GS drops, ShadowVolumes.gs_kept);
 ## A state outside the bout (the extract's `flow_scene`: the title) draws its stage alone.
-## With a glow whose AREF is not 0 on the state's stage (StageGlow `mark`, extras.sc3_glow_mask; a low AREF marks every alpha
-## write, the fighters' too: StageGlow `mark_model`) also <state>_glow_<age>.png
+## <state>_scene_<age>.png is the port picture over the state's stage in its own materials, lit by channel 0's block, without
+## the glow and the haze (tools/state_capture.py `scene`).
+## With a glow whose AREF is not 0 on the state's stage (StageGlow `mark`, extras.sc3_glow_mask; the fighters'
+## blends mark it too, a low AREF every alpha write: StageGlow `mark_model`) also <state>_glow_<age>.png
 ## (the port picture over the state's stage in its own materials, lit by channel 0's block, through StageGlow) and
 ## <state>_glowmask_<age>.png (8-bit grey, 640 x 448: the GS alpha StageGlow's scene grid reads for each pixel, the alpha test's
 ## input; tools/glow_capture.py `compare --mask`, the pairs of tools/test_glow_capture.py).
@@ -41,10 +43,27 @@ const AGES := 3                           # the current array, the previous one 
 const STRONG_SLOT := 1 + EffectLights.GROUP  # the strong hit's light's slot colour in StageLights.block's cols (0: specular)
 const SIDE_COLOURS := [Color(1, 0, 0), Color(0, 1, 0)]   # the side pictures: P1 red, P2 green (state_capture.py SIDE_CHANNELS)
 const STAGE_COLOUR := Color(0, 0, 1)      # the stage in the side pictures: neither side's pixel
+## Its faces as the stage draws them (StageShade: both sides, but the back faces of a culled program's draws, UV2.y).  Regression:
+## a material that culls the back faces lost the ones the game draws, and P2 behind a pillar of 0442 counted as seen.
+const STAGE_SHADER := """
+shader_type spatial;
+render_mode unshaded, cull_disabled;
+uniform vec4 colour;
+void fragment() {
+	if (UV2.y > 0.5 && !FRONT_FACING) {
+		discard;
+	}
+	ALBEDO = colour.rgb;
+}
+"""
 const COLLAPSED := 1e-4                   # a bone scaled below this on an axis is drawn collapsed (its rotation undefined)
 const BODY_SLOT := 1                      # the body node: program 2's half vector point of the body (FUN_001041f8)
 const BUKI_SLOT := 0x17                   # buki_1: the weapon's skinned part's (FighterLight.AT_WEAPON)
 const EE_HUGE := 1e30                     # matrix elements this large are the EE's largest float (_huge)
+const GAME_FPS := 59.94                   # the models' animations step 1 / GAME_FPS seconds a frame
+## The state's floats are stepped past its own frame's draws; the picture is the frame before the state's (picture_view), whose
+## draws took them two steps earlier.
+const PICTURE_BACK := 2.0
 const DEPTH_RANGE := 32.0                 # the depth pictures' w at 0xffff (tools/draw_records.py DEPTH_RANGE)
 # the view depth w (engine view z = -Godot's view z) in 16 bits: the bytes as frame-buffer values (GammaFrame)
 const DEPTH_UNIFORM := "uniform float range = 32.0;"
@@ -63,7 +82,7 @@ void fragment() {
 """
 const LIT_ALBEDO := "\tALBEDO = c;"      # FighterLight.SHADER's colour out and an alpha-blended kind's alpha out (ALPHA_OUT),
 const LIT_ALPHA := "\n\tALPHA = a;"       # which the side and depth pictures' layers replace (_layer_copy)
-const BLEND_CUT := 0.5                    # an alpha-blended layer owns its pixel in the side pictures from As 64 / 128 on
+const BLEND_CUT := 0.5                    # a pixel of the side pictures is the fighter's whose surfaces make this share of it (_owners)
 
 const LIT_META := &"render_state_lit"     # a mesh's own surface overrides while a picture draws it per surface (_draw_culled)
 const CULL_MODES := {BaseMaterial3D.CULL_BACK: "cull_back", BaseMaterial3D.CULL_FRONT: "cull_front",
@@ -120,9 +139,11 @@ func _render(path: String) -> void:
 	var cam := Camera3D.new()
 	vp.add_child(cam)
 	cam.near = 0.05
-	cam.far = 500.0
+	cam.far = 30000.0                                # the viewer's: the sky domes
 	BoutCamera.set_gs_fov(cam, rad_to_deg(2.0 * atan(CENTRE.y / fy)), fx / fy)   # the GS's pixel grid
 	GammaFrame.attach(cam)                           # the shaders write the frame buffer's values
+	var sky := Environment.new()                     # the scene pictures' frame background (StageBackground)
+	vp.add_child(FighterLight.reset_pass())          # the section-0 blends' set 0 drawn again, as in the viewer
 	# engine view space: x left, y up, z forward (screen x = 320 - fx x / z); Godot's camera looks down -z with x right
 	var view := _mat(Marshalls.base64_to_raw(data.picture_view), 0)
 	cam.global_transform = (Transform3D(Basis(Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3(0, 0, -1))) * view).affine_inverse()
@@ -135,12 +156,22 @@ func _render(path: String) -> void:
 	var stage := _stage(vp, data.get("stage", []), data.get("stage_nodes"))
 	var lit := _stage(vp, data.get("stage", []), data.get("stage_nodes"), false)
 	var glow: StageGlow = null
+	var background: StageBackground = null
 	if lit != null:
 		var lex := _extras(lit)
+		_stage_anims(_lit_tex, data.stage_nodes.get("anims", {}) if data.get("stage_nodes") is Dictionary else {})
+		background = StageBackground.new(Marshalls.base64_to_raw(lex.get("sc3_lights", {}).get("table", "")))
+		background.bind(sky)
+		background.update(cam.global_transform)
 		var shade := StageShade.new(lex.get("sc3_light", {}))
 		shade.bind(lit)
-		if not shade.states.is_empty():
-			shade.update(sl.block(0))
+		StageUnder.bind(lit if lit.name == "stage" else lit.find_child("stage", true, false), lex.get("sc3_stage_under", []), shade,
+				_lit_tex)
+		var own: Dictionary = data.get("picture_light", {})
+		var bright := _picture_brightness(own, 0, sl.stage_brightness())
+		if not shade.states.is_empty():              # the stage's packets of the picture's frame, where the extract holds them
+			shade.update(_picture_block(sl, 0, own) if own.has("0") else sl.block(0), bright)
+		_lit_tex.set_light(sl.fog(), bright)
 		glow = StageGlow.from_filters(lex.get("sc3_stage_filter", []))
 		if glow and glow.aref == 0:
 			glow = null                                  # AREF 0 copies the whole frame: no mask to picture
@@ -155,13 +186,15 @@ func _render(path: String) -> void:
 		print("render_state: %s is in scene 0x%x: the stage alone" % [path, int(data.flow_scene)])
 	for side in (2 if bout else 0):
 		var f: Dictionary = data.fighters[side]
-		var rig := _fighter(vp, f, sl, side + 1, data.get("picture_light", {}))
+		var rig := _fighter(vp, f, sl, side + 1, data.get("picture_light", {}), data.get("models", []))
 		if rig.is_empty():
 			failures += 1
 			continue
 		rigs.append(rig)
+		if rig.env:
+			(rig.env as StageTex).set_light(GsFog.OFF, rig.bright)
 		if glow:
-			glow.mark_model(rig.node, rig.light, side)   # a low AREF: every alpha write of the fighter (StageGlow.mark_model)
+			glow.mark_model(rig.node, rig.light, side)   # the fighter's blends, with a low AREF every alpha write (StageGlow.mark_model)
 			glow.mark_env(rig.env)                       # the fighters' env passes over AREF (StageGlow.mark_env)
 	var strong_chs := {}                             # the channels whose lists hold a strong hit's light (_without_strong)
 	for s in data.get("strong", []):
@@ -179,7 +212,7 @@ func _render(path: String) -> void:
 					int(rig.f.cur)])
 			failures += 1
 	var covers := {}                                 # age -> the alpha of its port and nored pictures (_cover_picture)
-	for variant in ["port", "nored", "side", "depth"] + (["glow"] if glow else []):
+	for variant in ["port", "nored", "side", "depth"] + (["scene"] if lit else []) + (["glow"] if glow else []):
 		for rig in rigs:
 			if variant == "depth":
 				_depth(rig)
@@ -189,7 +222,13 @@ func _render(path: String) -> void:
 		if stage != null:
 			stage.visible = variant == "side"
 		if lit != null:
-			lit.visible = variant == "glow"
+			lit.visible = variant in ["scene", "glow"]
+			_show_passes(lit, variant == "glow")
+		var full: bool = variant in ["scene", "glow"]     # a whole frame: the background under everything
+		cam.environment = sky if full else null
+		vp.transparent_bg = not full
+		for rig in rigs:
+			(rig.light as FighterLight).background = background if full else null
 		if variant == "glow":
 			GammaFrame.add_before(cam, glow)
 		for age in AGES:
@@ -202,14 +241,16 @@ func _render(path: String) -> void:
 				var blk: Dictionary = rig.block if variant != "nored" else _without_strong(rig.block, rig.ch, strong_chs.has(rig.ch))
 				(rig.light as FighterLight).update(blk, rig.bright, _origin(rig.f, array, BODY_SLOT), _origin(rig.f, array, BUKI_SLOT))
 				var collapsed := _pose(rig, array)
+				for s in rig.spins:
+					(rig.skel as Skeleton3D).set_bone_pose_rotation(s.bone, StageAnim.rot_y(s.angle).get_rotation_quaternion())
 				if variant == "port" and not collapsed.is_empty():
 					print("render_state: P%d 0x%x collapses %s" % [rig.ch, array, collapsed])
 			shadow_pass.hide_volumes()
-			if shadows != null and variant in ["port", "nored", "glow"]:
+			if shadows != null and variant in ["port", "nored", "scene", "glow"]:
 				shadow_pass.show_volumes(ShadowVolumes.gs_kept(shadows.volumes(age), view_floats, fy), shadows.colour())
 			for i in 3:
 				await RenderingServer.frame_post_draw
-			var img := _picture(vp, variant == "depth")
+			var img := _picture(vp, variant == "depth", variant == "side")
 			if variant in ["port", "nored"]:
 				if not covers.has(age):
 					covers[age] = await _cover_picture(rigs, vp)
@@ -239,7 +280,7 @@ func _render(path: String) -> void:
 
 
 ## The fighter glb of (id, k) with the weapon the game draws on it (`WeaponAttach.drawn_path`), lit by `ch`'s block.
-func _fighter(vp: Node, f: Dictionary, sl: StageLights, ch: int, pl: Dictionary) -> Dictionary:
+func _fighter(vp: Node, f: Dictionary, sl: StageLights, ch: int, pl: Dictionary, models: Array) -> Dictionary:
 	var id := int(f.id)
 	var fpath := "%s/fighter_%04d.glb" % [ASSETS, Roster.char_slot(id, int(f.k))]
 	if not ResourceLoader.exists(fpath):
@@ -276,8 +317,9 @@ func _fighter(vp: Node, f: Dictionary, sl: StageLights, ch: int, pl: Dictionary)
 		ws.free()
 	var fl := FighterLight.new()
 	fl.bind(node, ex.get("sc3_light", {}).get("materials", {}), ch - 1)   # the layers in the game's draw order of the sides
-	# TODO: the op-8 UV animations (FighterLight.anims) draw at their offset 0; the state's draw lists hold each op 8's
-	# current floats (FUN_00108bc8 steps them in place), which the extract does not read yet
+	TableSort.bind(node, ex.get("sc3_light", {}).get("materials", {}), ex.get("sc3_env", []))
+	var spins := FighterRig.spins_of(ex, skel)
+	_model_anims(fl, spins, models, ch - 1)
 	var env := FighterRig.env_passes(node, ex, ch - 1)   # the viewer's _setup_fighter_env / FighterRig.bind_env
 	var unbound := FighterRig.env_unbound(node, ex)
 	if not unbound.is_empty():
@@ -288,7 +330,74 @@ func _fighter(vp: Node, f: Dictionary, sl: StageLights, ch: int, pl: Dictionary)
 	var draws := draws_of(ex)
 	draws.add_sub = add_sub_of(node, env)
 	return {node = node, skel = skel, slots = slots, f = f, light = fl, env = env, ch = ch, block = _picture_block(sl, ch, pl),
-			bright = FighterLight.brightness(sl.ev, ch), draws = draws}
+			bright = _picture_brightness(pl, ch, FighterLight.brightness(sl.ev, ch)), draws = draws, spins = spins}
+
+
+## The animated floats of a fighter's and its weapon's models at the picture's frame (`models`: the extract's, tools/model_anims.py,
+## the engine steps them in place): each op 8, flicker and turning joint of the port takes the state's floats of the record that
+## starts as its own does, side `side`'s of two loaded models with one record.  Without them (an extract without --a5-dir) they
+## stay at the file's start, logged.  Regression: Abyss's aura stood at its sheet's first frame, the darkest, where the game's
+## picture shows a later one.
+func _model_anims(fl: FighterLight, spins: Array, models: Array, side: int) -> void:
+	for a in fl.anims:
+		var live := _live_of(models, "uv", a.v, side, int(a.mode), int(a.cols))
+		if not live.is_empty():
+			a.v = uv_back(int(a.mode), live, PICTURE_BACK / GAME_FPS)
+	for fk in fl.flickers:
+		var live := _live_of(models, "flickers", PackedFloat32Array([fk.a, fk.b, fk.t]), side)
+		if not live.is_empty():
+			fk.t = live[2] - PICTURE_BACK / GAME_FPS
+	for s in spins:
+		var live := _live_of(models, "spins", PackedFloat32Array([s.speed, s.angle]), side)
+		if not live.is_empty():
+			s.angle = live[1] - s.speed / GAME_FPS       # the record steps before the draw: one frame back
+	fl.step(0.0)
+
+
+## The state's floats of the record `kind` of `models` whose file values are `init` (an op 8's `mode` and `cols` too); empty
+## (logged) without one.
+static func _live_of(models: Array, kind: String, init: PackedFloat32Array, side: int, mode := -1, cols := -1) -> PackedFloat32Array:
+	var hits: Array[PackedFloat32Array] = []
+	for m: Dictionary in models:
+		for e: Dictionary in m.get(kind, []):
+			if (mode < 0 or int(e.mode) == mode and int(e.cols) == cols) and PackedFloat32Array(e.init) == init:
+				hits.append(PackedFloat32Array(e.live))
+				break
+	if hits.is_empty():
+		print("render_state: no live %s record of %s (extract with --a5-dir): it stays at the file's start" % [kind, init])
+		return PackedFloat32Array()
+	return hits[mini(side, hits.size() - 1)]
+
+
+## The floats of an op 8 (`v`, StageTex.uv_step) `dt` seconds earlier.
+static func uv_back(mode: int, v: PackedFloat32Array, dt: float) -> PackedFloat32Array:
+	var out := v.duplicate()
+	match mode:
+		StageTex.UV_SCROLL:
+			out[0] -= v[2] * dt
+			out[1] -= v[3] * dt
+		StageTex.UV_SHEET:
+			out[0] = fposmod(v[0] - v[2] * dt, v[1])
+		StageTex.UV_WAVE:
+			out[0] -= v[3] * dt
+			out[1] -= v[4] * dt
+	return out
+
+
+## The lit stage's op 8 floats and flip-book frames at the picture's frame (`anims`: the extract's stage_nodes.anims): a block's
+## by its node and file values (a block out of view does not step), a counter's by its frame count and file values.
+static func _stage_anims(tex: StageTex, anims: Dictionary) -> void:
+	for e in tex.uv:
+		for a: Dictionary in anims.get("uv", []):
+			if e.node == "node_%04d" % int(a.node) and int(a.mode) == e.mode and int(a.cols) == e.cols and PackedFloat32Array(a.init) == e.v:
+				e.v = uv_back(e.mode, PackedFloat32Array(a.live), PICTURE_BACK / GAME_FPS)
+				break
+	for b in tex.books:
+		for a: Dictionary in anims.get("books", []):
+			if int(a.count) == b.count and PackedFloat32Array(a.init) == PackedFloat32Array([b.rate, b.frame]):
+				b.frame = fposmod(float(a.live[1]) - float(a.live[0]) / GAME_FPS, float(b.count))   # stepped before the draws
+				break
+	tex.step(0.0)
 
 
 ## The block of channel `ch` the picture's frame drew with (`pl`: the extract's picture_light), in StageLights.block's form.
@@ -303,6 +412,13 @@ func _picture_block(sl: StageLights, ch: int, pl: Dictionary) -> Dictionary:
 	for i in raw.size():
 		tmp.ev[StageLights.BLOCK + StageLights.BLOCK_SIZE * ch + i] = raw[i]
 	return tmp.block(ch)
+
+
+## The brightness the picture's frame drew channel `ch` with (`pl` as in _picture_block), `newest` where the extract holds none.
+## Regression: a strong hit's dimming is a frame further in the state, and strong_000416_d6's stage came out 4.5 % too dark.
+func _picture_brightness(pl: Dictionary, ch: int, newest: float) -> float:
+	var own: Variant = pl.get(str(ch))
+	return float(own.get("brightness", newest)) if own is Dictionary else newest
 
 
 ## The state's stage (`stage` = [id, layout], the game's 0x419c8c) on the state's own node matrices, weights and matrix arrays
@@ -337,9 +453,10 @@ func _stage(vp: Node, stage: Array, nodes: Variant, flat := true) -> Node3D:
 		node.visible = false
 		vp.add_child(node)
 		return node
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = STAGE_COLOUR
+	var mat := ShaderMaterial.new()
+	mat.shader = Shader.new()
+	mat.shader.code = STAGE_SHADER
+	mat.set_shader_parameter("colour", STAGE_COLOUR)
 	for n in node.find_children("*", "GeometryInstance3D", true, false):
 		(n as GeometryInstance3D).material_override = mat
 	node.visible = false
@@ -369,7 +486,7 @@ func _glow_mask(glow: StageGlow) -> Image:
 ## Fill `anim`'s node-stream outputs from a state (`nodes`: the extract's stage_nodes, offsets as strings): the world matrices,
 ## those of the nodes the state's frame moved at the picture's frame's (`picture`, tools/light_packets.py picture_nodes: the
 ## picture is the frame before the state's; 0102's rocking ships, 0020's turning nodes), the weight words, the arrays' current
-## elements and their elements (the skinned packets' palettes).
+## elements and their elements (the skinned packets' palettes), the springs' of the picture's frame (`previous`).
 static func state_stage(anim: StageAnim, nodes: Dictionary) -> void:
 	for off in nodes.get("world", {}):
 		anim.world[int(off)] = StageAnim.engine_matrix(Array(Marshalls.base64_to_raw(nodes.world[off]).to_float32_array()))
@@ -379,7 +496,7 @@ static func state_stage(anim: StageAnim, nodes: Dictionary) -> void:
 	for off in nodes.get("weight", {}):
 		anim.weights[int(off)] = float(nodes.weight[off])
 	for pp in nodes.get("arrays", {}):
-		anim.arrays[int(pp)] = int(nodes.arrays[pp])
+		anim.arrays[int(pp)] = int(nodes.get("previous", {}).get(pp, nodes.arrays[pp]))
 	for lo in nodes.get("mem", {}):
 		var f := Marshalls.base64_to_raw(nodes.mem[lo]).to_float32_array()
 		for k in f.size() / 16:
@@ -407,13 +524,13 @@ func _without_strong(block: Dictionary, ch: int, has_strong: bool) -> Dictionary
 ## each surface drops the faces its own material drops (`_cull_of` of what it draws: FighterLight's lit shader, cull_back for an
 ## op that is `culled`, an env pass's shader, or its glb material; one side material per surface where an instance's surfaces
 ## differ, `_draw_culled`); an add / sub draw (`add_sub_of`: the GS add and sub
-## blends, Cd + Cs x As and Cd - Cs x As, and the add env passes, Cd + Cs x C; every billboard of the DVD among them, Abyss's
-## aura and Inferno's and Night Terror's flames, 20 add and 4 sub draws)
+## blends, Cd + Cs x As and Cd - Cs x As, and the blended env passes, Cd + Cs x C and Cd x As (+ Cs); every billboard of the DVD
+## among them, Abyss's aura and Inferno's and Night Terror's flames, 20 add and 4 sub draws)
 ## draws nothing (NONE_SHADER): it changes the colour of the pixel behind it and has no surface of its own to show, so the pixel
 ## is the fighter's whose surface lies behind it (the other fighter's, its own, or no fighter's), as the port pictures' alpha
 ## (_cover_picture); an alpha-tested or alpha-blended layer (FighterLight's MASK and BLEND kinds: every one of the DVD's is
-## bound to its lit shader in an instance of its own) draws the side's colour where its draw covers the pixel (_side_layer: the
-## alpha test's texels, an alpha blend's from As BLEND_CUT on) and leaves the pixel to what lies behind it elsewhere.
+## bound to its lit shader in an instance of its own) blends the side's colour as its draw blends its own (_side_layer: the alpha
+## test's texels, an alpha blend's share As), and the pixel goes to the side with BLEND_CUT of it or more (_owners).
 ## Regression: the add / sub draws' whole sheets in the side's colour took the other fighter's pixels behind them (Abyss's
 ## aura disc, wider than Abyss; Night Terror's add-blended wing) and gave the fighter the port's add layers over the empty frame
 ## (the flames, the wing: the colour on black where the game shows it on the stage), while the port pictures' alpha (since
@@ -421,11 +538,9 @@ func _without_strong(block: Dictionary, ch: int, has_strong: bool) -> Dictionary
 ## test left out (the hair's and the lashes' cards, the cloth's cut-outs over the other fighter); the side colour's material
 ## dropped every back face, while the lit shader draws both sides of a surface whose op is not culled (most of them; 117 of
 ## the fighters' 3,987 meshes mix both), so the fighter's back faces seen past its edges and through its layers' transparent
-## texels read port alpha 255 and no side.
-## TODO: the multiplying env passes (StageTex.ENV_MUL, Cd x Cs: they change the pixel behind them) still draw their whole
-## sheets (Night Terror's: up to 4 pixels of a view).
-## TODO: where faint fragments of one late layer overlap, the lit frame adds their alpha past BLEND_CUT and the copy, which
-## tests each fragment, takes no pixel (fighter 0009's body_tex_2480: 126 pixels of a front view, 0008's body_tex_3380: 296).
+## texels read port alpha 255 and no side; the multiplying env passes drew their whole sheets (Night Terror's: up to 4 pixels of
+## a view); each fragment of an alpha blend was cut at BLEND_CUT on its own, so faint ones over each other, which the lit frame
+## adds up past it, took no pixel (fighter 0009's body_tex_2480: 126 pixels of a front view, 0008's body_tex_3380: 296).
 static func _flat(rig: Dictionary, on: bool) -> void:
 	var colour: Color = SIDE_COLOURS[int(rig.ch) - 1]
 	var sides := {}                       # a cull mode -> the side colour's material that drops those faces (_side_mat)
@@ -555,16 +670,15 @@ static func _cull_of(m: Material) -> int:
 
 
 ## The side picture's material of an alpha-tested or alpha-blended layer drawn in `lit` (FighterLight's lit shader of its
-## kind): a copy of that shader whose colour is `colour` and whose blend's alpha is 1 where its As (the texel's alpha x the
-## op's alpha_scale x the vertex alpha, at the lit draw's UV, sheet and GS level) reaches BLEND_CUT and 0 below, so the layer
-## takes the pixels where it covers what lies behind it more than that shows through, its texels that pass an alpha test
-## too, and keeps the lit draw's pass, order (render priority) and depth: a section-0 blend's faint fragment writes its z
-## and hides what lies behind it as in the game, a late blend draws over the layers drawn before it whatever their depth.
+## kind): a copy of that shader whose colour is `colour`, its blend's alpha the lit draw's As (the texel's alpha x the op's
+## alpha_scale x the vertex alpha, at its UV, sheet and GS level), so a side's channel adds up to the share of the pixel its
+## surfaces make, as the lit frame's colours do; it keeps the lit draw's pass, order (render priority) and depth: a section-0
+## blend's faint fragment writes its z and hides what lies behind it as in the game, a late blend draws over the layers
+## drawn before it whatever their depth.
 ## Regression (the cut by discarding, the copy opaque): a section-0 blend took its strong fragments behind its own faint
 ## ones (Night Terror's body_tex_1510: 342 pixels in a front view).
 static func _side_layer(lit: ShaderMaterial, colour: Color) -> ShaderMaterial:
-	var m := _layer_copy(lit, "uniform vec3 side_colour;", {LIT_ALBEDO: "\tALBEDO = side_colour;",
-			LIT_ALPHA: "\n\tALPHA = a < %.4f ? 0.0 : 1.0;" % BLEND_CUT})
+	var m := _layer_copy(lit, "uniform vec3 side_colour;", {LIT_ALBEDO: "\tALBEDO = side_colour;"})
 	if m != null:
 		m.set_shader_parameter("side_colour", Vector3(colour.r, colour.g, colour.b))
 	return m
@@ -659,8 +773,8 @@ static func _cover(rig: Dictionary, none: ShaderMaterial) -> void:
 ## state_capture.py's measure of both fighters and the placement it lends, `nudge`), the add env passes raised the alpha of
 ## the half-covered pixels of their base to 255, and the surface behind a sub layer read below 255 (not compared: 883 of 0008's
 ## 940 pixels under Abyss's aura, fighter_0009's own surface under its sub layer, in rest-pose renders).  The env passes that
-## multiply (ENV_MUL; no fighter's or weapon's surface is of the MUL kind) stay: left out of rest-pose renders of ten fighters
-## they moved no pixel across 255.
+## multiply (ENV_MUL; no fighter's or weapon's surface is of the MUL kind) are left out too: in rest-pose renders of ten
+## fighters they moved no pixel across 255.
 func _cover_picture(rigs: Array, vp: SubViewport) -> Image:
 	var none := _shader_material(NONE_SHADER)
 	for rig in rigs:
@@ -673,12 +787,28 @@ func _cover_picture(rigs: Array, vp: SubViewport) -> Image:
 	return img
 
 
-## The viewport's picture at the game's frame size, `nearest` for the depth pictures (their bytes are numbers, not colours).
-static func _picture(vp: SubViewport, nearest: bool) -> Image:
+## The viewport's picture at the game's frame size, `nearest` for the depth pictures (their bytes are numbers, not colours),
+## `owned` for the side pictures (`_owners` on the drawn pixels, before the resize mixes them).
+static func _picture(vp: SubViewport, nearest: bool, owned := false) -> Image:
 	var img := vp.get_texture().get_image()
 	img.convert(Image.FORMAT_RGBA8)
+	if owned:
+		_owners(img)
 	img.resize(W, H, Image.INTERPOLATE_NEAREST if nearest else Image.INTERPOLATE_CUBIC)
 	return img
+
+
+## Each pixel of the side picture `img` (RGBA8) whole to the side, or the stage before them, that makes BLEND_CUT of it or more,
+## black where none does; its alpha kept.
+static func _owners(img: Image) -> void:
+	var px := img.get_data()
+	var cut := ceili(BLEND_CUT * 255.0)
+	for i in range(0, px.size(), 4):
+		for c in 3:
+			var v := px[i + c]
+			if v != 0 and v != 255:
+				px[i + c] = 255 if v >= cut else 0
+	img.set_data(img.get_width(), img.get_height(), false, Image.FORMAT_RGBA8, px)
 
 
 ## `img`'s colours with `cover`'s alpha (two RGBA8 pictures of one size).
@@ -710,7 +840,7 @@ static func draws_of(ex: Dictionary) -> Dictionary:
 
 
 ## The glb materials of the fighter and its weapon under `root` (split and bound, `env` its env passes, FighterRig.env_passes)
-## whose draw adds or subtracts its colour on the pixel behind it: an env pass bound to add (StageTex ENV_ADD) and every other
+## whose draw changes the colour of the pixel behind it: an env pass bound to add or multiply (every StageTex blend but ENV_OPAQUE) and every other
 ## surface of a GS add or sub blend (FighterLight.kind_of ADD / SUB: the billboards among them; taken from the drawn surfaces,
 ## as a glb material of such a blend may have no entry in extras.sc3_light), a set of names.
 static func add_sub_of(root: Node, env: StageTex) -> Dictionary:
@@ -719,7 +849,7 @@ static func add_sub_of(root: Node, env: StageTex) -> Dictionary:
 	if env != null:
 		for e in env.env:
 			env_blend[String(e.material)] = int(e.blend)
-			if int(e.blend) == StageTex.ENV_ADD:
+			if int(e.blend) != StageTex.ENV_OPAQUE:
 				out[String(e.material)] = true
 	for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
 		if mi.mesh == null:
@@ -751,7 +881,7 @@ static func _all_of(n: GeometryInstance3D, names: Dictionary) -> bool:
 
 ## `code` (a spatial shader with `render_mode unshaded;` and no vertex function) with its vertices placed as a billboard draw
 ## places them (FighterLight.BILLBOARD_GLSL `billboard_vertex`, from the camera that draws it) and both sides drawn, as every
-## billboard draw of the DVD (FighterLight.unlit_billboard: a sheet turned to the camera shows it the same face from anywhere).
+## billboard draw of the DVD (a sheet turned to the camera shows it the same face from anywhere).
 static func _turned(code: String) -> String:
 	return code.replace("render_mode unshaded;", "render_mode unshaded, cull_disabled;\n" + FighterLight.BILLBOARD_GLSL
 			+ "void vertex() {\n\tVERTEX = billboard_vertex(VERTEX, CUSTOM0.xyz, MODEL_MATRIX, INV_VIEW_MATRIX);\n}\n")
@@ -774,7 +904,12 @@ static func _meshes(rig: Dictionary) -> Array:
 
 ## StageGlow's alpha passes of the fighter and weapon shown in the glow picture alone (they write the frame's alpha).
 static func _glow_passes(rig: Dictionary, on: bool) -> void:
-	for n in (rig.node as Node).find_children("*", "GeometryInstance3D", true, false):
+	_show_passes(rig.node, on)
+
+
+## StageGlow's alpha passes under `root`, shown (`on`) or not.
+static func _show_passes(root: Node, on: bool) -> void:
+	for n in root.find_children("*", "GeometryInstance3D", true, false):
 		if n.has_meta(StageGlow.PASS_META):
 			(n as GeometryInstance3D).visible = on
 

@@ -88,9 +88,15 @@ This document describes *what the engine does* so the remake can reproduce the l
   **The volumes** [C code]: kind 0 is a box, kinds 1 .. 4 a stadium outline in x / z (`FUN_001f8d90`: ends of x radius r, z radius
   1, n segments a half turn) extruded along y 0 .. 1, each placed by its instance (`Sdw` task + 0x50: +0x0 0x42 for a subtracting
   volume (ALPHA 0x42) else 0x48, +0x1d shown, +0x1e drawn, +0x30 size, +0x40 offset, +0x60 the eased start, +0x64 slot, +0x67
-  side, +0x68 & 0x10 the weapon's, +0x69 kind, +0x6a flipped, +0x90 the fade, +0xa0 the eased long axis, +0xf0 the matrix).  Its
-  depth test uses the camera depth, column 3 of view x projection (`+0x44c` / `+0x454`); the product `+0x448` points at is two
-  frames old in a state saved before the frame's camera update.  A pixel inside two volumes is darkened once (the mask is a
+  side, +0x68 & 0x10 the weapon's, +0x69 kind, +0x6a flipped, +0x88 / +0x8c the volume it goes with and that task's id, +0x90 the
+  fade, +0xa0 the eased long axis, +0xf0 the matrix).  Its depth test uses the camera depth, column 3 of the product `+0x448`
+  points at while the frame is made: the newest frame's camera, which in a save state is the buffer the effects' records stand
+  on (`fx_camera`), not the picture's [C state, 2026-12-22: every drawn volume of 42 states; corrected: "the product `+0x448`
+  points at is two frames old in a state saved before the frame's camera update"].  **A subtracting volume goes with the volume
+  made just before it** [C code + state, 2026-12-22]: FUN_001fb3a8 keeps the task before a 0x42 one when it is a volume too
+  (+0x88, its id +0x8c), and FUN_001f9eb0 hides it, without a step of its eased values, while that one is gone, not drawn, or
+  was dropped (`+0x2c` -1) when it was drawn last; so Tira's ring goes on the frame after her blade's volume comes too near the
+  camera, instead of darkening its own patch (states `strong_001072_d10`, `001388_d2`; the other three with a ring draw both).  A pixel inside two volumes is darkened once (the mask is a
   union) [C state 532]; a subtracting volume (a negative bone record, Tira's ring of resource 0x23) counts -1 (below) and so
   carves its part out of one adding volume, while alone it wraps to level 15 and darkens [C state 232 of `states3`, 2026-11-28:
   on the picture's frame's mask buffer the 84 inner fighter pixels where one adding volume and the ring hold the point read
@@ -119,12 +125,15 @@ This document describes *what the engine does* so the remake can reproduce the l
   of sections 1 / 2 and the alpha-tested ones' holes too and no back faces: not measured again, formats/model.md 2.2 "Draw sections"): state 532's fighter pixels of
   those rows agree on 0.986 of 846 (the count equal on 0.975), state 1003's on 0.863 of 3682 (0.812): the port darkens 462
   pixels the game leaves white, 403 of them inside one volume of side 1 (kind 2, at (0.48, 0.30, 1.63)) that both darken
-  on 525 others, so that volume ends sooner in the game [open]; other array ages and shifts of the mask by up to 3 pixels
+  on 525 others, so that volume ends sooner in the game [open; measured with the camera of the wrong frame for the newest step,
+  above, and the state is gone]; other array ages and shifts of the mask by up to 3 pixels
   agree less.
   **Checked against the game** [C state, 2026-11-27]: in twelve PCSX2x6 save states of the attract (`tools/state_capture.py`,
   `remake/tests/test_shadow_volumes.gd` with `SC3_SHADOW_STATES`) every one of the 36 volumes of each state matches the port's
   build (fields equal) and each drawn one's matrix equals the port's to 1.4e-6 on the fighters' current matrix arrays and the
-  render context's current camera; ChkLand's directions equal `DAT_0042e0c0`.  So do the six states of `work/captures/states3`
+  render context's current camera; ChkLand's directions equal `DAT_0042e0c0`.  **On the 42 states of 2026-12-22** (18 stages
+  and 8 strong hits, `motion-commands.md` 5 "Results") all volumes match, the drawn ones to 2.9e-6 on the newest frame's
+  camera (on the picture's, 10 states had 34 volumes up to 1.12 m off where the camera cuts them), the hidden ones hidden.  So do the six states of `work/captures/states3`
   (Tira against Tira on stage 20, `state_capture.py capture --fighters 0x23,0x23 --force 20`), each with the two rings of
   resource 0x23 (kind 2, slot 23, ALPHA 0x42); on 232's picture frame the port's level (each volume on the previous array,
   drawn last over the blended layers) equals the mask buffer's on 0.946 of the 8756 fighter pixels of rows 320 .. 447 and the
@@ -142,9 +151,12 @@ This document describes *what the engine does* so the remake can reproduce the l
   darkening it where the opaque scene behind it is 11.88 and 0.987, 532 P2 6.12 and 6.11.  The port darkens where the opaque
   scene is: End comes after every fighter draw and its mask is the z buffer's, which the fighters' blended draws do not change
   [C state, the twelve save states, 2026-11-27, `tools/model_list.py`; corrected: "the fighters' ZBUF for these draws is not
-  decoded", L]: the blended materials of the fighters' draw sections 1 / 2 are drawn in buffer set 1, after the stage, under
-  ZBUF_1 with ZMSK 1, and End follows set 1 (`formats/model.md` 2.2 "Draw sections"); a section-0 blend (Rock's face) writes z
-  with the opaque scene, so its own point decides, which the port's depth pre-pass gives it (`FighterLight.shader`).
+  decoded", L]: the blended materials of the fighters' draw section 1 are drawn in buffer set 1, after the stage, under
+  ZBUF_1 with ZMSK 1, and End, in the last piece of the GIF list, follows set 1 [C code + C state, 2026-12-22]; **section 2 and the effects
+  go out after End**, in the ordering table, and take no shadow (`formats/model.md` 2.2 "The frame's three lists") [corrected
+  2026-12-22: "sections 1 / 2", the port darkened section 2 as well]; a section-0 blend (Rock's face) writes z
+  with the opaque scene, so its own point decides, which the port's depth pre-pass gives it (`FighterLight.shader`); a stage's
+  section-0 blend the same (`StageShade.OWN_BLEND_SHADE`, `stage-geometry.md` 3.2 "Draw sections") [2026-12-22].
   **Port**: `engine/shadow_volumes.gd` (`ShadowVolumes`: the records `extras.sc3_shadow_volumes` of `tools/shadow_volumes.py`,
   ChkLand, the volumes, the colour) and `engine/shadow_pass.gd` (`ShadowPass`: one screen pass after the opaque scene, a pixel's
   depth point tested against the volumes' prisms, darkened by (S - D) A / 128 + D in the frame buffer's gamma values); the
@@ -230,7 +242,9 @@ rates and clamps the pitch; FUN_00133090 puts the eye at `target - d (sin y cos(
 
 **GameCamera** (init FUN_00228cf8, update FUN_002291d8 -> FUN_00132b20; all rates 1): it orders the fighters left / right as the
 camera root's eye sees them (FUN_00229090, FUN_0022ca98), follows each one's camera point +0x3d70 at the rates +0x2e0 / +0x2e4
-(rising by 0.1 a frame while anything moves, falling by 0.0765), aims at their midpoint (eased by +0x1e0 / +0x1e8 that grow by
+(rising by 0.1 a frame while anything moves, falling by 0.0765; while the low byte of DAT_003995a0, the count of every 16th VSync, is
+0, for 256 VSyncs out of 4,096, as if something moved [C code + capture: the count equals VSync >> 4 on 52 frames of `camera_bout2.json`, and beside two standing fighters a save state has the rate 0;
+corrected 2026-12-22: the port left the count at 0, so its camera always followed at the full rate, beside standing fighters too]), aims at their midpoint (eased by +0x1e0 / +0x1e8 that grow by
 0.02 a frame up to 0.375 while it lags more than 0.03), sets the distance goal `max(3.2 x the larger fighter scale +0x1544,
 (gap + sin(1/4 - gap / 28) under 7 m) x 1.3078) x min(scale, 1.02)` within `[3.765 scale, 10.765]` (18.765 / 30 while battle rule 71 /
 79 is on for either side, `formats/stage-geometry.md` 6 [corrected 2026-11-22: not cabinet zoom bits]; rule 71 also keeps the follow
@@ -239,16 +253,22 @@ target height `1.08 + (gap - 3)^2 / 4.5^2 + 0.2 x height spread + max(min(height
 `clamp((gap - 4) / 5 x 0.8, 0, 0.8)`; the yaw turns toward the fighters' line seen side on (`atan2(dx, dz) - 1/4`) by at
 most a speed that grows by 1/180 turn a frame up to 1/45, `(|diff| - 0.05)^2 x 6` a frame; a fighter's +0x23a2 starts a slow
 swing around; the pitch `0.00765 - atan2(0.8 height spread, distance) / turn` (max 0.001) eased, plus the ring-edge levels'
-pull-up (DAT_00425d98[side]), at least -0.0765; the eye is kept 0.765 above the floor. Ported: `remake/engine/bout_camera.gd`
+pull-up (DAT_00425d98[side], read only while a stage's collision table is loaded, DAT_00425b59), at least -0.0765; the eye is kept 0.765 above the floor. Ported: `remake/engine/bout_camera.gd`
 (`BoutCamera`, `tests/test_bout_camera.gd`), the viewer's `--camera=bout` (the bout's other fighter as P2;
 `docs/samples/remake/viewer_0008_stage0102_orbit_vs_bout_camera.png`: the viewer's orbit and the GameCamera).
-**Checked against the game** [C capture]: `tools/camera_capture.py --only-game` (`camera_bout1.json`, 301 bout frames of four
-attract rounds): from each frame's camera object, fighters and globals one update gives the next frame's object in 59 of 60
-in-bout pairs within 1e-4 (target, angles, distance, the smoothed values, the follow rates and points; the other pair spans two
-camera updates, whose middle inputs the capture lacks: the camera ticks out of phase with the P1 counter like the stage), and
-FUN_00133090 gives the captured eye in all 176 clean frames. Not matched: the first counters of a round (P1's counter restarts;
-between counters 0 and 1 the rates +0x1e0 / +0x1e8 fall from 0.375 to 0.02 - 0.04 although no update of the port does that:
-the director re-activates the camera there, FUN_00227068 -> the init through the vtable +0xd8 [L], with a step not found);
+**Checked against the game** [C capture, 2026-12-22]: `tools/camera_capture.py --only-game --vsync` (`camera_rounds1.json`: the frames
+of the attract in which this camera has the weight, one bout's start among them): from each frame's camera object, fighters and
+globals the port gives the next frame's object in all 289 pairs within 1e-6 (target, angles, distance, the smoothed values, the
+follow rates and points; 286 of them by one update, 3 at the bout's start as below; 2 more pairs left out, the object read in the
+middle of its update), and FUN_00133090 gives the captured eye in all 1,204 clean frames.  **A bout's start**: P1's counter stands
+at 0 for 25 VSyncs while the fighters are set up, and the camera runs on; on the sixth of them the director has started it anew
+(FUN_00227068 -> the init through the vtable +0xd8) and stepped it once; on two frames the fighters are placed after the camera's
+step, which saw them where they stood before.  The camera also runs without weight under the
+attract's showcase, so `camera_director3.json` / `camera_director4.json` (3.2) hold it in whole fights: 5,115 of 5,115 steps equal, the
+fighters' order on the screen taken from the eye the frame before left.  The course +0x44 is the smoothed +0x124 folded into one turn;
+the smoothed one counts whole turns on.  [corrected: "between counters 0 and 1 the rates fall ... with a step not found" L: a capture that steps on that
+counter leaves these frames out; and "59 of 60 pairs", the last spanning two updates: the test ran three, its two went on from
+the state its first try had written];
 of the director's other cameras the attract's showcase, follow and record slots are ported and checked, the throw camera (its
 track player for the moves' camera keys) and the blend between sub-cameras ported from the code only (3.2); its intro / stare
 cameras and its mode switches are not.
@@ -303,8 +323,8 @@ on unweighted). A command 47 still goes through case 5, which writes the mode wo
 FUN_0021a5f0 arms the throw slot; in the attract it does not (DAT_00419d1c), so slot 3 stays the showcase with the mode word 4
 [C capture: phase 2 frame 403 of the first bout]. Ported: `ThrowCamera.showcase_start`, `CameraDirector.showcase_init`, the
 requests in `AttractDirector.REQUESTS`, the viewer's `BoutCameras._start_camera`; checked on `camera_director2.json`
-(`test_camera_director.gd`): the four starts of the capture (phase 1 / 2 of both bouts; the counter-0 samples read torn, so each
-is rebuilt from the last clean sample before it and stepped once) equal the game's slot and camera fields and weights.
+and, 2026-12-22, `camera_director3.json` / `camera_director4.json` (`test_camera_director.gd`): the six starts these two hold (phases
+1 / 2, three each; each rebuilt from the last clean sample before it) equal the game's slot and camera fields and weights.
 
 **Type 5, the follow slot** (FUN_0021b138, on sub-camera 7): +0x20..+0x28 move 0.2 of the way toward the fighters' midpoint on
 each axis lagging by more than 0.05; with +0x18 the camera's pitch is clamped to [0.005, 0.125] and +0x24 to [0.05, 3]; with
@@ -488,7 +508,12 @@ table, sub-cameras, fighters and globals, the showcase slot then its camera's ba
 other 18 are reads torn across a tick and the director re-creating the slot when the request changes (its target restarts
 from 0). The follow slot: 1,840 of 1,848 steps. A second capture with the fighters' side / opponent words
 (`camera_director2.json`, 3,500 frames): the showcase 3,183 of 3,224 steps, the follow slot 1,503 of 1,526, the record camera
-(slot then camera) 882 of 884. The viewer's `--camera=bout` runs the bout's cameras as mode 4 sets them (`ThrowCamera.setup_bout`, the MotionCamera at
+(slot then camera) 882 of 884.  **Every step equal** (2026-12-22, `--director --settle --delay 0.006`:
+the slots, cameras and fighters read twice, a frame kept only when nothing changed between; `camera_director3.json` / `camera_director4.json`,
+7,270 clean frames): the showcase 4,853 of 4,853 steps and 13 new shots (their random draws), the follow slot 3,152 of
+3,152, the record camera 689 of 689, the screen sides 7,614 of 7,614. The steps off in the older captures were samples read before
+their own frame's update: the next pair then holds two updates, the first of them on the first sample's fighters
+(`test_camera_director.gd` `STEPS`), and mixed reads. The viewer's `--camera=bout` runs the bout's cameras as mode 4 sets them (`ThrowCamera.setup_bout`, the MotionCamera at
 weight 0)
 through the blend, the VM's command 47 starts the throw camera, the fighter's camera sets come from `extras.sc3_kh11.cameras`
 and the MotionCamera's eye keeps above the stage floor under it (FUN_0022acb0: FUN_001c28d8 in mode 1, ring-out skipped and water
@@ -502,8 +527,9 @@ reduced to the view and level-across axes [L]; the round start (mode 2, the Star
 (slot types 11 / 7 / 9, the StayCamera) are ported from the code; the stage intro (mode 1, type 3) and the panorama (mode 0xd,
 type 13) are ported (the a4 camera tracks K + 1 / K + 3 as track format 0, `formats/stage-geometry.md` 7; equal to the files
 frame by frame), and so are the "great" cameras of mode 3 (code only; their weights checked on a capture, phase 1 above).
-Not ported: FUN_002252d0's transform of format-1 keys by the render context's matrix (DAT_00398a08 +0x414) and the view
-matrix FUN_00132138. Unchecked: the throw camera and the blend (code only: a capture needs a played throw).
+The tracks' transform by the render context's matrix (DAT_00398a08 +0x414; FUN_00225870 for format 0, FUN_002252d0 for format 1) runs where
+the file asks for it (`ThrowCamera.scene_inverse`, 2026-12-22; `formats/stage-geometry.md` 7 "The tracks that move with the stage"). Not
+ported: the view matrix FUN_00132138. Unchecked: the throw camera and the blend (code only: a capture needs a played throw).
 
 ### 3.3 The screen fades (2026-11-24) [C code; B03 addresses (scene code A10 = B03 - 0x40, data A10 = B03 + 0x600); not compared with a capture]
 
@@ -753,9 +779,10 @@ linear values", which `remake/README.md` listed as a limitation and `stage-geome
 Left as they are [L]: Godot's float buffer clamps once at the decode where the GS clamps each blend at 255 (a mix over an
 added layer brighter than 255; Forward+'s 3D buffer is RGBA16F and a spatial shader cannot see its blend's result, so only a
 UNORM target clamps each blend, and the Mobile renderer's RGB10_A2 keeps 2 alpha bits where the env passes blend by the
-frame's alpha, `StageTex.AD_BASE` [port]); the 2D layers (the HUD, the lens flares) draw into Godot's 8-bit sRGB 2D buffer, the
+frame's alpha, `StageTex.AD_BASE` [port]), but for the clamp at 0 of the stages' subtracting layers, `StageUnder`
+(`stage-geometry.md` 4.1 "Layers that read the frame") [port, 2026-12-22]; the 2D layers (the HUD, the lens flares) draw into Godot's 8-bit sRGB 2D buffer, the
 frame's encoded values, as the GS's sprites do; the stage glow (`engine/stage_glow.gd`) and the haze run on the frame
-buffer's values before the decoding (`GammaFrame.add_before`); `--light=off` keeps Godot's lit materials and no `GammaFrame`.  **The scene's buffer** [C code + state, 2026-11-28]: the
+buffer's values before the decoding (`GammaFrame.add_before`); `--light=off` draws the same shaders under a light of the port's own (`root-a4.md` 4.1).  **The scene's buffer** [C code + state, 2026-11-28]: the
 GS draws the scene into FBP 0 as **PSMCT32** (FRAME_1 0xa0000, DTHE 0), so its blends mix 8-bit values like the port's frame;
 only the frame's end copies it once into the displayed buffer FBP 0x8c (PSMCT16, DTHE 1; `stage-geometry.md` 4.1 "Frame
 background"), whose dither and 5-bit rounding the port leaves out (the state comparisons cap its colours at 248 instead).  The

@@ -9,6 +9,7 @@ import os
 import struct
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sprite_capture as C  # noqa: E402
@@ -143,6 +144,44 @@ class PoolTests(unittest.TestCase):
             struct.pack_into('<I', p, o + C.T_UPDATE, up)
         t = C.live_effects(bytes(p), BASE, (by_vtable, by_update))
         self.assertEqual([((a - BASE) // C.TASK_SIZE, k) for a, k, _ in t], [(2, 'light'), (7, 'wave_down')])
+
+    def test_command_effects(self):
+        self.assertEqual(set(C.DATA_KINDS) - set(C.COMMAND_EFFECTS.values()), set())
+        self.assertEqual(len(set(C.COMMAND_EFFECTS.values())), len(C.COMMAND_EFFECTS))          # a name a class
+
+    def test_calls_of_no_pack(self):
+        self.assertEqual(C.parse_calls('5007,0,0x3c00,-16384;5009,1,0x4000'), [(5007, 0, 0x3c00, -16384), (5009, 1, 0x4000)])
+        self.assertEqual(C.parse_calls(''), [])
+
+    def test_a_booting_game_has_no_pool_yet(self):
+        # regression: a capture started with the emulator read the manager as 0 and took 400 s of no frames at 0x1a0
+        reads = iter([bytes(4), bytes(4), struct.pack('<I', 0x786c00)])
+        with mock.patch.object(C, 'read', lambda *_: next(reads)), mock.patch.object(C.time, 'sleep'):
+            self.assertEqual(C.wait_manager(None, 0x4659a8, 5.0), 0x786c00)
+        with mock.patch.object(C, 'read', lambda *_: bytes(4)), mock.patch.object(C.time, 'sleep'):
+            self.assertRaises(TimeoutError, C.wait_manager, None, 0x4659a8, -1.0)
+
+    def test_one_state(self):
+        t = task(0)
+        struct.pack_into('<I', t, C.T_SERIAL, 5)
+        struct.pack_into('<I', t, C.PIECE_DATA, 0x100)
+        moved = bytearray(t)
+        struct.pack_into('<f', moved, 0xc0, 1.0)
+        self.assertTrue(C.one_state(t, moved, moved, [C.PIECE_DATA]))                         # stepped before the second read
+        self.assertFalse(C.one_state(t, t, moved, [C.PIECE_DATA]))                            # stepped around its data
+        for o, v in ((C.T_SERIAL, 6), (C.T_VTABLE, 7), (C.PIECE_DATA, 0x200)):                  # another task or its data elsewhere
+            other = bytearray(t)
+            struct.pack_into('<I', other, o, v)
+            self.assertFalse(C.one_state(t, other, other, [C.PIECE_DATA]))
+
+    def test_command_tasks(self):
+        def read(serial, torn=False):
+            t = task(0)
+            struct.pack_into('<I', t, C.T_SERIAL, serial)
+            return dict(addr=0x10, kind='star', bytes=base64.b64encode(t).decode(), torn=torn, data=[])
+        cap = dict(frames=[dict(effects=[read(1)]), dict(effects=[read(1, True)]), dict(effects=[read(1), read(2)])])
+        runs = C.command_tasks(cap)
+        self.assertEqual({k: [i for i, _, _ in r] for k, r in runs.items()}, {(0x10, 1): [0, 2], (0x10, 2): [2]})
 
 
 if __name__ == '__main__':

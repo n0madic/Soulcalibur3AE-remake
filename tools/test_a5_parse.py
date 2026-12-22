@@ -89,6 +89,20 @@ class SkinningTests(unittest.TestCase):
         _, residual = A.bind_pose(model)
         self.assertLess(residual, 1e-6)
 
+    def test_weapon_bind_keeps_the_table_unless_the_skin_denies_it(self):
+        # regression: Night Terror's wings (0592 .. 0597) are skinned in a bent pose; under the bone table's straight one the
+        # influences of a vertex lay up to 1.9 m apart
+        model, B, _ = synthetic_model()
+        self.assertGreater(A.skin_residual(model, A.bind_world(model.bones)), 0.01)
+        self.assertLess(A.skin_residual(model, A.weapon_bind(model)), 1e-9)
+        # a skin that agrees with the table keeps the table bit for bit, also where it leaves a bone's frame open
+        for d in model.draws:
+            for pk in d['skinned']:
+                for v in pk['verts']:
+                    v['parts'] = v['parts'][:1]
+        for got, want in zip(A.weapon_bind(model), A.bind_world(model.bones)):
+            np.testing.assert_array_equal(got, want)
+
     def test_rest_rotations_keep_the_authoring_pose(self):
         # regression: bones a clip does not animate (fingers, face, cloth) were posed with identity rotations
         model, B, _ = synthetic_model()
@@ -278,6 +292,63 @@ class NodeRecordTests(unittest.TestCase):
     def test_record_without_a_program(self):
         c, h, tuple_pos = self.blob(False)
         self.assertEqual(A.node_record(c, h, tuple_pos), (5, None))
+
+
+class ModelAnimTests(unittest.TestCase):
+    """The animation records of a model's own `(0x12, anim)` tuple and the draws whose node program reads them (model.md 3.2):
+    Yoshimitsu's gears turn, 0098's / 0100's / 0102's layers and eight weapons flicker.  Regression: neither ran."""
+
+    @staticmethod
+    def blob(*records):
+        c = bytearray(0x400)
+        struct.pack_into('<II', c, 0x100, A.XF_ANIM, 0x200)
+        struct.pack_into('<II', c, 0x108, A.XF_NODE, 0)
+        struct.pack_into('<II', c, 0x110, A.XF_PROGRAM, 0x380)
+        struct.pack_into('<II', c, 0x118, A.XF_WEIGHT, 0)
+        struct.pack_into('<II', c, 0x120, A.XF_NODE, 0)                      # a node without a program
+        struct.pack_into('<II', c, 0x128, A.XF_WEIGHT, 0)
+        p = 0x200 + A.ANIM_HEADER
+        for op, ch, jitter, floats in records:
+            struct.pack_into('<BBBB%df' % len(floats), c, p, op, ch, 0, jitter, *floats)
+            p += A.ANIM_RECORD[op]
+        struct.pack_into('<IIII', c, 0x180, 4, 0x11c, 0xb, 0x300)           # (4, the first node's weight word) (0xb, list)
+        struct.pack_into('<IIII', c, 0x190, 4, 0x12c, 0xb, 0x320)
+        w = [0] * 20
+        w[A.XF_STREAM], w[A.DRAW_STREAM] = 0x100, 0x180
+        return bytes(c), dict(words=w, node_start=0x100, node_end=0x400)
+
+    def test_records_and_the_nodes_that_read_them(self):
+        c, h = self.blob((A.ANIM_ROTATION, 2, 0, (0.5, 0.25)), (A.ANIM_FLICKER, 1, 0, (0.2, 0.1, 3.0)), (A.ANIM_FADE, 3, 0, ()))
+        anim = A.model_anim(c, h)
+        self.assertEqual({k: {ch: [round(x, 5) for x in r.values()] for ch, r in v.items()} for k, v in anim.items()},
+                         dict(matrices={2: [0.5, 0.25]}, floats={1: [0.2, 0.1, 3.0]}))
+        with self.assertRaises(A.ModelError):
+            A.model_anim(*self.blob((A.ANIM_ROTATION, 2, 1, (0.5, 0.25))))      # a jittering one: none in the a5 models
+        with self.assertRaises(A.ModelError):
+            A.model_anim(*self.blob((1, 0, 0, (0.0,))))
+        model = cast(Any, types.SimpleNamespace(anim=anim))
+        gear = dict(modifier=[[A.PROG_LOCAL_MATRIX, 0, 2, 0]])
+        flame = dict(modifier=[[A.PROG_MIN, 0, 1, 0]])
+        self.assertEqual(A.draw_spin(model, gear), (2, anim['matrices'][2]))
+        self.assertIsNone(A.draw_spin(model, flame))
+        self.assertEqual(A.draw_flicker(model, flame), anim['floats'][1])
+        self.assertIsNone(A.draw_flicker(model, gear))
+        self.assertIsNone(A.draw_flicker(model, dict(modifier=[[A.PROG_MIN, 1, 0, 0, 0x2c0]])))     # reads an address
+        self.assertIsNone(A.draw_flicker(model, dict(modifier=None)))
+
+    def test_programs_by_the_weight_words(self):
+        c, h = self.blob()
+        h['words'][A.XF_STREAM], h['words'][A.DRAW_STREAM] = 0x100, 0x80      # the draw stream first, as in the files
+        c = bytearray(c)
+        c[0x80:0xa0] = c[0x180:0x1a0]
+        h['node_start'] = 0x80
+        self.assertEqual(A.node_programs(bytes(c), h), {0x88: 0x380})
+
+
+class FogTests(unittest.TestCase):
+    def test_mode_bit_2_leaves_out_the_fog(self):
+        self.assertTrue(A.fogged(0x0b | 2 << 16 | 3 << 24))
+        self.assertFalse(A.fogged(0x0b | 2 << 16 | A.LIGHT_NO_FOG << 24))
 
 
 class SwingRecordTests(unittest.TestCase):

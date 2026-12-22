@@ -22,21 +22,20 @@ extends CompositorEffect
 ## pixels whose last draw had As >= AREF.  AREF 0 copies the whole frame (19 stages: every pixel counts as drawn at full alpha,
 ## `scene_alpha` 0x80); with an AREF the port keeps the GS's alpha writes (extras.sc3_glow_mask, tools/sc3_gltf.py `glow_masks`:
 ## the textured stage draws that write their alpha, by their TEST_1, `above`, with their raw alpha; above 0x80 (0428, 0488,
-## 0606, 0778, 0792) those whose alpha can reach AREF, up to 0x80 (0764's 40, `marks_all`) every one, and then the fighters' and
-## weapons' own draws too, `mark_model`): `mark` gives each of their drawn surfaces two alpha passes (`_instance`: child instances
-## sorted right after the mesh node, its triangles in reverse order under the stencil's first write), the first multiplies the
-## colour buffer's alpha by CLEAR_ALPHA (blend_mul, the RGB x 1), the second adds MARK + As (blend_add adds ALPHA squared, the
-## RGB nothing), As = At x Av >> 7, both only where the draw's alpha test passes (As > `above`): the last write wins, as in
-## the GS, also between the triangles of one draw.
-## PASS_SCENE reads a game pixel's alpha as `a - MARK` where the port pixel nearest its centre was written (a >= MARK_MIN), the
-## full alpha elsewhere, and pass 5 puts the written alphas back to 1.  The shadows' End sprite (docs/05 3 "Shadows") comes after
-## every draw and writes its alpha (the shadow colour's, below 0x80) wherever the volumes' mask is set: the write passes of
-## the draws before End (all but the fighters' draw sections 1 / 2) hold the mask (ShadowPass.mask_glsl) and write End's A
-## (min(w x 128, 255) of the shadow's channel weight w, ShadowPass sdw_alpha: 0764 79, 0428 57) where it is set; the later
-## ones write their own As (WRITE_OUT_LATE).  [C: 0428's pair, the glow's
-## spots end at P2's shadow; port: a draw without the passes (ALPHA_1 RGB_ONLY layers, the fighters' and the effects' blended
-## draws) scales a written alpha as Godot's blend does (x (1 - a) for a mix, + a squared for an add): the GS keeps it (RGB_ONLY)
-## or writes its own As]
+## 0606, 0778, 0792) those whose alpha can reach AREF, up to 0x80 (0764's 40, `marks_all`) every one; the fighters' and
+## weapons' own draws too, `mark_model`: their blends, with a low AREF all): `mark` gives each of their drawn surfaces two
+## alpha passes (`_instance`: child instances sorted right after the mesh node, its triangles in reverse order under the
+## stencil's first write), the first multiplies the colour buffer's alpha by CLEAR_ALPHA (blend_mul, the RGB x 1), the second
+## adds MARK + MARK_STEP x As (blend_add adds ALPHA squared, the RGB nothing), As = At x Av >> 7, both only where the draw's
+## alpha test passes (As > `above`): the last write wins, as in the GS, also between the triangles of one draw.
+## PASS_SCENE reads a game pixel's alpha as `(a - MARK) / MARK_STEP`, rounded, where the port pixel nearest its centre was
+## written (a >= MARK_MIN), the full alpha elsewhere, and pass 5 puts the written alphas back to 1.  The shadows' End sprite
+## (docs/05 3 "Shadows") comes after every draw and writes its alpha (the shadow colour's, below 0x80) wherever the volumes'
+## mask is set: the write passes of the draws before End (all but draw section 2, FighterLight.TABLE_SECTION) hold the mask
+## (ShadowPass.mask_glsl) and write End's A (min(w x 128, 255) of the shadow's channel weight w, ShadowPass sdw_alpha: 0764
+## 79, 0428 57) where it is set; the later ones write their own As (WRITE_OUT_LATE).  [C: 0428's pair, the glow's spots end
+## at P2's shadow; port: a draw without the passes (ALPHA_1 RGB_ONLY layers, the effects' draws) scales a written alpha as
+## Godot's blend does (x (1 - a) for a mix, + a squared for an add): the GS keeps it (RGB_ONLY) or writes its own As]
 ## The env passes (program 3, StageTex `env`) write As = At x Av >> 7 of their sphere map, Av 0x80 (a fighter's) or the node
 ## weight (a stage's): `mark_env` gives each pass whose env texture reaches AREF (its `glow`) the two passes at the same UV
 ## (StageTex.ENV_UV_GLSL), of the fighters' and weapons' (FighterRig.env_passes) and the stage's.  [C: 0606's save state holds
@@ -54,9 +53,11 @@ const QUARTER := Vector2i(160, 112)     # FBP 0x185 / 0x191, FBW 3
 const SHIFT_OFFSET := 8                 # FUN_00171420's offsets +8 / -8 (1/16 texel)
 enum { PASS_SCENE, PASS_COPY, PASS_SAMPLE, PASS_BLEND }
 const GROUP := 8
-const MARK := 256.0                     # the write pass's base: MARK + As (the fp16 alpha's step 0.25 up to 512)
+const MARK := 4096.0                    # the write pass's base: MARK + MARK_STEP x As
+const MARK_STEP := 16.0                 # one As: the fp16 alpha's step is 4 from 4096 to 8192, so what a layer that writes no
+										#   alpha in the game (ALPHA_1 RGB_ONLY) adds in Godot, its alpha squared (up to 1), is lost
 const MARK_MIN := MARK / 2.0            # a written pixel: the clear leaves a scene alpha (<= a few) and an earlier write below 1
-const CLEAR_ALPHA := 1.0 / 1024.0       # the clear pass's factor
+const CLEAR_ALPHA := 1.0 / 16384.0      # the clear pass's factor
 const PASS_NODE := "_glow_%d"           # an alpha pass's instance name after its mesh node's (`_instance`)
 const PASS_META := "glow_pass"          # an alpha pass's instance: its step after its mesh node (1 ..)
 const PASS_STEP := DrawLayers.STEP / 512.0  # m of sorting offset between two passes after a model's mesh node or layer:
@@ -110,7 +111,7 @@ void main() {
 	if (p.pass == 0) {
 		vec2 c = grid_point(px, p.src_size, p.dst_size);
 		float a = port_load(ivec2(floor(c + 0.5))).a;
-		imageStore(dst_image, px, vec4(grid_value(c), a >= MARK_MIN ? clamp(floor(a - MARK + 0.01), 0.0, 255.0) : float(p.alpha)));
+		imageStore(dst_image, px, vec4(grid_value(c), a >= MARK_MIN ? clamp(floor((a - MARK) / MARK_STEP + 0.5), 0.0, 255.0) : float(p.alpha)));
 	} else if (p.pass == 1) {
 		ivec4 s = gs_sample((px.x * 16 + 8) << 1, (px.y * 16 + 8) << 1);
 		imageStore(dst_image, px, s.a >= p.aref ? vec4(s) : vec4(0.0, 0.0, 0.0, 255.0));
@@ -192,7 +193,7 @@ vec3 grid_value(vec2 c) {
 ## The alpha write's passes (`mark`), drawn after their surface (`_instance`), where the descriptor's GS alpha At (the mask texture, raw)
 ## x the vertex alpha Av (COLOR.a, 1 = 0x80; a Cd x As material's COLOR.r, tools/sc3_gltf.py `colour_uv`) x the node's fade
 ## (ALPHA's start) >> 7 passes the draw's alpha test (As > `above`): the clear (CLEAR, blend_mul: the colour buffer's alpha x
-## CLEAR_ALPHA) and the write (WRITE, blend_add: + MARK + As; where the shadows' mask is set the End sprite's A, ShadowPass
+## CLEAR_ALPHA) and the write (WRITE, blend_add: + MARK + MARK_STEP x As; where the shadows' mask is set the End sprite's A, ShadowPass
 ## mask_glsl's sdw_alpha x 128, which End writes there after the draw, WRITE_OUT; a write after End its As alone,
 ## WRITE_OUT_LATE); the base pass's back-face rule and UV transform.
 const ALPHA_PASS_SHADER := """
@@ -209,13 +210,15 @@ uniform vec2 env_scale = vec2(1.0);
 uniform bool env_culled = false;
 uniform bool own_alpha = false;         // `mask` is the drawn texture itself (mark_model, a low AREF's env passes): its glb alpha
 										// min(2 At, 255) (tools/a2_gstx.decode_texture), At = (a + 1) >> 1 below 0x80, 0x80 at 255
-uniform float av_scale = 1.0;           // the vertex alphas' (FighterLight's `vertex_alpha_scale`)
+uniform float av_scale = 1.0;           // the vertex alphas' (FighterLight's `vertex_alpha_scale`, StageShade.ALPHA_SCALE)
 uniform int own_shift = 1;              // 0: a wide texture's glb alpha is At itself (FighterLight's `alpha_scale`)
 //LOD_GLSL
 //MASK_GLSL
 //ENV_UV_GLSL
 //COPLANAR_GLSL
 //BILLBOARD_GLSL
+//SKIN_NORMAL_GLSL
+//NODE_NORMAL_GLSL
 
 // A texel's GS alpha: the mask's raw value (R), or the drawn texture's from its glb alpha (`own_alpha`).
 int gs_texel(ivec2 p, int lv) {
@@ -250,7 +253,8 @@ float gs_mask(vec2 uv, float lod) {
 }
 
 void vertex() {
-	UV = env ? env_uv_of(NORMAL, UV2.x, MODEL_MATRIX, VIEW_MATRIX, env_scale) : UV * uv_scale.xy + uv_offset.xy;
+	UV = env ? env_uv_of(skin_normal(NORMAL, CUSTOM0.xyz, CUSTOM1, CUSTOM2), UV2.x, own_rows(CUSTOM0.xyz, CUSTOM1.xyz, CUSTOM2.xyz, MODEL_MATRIX),
+			VIEW_MATRIX, env_scale, textureSize(mask, 0)) : UV * uv_scale.xy + uv_offset.xy;
 	vec3 v = billboard ? billboard_vertex(VERTEX, CUSTOM0.xyz, MODEL_MATRIX, INV_VIEW_MATRIX) : VERTEX;   // a billboard node's
 	POSITION = coplanar_position(PROJECTION_MATRIX, MODELVIEW_MATRIX, v);   // over its draw: the GS's equal Z
 }
@@ -261,7 +265,7 @@ void fragment() {
 		discard;
 	}
 	float at = gs_mask(UV, gs_lod(-VERTEX.z, mip));
-	float av = env ? 1.0 : (av_in_rgb ? COLOR.r : COLOR.a * av_scale);
+	float av = env ? 1.0 : (av_in_rgb ? COLOR.r : COLOR.a) * av_scale;
 	float as_ = min(floor(at * av * ALPHA + 0.01), 255.0);
 	if (as_ <= above) {
 		discard;
@@ -273,8 +277,8 @@ const CLEAR_OUT := "ALBEDO = vec3(1.0);\n\tALPHA = CLEAR_ALPHA;"
 const STENCIL_WRITTEN := 2              # a pixel the draw's write pass wrote (`_instance`); FighterLight's mark is 1
 const STENCIL_CLEAR := "\nstencil_mode write, compare_always, 0;"
 const STENCIL_WRITE := "\nstencil_mode read, write, compare_not_equal, %d;" % STENCIL_WRITTEN
-const WRITE_OUT := "ALBEDO = vec3(0.0);\n\tALPHA = sqrt(MARK + (sdw_masked(SCREEN_UV, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX) ? floor(sdw_alpha * 128.0 + 0.5) : as_));"
-const WRITE_OUT_LATE := "ALBEDO = vec3(0.0);\n\tALPHA = sqrt(MARK + as_);"
+const WRITE_OUT := "ALBEDO = vec3(0.0);\n\tALPHA = sqrt(MARK + MARK_STEP * (sdw_masked(SCREEN_UV, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX) ? floor(sdw_alpha * 128.0 + 0.5) : as_));"
+const WRITE_OUT_LATE := "ALBEDO = vec3(0.0);\n\tALPHA = sqrt(MARK + MARK_STEP * as_);"
 
 var fix := 0
 var aref := 0
@@ -353,7 +357,7 @@ func marks_all() -> bool:
 ## Give the env passes of `tex` (StageTex: the stage's, or a fighter's and its weapon's, FighterRig.env_passes) whose env
 ## texture's alpha reaches AREF (their `glow`, tools/sc3_gltf.py env_glow), every one of them with a low AREF (`marks_all`: the
 ## texture's own alpha where it has no `glow`), the alpha passes at the pass's own UV; returns the count.
-## A pass of the fighters' later draw sections (1 / 2) comes after the shadows' End, so it marks under the shadows too.  After
+## A pass of draw section 2 goes out after the shadows' End (docs/05 3 "Shadows"), so it marks under the shadows too.  After
 ## the passes are bound (their render priorities set).
 func mark_env(tex: StageTex) -> int:
 	if tex == null or aref <= 0:
@@ -368,35 +372,40 @@ func mark_env(tex: StageTex) -> int:
 		if mt == null:
 			push_error("StageGlow: the glow mask of %s does not load" % e.material)
 			continue
-		var pair := _alpha_pair(e.shader, mt, sm0.get_shader_parameter("env_mip"), -1.0, int(e.section) == 0)
+		var pair := _alpha_pair(e.shader, mt, sm0.get_shader_parameter("env_mip"), -1.0, int(e.section) != FighterLight.TABLE_SECTION)
 		for sm in pair:
 			sm.set_shader_parameter("env", true)
 			sm.set_shader_parameter("env_scale", e.scale)
 			sm.set_shader_parameter("env_culled", e.culled)
 			sm.set_shader_parameter("own_alpha", g == null)
+			sm.set_shader_parameter("own_shift", 0 if e.get("alpha_scale", 1.0) > 1.0 else 1)   # its texture holds the GS's byte
 		marks.append({src = null, clear = pair[0], mask = pair[1], offset = Vector3.ZERO, reaches = true})
 		for sf in e.surfaces:
+			for sm in pair:
+				SkinNormals.give(sf[0], sf[1], sm)      # the pass's own sphere map UV
+				NodeNormals.give(sf[0], sf[1], sm)
 			_instance(sf[0], sf[1], pair)
 		n += 1
 	return n
 
 
-## With a low AREF (`marks_all`) give every lit surface of a fighter or weapon under `root` (`light`: its FighterLight, bound
-## for side `side`, 0 = P1, after DrawLayers.split) the alpha passes of its own texture (`own_alpha`; an untextured draw's white:
-## As = Av), the vertex alpha Av, the alpha test of an alpha-tested kind (MASK: As > its op's `above`, the fighters' TEST_1
-## 0x5002d, docs/formats/model.md 2.2) and every pixel otherwise (0x50000), in the render priority of the surface's draw
+## Give the lit surfaces of a fighter or weapon under `root` (`light`: its FighterLight, bound for side `side`, 0 = P1, after
+## DrawLayers.split), every one with a low AREF (`marks_all`), else the blended ones alone (an opaque surface's depth hides the
+## marks behind it, and its As passes no higher AREF), the alpha passes of its own texture (`own_alpha`; an untextured draw's white:
+## As = Av), the vertex alpha Av, the alpha test of a draw with one (As > its op's `above`, the fighters' TEST_1 0x5002d, a
+## blend's too, docs/formats/model.md 2.2) and every pixel otherwise (0x50000), in the render priority of the surface's draw
 ## section and model (FighterLight.priority: an opaque surface's passes after its model's REDRAW, before its layers, the stage's
 ## after them), its env passes by `mark_env`; returns the count of materials.  [C: 0764's pair, docs/formats/stage-geometry.md
 ## 3.1 "The masks": the game's glow fails on the fighters' pixels of the textures without an env pass, the env passes write
-## their sphere map's 0x80]
-## TODO: a blend's alpha test (its op's `above`: 0x5002d on many of sections 1 / 2) is not applied here: its pixels of As <= 2
-## are written, where the game keeps the alpha under them; 0764's pair was measured so (docs/formats/stage-geometry.md 3.1).
+## their sphere map's 0x80; 0428 with Abyss (state s0428_300): no glow under his dark aura, a blended billboard]
+## Regressions: the blended layers were marked with a low AREF alone, so 0428's floor glowed through the aura; a blend's test
+## was not applied, so its pixels of As <= 2 were written, where the game (AFAIL KEEP) keeps the alpha under them.
 func mark_model(root: Node, light: FighterLight, side: int) -> int:
-	if not marks_all() or light == null:
+	if aref <= 0 or light == null:
 		return 0
 	var drawn := {}
 	for m in light.mats:
-		if m.role == FighterLight.DRAW:
+		if m.role == FighterLight.DRAW and (marks_all() or not m.kind in [FighterLight.OPAQUE, FighterLight.MASK]):
 			drawn[m.sm] = m
 	var made := {}
 	_mark_model(root, drawn, made, side)
@@ -405,17 +414,17 @@ func mark_model(root: Node, light: FighterLight, side: int) -> int:
 
 func _mark_model(node: Node, drawn: Dictionary, made: Dictionary, side: int) -> void:
 	var mi := node as MeshInstance3D
-	if mi and mi.mesh and not mi.has_meta(PASS_META):
+	if mi and mi.mesh and not mi.has_meta(PASS_META) and not mi.has_meta(StageUnder.COPY_META):
 		for s in mi.mesh.get_surface_count():
 			var sm := mi.get_surface_override_material(s) as ShaderMaterial
 			if sm == null or not drawn.has(sm):
 				continue
 			if not made.has(sm):
 				var m: Dictionary = drawn[sm]
-				var above := float(m.op.get("above", -1)) if m.kind == FighterLight.MASK else -1.0
+				var above := float(m.op.get("above", -1))
 				var prio := FighterLight.priority(int(m.op.get("section", 0)), m.at == FighterLight.AT_BODY, side)
 				var pair := _alpha_pair(sm, sm.get_shader_parameter("tex"), sm.get_shader_parameter("mip"),
-						above, int(m.op.get("section", 0)) == 0, prio)
+						above, int(m.op.get("section", 0)) != FighterLight.TABLE_SECTION, prio)
 				for p in pair:
 					p.set_shader_parameter("own_alpha", true)
 					p.set_shader_parameter("own_shift", 0 if m.op.has("alpha_scale") else 1)
@@ -423,8 +432,8 @@ func _mark_model(node: Node, drawn: Dictionary, made: Dictionary, side: int) -> 
 					p.set_shader_parameter("av_scale", float(m.op.get("vertex_alpha_scale", 1.0)))
 					p.set_shader_parameter("billboard", FighterLight.billboard(m.op))   # placed as its draw
 				made[sm] = pair
-				marks.append({src = sm if m.op.has("uv") else null, clear = pair[0], mask = pair[1], offset = Vector3.ZERO,
-						reaches = true})   # src: an op-8 material (FighterLight.step_uv)
+				marks.append({src = sm if m.op.has("uv") or m.op.has("flicker") else null, clear = pair[0], mask = pair[1],
+						offset = Vector3.ZERO, reaches = true})   # src: a material FighterLight.step moves
 			mi.sorting_use_aabb_center = false       # the passes sort by the node's origin, as its layers (DrawLayers)
 			_instance(mi, s, made[sm])
 	for c in node.get_children():
@@ -446,7 +455,7 @@ static func mask_texture(t: Dictionary) -> ImageTexture:
 
 func _mark(node: Node, by_name: Dictionary, made: Dictionary) -> void:
 	var mi := node as MeshInstance3D
-	if mi and mi.mesh and not mi.has_meta(PASS_META):
+	if mi and mi.mesh and not mi.has_meta(PASS_META) and not mi.has_meta(StageUnder.COPY_META):
 		for s in mi.mesh.get_surface_count():
 			var src := mi.mesh.surface_get_material(s) as BaseMaterial3D
 			if src == null or not by_name.has(src.resource_name):
@@ -461,6 +470,8 @@ func _mark(node: Node, by_name: Dictionary, made: Dictionary) -> void:
 					sm.set_shader_parameter("uv_scale", src.uv1_scale)
 					sm.set_shader_parameter("uv_offset", src.uv1_offset)
 					sm.set_shader_parameter("av_in_rgb", src.blend_mode == BaseMaterial3D.BLEND_MODE_MUL)
+					sm.set_shader_parameter("av_scale", src.get_meta(StageShade.COLOUR_SCALE
+							if src.blend_mode == BaseMaterial3D.BLEND_MODE_MUL else StageShade.ALPHA_SCALE, 1.0))
 				made[drawn] = pair
 				marks.append({src = src, clear = pair[0], mask = pair[1], offset = src.uv1_offset, reaches = w.reaches})
 			_instance(mi, s, made[drawn])
@@ -584,14 +595,15 @@ static func _alpha_shader(clear: bool, stencil: bool, before_end := false) -> Sh
 				.replace("//LOD_GLSL", StageMips.GLSL) \
 				.replace("//MASK_GLSL", ShadowPass.mask_glsl() if shaded else "").replace("//ENV_UV_GLSL", StageTex.ENV_UV_GLSL) \
 				.replace(GsDepth.COPLANAR_TOKEN, GsDepth.COPLANAR_GLSL) \
-				.replace(FighterLight.BILLBOARD_TOKEN, FighterLight.BILLBOARD_GLSL) \
-				.replace("CLEAR_ALPHA", "%.8f" % CLEAR_ALPHA).replace("MARK", "%.1f" % MARK)
+				.replace(FighterLight.BILLBOARD_TOKEN, FighterLight.BILLBOARD_GLSL).replace(SkinNormals.TOKEN, SkinNormals.GLSL) \
+				.replace(NodeNormals.TOKEN, NodeNormals.GLSL) \
+				.replace("CLEAR_ALPHA", "%.10f" % CLEAR_ALPHA).replace("MARK_STEP", "%.1f" % MARK_STEP).replace("MARK", "%.1f" % MARK)
 		_shaders[key] = sh
 	return _shaders[key]
 
 
-## The source materials' UV offsets (op 8: StageTex's, FighterLight's `uv_offset`) into their mask passes and the pass instances
-## after their mesh nodes (`_follow`); every frame, after StageAnim's apply, StageTex's step and FighterLight.step_uv.
+## The source materials' UV offsets (op 8: StageTex's, FighterLight's `uv_offset`) and vertex alpha scales into their mask passes
+## and the pass instances after their mesh nodes (`_follow`); every frame, after StageAnim's apply, StageTex's and FighterLight's step.
 func sync() -> void:
 	for m in marks:
 		var src: Material = m.src
@@ -602,6 +614,10 @@ func sync() -> void:
 			m.offset = off
 			for sm in [m.clear, m.mask]:
 				(sm as ShaderMaterial).set_shader_parameter("uv_offset", m.offset)
+		var weight: Variant = (src as ShaderMaterial).get_shader_parameter("vertex_alpha_scale") if src is ShaderMaterial else null
+		if weight != null:                       # a fighter's flickering weight (FighterLight.step_flicker)
+			for sm in [m.clear, m.mask]:
+				(sm as ShaderMaterial).set_shader_parameter("av_scale", weight)
 	pass_nodes = pass_nodes.filter(func(p: Dictionary) -> bool: return is_instance_valid(p.source))   # a model left
 	for p in pass_nodes:
 		_follow(p)
@@ -699,7 +715,7 @@ func _ready_device() -> bool:
 	var src := RDShaderSource.new()
 	src.language = RenderingDevice.SHADER_LANGUAGE_GLSL
 	src.source_compute = SHADER.replace("//GS_GLSL", GS_GLSL).replace("MARK_MIN", "%.1f" % MARK_MIN) \
-			.replace("MARK", "%.1f" % MARK)
+			.replace("MARK_STEP", "%.1f" % MARK_STEP).replace("MARK", "%.1f" % MARK)
 	var spirv := _rd.shader_compile_spirv_from_source(src)
 	if spirv.compile_error_compute != "":
 		RenderCheck.fail("StageGlow shader: " + spirv.compile_error_compute)

@@ -44,6 +44,7 @@ Usage:
 """
 import base64
 import collections
+import colorsys
 import io
 import os
 import struct
@@ -77,12 +78,17 @@ def png_bytes(rgba):
     return b.getvalue()
 
 
+NO_NUMBER = 1e6                      # a vertex normal this long is one of `a5_parse.vu_numbers`' made ones
+
+
 def orient_triangles(pos, nrm, tris):
     """Counter-clockwise (glTF front) winding: flip every triangle whose geometric normal disagrees with the mean of its
     vertex normals.  The GS strips alternate the winding and their overall sense differs between strips, so the
-    `strip_triangles` order alone leaves part of a mesh inside out (dark facets with double-sided lighting)."""
+    `strip_triangles` order alone leaves part of a mesh inside out (dark facets with double-sided lighting).  A normal of no
+    number (`a5_parse.vu_numbers`) has no say."""
     if not len(tris):
         return tris
+    nrm = np.where(np.abs(nrm).max(axis=1, keepdims=True) < NO_NUMBER, nrm, 0.0)
     a, b, c = pos[tris[:, 0]], pos[tris[:, 1]], pos[tris[:, 2]]
     face = np.cross(b - a, c - a)
     vn = nrm[tris[:, 0]] + nrm[tris[:, 1]] + nrm[tris[:, 2]]
@@ -118,6 +124,26 @@ def billboard_packet(local, nrm, tris, wound, origin):
     return np.tile(np.asarray(origin, float), (len(local), 1)), tris, True, custom
 
 
+def skin_channels(nrm: np.ndarray, joints: np.ndarray, weights: np.ndarray) -> dict[str, np.ndarray]:
+    """The influences and the bind-pose normal of skinned vertices as texture coordinates (Godot's CUSTOM0 .. CUSTOM2), from which the
+    lit shaders sum the game's normal, sum(w_b R_b n), as long as it is (model.md 5.4; remake/engine/skin_normals.gd): Godot's own
+    skinning normalises it and hides the influences from the shaders.  TEXCOORD_2 / 3: the normal, 1; TEXCOORD_4 / 5: up to four
+    influences, 2 x joint + weight each (0: none); TEXCOORD_6 / 7: the other four, only where a vertex has them."""
+    own = np.hstack([nrm, np.ones((len(nrm), 1))])
+    packed = np.where(weights > 0, 2.0 * joints + weights, 0.0)
+    out = dict(TEXCOORD_2=own[:, :2], TEXCOORD_3=own[:, 2:], TEXCOORD_4=packed[:, :2], TEXCOORD_5=packed[:, 2:4])
+    if packed[:, 4:].any():
+        out.update(TEXCOORD_6=packed[:, 4:6], TEXCOORD_7=packed[:, 6:])
+    return out
+
+
+def normal_materials(g, mats: dict[Any, int], lit: dict[str, dict[str, Any]], env: list[dict[str, Any]]) -> set[int]:
+    """The materials (indices) of a model's draws whose micro-program reads the normal: the lit ones of programs 1 and 2 (6 .. 11
+    are their fog-less copies) and the env passes `env`."""
+    names = {k for k, op in lit.items() if op['program'] % a5.PROGRAM_NO_FOG in (1, 2)} | {e['material'] for e in env}
+    return {mi for mi in mats.values() if g.j['materials'][mi]['name'] in names}
+
+
 class _Batches:
     """Per-material vertex/index accumulation.  `in_order`: the primitives follow the first use of their key (the draw order of
     a stage node, a fighter or a weapon, which decides how their blended layers stack, `layer_keys`), else the keys sorted."""
@@ -131,11 +157,11 @@ class _Batches:
         return list(self.data) if self.in_order else sorted(self.data, key=str)
 
     def add(self, key, pos, nrm, uv, tris, joints=None, weights=None, col=None, uv2=None, wound=False, custom=None):
-        """`custom` (N x 4): the billboard packets' own positions (`billboard_packet`), written as TEXCOORD_2 / TEXCOORD_3 (Godot's
-        CUSTOM0); a key's draws all have it or none."""
+        """`custom` (N x 4 per channel): the billboard packets' own positions (`billboard_packet`) or a stage node's rest matrix
+        (`rest_channels`), written as TEXCOORD_2 / TEXCOORD_3 .. (Godot's CUSTOM0 ..); a key's draws all have it or none."""
         d = self.data.setdefault(key, dict(pos=[], nrm=[], uv=[], tris=[], joints=[], weights=[], col=[], uv2=[], custom=[], n=0))
         if custom is not None:
-            d['custom'].append(np.asarray(custom, float).reshape(-1, 4))
+            d['custom'].append(np.asarray(custom, float).reshape(len(pos), -1))
         base = d['n']
         d['pos'].append(np.asarray(pos, float).reshape(-1, 3))
         d['nrm'].append(np.asarray(nrm, float).reshape(-1, 3))
@@ -152,29 +178,31 @@ class _Batches:
             d['tris'].append((t if wound else orient_triangles(d['pos'][-1], d['nrm'][-1], t)) + base)
         d['n'] += len(d['pos'][-1])
 
-    def primitives(self, materials):
+    def primitives(self, materials, normals=frozenset()):
+        """`normals`: the materials (indices) whose skinned vertices carry `skin_channels` (`normal_materials`)."""
         out = []
         for key in self.keys():
             d = self.data[key]
             if not d['tris']:
                 continue
-            nrm = np.concatenate(d['nrm'])
-            ln = np.linalg.norm(nrm, axis=1, keepdims=True)
-            nrm = np.where(ln > 1e-12, nrm / np.maximum(ln, 1e-12), [0.0, 1.0, 0.0])
+            raw = np.concatenate(d['nrm'])
+            nrm, _ = unit_vectors(raw)
             attrs = {'POSITION': np.concatenate(d['pos']), 'NORMAL': nrm, 'TEXCOORD_0': np.concatenate(d['uv'])}
             if self.skinned:
                 J = np.concatenate(d['joints'])
                 W = np.concatenate(d['weights'])
                 attrs.update(JOINTS_0=J[:, :4], WEIGHTS_0=W[:, :4], JOINTS_1=J[:, 4:], WEIGHTS_1=W[:, 4:])
+                if materials.get(key) in normals:
+                    attrs.update(skin_channels(raw, J, W))
             if d['col'] and len(d['col']) == len(d['pos']):
                 attrs['COLOR_0'] = np.concatenate(d['col'])
             if d['uv2'] and len(d['uv2']) == len(d['pos']):
                 attrs['TEXCOORD_1'] = np.concatenate(d['uv2'])
             if d['custom']:
                 if len(d['custom']) != len(d['pos']):
-                    raise ValueError('batch %r mixes billboard and other draws' % (key,))
+                    raise ValueError('batch %r mixes draws with and without custom channels' % (key,))
                 C = np.concatenate(d['custom'])
-                attrs.update(TEXCOORD_2=C[:, :2], TEXCOORD_3=C[:, 2:])
+                attrs.update({'TEXCOORD_%d' % (2 + i): C[:, 2 * i:2 * i + 2] for i in range(C.shape[1] // 2)})
             out.append(dict(attributes=attrs, indices=np.concatenate(d['tris']), material=materials.get(key)))
         return out
 
@@ -242,8 +270,8 @@ def gs_rgba(rgba, mode):
 
 def gs_material_params(mode, ref):
     """(glTF alphaMode, material-name suffix, alphaCutoff) of a descriptor's GS state, `a4_parse.blend_state`'s (mode, ref):
-    Cs -> OPAQUE (MASK from ref on when the alpha test is on), (Cs-Cd)*As+Cd -> BLEND, Cs*As+Cd / Cd-Cs*As / Cd*As -> BLEND + suffix `__add` /
-    `__sub` / `__mul`, which glTF cannot express (remake/viewer/viewer.gd `apply_gs_blend` and remake/engine/fighter_light.gd map the
+    Cs -> OPAQUE (MASK from ref on when the alpha test is on), (Cs-Cd)*As+Cd -> BLEND, Cs*As+Cd / Cd-Cs*As / Cd*As / Cs+Cd*As -> BLEND +
+    suffix `__add` / `__sub` / `__mul` / `__over`, which glTF cannot express (remake/viewer/viewer.gd `apply_gs_blend` and remake/engine/fighter_light.gd map the
     suffix to Godot's blend modes)."""
     alpha = ('MASK' if ref is not None else 'OPAQUE') if mode == 'opaque' else 'BLEND'
     return alpha, '' if mode in ('opaque', 'blend') else '__' + mode, ref if ref is not None else 0.5
@@ -259,9 +287,7 @@ def mip_extras(tex1, levels):
 
 
 GS_ALPHA_C = 4                             # ALPHA_1 bits 4..5: C, the blend's factor (0 As, 1 Ad, 2 FIX)
-GS_ALPHA_D = 6                             # ALPHA_1 bits 6..7: D, the term added (0 Cs, 1 Cd, 2 zero)
 GS_C_AS, GS_C_AD = 0, 1                    # ALPHA_1 field C: the source / the destination alpha
-GS_D_CS = 0
 WIDE_ALPHA_SCALE = 255 / 128               # a wide texture's glb alpha (the GS's byte / 255) -> As in units of 0x80
 
 
@@ -269,10 +295,12 @@ def wide_alpha(t: dict[str, Any]) -> bool:
     """A texture whose texels go above the full alpha 0x80 and whose descriptor blends by them (ALPHA_1's C = As): the GS's
     As = At x Av >> 7 reaches 1.99 there, which the 0x80 -> 255 scaling of `a2_gstx.decode_texture` clips at 1.  Of the a5
     models' ordinary draws only Night Terror's additive wing flames (a5/0592 .. 0597 0x690) are such (model.md 2.2 "As above
-    1"); the env passes' sphere maps above 0x80 get the GS's byte from `env_materials` when their blend reads As (`env_blend`)."""
+    1"); the env passes' sphere maps above 0x80 get the GS's byte from `env_materials` when their blend reads As (`env_blend`).
+    Of the stages 17 have some (`stage_rgba`), the Cd x As ones among them, which brighten the frame there."""
     mode = a4_parse.blend_state(t.get('alpha'), t.get('test'))[0]
-    return (mode in ('blend', 'add', 'sub') and t.get('raw_alpha') is not None and int(t['raw_alpha'].max()) > GS_FULL_ALPHA
-            and (t['alpha'] >> GS_ALPHA_C) & 3 == 0)
+    if mode not in ('blend', 'add', 'sub', 'mul', 'over') or t.get('raw_alpha') is None or (t['alpha'] >> GS_ALPHA_C) & 3 != GS_C_AS:
+        return False
+    return max(int(a.max()) for a in [t['raw_alpha'], *(t.get('raw_frames') or [])]) > GS_FULL_ALPHA     # a flip-book's: any frame's
 
 
 def _with_alpha(rgba: np.ndarray, alpha: np.ndarray) -> np.ndarray:
@@ -291,13 +319,13 @@ def _materials(g, textures, prefix, states=(), mips=None, wide=None, above=None)
     alphas alone; exported without a material, Godot drew them with its default one, a pale opaque sheet over Siegfried's shins).
     `mips`: filled with descriptor pos -> `mip_extras` of the mip-mapped textures (a5/0086 and 0266 +0x2b10).  The glTF sampler
     follows TEX1 as a stage texture's does (`a2_gstx.samples_mips`): LINEAR for TEX1 0x61, the base level the GS reads, which
-    Godot's importer gives the material as `texture_filter` LINEAR (Godot's own materials, the viewer's --light=off; regression:
-    every sampler was LINEAR_MIPMAP_LINEAR, so they read Godot's generated levels, trilinear).  `wide`: filled
+    Godot's importer gives the material as `texture_filter` LINEAR (regression: every sampler was
+    LINEAR_MIPMAP_LINEAR).  `wide`: filled
     with the positions of the `wide_alpha` textures, whose glb alpha (their levels' too) is the GS's own byte (the runtime
     scales it by WIDE_ALPHA_SCALE, `light_keys`' `alpha_scale`).  `above`: filled with descriptor (or state) pos -> the alpha
     test's threshold (`a4_parse.alpha_write` of TEST_1: the pixels of As > it are drawn) of those whose test drops pixels, blended
     ones too, whose glTF material holds no cutoff (`light_keys`' `above`; an opaque one's alphaCutoff, (above + 1) / 128, is
-    the same test for Godot's own materials, the viewer's --light=off)."""
+    the same test)."""
     mats = {}
 
     def note_test(pos, test):
@@ -360,6 +388,21 @@ def _fighter_tree(g, bones, name, rest=None, extras=None, wscale=1.0):
         nodes[i] = g.node(nm, parent=body, translation=M[:3, 3], rotation=a5.mat_to_quat(M[:3, :3]),
                           scale=[wscale] * 3 if wscale != 1.0 else None)
     return root, motion, nodes
+
+
+def spin_joints(g, model, bnodes):
+    """A node per bone and matrix channel that turns draws of a fighter (`a5_parse.draw_spin`: Yoshimitsu's gears): a child of the
+    bone, at rest on it, that remake/viewer/fighter_rig.gd turns every drawn frame (extras.sc3_spin).  Returns ({(bone, channel):
+    node}, the extras entries [dict(bone = the node's name, speed, angle)], turns)."""
+    nodes, out = {}, []
+    for d in model.draws:
+        spin = a5.draw_spin(model, d)
+        if spin is None or d['bone'] not in bnodes or (d['bone'], spin[0]) in nodes:
+            continue
+        name = '%s_spin%d' % (model.bones[d['bone']]['name'], spin[0])
+        nodes[d['bone'], spin[0]] = g.node(name, parent=bnodes[d['bone']])
+        out.append(dict(bone=name, **spin[1]))
+    return nodes, out
 
 
 def weapon_model(char_chunks):
@@ -449,7 +492,8 @@ def light_keys(g, model, keys, mats, mips=None, wide=(), above=None):
     others that material's name (one copy of the levels per descriptor; StageMips.entry resolves it).  A draw after an op 8
     carries its animation and UV scale as `uv` (FighterLight.step_uv), a draw of a `wide` texture (`_materials`) `alpha_scale`,
     a draw of a billboard node (`a5_parse.is_billboard`) `billboard` (its vertices `billboard_packet`'s), a draw whose TEST_1
-    drops pixels (`above`, `_materials`) its threshold as `above`: the GS draws As > above (FighterLight.alpha_cutoff)."""
+    drops pixels (`above`, `_materials`) its threshold as `above`: the GS draws As > above (FighterLight.alpha_cutoff), a draw
+    of a node whose weight flickers the record as `flicker` (`a5_parse.draw_flicker`, FighterLight.step_flicker)."""
     tables = a5.shading_tables(model.blob)
     first, variants, out, new, owner = {}, {}, {}, dict(keys), {}
     for i, d in enumerate(model.draws):
@@ -465,6 +509,9 @@ def light_keys(g, model, keys, mats, mips=None, wide=(), above=None):
             op['alpha_scale'] = WIDE_ALPHA_SCALE
         if above and k in above:
             op['above'] = above[k]
+        flicker = a5.draw_flicker(model, d)
+        if flicker:                       # its node's weight flickers (model.md 3.2): the runtime scales its vertex alphas
+            op['flicker'] = flicker
         sig = repr(sorted(op.items()))
         if first.setdefault(k, sig) != sig:
             n = variants.setdefault(k, [])
@@ -533,13 +580,13 @@ def env_blend(t: dict[str, Any]) -> dict[str, bool]:
     4,922 env passes 4,687 are 0x58, 84 0x89, 84 0x09, 43 0x0a, 24 0x48 [C data]; another blend raises."""
     alpha = t.get('alpha')
     mode = a4_parse.blend_state(alpha, t.get('test'))[0]
-    if mode not in ('add', 'mul', 'opaque'):
+    if mode not in ('add', 'mul', 'over', 'opaque'):
         raise ValueError('env pass on descriptor %#x: ALPHA_1 %s (%s) has no env shader' % (t['pos'], alpha, mode))
     if alpha is None or mode == 'opaque':
         return dict(add=False, dest_alpha=False, mul=False, plus_cs=False, own_alpha=False)
-    c, d = (alpha >> GS_ALPHA_C) & 3, (alpha >> GS_ALPHA_D) & 3
-    return dict(add=mode == 'add', dest_alpha=mode == 'add' and c == GS_C_AD, mul=mode == 'mul',
-                plus_cs=mode == 'mul' and d == GS_D_CS, own_alpha=c == GS_C_AS)
+    c = (alpha >> GS_ALPHA_C) & 3
+    return dict(add=mode == 'add', dest_alpha=mode == 'add' and c == GS_C_AD, mul=mode in ('mul', 'over'),
+                plus_cs=mode == 'over', own_alpha=c == GS_C_AS)
 
 
 def env_materials(g, mats, keys, prefix, out, textures):
@@ -548,7 +595,7 @@ def env_materials(g, mats, keys, prefix, out, textures):
     destination alpha's source), UV scale, the blend of the pass's own descriptor (`env_blend` over `textures`, the model's
     decoded ones: `add`, `dest_alpha` C = Ad, `mul` Cd x As with `plus_cs`), `culled`: the back faces are not drawn,
     `section`: the draw stream section, `_s<n>` in the name when not 0, `glow`: the env texture's GS alpha when it goes above
-    the full alpha (`env_glow`).  A pass whose blend reads As samples a texture of its own, the descriptor's image name +
+    the full alpha (`env_glow`).  No `fog`: the game's loader takes it off every fighter and weapon draw (root-a4.md 4.2).  A pass whose blend reads As samples a texture of its own, the descriptor's image name +
     `_env`: its RGB with the GS's alpha byte, which the runtime scales by `alpha_scale` (the descriptor's material clips it at
     0x80 and, for Cd x As, holds the alpha in its RGB, `gs_rgba`), its sampler the descriptor's (`_materials`)."""
     by_pos = {t['pos']: t for t in textures}
@@ -566,7 +613,7 @@ def env_materials(g, mats, keys, prefix, out, textures):
                                         mips=a2_gstx.samples_mips(t.get('tex1', 0)))
             tex = own[key[1]]
         name = '%s_env_%x_%s%s%s' % (prefix, key[1], 'none' if key[2] is None else '%x' % key[2], '_c' if key[4] else '',
-                                     '_s%d' % key[5] if key[5] else '')
+                                       '_s%d' % key[5] if key[5] else '')
         mats[key] = g.material(name, tex)
         dest = b['dest_alpha'] and key[2] in mats
         e = dict(material=name, base=g.j['materials'][mats[key[2]]]['name'] if dest else None, base_env=False,
@@ -808,6 +855,10 @@ def fighter_gltf(char_bytes, name='fighter', voice_alt=None):
         ex['sc3_fingers'] = fingers
     joint_bones = sorted(bnodes)
     jidx = {b: k for k, b in enumerate(joint_bones)}
+    spin_nodes, spins = spin_joints(g, m, bnodes)
+    spin_idx = {key: len(joint_bones) + k for k, key in enumerate(spin_nodes)}
+    if spins:
+        ex['sc3_spin'] = spins
     nv = 0
     keys = env_keys(m)
     env_list = []
@@ -827,6 +878,8 @@ def fighter_gltf(char_bytes, name='fighter', voice_alt=None):
         if d['rigid'] and d['bone'] in jidx:
             M = B[d['bone']]
             billboard = a5.is_billboard(d)
+            spin = a5.draw_spin(m, d)
+            joint = spin_idx[d['bone'], spin[0]] if spin else jidx[d['bone']]
             for pk in d['rigid']:
                 k = len(pk['pos'])
                 local = np.asarray(pk['pos'], float)
@@ -834,7 +887,7 @@ def fighter_gltf(char_bytes, name='fighter', voice_alt=None):
                 pos = local @ M[:3, :3].T + M[:3, 3]
                 nrm = lnrm @ M[:3, :3].T
                 J = np.zeros((k, 8), int)
-                J[:, 0] = jidx[d['bone']]
+                J[:, 0] = joint
                 W = np.zeros((k, 8))
                 W[:, 0] = 1.0
                 T, wound = packet_triangles(d['entry'], pk)
@@ -845,8 +898,10 @@ def fighter_gltf(char_bytes, name='fighter', voice_alt=None):
                        col=_packet_colour(pk), uv2=np.tile([1.0, 0.0], (k, 1)), wound=wound, custom=custom)
                 nv += k
     scale_lit_colours(g, [bt], mats, lit)
-    skin = g.skin([bnodes[b] for b in joint_bones], [np.linalg.inv(B[b]) for b in joint_bones], name=name + '_skin')
-    g.node(name + '_mesh', parent=root, mesh=g.mesh(name + '_mesh', bt.primitives(mats)), skin=skin)
+    skin = g.skin([bnodes[b] for b in joint_bones] + list(spin_nodes.values()),
+                  [np.linalg.inv(B[b]) for b in joint_bones + [b for b, _ in spin_nodes]], name=name + '_skin')
+    g.node(name + '_mesh', parent=root, mesh=g.mesh(name + '_mesh', bt.primitives(mats, normal_materials(g, mats, lit, env_list))),
+           skin=skin)
     info: dict[str, Any] = dict(bind_residual=residual, vertices=nv, bones=len(joint_bones), springs=len(swing['springs']),
                                 colliders=len(swing['colliders']), weapon_scale=round(wscale, 5))
     if env_list:
@@ -860,9 +915,9 @@ def fighter_gltf(char_bytes, name='fighter', voice_alt=None):
 
 def weapon_gltf(weap_bytes, name='weapon'):
     """WEAP package -> (Gltf, info): a weapon a fighter can carry (the game's WPNMDL task loads one per fighter, docs/04 2.2.1).
-    The bones are nodes in the weapon's own bind pose (bone-table rest, model.md 5.5; the kind-1 roots at their rest too), the
+    The bones are nodes at their bone-table rest (model.md 5.5; the kind-1 roots at their rest too), the
     rigid parts `weapon_<bone>` children of the bone that draws them (vertices in its frame), the skinned part
-    `<name>_skinned` (if any) on a skin of all bones in the weapon's bind pose.  `extras.sc3_weapon` carries what the runtime
+    `<name>_skinned` (if any) on a skin of all bones in the pose it was authored in (`a5.weapon_bind`).  `extras.sc3_weapon` carries what the runtime
     attaches (remake/engine/weapon_attach.gd): `bones` (parents first: name, WEAP index `i`, `parent`, rest translation `t` and
     quaternion `q`, `slot` = the fighter slot 21..29 of a kind-1 bone), `rigid` ({node: bone}), `skinned` (the node), `swing`
     (`weapon_swing`), `mech` (model.md 5.8), `glare` (chunk 2's records, `a5.glare`, model.md 5.10), `hit_shapes` (base64, `weapon_hit_shapes`), `sound` (the SE bank name), `ik_mode`
@@ -870,7 +925,7 @@ def weapon_gltf(weap_bytes, name='weapon'):
     ch = split(weap_bytes)
     w = a5.Model(ch[0])
     g = Gltf()
-    Bw = a5.bind_world(w.bones)
+    Bw = a5.weapon_bind(w)
     valid = [b['i'] for b in w.bones if b['valid']]
     wmips = {}
     wtex = w.textures()
@@ -917,7 +972,7 @@ def weapon_gltf(weap_bytes, name='weapon'):
         rigid[nm] = w.bones[wi]['name']
     skin = g.skin([nodes[i] for i in valid], [np.linalg.inv(Bw[i]) for i in valid], name=name + '_skin')
     ex: dict[str, Any] = dict(bones=bones, rigid=rigid, swing=weapon_swing(w), ik_mode=a5.ik_mode(w))
-    prims = sb.primitives(wm)
+    prims = sb.primitives(wm, normal_materials(g, wm, lit, env_list))
     if prims:
         g.node(name + '_skinned', parent=root, mesh=g.mesh(name + '_skinned', prims), skin=skin)
         ex['skinned'] = name + '_skinned'
@@ -1321,9 +1376,17 @@ def motions_gltf(kh11_bytes, char_bytes, name='fighter', layer=None, common=None
     return g, st
 
 
-def stage_rgba(d, rgba=None):
-    """Texture pixels of stage descriptor d as the material samples them (`gs_rgba`)."""
-    return gs_rgba(d['rgba'] if rgba is None else rgba, d['blend'][0])
+def stage_rgba(d, rgba=None, raw=None):
+    """Texture pixels of stage descriptor d as the material samples them (`gs_rgba`): its own, or those of a mip level or a
+    flip-book frame `rgba` with the GS alphas `raw`.  A `wide_alpha` one's alpha is the GS's byte, which the runtime scales by
+    WIDE_ALPHA_SCALE (extras.sc3_stage_tex.texel_scales)."""
+    if rgba is None:
+        rgba, raw = d['rgba'], d.get('raw_alpha')
+    if wide_alpha(d):
+        if raw is None:
+            raise ValueError('stage texture +0x%x: no GS alpha of a frame' % d['pos'])
+        rgba = _with_alpha(rgba, raw)
+    return gs_rgba(rgba, d['blend'][0])
 
 
 def stage_material(g, k, d, tex=None, tag=''):
@@ -1407,8 +1470,8 @@ def glow_masks(st, descs, names) -> dict[str, Any] | None:
     reach AREF (an opaque draw that does not lies in front of what it covers: the depth test leaves no write behind it), each
     with its materials' names (`names[k]`: the base material and its UV-animated copies), its GS alpha's highest value `max`
     and that alpha (`raw_alpha`, before the 0x80 -> 255 scaling) as an 8-bit grey PNG, with its mip levels' (`raw_levels`)
-    when it has them.  The vertex alphas above 0x80 (0428's descriptor 32, clipped by the export) meet only texels of 255 [C
-    data, the five stages].  The env passes' copies of a descriptor carry theirs in sc3_stage_tex.env (`stage_tex_extras`),
+    when it has them.  The vertex alphas above 0x80 (0428's descriptor 32) go through `alpha_scales` as the material's do
+    and meet only texels of 255 here [C data, the five stages].  The env passes' copies of a descriptor carry theirs in sc3_stage_tex.env (`stage_tex_extras`),
     sampled at the pass's sphere-map UV.  An AREF at or below the full alpha (0764's 40: the floor's base, descriptor 0, is
     opaque with alphas 0 .. 64 under the additive layers of node 1, descriptors 1 (13 .. 122) .. 5 (0x80), the last of which
     wins) fails where the last write is below it, so every alpha-writing descriptor is a mask there (the runtime marks the
@@ -1451,27 +1514,42 @@ def stage_fx_extras(st, descs, by_pos) -> dict[str, Any]:
     return out
 
 
-def env_vectors(mesh, k, M):
-    """Sphere env map (VU1 program 3, stage-geometry.md 4.2): the vector the program maps, `(n + p * k) x Rn` with the node-local
-    normal n and position p, the env factor k of op 0xb and Rn = the rows of the node matrix M normalised (FUN_001023a8) ->
-    (unit direction, length) per vertex; the view rotation is applied at run time."""
-    R = np.asarray(M, float)[:3, :3]
-    R = R / np.linalg.norm(R, axis=1, keepdims=True)
-    e = (np.asarray(mesh['nrm'], float) + np.asarray(mesh['pos'], float) * np.asarray(k, float)) @ R
-    ln = np.linalg.norm(e, axis=1)
-    return np.where(ln[:, None] > 1e-12, e / np.maximum(ln, 1e-12)[:, None], [0.0, 1.0, 0.0]), ln
+def env_vectors(mesh, k):
+    """Sphere env map (VU1 program 3, stage-geometry.md 4.2): the vector the program maps, `n + p * k` in the node's frame, with the
+    packet's normal n and position p and the env factor k of op 0xb; the node's rows (`a4_parse.normal_rows`) and the view turn it."""
+    return np.asarray(mesh['nrm'], float) + np.asarray(mesh['pos'], float) * np.asarray(k, float)
+
+
+def unit_vectors(v: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(directions, lengths) of the vectors `v`; up for one of no length."""
+    ln = np.linalg.norm(v, axis=1)
+    return np.where(ln[:, None] > 1e-12, v / np.maximum(ln, 1e-12)[:, None], [0.0, 1.0, 0.0]), ln
+
+
+# A lit draw's normal length in the fraction of its light state (TEXCOORD_1.x): remake/engine/stage_shade.gd NORMAL_STEP / NORMAL_TOP
+NORMAL_STEP, NORMAL_TOP = 4.0, 2.5
+
+
+def rest_channels(M, n: int) -> np.ndarray:
+    """The rest matrix of a node for its `n` vertices, baked at it, as three custom channels (Godot's CUSTOM0 .. CUSTOM2): per row
+    of the 4x4 `M` its x, y, z and that component of the translation.  With them the shaders build the node's own rows and origin
+    from the runtime's `rest^-1 x world` (remake/engine/node_normals.gd)."""
+    M = np.asarray(M, float)
+    return np.tile(np.column_stack([M[:3, :3], M[3, :3]]).reshape(-1), (n, 1))
 
 
 def stage_tex_extras(g, st, descs, mats, uv_mats, env_mats=None) -> dict[str, Any]:
     """extras.sc3_stage_tex (remake/engine/stage_tex.gd, stage-geometry.md 4 / 5):
       uv         per UV-animated (descriptor, block): its own material, the op-8 mode / columns / floats, the bind's UV scale
                  in image units (the runtime sets uv1_offset = offset x scale), its draw node's glTF name and the block's op-6
-                 sphere (x, y, z, r in the node's frame; the runtime steps the block only while the sphere is in view)
+                 sphere (x, y, z, r in the node's frame; the runtime steps the block only while the sphere is in view), `table`
+                 for the blocks on the stage's UV table (`a4_parse.uv_table`), which steps every frame
       flipbooks  per animated descriptor with a counter: the names of its materials, the frames stacked top to bottom in one
                  PNG (`atlas`, base64), the frame size, and the counter (count, rate in frames / s, start frame)
       env        per env-mapped pass (VU1 program 3): its material, the env UV scale in image units, whether it blends by the
                  destination alpha (C = Ad) and the material of the pass drawn before it over the same packet (`base`, the
-                 destination alpha source; `base_env` when that pass is an env pass too); `glow` (`env_glow`) when the stage's
+                 destination alpha source; `base_env` when that pass is an env pass too), `fog` whether it takes the fog
+                 (`a5_parse.fogged`); `glow` (`env_glow`) when the stage's
                  glow has an AREF above 0x80 (`glow_aref`) that the env texture's alpha reaches [C: 0778's shards, the title's
                  glow spots, are env passes of descriptors 25 / 26]
       mips       per mip-mapped descriptor (TEX1 MXL > 0): the names of its materials (its own, its UV-animated blocks', its env
@@ -1479,17 +1557,20 @@ def stage_tex_extras(g, st, descs, mats, uv_mats, env_mats=None) -> dict[str, An
       tests      per blended descriptor with the alpha test: the names of its materials (as `mips`') and `above`, the threshold
                  (`a4_parse.alpha_write` of TEST_1: the pixels of As > it are drawn), which a glTF BLEND material does not hold
                  (an opaque one's is its alphaCutoff, `gs_material_params`)
-    `stage_gltf` adds `colour_scales` (`scale_bright_colours`): per material with vertex colours above 1 what COLOR_0 was divided by"""
+      texel_scales  per `wide_alpha` descriptor: the names of its materials (as `mips`') and what the runtime scales their
+                 texels' alphas by (the pictures hold the GS's byte)
+    `stage_gltf` adds `colour_scales` (`scale_bright_colours`): per material with vertex colours above 1 what COLOR_0 was divided
+    by, and `alpha_scales` (`scale_bright_alphas`) for its alphas, the env passes' too"""
     name = lambda i: g.j['materials'][i]['name']  # noqa: E731
     uv = [dict(material=name(i), mode=a['mode'], cols=a['cols'], values=a['values'], scale=list(sc), node=a['node'],
-               sphere=None if a['sphere'] is None else [float(x) for x in a['sphere']])
+               sphere=None if a['sphere'] is None else [float(x) for x in a['sphere']], table=a['table'])
           for (k, _), (i, a, sc) in sorted(uv_mats.items(), key=lambda e: e[1][0])]
     books = []
     for k, d in enumerate(descs):
         fb = (st.get('flipbooks') or {}).get(d['anim'])
         if k not in mats or fb is None:
             continue
-        atlas = np.concatenate([stage_rgba(d, f) for f in d['frames']], axis=0)
+        atlas = np.concatenate([stage_rgba(d, f, a) for f, a in zip(d['frames'], d['raw_frames'])], axis=0)
         books.append(dict(materials=[name(mats[k])] + [name(i) for (kk, _), (i, _a, _s) in sorted(uv_mats.items()) if kk == k],
                           width=d['w'], height=d['h'], count=fb['count'], rate=fb['rate'], frame=fb['frame'],
                           atlas=base64.b64encode(png_bytes(atlas)).decode('ascii')))
@@ -1505,16 +1586,20 @@ def stage_tex_extras(g, st, descs, mats, uv_mats, env_mats=None) -> dict[str, An
         """Every material of descriptor `k`: its own, its UV-animated blocks', its env passes'."""
         return [name(mats[k])] + [name(i) for (kk, _), (i, _a, _s) in sorted(uv_mats.items()) if kk == k] + \
             [name(i) for ek, (i, _e) in sorted((env_mats or {}).items(), key=lambda e: e[1][0]) if ek[1] == k]
-    mips, tests = [], []
+    mips, tests, no_z, wide = [], [], [], []
     for k, d in enumerate(descs):
         if k not in mats:
             continue
         if d.get('levels'):
-            mips.append(dict(materials=names(k), **mip_extras(d['tex1'], [stage_rgba(d, lv) for lv in d['levels']])))
+            mips.append(dict(materials=names(k), **mip_extras(d['tex1'], [stage_rgba(d, lv, a) for lv, a in zip(d['levels'], d['raw_levels'])])))
+        if wide_alpha(d):
+            wide.append(dict(materials=names(k), scale=WIDE_ALPHA_SCALE))
         above = a4_parse.alpha_write(d.get('test'))
         if above is not None and above >= 0 and d['blend'][0] != 'opaque':
             tests.append(dict(materials=names(k), above=above))
-    return dict(uv=uv, flipbooks=books, env=env, mips=mips, tests=tests)
+        if above is None and d['blend'][0] != 'opaque':
+            no_z += names(k)
+    return dict(uv=uv, flipbooks=books, env=env, mips=mips, tests=tests, no_z=no_z, texel_scales=wide)
 
 
 def is_env_pass(dr):
@@ -1523,7 +1608,7 @@ def is_env_pass(dr):
 
 
 STAGE_NODE = 'node_%04d'                   # glTF node of a stage draw node (index in draw-stream order)
-LIGHT_PLAIN = 0                            # light state of the draws without known constants (the skinned packets): vc x 1
+LIGHT_PLAIN = 0                            # light state of the draws without an op 0xb: vc x 1
 
 
 def light_states(draws):
@@ -1565,7 +1650,16 @@ def stage_anim_extras(anim, nodes) -> dict[str, Any]:
                        for wl in anim.get('walls', [])],
                 flock=[dict({k: v for k, v in fl.items() if k != 'clips'}, clips=[clip_extras(c) for c in fl['clips']])
                        for fl in anim.get('flock', [])],
+                springs=[spring_extras(s) for s in anim.get('springs', [])],
                 nodes=nodes)
+
+
+def spring_extras(spring_set) -> dict[str, Any]:
+    """A set of the stage's springs (`a4_parse.spring_sets`): the matrix array, its buffers, its elements and the records in the form
+    of `extras.sc3_swing`, their chains built as a weapon's (any parent can be a spring)."""
+    springs, colliders = _swing_lists(spring_set['model'], {'weapon': True})
+    return dict(array=spring_set['array'], buffers=spring_set['buffers'], count=len(spring_set['model'].bones),
+                c1=a5.SWING_C1_60HZ, springs=springs, colliders=colliders)
 
 
 def used_vertices(part, tris):
@@ -1588,8 +1682,10 @@ def used_vertices(part, tris):
 def skin_extras(skin, parts, batch) -> dict[str, Any]:
     """extras of a skinned draw node: the matrix array, its palette and per primitive (the order of `_Batches.primitives`) the
     arrays the runtime builds the mesh from (Godot's importer reorders vertices: ensure_tangents, LODs): `uv` (f32 x 2), `col`
-    (f32 x 4), `tris` (u32 x 3) as in the glTF primitive, and the influences of its vertices: `counts` (u8 per vertex), `slots`
-    (u8 palette entry per influence), `infl` (f32 weight, x, y, z per influence, bone space)."""
+    (f32 x 4), `uv2` (f32 x 2: the light state and the culling flag, TEXCOORD_1), `tris` (u32 x 3) as in the glTF primitive, and
+    the influences of its vertices: `counts` (u8 per vertex), `slots` (u8 palette entry per influence), `infl` (f32 weight, x, y,
+    z per influence, bone space, x weight) and, where a draw reads its normal (a lit program, an env pass), `nrm` (f32 x 3 per influence,
+    bone space, x weight); `env`: an env pass's."""
     b64 = lambda a, t: base64.b64encode(np.ascontiguousarray(a).astype(t).tobytes()).decode('ascii')  # noqa: E731
     surfaces = []
     for key in batch.keys():
@@ -1598,11 +1694,225 @@ def skin_extras(skin, parts, batch) -> dict[str, Any]:
             continue
         ps = parts[key]
         surfaces.append(dict(uv=b64(np.concatenate(d['uv']), '<f4'), col=b64(np.concatenate(d['col']), '<f4'),
+                             uv2=b64(np.concatenate(d['uv2']), '<f4'),
+                             **({'nrm': b64(np.concatenate([p['nrm'] for p in ps]), '<f4')} if any(p['lit'] for p in ps) else {}),
+                             **({'env': True} if ps[0]['env'] else {}),
                              tris=b64(np.concatenate(d['tris']), '<u4'),
                              counts=b64(np.concatenate([p['counts'] for p in ps]), 'u1'),
                              slots=b64(np.concatenate([p['slots'] for p in ps]), 'u1'),
                              infl=b64(np.concatenate([np.column_stack([p['weights'], p['pos']]) for p in ps]), '<f4')))
     return dict(array=skin['array'], palette=skin['palette'], surfaces=surfaces)
+
+
+UNDER_ALPHA, UNDER_COLOUR = 'alpha', 'colour'      # what a layer of `stage_under` reads from the frame under it
+UNDER_EYES = np.array([(x, y, z) for x in (-12, -6, 0, 6, 12) for y in (0.5, 2.5, 8) for z in (-12, -6, 0, 6, 12)], float)
+                                           # the bout's camera places (m) a draw is looked for from behind a layer
+UNDER_LEAST = 0.25                         # a Cd - Cs As layer that takes less never meets a darker frame
+UNDER_SPLIT = 0.5                          # and draws of one node that take more are layers of their own (each clamps)
+UNDER_RAYS, UNDER_REACH = 24, 1.0          # `wall_behind`: rays through a layer per eye, the margin (m)
+LATE_ALPHA, LATE_SHARE = 0x70, 0.01        # `shows_through`: an As below shows the frame; the least share of such texels
+LATE_RAYS, LATE_GAP = 24, 0.02             # `stage_late`: rays through a layer per eye; what lies nearer behind it is itself (m)
+STAGE_FILL = 0x1650                        # the light table's HSV of the frame's fill (stage-geometry.md 4.1 "Frame background")
+
+
+def stage_fill(chunks) -> tuple[float, float, float]:
+    """The RGB of the frame's fill (+0x90 of the render setup: FUN_0011aed0 of the light table's HSV), black without a table."""
+    t = chunks[a4_parse.CHUNK_LIGHT] if len(chunks) > a4_parse.CHUNK_LIGHT else b''
+    if len(t) < STAGE_FILL + 12:
+        return 0.0, 0.0, 0.0
+    hue, sat, val = struct.unpack_from('<3f', t, STAGE_FILL)
+    return colorsys.hsv_to_rgb(hue / 6.0 % 1.0, min(max(sat, 0.0), 1.0), max(val, 0.0))
+
+
+def writes_alpha(d) -> int | None:
+    """The lowest alpha As a draw of descriptor `d` (None: untextured) writes at full vertex alpha, None when it writes none."""
+    if d is None:
+        return GS_FULL_ALPHA
+    if a4_parse.alpha_write(d['test']) is None:
+        return None
+    return int(d['raw_alpha'].min()) if d.get('raw_alpha') is not None else GS_FULL_ALPHA
+
+
+def sight(pos) -> dict[str, np.ndarray]:
+    """What each of UNDER_EYES sees of a draw's vertices `pos` (world): the cone around them (`axis`, half-angle `angle`) and the
+    distances to its box (`near`) and its farthest vertex (`far`)."""
+    ray = np.asarray(pos, float)[None] - UNDER_EYES[:, None]
+    dist = np.linalg.norm(ray, axis=2)
+    ray /= np.maximum(dist, 1e-9)[..., None]
+    axis = ray.min(axis=1) + ray.max(axis=1)
+    axis /= np.maximum(np.linalg.norm(axis, axis=1), 1e-9)[:, None]
+    angle = np.arccos(np.clip(np.einsum('evk,ek->ev', ray, axis).min(axis=1), -1.0, 1.0))
+    lo, hi = np.min(pos, axis=0), np.max(pos, axis=0)
+    near = np.linalg.norm(np.maximum(np.maximum(lo - UNDER_EYES, UNDER_EYES - hi), 0.0), axis=1)
+    return dict(axis=axis, angle=angle, near=near, far=dist.max(axis=1))
+
+
+def behind(x, y) -> np.ndarray:
+    """Per eye, whether the draw `y` can show through the draw `x` (both `sight`s): their cones meet and y reaches farther."""
+    apart = np.arccos(np.clip(np.sum(x['axis'] * y['axis'], axis=1), -1.0, 1.0))
+    return (apart <= x['angle'] + y['angle']) & (y['far'] >= x['near'])
+
+
+def is_opaque(d) -> bool:
+    """Whether a draw of descriptor `d` replaces the frame (None, untextured: it blends)."""
+    return d is not None and d['blend'][0] == 'opaque'
+
+
+def reads_alpha(d) -> bool:
+    """Whether a draw of descriptor `d` blends by the frame's alpha (C = Ad)."""
+    return d is not None and d['alpha'] is not None and d['alpha'] >> GS_ALPHA_C & 3 == GS_C_AD and not is_opaque(d)
+
+
+def look_through(at, tri):
+    """The rays from each of UNDER_EYES through the points `at`: (eye index, point index, the ray's length to the point, the
+    distances at which it meets the triangles `tri`, inf where it misses one)."""
+    e1, e2 = tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]
+    for k, eye in enumerate(UNDER_EYES):
+        to = eye - tri[:, 0]
+        q = np.cross(to, e1)
+        for n, p in enumerate(at):
+            ray = p - eye
+            dist = np.linalg.norm(ray)
+            ray = ray / max(dist, 1e-9)
+            h = np.cross(ray, e2)
+            with np.errstate(divide='ignore', invalid='ignore'):
+                f = 1.0 / np.einsum('ij,ij->i', e1, h)
+                u, v, s = f * np.einsum('ij,ij->i', to, h), f * (q @ ray), f * np.einsum('ij,ij->i', e2, q)
+                yield k, n, dist, np.where((u >= 0) & (v >= 0) & (u + v <= 1), s, np.inf)
+
+
+def spread(n, most) -> np.ndarray:
+    """Up to `most` of the indices 0 .. n - 1, evenly spread."""
+    return np.linspace(0, n - 1, min(n, most)).astype(int)
+
+
+def wall_behind(x, opaque) -> np.ndarray:
+    """Per eye of UNDER_EYES, how far one sees through the draw `x`: the farthest of the nearest `opaque` draws' triangles behind
+    up to UNDER_RAYS of its triangles' centres (+ UNDER_REACH m), no end where a ray meets none."""
+    at = x['tri'].mean(axis=1)
+    out = np.zeros(len(UNDER_EYES))
+    tri = np.concatenate([y['tri'] for y in opaque]) if opaque else np.zeros((0, 3, 3))
+    for k, _n, dist, s in look_through(at[spread(len(at), UNDER_RAYS)], tri):
+        s = s[s > dist - UNDER_REACH]
+        out[k] = max(out[k], s.min() + UNDER_REACH if len(s) and np.isfinite(s.min()) else np.inf)
+    return out
+
+
+def shows_through(x) -> bool:
+    """Whether the draw `x` writes its z where it lets the frame show through it: a blend Cs As + Cd (1 - As) of section 0
+    (ZMSK 0) with fragments its alpha test passes at an As below LATE_ALPHA."""
+    d = x['d']
+    if d is None or x['env'] or x['section'] or d['blend'][0] != 'blend' or reads_alpha(d) or d.get('raw_alpha') is None:
+        return False
+    above = a4_parse.alpha_write(d.get('test'))
+    if above is None:
+        return False
+    a = d['raw_alpha'][d['raw_alpha'] > above]
+    return len(a) > 0 and (float(np.mean(a < LATE_ALPHA)) > LATE_SHARE or x['av'] * GS_FULL_ALPHA < LATE_ALPHA)
+
+
+def stage_late(order) -> dict[str, list[str]]:
+    """The opaque draws the game's z hides behind an earlier blend (`shows_through`), draw node -> material names: the blend met
+    the frame of the draws before it, while Godot draws every opaque surface first and showed them through it (0344's tree
+    edges, up to 2,146 pixels of a view by 20 levels).  The runtime draws them after it (DrawLayers `split`, LATE).  `order` as
+    `stage_under`'s.  A draw counts when it is the nearest opaque one behind up to LATE_RAYS triangle centres of the blend's
+    draws of one node and material, from UNDER_EYES; the opaque draws of its node after it go with it (a coplanar one or an
+    env pass stands over it)."""
+    solid = [j for j, y in enumerate(order) if is_opaque(y['d'])]
+    groups = collections.defaultdict(list)
+    for i, x in enumerate(order):
+        if solid and i < solid[-1] and shows_through(x):
+            groups[x['node'], x['material']].append(i)
+    if not groups:
+        return {}
+    tri = np.concatenate([order[j]['tri'] for j in solid])
+    of = np.concatenate([np.full(len(order[j]['tri']), j) for j in solid])
+    first: dict[str, int] = {}
+    for draws in groups.values():
+        at = np.concatenate([order[i]['tri'].mean(axis=1) for i in draws])
+        own = np.concatenate([np.full(len(order[i]['tri']), i) for i in draws])
+        pick = spread(len(at), LATE_RAYS)
+        for _k, n, dist, s in look_through(at[pick], tri):
+            s = np.where(s > dist + LATE_GAP, s, np.inf)
+            j = int(np.argmin(s))
+            if np.isfinite(s[j]) and of[j] > own[pick[n]]:
+                node = order[of[j]]['node']
+                first[node] = min(first.get(node, len(order)), int(of[j]))
+    late: dict[str, list[str]] = {}
+    for j in solid:
+        y = order[j]
+        if j >= first.get(y['node'], len(order)) and y['material'] not in late.setdefault(y['node'], []):
+            late[y['node']].append(y['material'])
+    return {n: m for n, m in late.items() if m}
+
+
+def sub_strength(d, col) -> float:
+    """The most a Cd - Cs x As draw of descriptor `d` with the vertex colours `col` (1 = 0x80) takes from a colour (1 = 255)."""
+    px = d['rgba'].reshape(-1, 4) / 255.0
+    return float(((px[:, :3] * px[:, 3:]).max(axis=0) * (col[:, :3] * col[:, 3:]).max(axis=0)).max())
+
+
+def stage_under(order, fill=(0.0, 0.0, 0.0)) -> list[dict[str, Any]]:
+    """The stage layers that read the frame under them in a way Godot's blends cannot (stage-geometry.md 4.1 "Layers that read
+    the frame"; remake/engine/stage_under.gd), `extras.sc3_stage_under`.  `order`: the draws in the game's order, each {node,
+    material (its glTF name), d (its descriptor, None untextured), env, section, av (its lowest vertex alpha, 1 = 0x80), tri (its
+    triangles at rest) and their `sight`, takes (`sub_strength`)}; `fill`: the frame's fill (RGB).  One entry per node and material:
+    * `reads` 'alpha': C = Ad, scaled by the alpha the draws before it left in the frame (not by its own); `under`: the draws
+      behind it (`behind`) from the first that writes less than the full alpha on (the fill writes the full one [L]), the opaque ones
+      of the full alpha left out (the runtime takes 1 where the opaque scene hides the draw under the layer); without one the
+      layer blends at the full alpha and gets no entry.  `solid`: (Cs - Cd) Ad + Cd of section 0 (0291's floor: it writes z,
+      and only black lies under it), drawn opaque as Cs x Ad;
+    * `reads` 'colour': Cd - Cs As, which the GS clamps at 0 before the next draw (COLCLAMP); `under`: the blended draws
+      behind it (the opaque ones the runtime reads from the frame), none for a layer over opaque draws alone.  A layer that
+      takes less than UNDER_LEAST stays as it is [M: 0074's 30 levels and 0216's node 132, 29: no pixel below 0 in 8 views].
+      The opaque draws before the layer that can stand between it and one of those are listed too: they hide it.
+    An env pass is no layer here (its base's alpha is known, `env_key`); raises when a C = Ad layer reads the alpha of one."""
+    out: dict[tuple[str, str], dict[str, Any]] = {}
+    for i, x in enumerate(order):
+        d = x['d']
+        if d is None or x['env'] or d['alpha'] is None:
+            continue
+        mode, by_ad = d['blend'][0], reads_alpha(d)
+        if not by_ad and (mode != 'sub' or x['takes'] < UNDER_LEAST):
+            continue
+        met = [j for j, y in enumerate(order[:i]) if behind(x['sight'], y['sight']).any()]
+        if by_ad:
+            if mode not in ('add', 'blend') or mode == 'blend' and (x['section'] or any(fill)):
+                raise ValueError('stage: a C = Ad layer of an unknown kind (%s, section %s)' % (mode, x['section']))
+            low = {j: writes_alpha(order[j]['d']) * order[j]['av'] < GS_FULL_ALPHA - 1 for j in met
+                   if writes_alpha(order[j]['d']) is not None and not reads_alpha(order[j]['d'])}
+            first = next((j for j in met if low.get(j)), i)
+            under = [j for j in low if j >= first and (low[j] or not is_opaque(order[j]['d']))]
+            if any(order[j]['env'] for j in under):
+                raise ValueError('stage: %s reads the alpha of an env pass' % x['material'])
+        else:
+            # no farther than the opaque scene behind the layer
+            wall = wall_behind(x, [y for y in order[:i] if is_opaque(y['d'])])
+            met = [j for j in met if (behind(x['sight'], order[j]['sight']) & (order[j]['sight']['near'] <= wall)).any()]
+            under = [j for j in met if not is_opaque(order[j]['d'])]
+        e = out.setdefault((x['node'], x['material']), dict(
+            node=x['node'], material=x['material'], reads=UNDER_ALPHA if by_ad else UNDER_COLOUR, draws=set()))
+        if by_ad and mode == 'blend':
+            e['solid'] = True
+        if not under:
+            continue
+        e['draws'] |= set(under)
+        if by_ad:
+            continue
+        # what hides one of them stands between the layer and the farthest of them
+        far = np.max([np.where(behind(x['sight'], order[j]['sight']), order[j]['sight']['far'], 0.0) for j in under], axis=0)
+        e['draws'] |= {j for j in met if is_opaque(order[j]['d'])
+                       and (behind(x['sight'], order[j]['sight']) & (order[j]['sight']['near'] <= far)).any()}
+    layers = [e for e in out.values() if e['draws'] or e['reads'] == UNDER_COLOUR]
+    # opaque draws settle by depth whatever else is among them: the layers over opaque draws alone share one list (0310's lava
+    # sheets), which the runtime draws once
+    shared = [e for e in layers if e['reads'] == UNDER_ALPHA and all(is_opaque(order[j]['d']) for j in e['draws'])]
+    every = set().union(*(e['draws'] for e in shared))
+    for e in shared:
+        e['draws'] = every
+    return [dict({k: v for k, v in e.items() if k != 'draws'},
+                 under=[list(n) for n in dict.fromkeys((order[j]['node'], order[j]['material']) for j in sorted(e['draws']))
+                        if n != (e['node'], e['material'])]) for e in layers]
 
 
 def stage_gltf(a4_bytes, name='stage', intro=None, panorama=None):
@@ -1630,20 +1940,89 @@ def stage_gltf(a4_bytes, name='stage', intro=None, panorama=None):
         run_mats[rk] = mi
         return rk
     rest = {}
+    order = []                          # the draws as `stage_under` reads them
+    def drawn(dr, k, mi, pos, tris, col, env):
+        order.append(dict(node=STAGE_NODE % dr['node'], at=dr['node'], material=g.j['materials'][mi]['name'],
+                          d=None if k is None else descs[k], env=env, section=draw_nodes[dr['node']]['section'],
+                          av=float(np.min(col[:, 3])), tri=np.asarray(pos, float)[np.asarray(tris, int).reshape(-1, 3)], sight=sight(pos),
+                          takes=sub_strength(descs[k], col) if k is not None and descs[k]['blend'][0] == 'sub' else 0.0))
     nv = 0
-    state, states = light_states(st['draws'])
+    # skinned packets (stage-geometry.md 2.1)
+    m = split(a4_bytes)[a4_parse.CHUNK_MODEL]
+    draw_nodes = a4_parse.node_streams(m, h)[2]
+    skin_draws = {i: a4_parse.skin_parts(m, node['skin']) for i, node in enumerate(draw_nodes) if 'skin' in node}
+    state, states = light_states(st['draws'] + [part for ps in skin_draws.values() for part in ps])
+    def program_of(dr):
+        """The colour path of a draw's light state (0: its normal is not read)."""
+        i = state.get(dr['off'], LIGHT_PLAIN)
+        return states[i - 1]['program'] if i != LIGHT_PLAIN else 0
+    # the nodes whose vertices carry their rest matrix (`rest_channels`): with a draw that reads the normal, the ones that can turn
+    # and those with a highlight (its eye vector starts at the node's origin)
+    turned = a4_parse.turned_worlds(st['anim'])
+    paths = collections.defaultdict(set)
+    for dr in st['draws']:
+        paths[dr['node']].add(a5.PROGRAM_ENV if is_env_pass(dr) else program_of(dr))
+    carried = {i for i, ps in paths.items() if 2 in ps or ps != {0} and draw_nodes[i]['world'] in turned}
+    def normals_of(dr, v):
+        """(directions, lengths, custom channels) of the node-local vectors `v` a draw reads as its normals: turned by the rows of
+        the node's rest matrix, or left in its frame beside that matrix (`carried`), for the runtime's own rows."""
+        if dr['node'] in carried:
+            return *unit_vectors(v), rest_channels(dr['matrix'], len(v))
+        return *unit_vectors(v @ a4_parse.normal_rows(dr['matrix'])), None
     def colour_uv(n, col, st_, k, uvscale):
         if col is not None:
-            # 128 = 1.0; the colours modulate up to 2x (the runtime clamps texel x colour like the GS; `scale_bright_colours`),
-            # the alpha is clipped [L]
+            # 128 = 1.0; the colours and the alphas modulate up to 2x (the runtime clamps texel x colour like the GS;
+            # `scale_bright_colours`, `scale_bright_alphas`)
             col = np.asarray(col, float) / 128.0
-            col[:, 3] = np.minimum(col[:, 3], 1.0)
             if k in mats and descs[k]['blend'][0] == 'mul':
                 col = np.column_stack([col[:, 3], col[:, 3], col[:, 3], np.ones(n)])    # Cd * As: As = texture alpha * vertex alpha
         uv = np.zeros((n, 2)) if st_ is None else np.asarray(st_, float)
         if k is not None and st_ is not None:
             uv = uv * a4_parse.texcoord_scale(uvscale, descs[k])                    # tiling / sprite-sheet cell
         return (col if col is not None else np.ones((n, 4))), uv
+
+    def env_key(dr, k, base):
+        """The env pass's material key (made on its first draw) and its base pass's descriptor (None without one): `base` = the
+        pass before it over the same packet."""
+        ad = (descs[k]['alpha'] >> 4 & 3) == GS_C_AD if descs[k]['alpha'] is not None else False
+        bk = base[0] if base and base[0] in mats else None
+        sc = a4_parse.texcoord_scale(dr['uvscale'], descs[k])
+        ekey = ('env', k, bk if ad else None, bool(ad and base and base[2]), sc, dr['fog'])
+        if ekey not in env_mats:
+            tex = g.j['materials'][mats[k]]['pbrMetallicRoughness']['baseColorTexture']['index']
+            env_mats[ekey] = (stage_material(g, k, descs[k], tex, '_env%d' % len(env_mats)),
+                              dict(scale=list(sc), dest_alpha=bool(ad), base=None if bk is None or not ad else
+                                   g.j['materials'][mats[bk]]['name'], base_env=ekey[3], fog=dr['fog']))
+        return ekey, bk
+
+    table_uvs = {}                      # (descriptor, op-8 floats, UV scale) of a UV-table block -> its material key
+    def uv_key(dr, k, node, owner):
+        """The key of a UV-animated draw's own material: the runtime moves the UVs of this block (`owner`) alone; the blocks of
+        the UV table with one command step alike every frame and share one."""
+        a, sc = dr['uv_anim'], a4_parse.texcoord_scale(dr['uvscale'], descs[k])
+        key = (k, owner)
+        if a['table']:
+            key = table_uvs.setdefault((k, a['mode'], a['cols'], tuple(a['values']), sc), key)
+        if key not in uv_mats:
+            tex = g.j['materials'][mats[k]]['pbrMetallicRoughness']['baseColorTexture']['index']
+            uv_mats[key] = (stage_material(g, k, descs[k], tex, '_uv%d' % len(uv_mats)), dict(a, node=STAGE_NODE % node), sc)
+        return key
+
+    strong = collections.Counter()      # (node, material key) -> its strong Cd - Cs As draws so far
+    def again(dr, k, key):
+        """The key of a strong Cd - Cs As draw: from the node's second of one material on a copy of the material, a layer of its
+        own (`stage_under`: each draw is clamped, 0792's node 230)."""
+        n = strong[(dr['node'], key)]
+        strong[(dr['node'], key)] += 1
+        if n == 0:
+            return key
+        if key not in uv_mats:
+            raise ValueError('stage: strong Cd - Cs As draws of one node without a UV animation')
+        copy = (k, key[1] + n)              # the block's offset (4-byte aligned) + n
+        if copy not in uv_mats:
+            tex = g.j['materials'][mats[k]]['pbrMetallicRoughness']['baseColorTexture']['index']
+            uv_mats[copy] = (stage_material(g, k, descs[k], tex, '_uv%d' % len(uv_mats)), *uv_mats[key][1:])
+        return copy
 
     for dr in sorted(st['draws'], key=lambda x: x['off']):
         mesh = a4_parse.draw_mesh(dr, pk)            # node-local packet -> world at rest (stage-geometry.md 3.2)
@@ -1652,7 +2031,11 @@ def stage_gltf(a4_bytes, name='stage', intro=None, panorama=None):
         n = len(mesh['pos'])
         k = by_pos.get(dr['desc'])
         col, uv = colour_uv(n, mesh['col'], mesh['st'], k, dr['uvscale'])
-        nrm = mesh['nrm'] if mesh['nrm'] is not None else np.tile([0.0, 1.0, 0.0], (n, 1))
+        up = np.tile([0.0, 1.0, 0.0], (n, 1))
+        local = a4_parse.packet_mesh(pk[dr['packet']])
+        nrm, ln, custom = normals_of(dr, up if local['nrm'] is None else np.asarray(local['nrm'], float))
+        # the triangles are wound by the surface's own normals before the draw's take their place
+        wound = orient_triangles(mesh['pos'], up if mesh['nrm'] is None else mesh['nrm'], np.asarray(mesh['tris'], int).reshape(-1, 3))
         key = k
         base = last.get(dr['packet'])
         if k is not None:
@@ -1660,21 +2043,13 @@ def stage_gltf(a4_bytes, name='stage', intro=None, panorama=None):
         if is_env_pass(dr) and k in mats and mesh['nrm'] is not None:
             # env pass: the runtime maps NORMAL x length (TEXCOORD_1.x) through the view; TEXCOORD_0 = the UVs of the pass before
             # it over the same packet, whose texture alpha x vertex alpha is the destination alpha of C = Ad [L]
-            local = a4_parse.packet_mesh(pk[dr['packet']])
-            nrm, ln = env_vectors(local, dr['env'], dr['matrix'])
-            ad = (descs[k]['alpha'] >> 4 & 3) == GS_C_AD if descs[k]['alpha'] is not None else False
-            bk = base[0] if base and base[0] in mats else None
+            nrm, ln, custom = normals_of(dr, env_vectors(local, dr['env']))
+            ekey, bk = env_key(dr, k, base)
             if base and bk is not None:
                 _, uv = colour_uv(n, mesh['col'], mesh['st'], bk, base[1])
-            sc = a4_parse.texcoord_scale(dr['uvscale'], descs[k])
-            ekey = ('env', k, bk if ad else None, bool(ad and base and base[2]), sc)
-            if ekey not in env_mats:
-                tex = g.j['materials'][mats[k]]['pbrMetallicRoughness']['baseColorTexture']['index']
-                env_mats[ekey] = (stage_material(g, k, descs[k], tex, '_env%d' % len(env_mats)),
-                                  dict(scale=list(sc), dest_alpha=bool(ad), base=None if bk is None or not ad else
-                                       g.j['materials'][mats[bk]]['name'], base_env=ekey[3]))
-            batches[dr['node']].add(layer_key(dr['node'], ekey, env_mats[ekey][0]), mesh['pos'], nrm, uv, mesh['tris'], col=col,
-                                    uv2=np.column_stack([ln, np.zeros(n)]))
+            batches[dr['node']].add(layer_key(dr['node'], ekey, env_mats[ekey][0]), mesh['pos'], nrm, uv, wound, col=col, wound=True,
+                                    uv2=np.column_stack([ln, np.zeros(n)]), custom=custom)
+            drawn(dr, k, env_mats[ekey][0], mesh['pos'], mesh['tris'], col, True)
             rest[dr['node']] = dr['matrix']
             nv += n
             continue
@@ -1682,63 +2057,94 @@ def stage_gltf(a4_bytes, name='stage', intro=None, panorama=None):
             key = UNTEXTURED_BLEND if pk[dr['packet']]['prim'] & GS_PRIM_ABE else UNTEXTURED
             if key not in mats:
                 mats[key] = g.material(key, None, alpha='BLEND' if key == UNTEXTURED_BLEND else 'OPAQUE', unlit=True)
-        if dr['uv_anim'] and k in mats:         # its own material: the runtime moves the UVs of this block alone
-            key = (k, dr['block'])
-            if key not in uv_mats:
-                tex = g.j['materials'][mats[k]]['pbrMetallicRoughness']['baseColorTexture']['index']
-                uv_mats[key] = (stage_material(g, k, descs[k], tex, '_uv%d' % len(uv_mats)),
-                                dict(dr['uv_anim'], node=STAGE_NODE % dr['node']), a4_parse.texcoord_scale(dr['uvscale'], descs[k]))
-        # TEXCOORD_1.x = the draw's light state (extras.sc3_light.states[x - 1]; 0 = vc alone), .y = 1 when its micro-program
+        if dr['uv_anim'] and k in mats:
+            key = uv_key(dr, k, dr['node'], dr['block'])
+        if k in mats and descs[k]['blend'][0] == 'sub' and sub_strength(descs[k], col) > UNDER_SPLIT:
+            key = again(dr, k, key)
+        # TEXCOORD_1.x = the draw's light state (extras.sc3_light.states[x - 1]; 0 = vc alone), of a lit one with its normal's length
+        # in the fraction, .y = 1 when its micro-program
         # culls the back faces (model.md 2.2 "Back-face culling"; StageShade drops them): its triangles keep that program's order
         culled = dr['program'] is not None and a5.culled_program(dr['program'])
-        tris = a5.vu_strip_triangles((mesh['flag'] >> 15) & 1, mesh['flip']) if culled else mesh['tris']
+        tris = a5.vu_strip_triangles((mesh['flag'] >> 15) & 1, mesh['flip']) if culled else wound
         mi = uv_mats[key][0] if key in uv_mats else mats.get(key)
-        batches[dr['node']].add(layer_key(dr['node'], key, mi), mesh['pos'], nrm, uv, tris, col=col, wound=culled,
-                                uv2=np.tile([float(state.get(dr['off'], LIGHT_PLAIN)), float(culled)], (n, 1)))
+        code = float(state.get(dr['off'], LIGHT_PLAIN))
+        if program_of(dr) and local['nrm'] is not None:
+            code = code + (np.minimum(ln, NORMAL_TOP) - 1.0) / NORMAL_STEP
+        batches[dr['node']].add(layer_key(dr['node'], key, mi), mesh['pos'], nrm, uv, tris, col=col, wound=True, custom=custom,
+                                uv2=np.column_stack([np.broadcast_to(code, n), np.full(n, float(culled))]))
+        if mi is not None:
+            drawn(dr, k, mi, mesh['pos'], mesh['tris'], col, False)
         rest[dr['node']] = dr['matrix']
         nv += n
-    # skinned packets (stage-geometry.md 2.1): baked at the array's file pose; the influences go to the node's extras in the order
-    # of the primitives' vertices, and the runtime skins them every frame over the live array
-    m = split(a4_bytes)[a4_parse.CHUNK_MODEL]
-    draw_nodes = a4_parse.node_streams(m, h)[2]
+    # the skinned packets: baked at the array's file pose, a spring's at its rest; the influences go to the node's extras in the order of the primitives'
+    # vertices, and the runtime skins them every frame over the live array
     skins = {}
-    for i, node in enumerate(draw_nodes):
-        if 'skin' not in node or not a4_parse.skin_placed(m, h, node['skin']):
-            continue                    # no ported system places it: its file pose stands at the origin
+    spring_poses = {s['array']: a4_parse.spring_rest(m, s) for s in st['anim'].get('springs', [])}
+    for i, sparts in skin_draws.items():
         skins[i] = collections.defaultdict(list)
-        for part in a4_parse.skin_parts(m, node['skin']):
-            tris = np.asarray(a4_parse.strip_to_tris(np.where(part['adc'], 0x8000, 0)), int).reshape(-1, 3)
-            part, tris = used_vertices(part, tris)
-            pos, nrm = a4_parse.skin_pose(m, node['skin'], part)
-            n = len(pos)
+        for part in sparts:
             k = by_pos.get(part['desc'])
+            base = last.get(part['packet'])
+            env = is_env_pass(part) and k in mats
+            if k is not None:
+                last[part['packet']] = (k, part['uvscale'], env)
+            culled = part['program'] is not None and a5.culled_program(part['program'])
+            adc = np.where(part['adc'], 0x8000, 0)
+            tris = np.asarray(a5.vu_strip_triangles(part['adc'], part['flip']) if culled else a4_parse.strip_to_tris(adc),
+                              int).reshape(-1, 3)
+            part, tris = used_vertices(part, tris)
+            skin = draw_nodes[i]['skin']
+            pos, nrm = a4_parse.skin_pose(m, skin, part, spring_poses.get(skin['array']))
+            n = len(pos)
             col, uv = colour_uv(n, part['col'], part['st'], k, part['uvscale'])
-            k = layer_key(i, k, mats.get(k))
-            batches[i].add(k, pos, nrm, uv, tris, col=col, uv2=np.zeros((n, 2)))   # the skinning programs: LIGHT_PLAIN [L]
+            uv2 = np.tile([float(state.get(part['off'], LIGHT_PLAIN)), float(culled)], (n, 1))
+            mi = mats.get(k)
+            if env:                     # set B's program 3 maps the skinned normal alone (840: no position term)
+                k, bk = env_key(part, k, base)
+                if base and bk is not None:
+                    _, uv = colour_uv(n, part['col'], part['st'], bk, base[1])
+                uv2 = np.tile([1.0, 0.0], (n, 1))
+                mi = env_mats[k][0]
+            elif part['uv_anim'] and k in mats:
+                k = uv_key(part, k, i, part['off'])
+                mi = uv_mats[k][0]
+            part['env'] = env
+            part['lit'] = env or part['light'] is not None and part['light']['program'] > 0       # reads its normal
+            k = layer_key(i, k, mi)
+            batches[i].add(k, pos, nrm, uv, tris, col=col, wound=culled, uv2=uv2)
             skins[i][k].append(part)
             rest[i] = np.eye(4)
             nv += n
-    scales = scale_bright_colours(batches.values(), {**mats, **{key: v[0] for key, v in uv_mats.items()}, **run_mats},
-                                  {v[0] for v in env_mats.values()})
+    all_mats = {**mats, **{key: v[0] for key, v in uv_mats.items()}, **{key: v[0] for key, v in env_mats.items()}, **run_mats}
+    scales = scale_bright_colours(batches.values(), all_mats, {v[0] for v in env_mats.values()})
+    alphas = scale_bright_alphas(batches.values(), all_mats, set())     # an env pass's too: its Ad = At x Av of the base
     root = g.node(name)
     # one glTF node per draw node of the draw stream, geometry baked at the node's rest matrix; the runtime
     # (remake/engine/stage_anim.gd) moves it by rest^-1 x world and fades it by the node weight
     anim = st['anim']
+    order.sort(key=lambda x: x['at'])                 # the draw stream's nodes, each one's draws in its list's order (stable)
+    late = stage_late(order)
     nodes = []
     for i in sorted(batches):
         nn = STAGE_NODE % i
-        g.node(nn, parent=root, mesh=g.mesh(nn, batches[i].primitives({**mats, **{key: v[0] for key, v in uv_mats.items()},
-                                                                       **{key: v[0] for key, v in env_mats.items()},
-                                                                       **run_mats})))
+        g.node(nn, parent=root, mesh=g.mesh(nn, batches[i].primitives(all_mats)))
         nodes.append(dict(name=nn, world=anim['nodes'][i]['world'], weight=anim['nodes'][i]['weight'],
                           section=anim['nodes'][i]['section'], rest=[float(x) for x in np.asarray(rest[i]).reshape(-1)]))
+        if nn in late and i not in skins:
+            nodes[-1]['late'] = late[nn]
         if i in skins:
             nodes[-1]['skin'] = skin_extras(draw_nodes[i]['skin'], skins[i], batches[i])
     g.j['nodes'][root]['extras'] = {'sc3_stage_anim': stage_anim_extras(anim, nodes),
-                                    'sc3_stage_tex': dict(stage_tex_extras(g, st, descs, mats, uv_mats, env_mats), colour_scales=[
-                                        dict(material=g.j['materials'][mi]['name'], scale=s) for mi, s in sorted(scales.items())])}
+                                    'sc3_stage_tex': dict(
+                                        stage_tex_extras(g, st, descs, mats, uv_mats, env_mats),
+                                        **{key: [dict(material=g.j['materials'][mi]['name'], scale=s) for mi, s in sorted(x.items())]
+                                           for key, x in (('colour_scales', scales), ('alpha_scales', alphas))})}
     if states:
         g.j['nodes'][root]['extras']['sc3_light'] = dict(states=states)
+    fill = stage_fill(st['_chunks'])
+    under = stage_under(order, fill)
+    if under:
+        g.j['nodes'][root]['extras']['sc3_stage_under'] = under
     if st.get('filters'):
         g.j['nodes'][root]['extras']['sc3_stage_filter'] = st['filters']
         names = collections.defaultdict(list)

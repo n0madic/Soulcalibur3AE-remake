@@ -88,7 +88,8 @@ extends RefCounted
 ##   light-list colours (`LgtLight`) run in StageLights (`lights`).
 ## The port measures the visibility with an 8 x 8 SubViewport through the same block of the view, its far plane at the sun's
 ## view depth / 2.01 (the z test above for z proportional to 1 / depth [L]); nothing drawn there = visible.  The screen tint
-## the controller computes for a > 0 (0088, 0164: DAT_003941b0 + 0xd0..0xdc) is not applied (its consumer is not found).
+## the controller computes for a > 0 (0088, 0164: B03 DAT_00393bb0 + 0xd0 .. 0xdc) is `tint`: command 5015's rings take it back
+## out of the picture they read (FrameWarp), and no code that puts it into the picture was found.
 
 const TYPE_LENS_FLARE := 4
 const TYPE_SNOW := 19
@@ -171,12 +172,17 @@ const RAIN_SHADER := """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
 uniform sampler2D tex : filter_linear;
+varying float lost;
 GS_DEPTH_FUNCS
 void vertex() {
 	vec4 view = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
 	POSITION = gs_at_depth(PROJECTION_MATRIX, view, gs_scaled_w(-view.z, 1.0 + UV2.x));
+	lost = gs_lost(PROJECTION_MATRIX, view.xyz, vec2(0.0)) ? 1.0 : 0.0;
 }
 void fragment() {
+	if (lost > 0.0) {
+		discard;                                  // a triangle with a vertex off the GS's coordinates
+	}
 	vec4 t = texture(tex, UV);
 	ALBEDO = t.rgb * COLOR.rgb;
 	ALPHA = t.a * COLOR.a;
@@ -206,7 +212,9 @@ void vertex() {
 	float a = INSTANCE_CUSTOM.z * TAU;
 	vec2 q = VERTEX.xy * 2.0 * INSTANCE_CUSTOM.xy;
 	q = vec2(q.x * cos(a) - q.y * sin(a), q.x * sin(a) + q.y * cos(a));
-	POSITION = gs_at_depth(PROJECTION_MATRIX, vec4(c + vec3(q, 0.0), 1.0), gs_scaled_w(-c.z, z_scale));
+	vec2 h = mat2(vec2(abs(cos(a)), abs(sin(a))), vec2(abs(sin(a)), abs(cos(a)))) * abs(INSTANCE_CUSTOM.xy);
+	POSITION = gs_lost(PROJECTION_MATRIX, c, h) ? GS_NOWHERE
+			: gs_at_depth(PROJECTION_MATRIX, vec4(c + vec3(q, 0.0), 1.0), gs_scaled_w(-c.z, z_scale));
 	fade = near_fade ? min(-c.z / NEAR_FADE_W, 1.0) : 1.0;
 	int code = int(INSTANCE_CUSTOM.w + 0.5);
 	int cell = code % 256;
@@ -223,6 +231,9 @@ void fragment() {
 	ALPHA = t.a * COLOR.a * fade;
 }
 """
+const TINT := Color(0.13333333, 0.099999994, 0.06666666, 0.065)   # FUN_0015ac70: the flare's screen tint per visibility x a
+const TINT_RISE := 0.22                 # 0x3e6147ae
+const TINT_FALL := Color(0.03, 0.049999997, 0.06999999, 0.099999994)
 const SCREEN := Vector2(640.0, 448.0)   # the PS2 frame the sprite coordinates refer to
 const CENTRE := Vector2(320.0, 224.0)
 const PROBE := 8                        # z-buffer block read around the sun (pixels)
@@ -266,6 +277,7 @@ var stage_id := -1
 ## the libc state is the one the haze grid, the AI and the effects draw from too.  `share` hands over the host's generator.
 var rng: GameRng
 var frame := 0
+var tint := Color(0, 0, 0, 0)           # the render context's +0xd0 .. +0xdc: the lens flares' screen tint (0088, 0164)
 var flares: Array = []                  # [{sun: Vector3, rate, vis, sun_px: Vector2, prev_px, turn, spin, sun_sprite, ghosts}]
 var textures := {}                      # descriptor index -> Texture2D
 var smoke := {}                         # surface class 0..11 -> [Texture2D]: the records of types 32..43 (FighterFx)
@@ -463,7 +475,8 @@ func _lens_flare(o: Dictionary) -> Dictionary:
 	var sun := Vector3(0, 100, 0) if pts.is_empty() else Vector3(pts[0][0], pts[0][1], pts[0][2])
 	var r := float(o.b) * FPS if o.b != 0.0 else FPS * RATE_DEFAULT
 	var fl := {sun = sun, rate = 1.0 / maxf(r, 1.0), vis = 0.0, raw = 0.0, sun_px = CENTRE, prev_px = CENTRE, turn = 0.0,
-			spin = 0.0, half = Vector2(s * LINES * WIDE, s * LINES), tex = _tex(o, 0), ghosts = []}
+			spin = 0.0, half = Vector2(s * LINES * WIDE, s * LINES), tex = _tex(o, 0), ghosts = [],
+			tint_scale = float(o.a), tint = Color(0, 0, 0, 0), tint_last = 0.0}
 	for i in range(1, pts.size()):
 		var p: Array = pts[i]
 		var size: float = p[2] * GHOST_LINES
@@ -640,6 +653,9 @@ func step(dt: float, camera: Camera3D, inverse := Transform3D.IDENTITY, wind: St
 			fl.vis = 0.0
 		else:
 			fl.vis += (fl.raw - fl.vis) * fl.rate
+		fl.tint = flare_tint(fl.tint, fl.raw * fl.tint_scale, fl.tint_last)
+		fl.tint_last = fl.raw * fl.tint_scale
+		tint = fl.tint
 		var world: Vector3 = inverse * fl.sun
 		var px := _project(camera, world, view)
 		fl.prev_px = fl.sun_px
@@ -649,6 +665,15 @@ func step(dt: float, camera: Camera3D, inverse := Transform3D.IDENTITY, wind: St
 		for g in fl.ghosts:
 			_ghost(fl, g, view)
 		_aim_probe(camera, world, px, view)
+
+
+## FUN_0015ac70: the flare's screen tint after a frame, towards TINT x `v` (the raw visibility x the record's `a`): fast while v
+## rises above the frame before's `last`, else by TINT_FALL a channel.
+static func flare_tint(now: Color, v: float, last: float) -> Color:
+	var to := TINT * v
+	if v > last:
+		return now.lerp(to, TINT_RISE)
+	return now + (to - now) * TINT_FALL
 
 
 ## Screen position (640 x 448 pixels) and view depth of a world point; NAN when it is behind the camera.
@@ -1422,7 +1447,9 @@ const SPRAY_FADE := 0.049999997
 ## The cannon shot of 0102's splash controller (StageAnim waves; docs/formats/stage-geometry.md 3.1 "Cannon splashes"): the shot
 ## (FUN_00167dd8 / FUN_00167ff0, draw type 3, texture 1, white, normal blend in flight), its four trailing copies (FUN_00167a30 /
 ## FUN_00167c50) and, per water column, the spray (FUN_00166228 / FUN_00166640 / FUN_001668a8: draw type 5, texture 0, additive).
-## Positions are scene-local and drawn x `inverse` (the instance motion's M^-1). Runs after StageAnim.step, which posts the events.
+## The path and the spray are in the stage's rest frame; the spray is drawn x `inverse` (the instance motion's M^-1, FUN_001668a8), the
+## shot takes it once a frame as it flies (FUN_00167d58), its trail and its drift after the impact run on those places.  Runs after
+## StageAnim.step, which posts the events.
 func splash_step(w: Dictionary, inverse: Transform3D) -> void:
 	if splash.is_empty() or w.is_empty():
 		return
@@ -1431,14 +1458,14 @@ func splash_step(w: Dictionary, inverse: Transform3D) -> void:
 		match String(e.kind):
 			"shot":
 				sh.clear()
-				sh.merge({on = true, landed = false, frames = 0, pos = w.shot_pos, off = Vector3.ZERO, v = Vector3.ZERO, alpha = 1.0,
-						links = []})
+				var start := inverse * (w.shot_pos as Vector3)
+				sh.merge({on = true, landed = false, frames = 0, pos = start, v = Vector3.ZERO, alpha = 1.0, links = []})
 				for k in TRAIL_LINKS:
-					sh.links.append({pos = w.shot_pos, off = Vector3.ZERO, saved = w.shot_pos, saved_off = Vector3.ZERO})
+					sh.links.append({pos = start, saved = start})
 			"land":
 				if sh.get("on", false):
 					sh.v = (w.at as Vector3) - (sh.pos as Vector3)
-					sh.pos = w.at
+					sh.pos = inverse * (w.at as Vector3)
 					sh.landed = true
 			"spray":
 				splash.sprays.append({column = e.column, parts = _spray_parts(e.column, e.origin)})
@@ -1447,29 +1474,24 @@ func splash_step(w: Dictionary, inverse: Transform3D) -> void:
 	w.events.clear()
 	if sh.get("on", false):
 		if not sh.landed:
-			sh.pos = w.shot_pos
+			sh.pos = inverse * (w.shot_pos as Vector3)
 		else:
 			sh.v *= SHOT_DRAG
-			sh.off += sh.v
+			sh.pos += sh.v
 			sh.alpha *= 0.5
 			sh.frames += 1
 			if sh.frames > TRAIL_LINKS:
 				sh.on = false
-		var ppos: Vector3 = sh.pos
-		var poff: Vector3 = sh.off
+		var parent: Vector3 = sh.pos
 		for k in TRAIL_LINKS:
 			var l: Dictionary = sh.links[k]
 			var old: Vector3 = l.saved
-			var old_off: Vector3 = l.saved_off
-			l.saved = ppos
-			l.saved_off = poff
-			l.pos = old.lerp(ppos, TRAIL_FOLLOW)
-			l.off = old_off.lerp(poff, TRAIL_FOLLOW)
-			ppos = l.pos
-			poff = l.off
+			l.saved = parent
+			l.pos = old.lerp(parent, TRAIL_FOLLOW)
+			parent = l.pos
 	for sp in splash.sprays:
 		spray_step(sp.parts, float(sp.column.pd))
-	_draw_shot(inverse)
+	_draw_shot()
 	_draw_spray(inverse)
 
 
@@ -1530,7 +1552,7 @@ static func spray_step(parts: Array, p: float) -> void:
 			q.colour.a = f7
 
 
-func _draw_shot(inverse: Transform3D) -> void:
+func _draw_shot() -> void:
 	var mix: MultiMesh = (splash.mm_mix as MultiMeshInstance3D).multimesh if splash.mm_mix else null
 	var add: MultiMesh = (splash.mm_add as MultiMeshInstance3D).multimesh if splash.mm_add else null
 	if mix == null or add == null:
@@ -1543,7 +1565,7 @@ func _draw_shot(inverse: Transform3D) -> void:
 		var c := Color(1, 1, 1, 0)
 		if on and (i == 0 or i <= TRAIL_LINKS - int(sh.frames)):
 			var src: Dictionary = sh if i == 0 else sh.links[i - 1]
-			at = inverse * (src.pos as Vector3) + (src.off as Vector3)
+			at = src.pos
 			var f := pow(TRAIL_FADE, i)
 			c = Color(f, f, f, f * a)
 		for mm in [mix, add]:
@@ -1833,7 +1855,16 @@ const LGT_SHADER := """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
 uniform sampler2D tex : filter_linear;
+varying float lost;
+GS_DEPTH_FUNCS
+void vertex() {
+	vec4 view = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	lost = gs_lost(PROJECTION_MATRIX, view.xyz, vec2(0.0)) ? 1.0 : 0.0;
+}
 void fragment() {
+	if (lost > 0.0) {
+		discard;                                  // a triangle with a vertex off the GS's coordinates
+	}
 	vec4 t = texture(tex, UV);
 	ALBEDO = t.rgb * t.a * COLOR.a * 2.0;
 	ALPHA = 1.0;

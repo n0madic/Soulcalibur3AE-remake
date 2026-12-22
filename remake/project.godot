@@ -71,10 +71,12 @@ enabled=PackedStringArray("res://addons/sc3_export/plugin.cfg")
 
 ; the port's textures import lossless and stay so: no Detect 3D (an editor session that draws a texture in a 3D view
 ; re-imports it VRAM-compressed, lossy: StageMips' game levels then fail on it and its texels are no longer the game's).
-; The files imported before this entry: tools/import_pins.py (make import)
+; And with the colours of their texels of low alpha, which the game draws (the importer's fix_alpha_border repaints them).
+; The files imported before these entries: tools/import_pins.py (make import)
 texture={
 "compress/mode": 0,
-"detect_3d/compress_to": 0
+"detect_3d/compress_to": 0,
+"process/fix_alpha_border": false
 }
 scene={
 "_subresources": {

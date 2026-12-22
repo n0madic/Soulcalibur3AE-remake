@@ -14,6 +14,7 @@ import struct
 import sys
 import collections
 import hashlib
+from collections.abc import Iterator
 from typing import Any
 
 import numpy as np
@@ -373,6 +374,8 @@ def scan_nodes(c, h):
     return pals, draws
 
 
+XF_STREAM, DRAW_STREAM = 11, 12         # header words: transform stream (+0x2c), draw stream (+0x30)
+XF_TUPLE = {4: 4, 0xb: 12, 0xf: 12}     # transform tuple sizes (FUN_00149320), others 8
 XF_PROGRAM = 0x13              # transform stream (prog, 8 bytes): the node's modifier program (FUN_00106af8)
 
 
@@ -514,6 +517,7 @@ def parse_drawlist(c, p, limit):
             values = list(struct.unpack_from('<%df' % UV_ANIM_FLOATS[mode], c, p + 8))
             if any(values):
                 ents[-1]['uv_anim'] = dict(mode=mode, cols=w >> 24, values=values)
+                ents[-1]['uv_at'] = p + 8
         elif ents and op == LIST_PROGRAM:
             ents[-1]['w8'] = w
         elif ents and op == LIST_CHAIN:
@@ -557,6 +561,17 @@ def walk_chain(c, p, lim=4000):
 
 
 # ------------------------------------------------------------------------------------------------ VIF packets
+VU_BIG = 1e15                          # what `vu_numbers` puts for them: its square is still a float32
+
+
+def vu_numbers(a):
+    """Floats as the VU reads them: it knows no NaN and no infinity, a word of exponent 255 is a number of 2^128 and above of its
+    sign.  They go out as +-VU_BIG, which keeps a normal's direction.  Normals of 0xffc00000 x 3 occur in 0414's skinned node 162
+    (twelve, on fifteen triangles of a few cm²), in 27 CHAR files (Rock's 0050 .. 0055, 0117 / 0119 / 0121, ..) and 6 WEAP files: the
+    game's lights saturate on them or leave the ambient light alone, by the side they point to [C picture, `s0428_300`]."""
+    return np.where(np.isfinite(a), a, np.where(np.signbit(a), -VU_BIG, VU_BIG))
+
+
 def parse_pkt_skinned(c, a) -> dict[str, Any]:
     """Type 1 packet (textured, skinned): `00000000 00000000 STCYCL(1,1) UNPACK V4-32 @0x8000 num=N` then
     GIF tag qw (NLOOP = vertex count, PRIM word, REGS 0x412 = ST,RGBAQ,XYZ2) and vertex records:
@@ -582,7 +597,7 @@ def parse_pkt_skinned(c, a) -> dict[str, Any]:
             if i + 1 >= nqw:
                 raise ModelError('truncated vertex')
             fl = int(arr[i + 1, 3])
-            parts.append((f[i, :3].copy(), float(f[i, 3]), f[i + 1, :3].copy(), (fl & 0x7fff) >> 2))
+            parts.append((f[i, :3].copy(), float(f[i, 3]), vu_numbers(f[i + 1, :3]), (fl & 0x7fff) >> 2))
             i += 2
             if fl & 0x8000:
                 break
@@ -636,7 +651,7 @@ def parse_pkt_rigid(c, a, qwc):
     out: dict[str, Any] = dict(nloop=nloop, prim=prim, pos=pos[:, :3].view('<f4'), adc=(pos[:, 3] >> 15) & 1, flags=pos[:, 3],
                                flip=w[5] & 1)
     if 4 in arrs:
-        out['nrm'] = arrs[4][1].view('<f4')
+        out['nrm'] = vu_numbers(arrs[4][1].view('<f4'))
     if 1 in arrs:
         out['uv'] = arrs[1][1].view('<f4')
     if 2 in arrs:
@@ -677,6 +692,7 @@ def state_descriptor(pack: bytes, pos: int) -> dict[str, int | None] | None:
 # ------------------------------------------------------------------------------------------------ lighting constants
 SHADING_VERSION = 9005                  # FUN_001050e8: models above it carry a shading block at header +0x48
 SHADING_PTR = 0x48
+LIGHT_NO_FOG = 4                        # op 0x0b mode bit: the micro-programs 6 .. 11, without the fog word (root-a4.md 4.2)
 LIGHT_BITS = (1, 2, 4, 8, 0x10)          # draw-list op 0x0b flags, one u16 index each in this order (FUN_00109100)
 # The run-time micro-program tables of op 1 (B03 0x391b80, 4 x 12 words, zero in the image, read from the save states): arg bits
 # 0x20 / 0x40 pick the table (bits 5..6), 0x40 the skinned program set B, else set A (model.md 2.2).  Bit 31 of a table word marks the
@@ -686,6 +702,7 @@ CULLED_PROGRAMS = {1: frozenset((0, 1, 6, 7)), 3: frozenset(range(6))}
 # op 1's program index (arg bits 0..3) and its sphere environment map, the env pass of the fighters and weapons (`is_extra_pass`)
 # and of the stages (stage-geometry.md 4.2, a4_parse.block_states)
 PROGRAM_INDEX, PROGRAM_ENV = 0xF, 3
+PROGRAM_NO_FOG = 6                      # arg bit 0x80: the fog-less copies 6 .. 11 of the programs 0 .. 5
 
 
 def culled_program(arg: int) -> bool:
@@ -722,11 +739,19 @@ def shading_tables(c) -> dict[str, Any] | None:
     return dict(colours=rows(0, 4), spec=rows(1, 8), env=rows(2, 4))
 
 
+def fogged(w0: int) -> bool:
+    """Whether a stage's draws after an op 0x0b (its first word) take the GS fog (root-a4.md 4.2): mode bit 2 clear, which on the
+    DVD is always a micro-program 0 .. 5 and a packet whose PRIM has FGE.  The fighter and weapon files read the same, but the
+    game's loader takes the fog off their models."""
+    return not (w0 >> 24) & LIGHT_NO_FOG
+
+
 def light_op(c, entry, tables) -> dict[str, Any]:
     """The lighting constants of a draw-list entry (model.md 2.2): op 0x0b `u8 0x0b, size, flags, mode; u16 idx[...]`
     (FUN_00109918 / FUN_00109958 -> FUN_00109100) and the micro-program of its op 1 (`w8`: arg byte 2 = index | 0x20 / 0x40
     table | 0x80 +6; `culled`: its back faces are not drawn, `culled_program`).  Flags 1 ambient, 2 diffuse, 4 specular (colours /
-    spec tables), 8 env, 0x10 another table; mode bit 0 doubles the colours (x 1.99), bit 1 leaves out the evaluator's ambient."""
+    spec tables), 8 env, 0x10 another table; mode bit 0 doubles the colours (x 1.99), bit 1 leaves out the evaluator's ambient,
+    bit 2 the fog (`fogged`)."""
     w0 = entry['w0']
     flags, mode = (w0 >> 16) & 0xff, w0 >> 24
     idx, k = {}, entry['pos'] + 4
@@ -738,7 +763,7 @@ def light_op(c, entry, tables) -> dict[str, Any]:
     t = tables or dict(colours=[], spec=[], env=[])
     def pick(rows, i):
         return rows[i] if i is not None and i < len(rows) else None
-    return dict(flags=flags, mode=mode, program=(arg & 0xf) + (6 if arg & 0x80 else 0), table=(arg >> 5) & 3,
+    return dict(flags=flags, mode=mode, program=(arg & PROGRAM_INDEX) + (PROGRAM_NO_FOG if arg & 0x80 else 0), table=(arg >> 5) & 3,
                 culled=culled_program(arg), ambient=pick(t['colours'], idx.get(1)), diffuse=pick(t['colours'], idx.get(2)), spec=pick(t['spec'], idx.get(4)))
 
 
@@ -769,15 +794,107 @@ def vu_strip_triangles(adc, flip, base=0):
 
 
 # ------------------------------------------------------------------------------------------------ model object
+XF_ANIM = 0x12                 # transform stream (anim, 8 bytes), the head of every a5 model's: its animation records (FUN_00105ae0)
+XF_NODE, XF_WEIGHT = 1, 0xa    # (1, next): a node's record starts; (0xa, weight): its weight word (float, the tuple's word 1)
+# Animation records (FUN_00105ae0; sizes by the relocation FUN_00149fc0): type -> bytes, after a header of ANIM_HEADER bytes
+ANIM_RECORD = {1: 0x10, 2: 0x20, 3: 0x20, 4: 0x10, 5: 0x10, 6: 0x20, 7: 0x50, 9: 0x50, 10: 0x40, 0xb: 0x30, 0xc: 0x20, 0xd: 0x10,
+               0xe: 0x10, 0xf: 0x10, 0x10: 0x10, 0x11: 0x20, 0x12: 0x30}
+ANIM_HEADER = 0x10
+ANIM_ROTATION, ANIM_FLICKER, ANIM_FADE = 4, 6, 0xd             # the record types the a5 models use (stage-geometry.md 3.2)
+PROG_MIN = 3                   # modifier op: weight min= the operand, a program that starts with a weight op from 2.0
+PROG_LOCAL_MATRIX = 0x41       # modifier op: current := operand x current, the node's own frame first
+
+
+def _transform_stream(c, h):
+    """The transform stream's tuples (header w11, FUN_00104300) as (position, type, word 1), none for a header without one."""
+    p = h['words'][XF_STREAM]
+    while h['node_start'] <= p < h['node_end'] and c[p]:
+        yield p, c[p], struct.unpack_from('<I', c, p + 4)[0]
+        p += XF_TUPLE.get(c[p], 8)
+
+
+def node_programs(c, h) -> dict[int, int]:
+    """{(0xb, draw list) tuple position: modifier program address} of the draw nodes that have a program, the skinned ones too
+    (whose transform record names no bone: `node_record` finds none).  The transform stream's `(0x13, prog)` stands before the
+    node's `(0xa, weight)`, and the draw stream's `(4, p)` points at that weight word."""
+    by_weight, prog = {}, None
+    for p, t, v in _transform_stream(c, h):
+        if t == XF_NODE:
+            prog = None
+        elif t == XF_PROGRAM:
+            prog = v
+        elif t == XF_WEIGHT and prog is not None:
+            by_weight[p + 4] = prog
+    out, weight = {}, None
+    p, end = h['words'][DRAW_STREAM], h['words'][XF_STREAM]
+    while h['node_start'] <= p < min(end, h['node_end']):
+        t = c[p]
+        if t == 4:
+            weight = struct.unpack_from('<I', c, p + 4)[0]
+        elif t == 0xb and weight in by_weight:
+            out[p] = by_weight[weight]
+        p += STREAM_SIZES.get(t, 8)
+    return out
+
+
+def anim_records(c, h) -> Iterator[tuple[int, int, int]]:
+    """(type, channel, offset of its floats) of every animation record of the model's `(0x12, anim)` tuples."""
+    for _, t, v in _transform_stream(c, h):
+        if t != XF_ANIM:
+            continue
+        q = v + ANIM_HEADER
+        while c[q]:
+            yield c[q], c[q + 1], q + 4
+            q += ANIM_RECORD[c[q]]
+
+
+def model_anim(c, h) -> dict[str, dict[int, dict[str, float]]]:
+    """The animation records of a model's own `(0x12, anim)` tuple, which the modifier programs' channel operands read
+    (FUN_00104300 runs FUN_00105ae0 on it into the frame's channel arrays before the nodes): dict(matrices = {channel: dict(speed,
+    angle)} (type 4: a rotation about y, angle += speed x dt, turns), floats = {channel: dict(a, b, t)} (type 6: max(0, a sin(10 t)
+    + 1 + b sin(t)), sin of turns, t += dt)).  Type 0xd, the fade by the instance flags (Ivy's weapons 0440 .. 0447), holds 1
+    while the instance's flags & 0x16 are clear and is left out; another type or a jittering rotation raises."""
+    out: dict[str, dict[int, dict[str, float]]] = dict(matrices={}, floats={})
+    for op, ch, at in anim_records(c, h):
+        f = struct.unpack_from('<3f', c, at)
+        if op == ANIM_ROTATION and c[at - 1] == 0:
+            out['matrices'][ch] = dict(speed=f[0], angle=f[1])
+        elif op == ANIM_FLICKER:
+            out['floats'][ch] = dict(a=f[0], b=f[1], t=f[2])
+        elif op != ANIM_FADE:
+            raise ModelError('animation record %#x at %#x: not one of the a5 models\'' % (op, at - 4))
+    return out
+
+
+def draw_spin(model, draw: dict[str, Any]) -> tuple[int, dict[str, float]] | None:
+    """(matrix channel, its rotation record) of a draw whose node turns by it (op 0x41 on a channel: Yoshimitsu's gears, a5/0086,
+    0088, 0090 and their other-language copies), else None."""
+    for op, form, k, _flags, *_ in draw.get('modifier') or ():
+        if op == PROG_LOCAL_MATRIX and form == 0:
+            return k, model.anim['matrices'][k]
+    return None
+
+
+def draw_flicker(model, draw: dict[str, Any]) -> dict[str, float] | None:
+    """The flicker record of a draw whose node's weight reads one (op 3 on a channel: a5/0098, 0100, 0102 and their copies, the
+    weapons 0573 and 0584 .. 0589), else None; the weight scales the draw's vertex alphas."""
+    for op, form, k, _flags, *_ in draw.get('modifier') or ():
+        if op == PROG_MIN and form == 0:
+            return model.anim['floats'].get(k)
+    return None
+
+
 class Model:
     """Parsed model blob. Attributes: header h, bones, palettes, draws (list of dict(entry, palette, bone, modifier: its node's
-    `modifier_program` or None, skinned, rigid, section: the draw stream section of its list, `draw_sections`)), textures."""
+    `modifier_program` or None, skinned, rigid, section: the draw stream section of its list, `draw_sections`)), textures,
+    anim (`model_anim`)."""
 
     def __init__(self, blob):
         self.blob = blob
         self.h = parse_header(blob)
         self.bones = parse_bones(blob, self.h)
         self.palettes, self.draw_lists = scan_nodes(blob, self.h)
+        self.anim = model_anim(blob, self.h)
         self.draws = []
         self.stats = collections.Counter()
         self._parse_draws()
@@ -785,11 +902,13 @@ class Model:
     def _parse_draws(self):
         c, h = self.blob, self.h
         sections = draw_sections(c, h)
+        programs = node_programs(c, h)
         for pos, ptr in self.draw_lists:
             pal = [p for p in self.palettes if p[0] < pos]
             pal = pal[-1][1] if pal else None
             ents, _ = parse_drawlist(c, ptr, h['node_end'])
             bone, prog = node_record(c, h, pos)
+            prog = programs.get(pos, prog)
             modifier = modifier_program(c, prog) if prog is not None else None
             for e in ents:
                 d: dict[str, Any] = dict(entry=e, palette=pal, bone=bone, modifier=modifier, skinned=[], rigid=[],
@@ -1073,6 +1192,7 @@ def swing_records(model):
 
 
 WEAPON_SCALE_SLOT, WEAPON_SCALE_REF = 13, 0.15999998    # momo_r: its x offset / 0.16 (FUN_001c4a48 / FUN_001c4be0)
+WEAPON_BIND_FIT = 1e-4                                  # metres (`weapon_bind`)
 
 
 HITBONE_SIZES = {0: 0x20, 1: 0x28, 2: 0x30}     # record size per shape kind (FUN_001b8600)
@@ -1148,6 +1268,34 @@ def ik_mode(weapon):
     return 0 if weapon is None else sum(1 for b in weapon.bones if b['kind'] == 1)
 
 
+def _influences(model):
+    """Per skinned vertex its influences [(bone, p / w)], those of weight 0 and of bones the model does not have left out."""
+    bones = model.bones
+    n = len(bones)
+    return [[(pal[s], pp / w) for (pp, w, nn, s) in v['parts']
+             if pal and s < len(pal) and pal[s] < n and bones[pal[s]]['valid'] and w > 1e-6]
+            for d in model.draws for pal in (d['palette'],) for pk in d['skinned'] for v in pk['verts']]
+
+
+def skin_residual(model, B):
+    """The largest distance (metres) between two influences of one skinned vertex under the pose B (world 4x4 per bone); a
+    pose the skin was authored in gives 0."""
+    residual = 0.0
+    for ps in _influences(model):
+        pts = [B[b][:3, :3] @ p + B[b][:3, 3] for b, p in ps]
+        for k in range(1, len(pts)):
+            residual = max(residual, float(np.linalg.norm(pts[k] - pts[0])))
+    return residual
+
+
+def weapon_bind(model):
+    """The pose a weapon's skinned part was authored in: the bone table's rest (`bind_world`) where the skin agrees with it, else
+    the recovered one (`bind_pose`: Night Terror's wings 0592 .. 0597, bent at buki_3 / 4 / 6 / 7, and the prisms that link the parts
+    of 0544 .. 0549 and 0551; model.md 5.5)."""
+    B = bind_world(model.bones)
+    return B if skin_residual(model, B) <= WEAPON_BIND_FIT else bind_pose(model)[0]
+
+
 def bind_pose(model):
     """Recover the authoring bind pose: world matrices B (one per bone) under which every influence of a skinned vertex
     lands on the same point, B[a] * (p_a / w_a) == B[b] * (p_b / w_b).
@@ -1160,22 +1308,15 @@ def bind_pose(model):
     bones = model.bones
     n = len(bones)
     acc = collections.defaultdict(lambda: ([], []))
-    verts = []
-    for d in model.draws:
-        pal = d['palette']
-        for pk in d['skinned']:
-            for v in pk['verts']:
-                ps = [(pal[s], pp / w) for (pp, w, nn, s) in v['parts']
-                      if pal and s < len(pal) and pal[s] < n and bones[pal[s]]['valid'] and w > 1e-6]
-                verts.append(ps)
-                for i in range(len(ps)):
-                    for j in range(i + 1, len(ps)):
-                        (ba, pa), (bb, pb) = ps[i], ps[j]
-                        if ba > bb:
-                            (ba, pa), (bb, pb) = (bb, pb), (ba, pa)
-                        if ba != bb:
-                            acc[(ba, bb)][0].append(pa)
-                            acc[(ba, bb)][1].append(pb)
+    for ps in _influences(model):
+        for i in range(len(ps)):
+            for j in range(i + 1, len(ps)):
+                (ba, pa), (bb, pb) = ps[i], ps[j]
+                if ba > bb:
+                    (ba, pa), (bb, pb) = (bb, pb), (ba, pa)
+                if ba != bb:
+                    acc[(ba, bb)][0].append(pa)
+                    acc[(ba, bb)][1].append(pb)
     pairs = {k: (np.array(P), np.array(Q)) for k, (P, Q) in acc.items()}
     comp = {i: i for i in range(n) if bones[i]['valid']}
     members = {i: [i] for i in comp}
@@ -1282,12 +1423,7 @@ def bind_pose(model):
             place(c, A)
         if moved < 1e-9:
             break
-    residual = 0.0
-    for ps in verts:
-        pts = [B[b][:3, :3] @ p + B[b][:3, 3] for b, p in ps]
-        for k in range(1, len(pts)):
-            residual = max(residual, float(np.linalg.norm(pts[k] - pts[0])))
-    return B, residual
+    return B, skin_residual(model, B)
 
 
 def decode_stamp(b8):

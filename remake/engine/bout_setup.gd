@@ -40,7 +40,6 @@ var versus: Array = []              # each side's versus record (Bout.set_versus
 var legend_enter := 1               # a Legend bout: 1 when the human side enters too (RoundFlow)
 var legend_need := 0                # a Legend bout: the EXP the run still needs for its record (LoadHelp.need_of)
 var legend_hud := {}                # a Legend bout: its HUD panel's data (BoutHud.legend)
-var stage_id := -1                  # a Legend bout: the stage word its load sets (GameFlow.take_launch), -1 none
 # A switch's camera (the select leaves the viewer's own).
 var has_camera := false
 var cam_yaw := 0.0

@@ -21,6 +21,8 @@ func _initialize() -> void:
 	_panel()
 	_timer()
 	_image()
+	await process_frame                                 # the arcade's nodes need the tree
+	_stage()
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
 
@@ -62,6 +64,33 @@ func _pulse() -> void:
 			"float32: the pulse falls 16 frames from 0.7 to 0x3ecccccc and rises 26 to 0x3f666666 (%d, %d)" % [down, up])
 	check(is_equal_approx(v.glow_alpha, v.pulse + 0.1), "the glow's alpha: the pulse + 0.1")
 	v.free()
+
+
+## The arcade's mode select frames (Arcade._title_frame) against save states of the scene, taken 13, 63, 173 and 373 updates of its
+## task after the set-up (its +0xf0): the glow's pulse and way, and the stage's age, by the UVs of its first block with an op 8 (0.025 a second).
+## Regression (2026-12-22): the stage was one step younger than the game's.
+func _stage() -> void:
+	if TitleView.stage_path(ModeSelectView.STAGE) == "":
+		print("mode select stage check skipped (no stage_0764.glb: make import)")
+		return
+	var arc: Node = (load("res://game/arcade.gd") as GDScript).new()
+	root.add_child(arc)
+	arc.start()
+	arc.flow.scene = GameFlow.MODE_SELECT
+	arc._title_frame()                                  # the set-up
+	var n := 0
+	for want: Array in [[13, 0.44000017642974854, true, 0.006256254855543375], [63, 0.480000376701355, true, 0.027110429480671883],
+			[173, 0.41999995708465576, false, 0.07298961281776428], [373, 0.5200003385543823, true, 0.15640631318092346]]:
+		while n < want[0]:
+			arc._title_frame()
+			n += 1
+		check(is_equal_approx(arc._modes.pulse, want[1]) and arc._modes.falling == want[2], "update %d: the pulse %f" % [n, arc._modes.pulse])
+		var uv: Array = (arc._title.stage.tex as StageTex).uv[0].v
+		check(absf(uv[0] - want[3]) < 1e-5 and absf(uv[1] - want[3]) < 1e-5, "update %d: the stage's UVs %f, the game's %f" % [n, uv[0], want[3]])
+	arc.flow.scene = GameFlow.NAMCO
+	arc._title_frame()
+	root.remove_child(arc)
+	arc.free()
 
 
 func _moves() -> void:

@@ -90,6 +90,7 @@ var chain_mode := 0                 # fighter + 0xbc0 + 0x1c (FUN_001e6838): 0 t
 var chain_weight := 0.0             # fighter + 0xbc0 + 0x24: the share of the chain springs' physics over the clip pose
 var _desc := {}
 var paused := false                 # DAT_004e5100
+var stage := false                  # a stage's springs (FUN_001d0958): the pass without the centrifugal term and the weapon slots
 # per pass globals (0x55bcf0 .. 0x55bd28)
 var _wind := Vector3.ZERO
 var _wind_n := Vector3.ZERO
@@ -359,7 +360,7 @@ func step(mats: Array, wind: Vector3, floor_y: float) -> void:
 	else:
 		_wind_n = wind.normalized()
 	var scaled := {}                # 0x102488 / 0x102440: axis lengths of the weapon slots, divided out
-	for i in range(WEAPON_SLOTS[0], mini(WEAPON_SLOTS[1], mats.size())):
+	for i in range(WEAPON_SLOTS[0], 0 if stage else mini(WEAPON_SLOTS[1], mats.size())):
 		var m: Transform3D = mats[i]
 		var sc := Vector3(m.basis.x.length(), m.basis.y.length(), m.basis.z.length())
 		if sc.x > EPS and sc.y > EPS and sc.z > EPS and not sc.is_equal_approx(Vector3.ONE):
@@ -400,7 +401,7 @@ func _chain_pass(ch: Chain, mats: Array) -> void:
 	# centrifugal term from the rotation of the chain's parent bone since the previous pass (a chained weapon's root joint has
 	# no parent bone in the weapon; its force FUN_001cffe0 has no centrifugal term)
 	_cf_on = false
-	if first.parent != NONE:
+	if first.parent != NONE and not stage:
 		var pw: Transform3D = mats[first.parent]
 		var q := _matrix_quat(pw.basis * ch.prev.basis.transposed())
 		_cf_origin = pw.origin

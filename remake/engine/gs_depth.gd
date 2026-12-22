@@ -37,6 +37,13 @@ const CONTEXT_ASPECT := Vector2(1.1, 1.0266667)
 ## The same unbiased loops' near fade: a float colour's alpha x w below w = 1, after the clamp (B03 0x110f60 / 0x116a34
 ## `vmulx.w vf1,vf1,vf2`, vf2.x = w); FUN_00112028 (draw type 3) has none [C disassembly; state 798's packet, alpha 59.7 -> 56].
 const NEAR_FADE := 1.0
+## A vertex nearer than NEAR or SPAN pixels or more from the frame's centre has no GS coordinate (0 .. 4095 with the centre at 2048: the
+## `ppach` test of the four draw functions, B03 0x111180 / 0x112318 / 0x113784 / 0x116c78).  A sprite with such a corner is not drawn at all
+## (FUN_00110d30, FUN_00112028, FUN_001167e0); a strip's vertex takes the triangles it is in with it (FUN_00113388's ADC) [C disassembly +
+## state].  `reach` / `on_frame` test it on the CPU, `gs_lost` in the shaders: a sprite moves out of the clip volume (`GS_NOWHERE`), a
+## triangle's fragments fall by the varying their lost vertex sets.
+const SPAN := 2048.0
+const FRAME_ROWS := 448.0
 ## A second pass over a surface already drawn (an env pass over its base, StageGlow's alpha passes over their draw): the GS draws
 ## it from the same vertices, so its Z equals the first pass's bit for bit and ZTST GEQUAL passes everywhere; Godot's other
 ## shader can land an ulp behind on some pixels and lose them (0778's node 161: lines of its env pass's alpha write lost behind
@@ -84,6 +91,30 @@ static func biased_w(w: float, bias: float) -> float:
 	return NEAR if d == 0.0 else depth(A + B / d)
 
 
+## The largest |x| / w and |y| / w a vertex may have in the view of half the vertical angle of tangent `half_tan` (SPAN).
+static func reach(half_tan: float) -> Vector2:
+	return Vector2(CONTEXT_ASPECT.y / CONTEXT_ASPECT.x, 1.0) * (SPAN / (0.5 * FRAME_ROWS) * half_tan)
+
+
+## Whether the point `p` of the camera's frame, `half` around it, has GS coordinates within `lim` (`reach`).
+static func on_frame(p: Vector3, lim: Vector2, half := Vector2.ZERO) -> bool:
+	return -p.z >= NEAR and absf(p.x) + half.x < -p.z * lim.x and absf(p.y) + half.y < -p.z * lim.y
+
+
+## The point `p` of the camera's frame, NEAR or more before the eye, where the GS's 16 bits of X and Y put it (4096 pixels around):
+## at its own depth, so its Q stays.  A fan about a point off the coordinates is drawn about it (FUN_00113388, FUN_00113f40).
+static func wrapped(p: Vector3, lim: Vector2) -> Vector3:
+	var half := lim * -p.z
+	return Vector3(fposmod(p.x + half.x, 2.0 * half.x) - half.x, fposmod(p.y + half.y, 2.0 * half.y) - half.y, p.z)
+
+
+## The half width and height of the box around a quad of half sizes `half` turned by `turn` turns.
+static func turned_box(half: Vector2, turn: float) -> Vector2:
+	var c := absf(cos(turn * TAU))
+	var s := absf(sin(turn * TAU))
+	return Vector2(absf(half.x) * c + absf(half.y) * s, absf(half.x) * s + absf(half.y) * c)
+
+
 ## The GLSL of `field`, `depth`, `scaled_w`, `biased_w` and of a clip position at a given view depth (every name
 ## prefixed gs_: the shaders' uniforms, such as `bias`, stay apart).
 static func funcs() -> String:
@@ -111,7 +142,12 @@ vec4 gs_at_depth(mat4 gs_proj, vec4 gs_view, float gs_d) {
 	vec4 gs_at = gs_proj * vec4(gs_view.xy, -gs_d, 1.0);
 	return vec4(gs_clip.xy, gs_at.z / gs_at.w * gs_clip.w, gs_clip.w);
 }
-""" % [FTOI4, INT_MAX_F32, Z_WRAP, Z_WRAP, B, A, NEAR, A, B, NEAR, A, B, NEAR]
+const vec4 GS_NOWHERE = vec4(2.0, 2.0, 0.0, 1.0);
+bool gs_lost(mat4 gs_proj, vec3 gs_p, vec2 gs_half) {
+	vec2 gs_at = (abs(gs_p.xy) + gs_half) * abs(gs_proj[1][1]) * vec2(%.9f, %.9f);
+	return -gs_p.z < %.2f || max(gs_at.x, gs_at.y) >= -gs_p.z;
+}
+""" % [FTOI4, INT_MAX_F32, Z_WRAP, Z_WRAP, B, A, NEAR, A, B, NEAR, A, B, NEAR, 1.0 / reach(1.0).x, 1.0 / reach(1.0).y, NEAR]
 
 
 ## `code` with TOKEN replaced by `funcs`.

@@ -37,6 +37,14 @@ const TOUCH_SIDE := 0
 
 static var touch := TouchLatch.new()       # the touch controls' bits (TouchView sets them)
 static var displaced := false              # joypad 0 plays P2 (side 1), the touch controls P1
+static var devices := true                 # false: no key and no joypad plays (`unplug`)
+
+
+## No device plays the run from here on: neither the pads (`held`) nor the events of the window `vp`.  For a --screenshot run,
+## whose picture must hang on its command line alone and not on what is typed while its window has the focus.
+static func unplug(vp: Viewport) -> void:
+	devices = false
+	vp.set_disable_input(true)
 
 
 ## The side the device `device` plays (its joypad events'), -1 none: the touch controls TOUCH_SIDE (P1), joypad N side N but
@@ -86,9 +94,9 @@ static func held(s: int, reader := &"") -> int:
 	var p := 0
 	var keys: Dictionary = KEYS[s]
 	for k in keys:
-		if Input.is_physical_key_pressed(k):
+		if devices and Input.is_physical_key_pressed(k):
 			p |= keys[k]
-	var d := joy_of(s)
+	var d := joy_of(s) if devices else -1
 	if d >= 0:
 		p |= stick_bits(stick_of(d))
 		for b in JOY_BUTTONS:

@@ -3,6 +3,7 @@
 Regression: an editor session re-imported 208 textures of remake/assets VRAM-compressed (stage 0102, fighters 0008 / 0009:
 `compress/mode=2`), StageMips then failed on them with engine errors and `make test` passed.  The project's importer
 defaults must carry the pins, and the imported files of remake/assets (when `make import` made them) must be on them.
+Regression: the importer's `process/fix_alpha_border` (on by default) repainted the texels of low alpha, which the game draws.
 """
 import contextlib
 import io
@@ -79,6 +80,9 @@ fixed = ip.pinned(DRIFTED)
 assert ip.off_pins(fixed) == [] and 'compress/mode=0\n' in fixed and 'detect_3d/compress_to=0\n' in fixed
 assert fixed.replace('compress/mode=0', 'compress/mode=2') == DRIFTED               # nothing else touched
 assert ip.pinned(fixed) == fixed
+# the importer's repainting of the low-alpha texels
+bordered = fixed + 'process/fix_alpha_border=true\n'
+assert ip.off_pins(bordered) == ['process/fix_alpha_border'] and ip.pinned(bordered) == fixed + 'process/fix_alpha_border=false\n'
 assert ip.off_pins('[remap]\n\nimporter="texture"\n') == []                         # a parameter left out is the default's
 assert ip.products(DRIFTED) == {BASE: {BASE + '.s3tc.ctex', BASE + '.etc2.ctex'}}, ip.products(DRIFTED)
 assert ip.products(LOSSLESS) == {BASE: {BASE + '.ctex'}}

@@ -14,7 +14,8 @@ extends RefCounted
 ## transform tuple (7, p) holds the directions in the node's frame), so a moving node turns under the light.
 ##
 ## The draws' states (extras.sc3_light.states, tools/sc3_gltf.light_states) are rows 1.. of a float texture the shader reads by
-## the vertex's TEXCOORD_1.x (row 0: vc alone, the skinned packets); the last row holds the directions.  Every stage material
+## the vertex's TEXCOORD_1.x (row 0: vc alone, the skinned packets); the last row holds the directions and the fog (GsFog, of the states whose
+## op 0xb mode has bit 2 clear).  Every stage material
 ## but the env passes (StageTex's overrides) gets a ShaderMaterial with its transparency, blend and depth modes (Cd x As,
 ## `__mul`, unlit: the light does not reach the alpha it uses, FighterLight.MUL_COLOUR), both sides drawn but the back faces of the draws whose
 ## micro-program culls them (TEXCOORD_1.y = 1, model.md 2.2 "Back-face culling": the screen's winding, as the VU tests it); the
@@ -23,18 +24,31 @@ extends RefCounted
 ## materials stay the state of StageTex's flip-books and op-8 UV offsets: sync() copies their texture and offset.  The texel is
 ## read at the GS's mip level (StageMips: the view depth's LOD with the descriptor's own levels, the base level without).
 ## The alpha test (TEST_1 0x5002d: the GS draws As > 2) drops the fragments below `alpha_cutoff`, a blend's too.
-## Under --light=off (`bind_unlit`) the stage keeps Godot's materials, those with the game's levels and the blends with an alpha
-## test in StageMips.godot's copy.
+## Under --light=off no `update` runs: every state row keeps (1, 1, 1) and program 0, the vertex colours alone.
 ## The vertex colours reach 2.0, but Godot's import keeps them in 8 bits, clipped at 1: the export divides those of a
 ## material above 1 by their maximum (extras.sc3_stage_tex.colour_scales) and the shaders multiply it back (`colour_scale`): after StageTex.bind,
-## which puts it on the materials.
+## which puts it on the materials.  The vertex alphas the same (`alpha_scales`, `vertex_alpha_scale`): regression, the export clipped
+## them at 1, 0428's light shafts (192: As up to 1.5) and layers of 0372, 0358, 0074 and 0778 among them.
 ## Regression: 194,571 of the 65 stages' 3,513,587 vertices drew darker than their colours, lit or not.
 
-const BRIGHTNESS := 1.0                   # the stage model's context entry type 8 in a bout (1.0000001 -> 1 on 0216 [C capture])
 const CUTOFF := "sc3_cutoff"              # a tested blend's material meta: its `alpha_cutoff` (StageTex.bind)
 const COLOUR_SCALE := "sc3_colour_scale"  # a material's meta: what its vertex colours are multiplied by (StageTex.bind)
+const ALPHA_SCALE := "sc3_alpha_scale"    # and its vertex alphas (extras.sc3_stage_tex.alpha_scales)
+const TEXEL_SCALE := "sc3_texel_scale"    # and its texels' alphas, the GS's bytes (extras.sc3_stage_tex.texel_scales): As = At x Av up to 1.99
+## What a material draws with (`material_for`): itself, or one end of a layer that reads the frame under it (StageUnder): the layer
+## (blended by the alpha under it, the same drawn opaque, subtracting from the colour under it) or a draw under one (writing its
+## alpha, or collecting its blend).
+enum { USE_DRAW, USE_BY_ALPHA, USE_SOLID, USE_SUB, USE_WRITE_ALPHA, USE_COLLECT }
 const PLAIN := 0                          # state row of the draws without constants
-const COLUMNS := 8                        # A + path, C_0..3, spec colour, spec words, spec +0x1c
+const NO_RANK := -1                       # `opaque_ranks`: a blended surface
+const RANK_MARGIN := 0.05                 # m around the boxes there: two nearly coplanar draws meet (stage-geometry.md 4.1)
+const COLUMNS := 8                        # A + path, C_0..3, spec colour, spec words, spec +0x1c + fogged (GsFog)
+## A lit draw's normal length in its light state's fraction (a skinned one's StageAnim.skin_normals, a rigid one's the glb's):
+## state + (length - 1) / NORMAL_STEP, lengths up to NORMAL_TOP (the fraction stays below a half).  The skinned nodes' bones have
+## no scale and a sheared node's unit rows make sqrt(3) at most, but
+## for 0414's twelve of no number (tools/a5_parse.py `vu_numbers`), which the top stands for: the lights saturate on them.
+const NORMAL_STEP := 4.0
+const NORMAL_TOP := 2.5
 const SHADER := """
 shader_type spatial;
 render_mode unshaded, %s;
@@ -45,14 +59,20 @@ uniform vec3 uv_offset = vec3(0.0);
 uniform float cutoff = 0.5;
 uniform float clamp_max;
 uniform float colour_scale = 1.0;
+uniform float vertex_alpha_scale = 1.0;
+uniform float texel_scale = 1.0;
 uniform vec4 mip = vec4(0.0, 0.0, 1.0, 1.0);   // the GS's level (StageMips.params; NONE: the base level)
 varying vec3 lit;
+varying vec2 fog_fw;                              // GsFog's fog_vary, 1 for a draw without
+varying vec3 fog_colour;
 //MASK_GLSL
 //LOD_GLSL
+//FOG_GLSL
+//NODE_NORMAL_GLSL
 
 void vertex() {
 	UV = UV * uv_scale.xy + uv_offset.xy;
-	COLOR.rgb *= colour_scale;
+	COLOR *= vec4(vec3(colour_scale), vertex_alpha_scale);
 	int s = int(UV2.x + 0.5);
 	int dirs = textureSize(states, 0).y - 1;
 	vec4 a = texelFetch(states, ivec2(0, s), 0);
@@ -60,7 +80,11 @@ void vertex() {
 	if (path == 0) {
 		lit = COLOR.rgb * a.rgb;
 	} else {
-		vec3 n = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+		// the normal is as long as the micro-program's sum of a skinned node (StageAnim.skin_normals) or a rigid node's rows make it
+		float len = 1.0 + (UV2.x - float(s)) * 4.0;
+		vec3 own = NORMAL * (len > 2.4 ? 1.0e15 : len);
+		mat3 rows = node_rows(CUSTOM0.xyz, CUSTOM1.xyz, CUSTOM2.xyz, MODEL_MATRIX);
+		vec3 n = rows * own;
 		vec3 l = a.rgb;
 		int lights = path == 2 ? 3 : 4;
 		for (int i = 0; i < lights; i++) {
@@ -69,13 +93,19 @@ void vertex() {
 		vec3 c = COLOR.rgb * l;
 		if (path == 2) {
 			vec4 w = texelFetch(states, ivec2(6, s), 0);
-			vec3 sb = texelFetch(states, ivec2(4, dirs), 0).xyz;
-			vec3 e = normalize(CAMERA_POSITION_WORLD - MODEL_MATRIX[3].xyz);
-			float d = dot(n, e == -sb ? sb : normalize(e + sb));
+			// FUN_001041f8: the half vector in the node's frame, unit there
+			vec3 sb = texelFetch(states, ivec2(4, dirs), 0).xyz * rows;
+			vec3 e = normalize(CAMERA_POSITION_WORLD - node_origin(CUSTOM0, CUSTOM1, CUSTOM2, MODEL_MATRIX)) * rows;
+			float d = dot(own, e == -sb ? sb : normalize(e + sb));
 			float sp = max(0.0, d + w.x) * w.w + min(max(0.0, d + w.y) * texelFetch(states, ivec2(7, s), 0).x, w.z);
 			c += texelFetch(states, ivec2(5, s), 0).rgb * sp;
 		}
 		lit = min(c, vec3(clamp_max));
+	}
+	fog_fw = vec2(1.0);
+	if (texelFetch(states, ivec2(7, s), 0).y > 0.5) {
+		fog_fw = fog_vary(-(MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).z, texelFetch(states, ivec2(6, dirs), 0));
+		fog_colour = texelFetch(states, ivec2(5, dirs), 0).rgb;
 	}
 }
 
@@ -84,7 +114,8 @@ void fragment() {
 		discard;
 	}
 	vec4 t = textureLod(tex, UV, gs_lod(-VERTEX.z, mip));
-	vec3 c = min(t.rgb * lit, vec3(1.0));
+	t.a *= texel_scale;
+	vec3 c = fog_mix(min(t.rgb * lit, vec3(1.0)), fog_colour, fog_fw);
 //COLOUR
 //MASK_SHADE
 	ALBEDO = c;
@@ -92,18 +123,67 @@ void fragment() {
 }
 """
 const BLEND := {BaseMaterial3D.BLEND_MODE_MIX: "blend_mix", BaseMaterial3D.BLEND_MODE_ADD: "blend_add",
-		BaseMaterial3D.BLEND_MODE_SUB: "blend_sub", BaseMaterial3D.BLEND_MODE_MUL: "blend_mul"}
+		BaseMaterial3D.BLEND_MODE_SUB: "blend_sub", BaseMaterial3D.BLEND_MODE_MUL: "blend_mul",
+		BaseMaterial3D.BLEND_MODE_PREMULT_ALPHA: "blend_premul_alpha"}
 ## Cd x As: the texel's alpha (in the RGB, tools/sc3_gltf.py `gs_rgba`) x the vertex alpha, which the stage export holds in the
 ## colours' RGB too, with alpha 1 (sc3_gltf.stage_gltf `colour_uv`; the fighters' keep it in COLOR.a, FighterLight.MUL_COLOUR).
 ## Regression: read from COLOR.a it was left out: ten surfaces of 0054, 0061, 0324, 0331, 0372 and 0660 (0372's floor shadow).
-const MUL_COLOUR := "\tc = min(t.rgb * COLOR.r, vec3(1.0));"
+## Above 1 it brightens the frame (0236, 0270, 0284, 0298, 0550 .., texels up to 255 / 128).  Regression: clipped at 1, there and
+## in the export.  The picture's own alpha stays 1: blend_mul multiplies the frame's alpha, the glow's marks (StageGlow), by ALPHA.
+const MUL_COLOUR := "\tc = t.rgb * texel_scale * COLOR.r;\n\tt.a = 1.0;"
+## Cs + Cd x As (0102's shadow under the ship's gate): Godot's premultiplied blend is ALBEDO + Cd x (1 - ALPHA).  Regression:
+## drawn as Cd x As, without its own colour, the deck's strip there was up to 25 levels too dark.
+const OVER_ALPHA := "ALPHA = 1.0 - t.a * COLOR.a;"
+## The alpha of an opaque draw among the blended ones (DrawLayers `late_copy`): its fade alone, its alpha test on its As.
+const LATE_ALPHA := "ALPHA *= 1.0;\n\tif (t.a * COLOR.a < cutoff) {\n\t\tdiscard;\n\t}"
+## A section-0 blend writes its z (StageTex `_depths`), so the game's End sprite darkens its pixels on the mask at its own point:
+## its colour and, where the point behind it is not in the mask (ShadowPass left the frame there), what shows through it, as
+## one blend: (S - D) A + D of D = c a + Cd (1 - a).  Regression: they read the mask behind them as the layers without z do, and
+## the half-transparent edges of the boards of 0028's floor stood lit in Night Terror's shadow.
+const OWN_BLEND_SHADE := """
+	if (sdw_level((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz) != 0) {
+		ALBEDO = sdw_shade(ALBEDO);
+		if (!sdw_masked(SCREEN_UV, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX)) {
+			float own = ALPHA;
+			ALPHA = 1.0 - (1.0 - own) * (1.0 - sdw_alpha);
+			ALBEDO = (ALBEDO * own + sdw_colour * sdw_alpha * (1.0 - own)) / max(ALPHA, 1e-4);
+		}
+	}"""
+## The shaders' ends of the layers that read the frame and the draws under them (`USE_*`): the texture `under` is StageUnder's.
+const UNDER := "uniform sampler2D under : filter_nearest, repeat_disable, hint_default_black;\n"
+const FRAME := "uniform sampler2D frame : hint_screen_texture, filter_nearest, repeat_disable;\nuniform bool full = true;\n"
+## The alpha under the layer; the full one where the opaque scene hides the draw that wrote it (`behind`: `WRITE_ALPHA`'s view
+## distance, a half float, against the depth buffer's).
+const DEPTH_SLACK := 0.998                # of a distance: a half float keeps it to 1 / 1024 at least
+const BY_ALPHA := """vec2 u = textureLod(under, SCREEN_UV, 0.0).rg;
+	vec4 scene = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, textureLod(depth, SCREEN_UV, 0.0).r, 1.0);
+	ALPHA = u.g * %f > -scene.z / scene.w ? 1.0 : u.r;""" % DEPTH_SLACK
+const DEPTH_OF := "uniform sampler2D depth : hint_depth_texture, filter_nearest, repeat_disable;\n"
+const SOLID := "ALBEDO *= textureLod(under, SCREEN_UV, 0.0).r;"
+## Cd - Cs x As, no more than what is there (the GS clamps the difference at 0, COLCLAMP): the frame under the layer is the
+## opaque scene under the blends collected in `under`.  `full`: and from 1 at most, as the draws before it left the GS's frame;
+## off over another such layer, which took that excess out already (0428's node 132 over 30).
+const SUB_OUT := """
+	vec4 u = textureLod(under, SCREEN_UV, 0.0);
+	vec3 d = max(textureLod(frame, SCREEN_UV, 0.0).rgb * (1.0 - u.a) + u.rgb, vec3(0.0));
+	ALBEDO = min(ALBEDO + (full ? max(d - vec3(1.0), vec3(0.0)) / max(ALPHA, 1e-4) : vec3(0.0)), d / max(ALPHA, 1e-4));"""
+const WRITE_ALPHA := "ALBEDO = vec3(a, -VERTEX.z, 0.0);\n\tALPHA = 1.0;"
+const HIDE := "ALBEDO = vec3(0.0);\n\tALPHA = 0.0;"        # an opaque draw among them: its depth alone
+## A draw's blend as `ALBEDO + (1 - ALPHA) x` what is under it (Godot's premultiplied blend), by its blend mode.
+const COLLECT := {BaseMaterial3D.BLEND_MODE_MIX: "ALBEDO *= a;\n\tALPHA = a;",
+		BaseMaterial3D.BLEND_MODE_ADD: "ALBEDO *= a;\n\tALPHA = 0.0;",
+		BaseMaterial3D.BLEND_MODE_SUB: "ALBEDO *= -a;\n\tALPHA = 0.0;",
+		BaseMaterial3D.BLEND_MODE_MUL: "ALPHA = 1.0 - c.r;\n\tALBEDO = vec3(0.0);",
+		BaseMaterial3D.BLEND_MODE_PREMULT_ALPHA: "ALPHA = 1.0 - a;"}
 const DEPTH := {BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY: "depth_draw_opaque", BaseMaterial3D.DEPTH_DRAW_ALWAYS: "depth_draw_always",
 		BaseMaterial3D.DEPTH_DRAW_DISABLED: "depth_draw_never"}
 
 var states: Array = []                    # the op 0xb states of extras.sc3_light, row i + 1
 var image: Image
 var texture: ImageTexture
-var mats: Array = []                      # [{src: BaseMaterial3D, sm: ShaderMaterial, tex, offset, godot: bind_unlit's (a vec2 offset)}]
+var mats: Array = []                      # [{src: BaseMaterial3D, sm: ShaderMaterial}]
+var sources: Array = []                   # [{src, sms: [ShaderMaterial] (every material made of it), tex, offset: what they hold}]
+var _source_at := {}                      # src -> its index in `sources`
 var _shaders := {}                        # render modes + alpha line -> Shader
 
 
@@ -115,58 +195,86 @@ func _init(extras: Dictionary) -> void:
 	texture = ImageTexture.create_from_image(image)
 
 
-## Give every lit surface under `root` its shader material (one per source material); returns the count of materials.  Without
-## states (`--light=off`, a glb before extras.sc3_light) the stage keeps its materials: vertex colours alone (--light=off's
-## mip-mapped ones at the GS's level: `bind_unlit`).
+## Give every lit surface under `root` its shader material (one per source material, an opaque one's per rank too:
+## `opaque_ranks`); returns the count of materials.  Without states (a glb before extras.sc3_light) the stage keeps its materials.
 func bind(root: Node) -> int:
 	if states.is_empty():
 		return 0
-	order_opaque(root)
 	var made := {}
-	_bind(root, made)
-	return made.size()
-
-
-## The opaque and alpha-tested materials under `root` draw in the order of their last use in the stream, by their render
-## priorities (`root`'s nodes and their surfaces are in its order), before every priority-0 draw: of two opaque draws at one
-## depth the GS shows the later one (ZTST GEQUAL, stage-geometry.md 4.1 "Coplanar opaque draws").  The marks and redraws of
-## FighterLight and StageGlow draw with the transparent ones, after all of these.  Regression: Godot shows the one its shader's
-## and material's ids put last, which depend on what was loaded before: 0660 got the rubble under its floor's tiles; in the order
-## of the first use 0028 had 40 pixels of a view wrong.
-static func order_opaque(root: Node) -> void:
-	var used := {}
-	for mi: MeshInstance3D in ([root] if root is MeshInstance3D else []) + root.find_children("*", "MeshInstance3D", true, false):
-		for s in mi.mesh.get_surface_count() if mi.mesh else 0:
-			var mat := mi.mesh.surface_get_material(s) as BaseMaterial3D
-			if mat == null or mi.get_surface_override_material(s) != null:
-				continue
-			if mat.transparency in [BaseMaterial3D.TRANSPARENCY_DISABLED, BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR]:
-				used.erase(mat)                          # to the end: a Dictionary keeps the order its keys came in
-				used[mat] = true
-	var rank := Material.RENDER_PRIORITY_MIN
-	for mat: BaseMaterial3D in used:
-		mat.render_priority = mini(rank, Material.RENDER_PRIORITY_MAX)
-		rank += 1
-
-
-func _bind(node: Node, made: Dictionary) -> void:
-	var mi := node as MeshInstance3D
-	if mi and mi.mesh:
+	var ranks := opaque_ranks(root)
+	for mi in _meshes(root):
 		for s in mi.mesh.get_surface_count():
 			var mat := mi.mesh.surface_get_material(s) as BaseMaterial3D
 			if mat == null or mi.get_surface_override_material(s) != null:
 				continue
-			if not made.has(mat):
-				made[mat] = _material(mat)
-			mi.set_surface_override_material(s, made[mat])
-	for c in node.get_children():
-		_bind(c, made)
+			var rank: int = ranks.get([mi, s], NO_RANK)
+			var table := rank == NO_RANK and int(mi.get_meta(DrawLayers.SECTION_META, 0)) == FighterLight.TABLE_SECTION
+			var key := [mat, rank, table]
+			if not made.has(key):
+				var sm := material_for(mat, USE_DRAW, table)
+				if table:
+					sm.render_priority = FighterLight.TABLE_PRIORITY
+				elif rank != NO_RANK:
+					sm.render_priority = mini(Material.RENDER_PRIORITY_MIN + rank, -1)
+				made[key] = sm
+			mi.set_surface_override_material(s, made[key])
+	return made.size()
 
 
-func _material(mat: BaseMaterial3D) -> ShaderMaterial:
+## Whether a draw at the view distance `d` (as the picture under a layer holds it) lies behind the opaque scene at `scene`
+## (BY_ALPHA's test).
+static func behind(d: float, scene: float) -> bool:
+	return d * DEPTH_SLACK > scene
+
+
+## The meshes under `root`, itself included, in the order of the draw stream (its nodes' and their layers').
+static func _meshes(root: Node) -> Array[MeshInstance3D]:
+	var out: Array[MeshInstance3D] = []
+	for n in [root] + root.find_children("*", "MeshInstance3D", true, false):
+		if n is MeshInstance3D and (n as MeshInstance3D).mesh:
+			out.append(n)
+	return out
+
+
+## {[mesh node, surface]: rank} of the opaque and alpha-tested surfaces under `root`: a surface's rank is above that of every
+## one of another material before it in the stream whose box touches its own (at rest), so of two opaque draws at one depth the
+## later one shows, as the GS has it (ZTST GEQUAL, stage-geometry.md 4.1 "Coplanar opaque draws").  The ranks are render
+## priorities below 0 (at most 79 of the 128 on the 65 stages): the marks and redraws of FighterLight and StageGlow draw with the
+## transparent ones, after all of these.  Regression: Godot shows the one its shader's and material's ids put last, which depend
+## on what was loaded before: 0660 got the rubble under its floor's tiles; one rank per material, by its last use, left 249 pixels
+## of 390 views wrong (0298, 0449, 0778).
+static func opaque_ranks(root: Node) -> Dictionary:
+	var out := {}
+	var before := []                          # [material, box, rank]
+	for mi in _meshes(root):
+		for s in mi.mesh.get_surface_count():
+			var mat := mi.mesh.surface_get_material(s) as BaseMaterial3D
+			if mat == null or mi.get_surface_override_material(s) != null or not opaque(mat) or mat.has_meta(DrawLayers.LATE_META):
+				continue
+			var box := (_world(mi, root) * (RenderingServer.mesh_get_surface(mi.mesh.get_rid(), s).aabb as AABB)).grow(RANK_MARGIN)
+			var rank := 0
+			for b: Array in before:
+				if b[2] >= rank and (b[1] as AABB).intersects(box):
+					rank = b[2] + int(b[0] != mat)
+			before.append([mat, box, rank])
+			out[[mi, s]] = rank
+	return out
+
+
+## The transform of `n` in `root`'s frame, `root`'s own included (out of the tree too).
+static func _world(n: Node3D, root: Node) -> Transform3D:
+	var x := n.transform
+	var p := n
+	while p != root and p.get_parent() is Node3D:
+		p = p.get_parent()
+		x = p.transform * x
+	return x
+
+
+## A shader material of the source material `mat` for the use `use` (`USE_*`), kept on it by `sync`; `table`: of a section-2 layer.
+func material_for(mat: BaseMaterial3D, use: int, table := false) -> ShaderMaterial:
 	var sm := ShaderMaterial.new()
-	sm.shader = shader_for(mat)
-	sm.render_priority = mat.render_priority
+	sm.shader = shader_for(mat, use, table)
 	sm.set_shader_parameter("tex", mat.albedo_texture)
 	sm.set_shader_parameter("states", texture)
 	sm.set_shader_parameter("uv_scale", mat.uv1_scale)
@@ -174,21 +282,37 @@ func _material(mat: BaseMaterial3D) -> ShaderMaterial:
 	sm.set_shader_parameter("cutoff", alpha_cutoff(mat))
 	sm.set_shader_parameter("clamp_max", FighterLight.CLAMP)
 	sm.set_shader_parameter("colour_scale", mat.get_meta(COLOUR_SCALE, 1.0))
+	sm.set_shader_parameter("vertex_alpha_scale", mat.get_meta(ALPHA_SCALE, 1.0))
+	sm.set_shader_parameter("texel_scale", mat.get_meta(TEXEL_SCALE, 1.0))
 	sm.set_shader_parameter("mip", StageMips.of(mat))
-	mats.append({src = mat, sm = sm, tex = mat.albedo_texture, offset = mat.uv1_offset})
+	mats.append({src = mat, sm = sm})
+	if not _source_at.has(mat):
+		_source_at[mat] = sources.size()
+		sources.append({src = mat, sms = [], tex = mat.albedo_texture, offset = mat.uv1_offset})
+	(sources[_source_at[mat]].sms as Array).append(sm)
 	return sm
 
 
-## The FighterLight kind (BLEND, ADD, SUB) a transparent source material shades itself as under the shadow pass's mask, -1 for
+## Whether a source material's draw replaces the frame: an opaque or alpha-tested one, drawn late among the blended ones or not.
+static func opaque(mat: BaseMaterial3D) -> bool:
+	return mat.transparency in [BaseMaterial3D.TRANSPARENCY_DISABLED, BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR] \
+			or mat.has_meta(DrawLayers.LATE_META)
+
+
+## The FighterLight kind (BLEND, ADD, SUB, OVER) a transparent source material shades itself as under the shadow pass's mask, -1 for
 ## the opaque and alpha-tested ones, which the pass shades with the opaque scene: the stage's blended section is drawn in buffer
-## set 0, before the fighters' late layers and End, without z writes (formats/model.md 2.2 "Draw sections"), so End darkens its
-## layers on the opaque scene's mask as it darkens the fighters' (docs/05 3 "Shadows").
+## set 0, before the fighters' late layers and End, without z writes in section 1 (formats/model.md 2.2 "Draw sections"), so End
+## darkens its layers on the opaque scene's mask as it darkens the fighters' (docs/05 3 "Shadows"); a section-0 one wrote its own
+## z (OWN_BLEND_SHADE).  The layers of section 2 (0564's ropes) go out with the effects' ordering table, after End: none
+## (`shader_for`'s `table`).
 static func shade_kind(mat: BaseMaterial3D) -> int:
 	match mat.blend_mode:
 		BaseMaterial3D.BLEND_MODE_ADD:
 			return FighterLight.ADD
 		BaseMaterial3D.BLEND_MODE_SUB:
 			return FighterLight.SUB
+		BaseMaterial3D.BLEND_MODE_PREMULT_ALPHA:
+			return FighterLight.OVER
 		BaseMaterial3D.BLEND_MODE_MIX:
 			if mat.transparency in [BaseMaterial3D.TRANSPARENCY_ALPHA, BaseMaterial3D.TRANSPARENCY_ALPHA_HASH,
 					BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS]:
@@ -208,7 +332,9 @@ static func alpha_cutoff(mat: BaseMaterial3D) -> float:
 
 ## The shader of a source material's modes: opaque, alpha scissor, or blended by vertex alpha x texel alpha (x the node's
 ## fade, GeometryInstance3D.transparency, which starts ALPHA), the fragments below its alpha test's `cutoff` dropped.
-func shader_for(mat: BaseMaterial3D) -> Shader:
+func shader_for(mat: BaseMaterial3D, use := USE_DRAW, table := false) -> Shader:
+	if use != USE_DRAW:
+		return _under_shader(mat, use)
 	var modes := ["cull_disabled", BLEND.get(mat.blend_mode, "blend_mix"),
 			DEPTH.get(mat.depth_draw_mode, "depth_draw_opaque")]
 	var alpha := ""
@@ -216,7 +342,8 @@ func shader_for(mat: BaseMaterial3D) -> Shader:
 		BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR:
 			alpha = "ALPHA = t.a * COLOR.a;\n\tALPHA_SCISSOR_THRESHOLD = cutoff;"
 		BaseMaterial3D.TRANSPARENCY_ALPHA, BaseMaterial3D.TRANSPARENCY_ALPHA_HASH:
-			alpha = "ALPHA *= t.a * COLOR.a;"
+			alpha = LATE_ALPHA if mat.has_meta(DrawLayers.LATE_META) else \
+					OVER_ALPHA if mat.blend_mode == BaseMaterial3D.BLEND_MODE_PREMULT_ALPHA else "ALPHA *= t.a * COLOR.a;"
 		BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS:
 			modes.append("depth_prepass_alpha")
 			alpha = "ALPHA *= t.a * COLOR.a;"
@@ -224,22 +351,75 @@ func shader_for(mat: BaseMaterial3D) -> Shader:
 		alpha += StageMips.ALPHA_TEST
 	if mat.no_depth_test:
 		modes.append("depth_test_disabled")
-	var kind := shade_kind(mat)
+	var kind := -1 if table else shade_kind(mat)
+	var own := mat.depth_draw_mode == BaseMaterial3D.DEPTH_DRAW_ALWAYS and kind >= 0
+	if own and kind == FighterLight.BLEND:
+		alpha += OWN_BLEND_SHADE
 	var key := ", ".join(modes) + alpha + str(kind)
 	if not _shaders.has(key):
 		var sh := Shader.new()
-		sh.code = (SHADER % [", ".join(modes), alpha]).replace("//LOD_GLSL", StageMips.GLSL)
+		sh.code = (SHADER % [", ".join(modes), alpha]).replace("//LOD_GLSL", StageMips.GLSL).replace("//FOG_GLSL", GsFog.GLSL) \
+				.replace(NodeNormals.TOKEN, NodeNormals.GLSL)
 		if mat.blend_mode == BaseMaterial3D.BLEND_MODE_MUL:
 			sh.code = sh.code.replace("//COLOUR", MUL_COLOUR)
 		if kind >= 0:
-			sh.code = sh.code.replace("//MASK_GLSL", ShadowPass.mask_glsl()) \
-					.replace("//MASK_SHADE", FighterLight.MASK_SHADE % FighterLight.SHADED[kind])
+			sh.code = sh.code.replace("//MASK_GLSL", ShadowPass.mask_glsl())
+			if not own or kind != FighterLight.BLEND:
+				sh.code = sh.code.replace("//MASK_SHADE",
+						(FighterLight.OWN_MASK_SHADE if own else FighterLight.MASK_SHADE) % FighterLight.SHADED[kind])
 		_shaders[key] = sh
 	return _shaders[key]
 
 
-## This frame's block of channel 0 (StageLights.block) into the state rows.
-func update(block: Dictionary, bright := BRIGHTNESS) -> void:
+## The shader of a layer that reads the frame under it or of a draw under one (`use`): SHADER with the end and the modes of `USE_*`.
+## The layers shade themselves under the shadows' mask as their kind does; the draws under them hold no shade.
+func _under_shader(mat: BaseMaterial3D, use: int) -> Shader:
+	var solid := opaque(mat)
+	var key := [use, mat.blend_mode, solid]
+	if _shaders.has(key):
+		return _shaders[key]
+	var own := "\tfloat a = %s%s;\n\tif (a < cutoff) {\n\t\tdiscard;\n\t}\n\t" % ["" if solid else "ALPHA * ",
+			"c.r" if mat.blend_mode == BaseMaterial3D.BLEND_MODE_MUL else "t.a * COLOR.a"]
+	var modes := "cull_disabled, "
+	var head := UNDER
+	var end := ""
+	var kind := -1
+	match use:
+		USE_BY_ALPHA:
+			modes += "blend_add, depth_draw_never"
+			head += DEPTH_OF
+			end = BY_ALPHA
+			kind = FighterLight.ADD
+		USE_SOLID:
+			modes += "blend_mix, depth_draw_opaque"
+			end = SOLID
+		USE_SUB:
+			modes += "blend_sub, depth_draw_never"
+			head += FRAME
+			end = "ALPHA *= t.a * COLOR.a;" + SUB_OUT
+			kind = FighterLight.SUB
+		USE_WRITE_ALPHA:
+			modes += "blend_mix, " + ("depth_draw_always" if solid else "depth_draw_never")
+			head = ""
+			end = own + WRITE_ALPHA
+		USE_COLLECT:
+			modes += "blend_premul_alpha, " + ("depth_draw_always" if solid else "depth_draw_never")
+			head = ""
+			end = own + (HIDE if solid else COLLECT[mat.blend_mode])
+	var sh := Shader.new()
+	sh.code = (SHADER % [modes, end]).replace("varying vec3 lit;", head + "varying vec3 lit;") \
+			.replace("//LOD_GLSL", StageMips.GLSL).replace("//FOG_GLSL", GsFog.GLSL).replace(NodeNormals.TOKEN, NodeNormals.GLSL)
+	if mat.blend_mode == BaseMaterial3D.BLEND_MODE_MUL:
+		sh.code = sh.code.replace("//COLOUR", MUL_COLOUR)
+	if kind >= 0:
+		sh.code = sh.code.replace("//MASK_GLSL", ShadowPass.mask_glsl()) \
+				.replace("//MASK_SHADE", FighterLight.MASK_SHADE % FighterLight.SHADED[kind])
+	_shaders[key] = sh
+	return sh
+
+
+## This frame's block of channel 0 (StageLights.block) and brightness (StageLights.stage_brightness) into the state rows.
+func update(block: Dictionary, bright := 1.0) -> void:
 	for i in states.size():
 		var k := FighterLight.constants(states[i], block, bright)
 		var row := i + 1
@@ -252,60 +432,39 @@ func update(block: Dictionary, bright := BRIGHTNESS) -> void:
 		var w: Vector4 = k.spec_words
 		image.set_pixel(5, row, Color(sc.x, sc.y, sc.z))
 		image.set_pixel(6, row, Color(w.x, w.y, w.z, w.w))
-		image.set_pixel(7, row, Color(k.spec_last, 0, 0))
+		image.set_pixel(7, row, Color(k.spec_last, float(GsFog.fogged(int(states[i].get("mode", 0)))), 0))
 	var last := states.size() + 1
 	for i in 4:
 		var d: Vector3 = block.dirs[i + 1]
 		image.set_pixel(i, last, Color(d.x, d.y, d.z))
 	var sd: Vector3 = block.dirs[0]
 	image.set_pixel(4, last, Color(sd.x, sd.y, sd.z))
+	var fog: Dictionary = block.get("fog", GsFog.OFF)
+	image.set_pixel(5, last, Color(fog.colour.x, fog.colour.y, fog.colour.z))
+	image.set_pixel(6, last, Color(fog.span.x, fog.span.y, fog.span.z, fog.span.w))
 	texture.update(image)
 
 
-## The source materials' texture and UV offset (StageTex's flip-books and op 8) into their shader materials; every frame.
+## The source materials' texture and UV offset (StageTex's flip-books and op 8) into their shader materials; every frame, each
+## source looked at once (0216: 142 of them for 780 materials, one per opaque rank and picture under a layer).
 func sync() -> void:
-	for m in mats:
-		var src: BaseMaterial3D = m.src
-		if src.albedo_texture != m.tex:
-			m.tex = src.albedo_texture
-			(m.sm as ShaderMaterial).set_shader_parameter("tex", m.tex)
-		if src.uv1_offset != m.offset:
-			m.offset = src.uv1_offset
-			(m.sm as ShaderMaterial).set_shader_parameter("uv_offset",
-					Vector2(m.offset.x, m.offset.y) if m.get("godot", false) else m.offset)
-
-
-## The stage in Godot's own shading (the viewer's --light=off: no states, the stage on its vertex colours alone): every surface
-## under `root` whose material has the game's mip levels (StageMips' meta: StageTex.bind gave them) draws StageMips.godot's copy
-## of it, read at the GS's level, and so do a blend with an alpha test (`alpha_cutoff`), which Godot's own material cannot
-## drop fragments for, and a material with vertex colours above 1 (COLOUR_SCALE); the others keep theirs (a descriptor without levels: its glb sampler has none, Godot reads the
-## base level as the GS does), and so do the surfaces with an override (StageTex's env passes).  `sync` keeps the copies'
-## texture and offset (the flip-books, op 8).  Regression: under --light=off the 670 mip-mapped stage materials read the level
-## Godot picks from the screen derivatives, trilinear.  The opaque materials draw in the stream's order
-## (`order_opaque`).  Returns the count of materials with a copy.
-func bind_unlit(root: Node) -> int:
-	order_opaque(root)
-	var made := {}
-	for mi: MeshInstance3D in ([root] if root is MeshInstance3D else []) + root.find_children("*", "MeshInstance3D", true, false):
-		if mi.mesh == null:
-			continue
-		for s in mi.mesh.get_surface_count():
-			var mat := mi.mesh.surface_get_material(s) as BaseMaterial3D
-			if mat == null or mi.get_surface_override_material(s) != null:
-				continue
-			var test: float = mat.get_meta(CUTOFF, 0.0)
-			if not StageMips.levelled(mat) and test == 0.0 and not mat.has_meta(COLOUR_SCALE):
-				continue
-			if not made.has(mat):
-				made[mat] = StageMips.godot(mat, StageMips.of(mat), test)
-				mats.append({src = mat, sm = made[mat], tex = mat.albedo_texture, offset = mat.uv1_offset, godot = true})
-			mi.set_surface_override_material(s, made[mat])
-	return made.size()
+	for e: Dictionary in sources:
+		var src: BaseMaterial3D = e.src
+		var tex := src.albedo_texture
+		if tex != e.tex:
+			e.tex = tex
+			for sm: ShaderMaterial in e.sms:
+				sm.set_shader_parameter("tex", tex)
+		var offset := src.uv1_offset
+		if offset != e.offset:
+			e.offset = offset
+			for sm: ShaderMaterial in e.sms:
+				sm.set_shader_parameter("uv_offset", offset)
 
 
 ## The shader's vertex colour on the CPU (tests): state row `s` (0 = vc alone), world normal `n`, packet colour `vc` (1 = 128),
 ## the eye and the node's translation (path 2's half vector).
-func vertex_colour(s: int, n: Vector3, vc: Vector3, block: Dictionary, bright := BRIGHTNESS, eye := Vector3.ZERO,
+func vertex_colour(s: int, n: Vector3, vc: Vector3, block: Dictionary, bright := 1.0, eye := Vector3.ZERO,
 		node := Vector3.ZERO) -> Vector3:
 	if s == PLAIN:
 		return vc

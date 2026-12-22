@@ -52,6 +52,12 @@ static func stage_of_slot(slot: int) -> Vector2i:
 	return Vector2i(-1, -1)
 
 
+## The stage id and layout of a stage glb named stage_NNNN (its a4 slot), Vector2i(-1, -1) for another file.
+static func stage_of_path(path: String) -> Vector2i:
+	var n := path.get_file().get_basename().trim_prefix("stage_")
+	return stage_of_slot(n.to_int()) if path.get_file().begins_with("stage_") and n.is_valid_int() else Vector2i(-1, -1)
+
+
 ## The record `place` takes for a row of -1, a stage the table holds none for: the usual one (angle 0.5, centre at the origin, a circle of
 ## 0.1 m), which puts the fighters HALF metres either side of the origin along x, facing each other.  FUN_001aef88 does not bound the
 ## stage id, so the game reads other tables' bytes as the records of the ids 40, 41 and 48 .. 51 (the console-only arenas, no arcade

@@ -10,6 +10,8 @@ extends SceneTree
 ## With SC3_INTRO_CAPTURE (`tools/intro_capture.py`'s capture of a Standard bout's start, `intro_standard2.json`: per frame the
 ## phase, its time, the director's mode and the 8 sub-cameras' weights, sub-camera 3's words and slot 3) the round intro's
 ## weights and the great camera's eye are compared frame by frame.
+## With SC3_TRACK_CAPTURE (`tools/track_capture.py`'s captures, comma-separated) the stage intros' and panoramas' keys of the viewer
+## assets' own tracks equal the game's on the captured instance motion.
 ## With SC3_A4_DIR the stage intro plays a real a4 camera track (0103, stage 0102's K + 1) through the director's track slot
 ## and the MotionCamera: every frame's eye and target must be the file's (stage-geometry.md 7), looped.
 
@@ -20,6 +22,8 @@ const FADER := 0x130000
 const THROW := 0x131000
 const KEYS := 0x140000
 const MATS := 0x150000                    # the fighters' matrix arrays
+
+const TORN := 0.05                                      # the share of a track capture's frames read half written, one step of the motion off
 
 var failures := 0
 
@@ -40,6 +44,10 @@ func _init() -> void:
 	_victory_view()
 	_other_modes()
 	_track_types()
+	_track_in_the_scene()
+	if OS.get_environment("SC3_TRACK_CAPTURE") != "":
+		for path in OS.get_environment("SC3_TRACK_CAPTURE").split(","):
+			_tracks_capture(path)
 	_intro_to_bout()
 	_event_track()
 	_bout_variants()
@@ -844,6 +852,95 @@ func _track_types() -> void:
 	tc.track_slot(o, 16)
 	check(m.f32(o + 0x50) == 2.0 and m.f32(o + 0x44) == 0.25 and m.f32(o + 4) == 1.0,
 			"type 16: keeps its placement and advances")
+
+
+## Regression (2026-12-22): a segment whose first s16 of the table's row is not 0 plays in the frame of the stage's instance motion:
+## its keys times the scene's M^-1 (FUN_00225388; format 1 by the first row's, FUN_00224de8).  The port played every track in the
+## world, so the intro and the panorama of 0040, 0250, 0564 and 0592 stood still over the turning surroundings.
+func _track_in_the_scene() -> void:
+	var inv := Transform3D(Basis(Vector3.UP, 0.25 * TAU), Vector3(0, 0, 3))
+	for flag in 2:
+		var m := _world()
+		var file := 0x200000
+		m.alloc(file, 0x48 + 0x20 + 3 * 24)
+		m.w32(file, 1)
+		m.w32(file + 4, 1)
+		m.w16(file + 8, flag)
+		m.w32(file + 0xc, 0x20 + 3 * 24)
+		m.w16(file + 0x48 + 4, 3)
+		for i in 3:
+			for kv in [[0x20, 1.0], [0x24, 2.0], [0x2c, 0.5]]:       # the eye at (1, 2, 0), the target at (0.5, 0, 0)
+				m.wf(file + 0x48 + kv[0] + 24 * i, kv[1])
+		var o := ThrowCamera.setup_track(m, ROOT, file)
+		var tc := ThrowCamera.new(CameraDirector.new(m))
+		tc.scene_inverse = func() -> Transform3D: return inv
+		m.w32(BoutCamera.g(ThrowCamera.FRAME_COUNT), 1)
+		tc.track_slot(o)
+		var cam := ROOT + 0x1400
+		var eye := Vector3(m.f32(cam + 0x1e0), m.f32(cam + 0x1e4), m.f32(cam + 0x1e8))
+		var target := Vector3(m.f32(cam + 0x1f0), m.f32(cam + 0x1f4), m.f32(cam + 0x1f8))
+		var want: Array = [Vector3(1, 2, 0), Vector3(0.5, 0, 0)]
+		if flag != 0:
+			want = want.map(func(v: Vector3) -> Vector3: return inv * v)
+		check(eye.is_equal_approx(want[0]) and target.is_equal_approx(want[1]),
+				"a track of flag %d %s the scene's motion: %s %s" % [flag, "takes" if flag else "leaves", eye, target])
+
+
+static func _stage_extras(scene: Node) -> Dictionary:
+	var root: Node = scene if scene.name == "stage" else scene.find_child("stage", true, false)
+	return root.get_meta("extras", {}) if root else {}
+
+
+## The tracks against the game (tools/track_capture.py): each frame's keys from the stage's own track (`extras.sc3_intro_track` /
+## `sc3_panorama_track`) and the captured M^-1: in a bout, whose cameras step before the stage's tasks, of the frame before, in the
+## ranking, where they step after them, of the same frame.  At most TORN of the frames were read while the game wrote them.
+func _tracks_capture(path: String) -> void:
+	var runs: Array = JSON.parse_string(FileAccess.get_file_as_string(path))
+	for r in runs:
+		var p := TitleView.stage_path(int(r.stage))
+		var scene := (load(p) as PackedScene).instantiate() if ResourceLoader.exists(p) else null
+		var raw := PackedByteArray()
+		if scene:
+			raw = Marshalls.base64_to_raw(str(_stage_extras(scene).get("sc3_%s_track" % r.kind, "")))
+			scene.free()
+		if raw.size() <= 0x48:
+			print("  %s on code %d skipped (make import)" % [r.kind, int(r.stage)])
+			continue
+		var m := _world()
+		var file := 0x200000
+		m.add(file, raw)
+		var o := ThrowCamera.setup_track(m, ROOT, file, r.kind == "panorama")
+		var tc := ThrowCamera.new(CameraDirector.new(m))
+		var inv := [Transform3D.IDENTITY]
+		tc.scene_inverse = func() -> Transform3D: return inv[0]
+		var cam := ROOT + 0x1400
+		var off := PackedFloat64Array()
+		var before: Dictionary = {}
+		for fr: Dictionary in r.frames:
+			var next: bool = not before.is_empty() and fr.v == before.v + 1 and fr.at == before.at + 1
+			if next:
+				var pair: Variant = fr.inv if r.kind == "panorama" else before.inv
+				inv[0] = StageAnim.engine_matrix(pair) if pair else Transform3D.IDENTITY
+				m.wf(o + 4, float(before.at))
+				if int(before.at) <= 1:                          # frame 0 sets the segments up
+					m.wf(o + 4, 0.0)
+					m.w32(BoutCamera.g(ThrowCamera.FRAME_COUNT), 1)
+					tc.track_slot(o)
+					m.wf(o + 4, float(before.at))
+				m.w32(BoutCamera.g(ThrowCamera.FRAME_COUNT), int(fr.v))
+				tc.track_slot(o)
+				var o_f := 0.0
+				for i in 3:
+					o_f = maxf(o_f, maxf(absf(m.f32(cam + 0x1e0 + 4 * i) - fr.keys[i]), absf(m.f32(cam + 0x1f0 + 4 * i) - fr.keys[3 + i])))
+				off.append(o_f)
+			before = fr
+		if off.size() < 100:
+			continue                                    # the scene's end
+		off.sort()
+		var most := off[int(ceil(off.size() * (1.0 - TORN))) - 1]
+		print("  %s on code %d%s: %d frames, off by %.7f, the worst by %.7f" % [r.kind, int(r.stage), " (moving)" if before.inv else "",
+				off.size(), most, off[-1]])
+		check(most < 2e-5, "%s on code %d: the track's keys" % [r.kind, int(r.stage)])
 
 
 ## Regression: after the stage intro (mode 1's track on the MotionCamera at root + 0x1400, weighted 1 as sub-camera 3) the bout's

@@ -56,6 +56,7 @@ var vm: MotionVM
 var sides: Array = []                     # FighterMotion by side (0 = P1)
 var world: WorldStep = null
 var stage_table := PackedByteArray()      # stage glb extras.sc3_collision_table: with it the world step runs the stage push
+var posed := 0                           # bit s: side s's step and pose of this frame are done (a command's matrices, CommandFx.Source)
 var stage_events := Callable()            # StagePush.on_effect (kind, fighter, args)
 var legs_on := true                       # the ground pass's legs (LegIK)
 var round: RoundFlow                      # the battle phases: clock, round end, next round (RoundFlow)
@@ -89,7 +90,7 @@ func _init(machine: MotionVM = null) -> void:
 	m.alloc(MotionVM.P1, MotionVM.FIGHTER_SIZE)
 	m.alloc(MotionVM.P2, MotionVM.FIGHTER_SIZE)
 	m.alloc(MotionVM.g(MotionVM.G_PADS), 2 * MotionVM.PAD_STRIDE)   # the pads' words, a port per side (read_pad)
-	m.alloc(MotionVM.g(0x399540), 0x60)
+	m.alloc(MotionVM.g(0x399540), 0x64)
 	m.alloc(MotionVM.g(0x419c80), 0x41b000 - 0x419c80)
 	m.alloc(MotionVM.g(0x423300), 0x424c00 - 0x423300)
 	m.alloc(MotionVM.g(0x5239c0), 0x80)
@@ -148,7 +149,7 @@ func _callables() -> void:
 		if s != null:
 			if id == -3 and s.task_2nd != null:
 				s.task_2nd.window_damage(fi, args[0])
-			s.effects.append([fi, id, args, s.times(fi)])
+			s.effects.append([fi, id, args, s.times(fi), posed])
 		elif fi == 0 and on_event.is_valid():
 			on_event.call(id, args)                   # an a3 scene's script (EndingScene) runs on fighter 0
 	vm.root_sample = func(pack: int, idx: int, frames: float) -> Vector3:
@@ -309,6 +310,7 @@ func _lib_index(pack: int) -> int:
 ## fighter's motion part and `poses[side]` (the pose evaluation: it returns `slot(s) -> Transform3D`, the world matrix of
 ## matrix-array slot s) written to the fighter's next matrix array.
 func step(pads: PackedInt32Array, poses: Array) -> void:
+	posed = 0
 	for s in sides:                                     # the scene update's first call (HitReact.clear_hud_bits); here, as the
 		HitReact.clear_hud_bits(m, s.f)                 # HUD reads them after scene_update, which the port runs at the tick's end
 	tick_counters()
@@ -354,6 +356,7 @@ func _step_fighters() -> void:
 		vm.fighter_step(s.f, round.takes_input(s.f, _fighter_ready))
 		if s.side < _poses.size() and _poses[s.side] is Callable and (_poses[s.side] as Callable).is_valid():
 			s.write_arrays(_poses[s.side].call())
+		posed |= 1 << s.side
 
 
 ## sc3_fighter_ready(f, 1) for the 1ST tasks' input flag (RoundFlow.takes_input): the world's HitResolve, before the world's
@@ -704,7 +707,8 @@ func run_state() -> Dictionary:
 
 
 ## The system's frame counters (DAT_00399588 / 0x39958c the frames, DAT_00399590 the VSync count with its halves, quarters and
-## eighths at 0x399594 / 0x399598 / 0x39959c): one each a tick [L: the game's VSync count also gains a dropped frame].
+## eighths and sixteenths at 0x399594 / 0x399598 / 0x39959c / 0x3995a0; FUN_0012fd70 [B03]): one each a tick [L: the game's
+## VSync count also gains a dropped frame].
 const COUNTERS := 0x399588
 
 
@@ -719,6 +723,8 @@ func tick_counters() -> void:
 	m.w32(c + 12, v >> 1)
 	m.w32(c + 16, v >> 2)
 	m.w32(c + 20, v >> 3)
+	if m.has(c + 24, 4):                     # (outside the captures' ranges)
+		m.w32(c + 24, v >> 4)            # BoutCamera.COUNT_16
 
 
 ## FUN_001b2540 on the restored matrices: the hit detection FUN_001b8d58 with no layer 6 / 7 rules (whatever the states),

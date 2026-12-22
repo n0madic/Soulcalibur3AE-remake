@@ -50,6 +50,8 @@ func _init(h: BoutViewer) -> void:
 func setup() -> void:
 	start_cam = 0
 	var m := bout.m
+	var h := host                                        # (a lambda on a member would hold this object: a cycle through throw_cam)
+	var inverse := func() -> Transform3D: return h.stage_anim.scene_inverse() if h.stage_anim else Transform3D.IDENTITY
 	if bout_cam_on:
 		m.alloc(BOUT_CAM_AT, 0x300)
 		bout_cam = BoutCamera.new(m, BOUT_CAM_AT)
@@ -57,7 +59,7 @@ func setup() -> void:
 		ThrowCamera.setup_bout(m, DIRECTOR_AT, BOUT_CAM_AT)
 		throw_cam = ThrowCamera.new(CameraDirector.new(m, bout.vm.rng))
 		throw_cam.xfade = bout.round.xfade               # FUN_00225388's cut
-		var h := host                                    # (a lambda on a member would hold this object: a cycle through throw_cam)
+		throw_cam.scene_inverse = inverse
 		throw_cam.ground = func(x: float, z: float) -> float: return h.floors.floor_at(x, z, ThrowCamera.GROUND_MODE)[0]
 		var sets := Marshalls.base64_to_raw(str(host.rigs[0].kh11.get("cameras", "")))
 		if not sets.is_empty():                          # P1's camera sets (KH11 chunk 2) at +0x3ddc
@@ -74,6 +76,7 @@ func setup() -> void:
 			intro_slot = ThrowCamera.setup_track(m, DIRECTOR_AT, INTRO_FILE_AT, intro_panorama)
 			throw_cam = ThrowCamera.new(CameraDirector.new(m, bout.vm.rng))
 			throw_cam.xfade = bout.round.xfade
+			throw_cam.scene_inverse = inverse
 		else:
 			push_warning("no a4 camera track at %s" % intro_path)
 

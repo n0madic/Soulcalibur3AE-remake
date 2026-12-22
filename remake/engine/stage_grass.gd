@@ -6,12 +6,13 @@ extends RefCounted
 ## B03).  50 blades, each a curled leaf of 8 vertices (a strip, the shape at task +0xe0) with one of the 2 x 2 cells of its
 ## texture, start in a 4 x 10 x 4 m box; every frame a blade moves by its velocity (r / 60, -r / 60, r / 60 a frame) and turns
 ## by its spin (+-0.01 turns a frame about each axis).  Every 4th frame (staggered by blade) a blade that left the view (its
-## camera depth over 30 m, outside the view cone + 0.1 m, or its vertex 1 below the floor while under 0.5 m) is put back at one
-## of five places by the frame counter: the top, right, bottom or left edge of the view at a depth `r x 30` (r a phase that
-## steps by 1/50 a blade), or the far plane; its alpha fades in over the nearest and the farthest 3 m.  ALPHA 0x44 (mix).
-## The `Twister` (DAT_00540f70, FUN_002f1da0; motion command 5007: four arguments create it at a point (FUN_002f1db0), three set
-## its active byte +0x60 (0) or its radius factor +0x64 (1, half), FUN_002f1e90) pulls the blades: while it is active the
-## strength +0xf8 is held at 90 (else it falls by 1 a frame); whenever it exists every blade moves toward its centre on a spiral
+## camera depth over 30 m, outside the view cone + 0.1 m, or its vertex 1 below the floor while under 0.5 m) is gone, unless its
+## number is under the count +0xf0: the init leaves that at 0, an active Twister sets it to 50 for good.  Then a blade that left, or is
+## gone, is put back at one of five places by the frame counter: the top, right, bottom or left edge of the view at a depth
+## `r x 30` (r a phase that steps by 1/50 a blade), or the far plane; its alpha fades in over the nearest and the farthest 3 m.
+## ALPHA 0x44 (mix).  So a bout of the arcade, which has no Twister, shows the leaves of the first moments alone.
+## The `Twister` (DAT_00540f70, FUN_002f1da0; the motion commands 5007 and 5009: FxTwister, CommandFx.twister) pulls the blades: while
+## it is active the strength +0xf8 is held at 90 (else it falls by 1 a frame); whenever it exists every blade moves toward its centre on a spiral
 ## (the horizontal offset plus its cross with +Y scaled by 2 r, normalised; r = the blade's height x the radius factor) by
 ## `r x strength / 360 / (distance + 1)` and rises by `0.05 x strength / 90 / (distance + 1)` within r of the centre.
 
@@ -30,7 +31,8 @@ var frame := 0                          # DAT_00399590
 var place := 0                          # DAT_00399598
 var phase := Vector2.ZERO               # the two phase walkers (fVar12 / fVar13 of FUN_002f7698)
 var rng: GameRng                        # libc rand (FUN_002f7138, FUN_002f7698): the host's
-var twister := {}                       # {center, active, radius}: the Twister object, empty while there is none
+var twister := {}                       # CommandFx.twister {center, active, radius}, empty while there is none
+var count := 0                          # +0xf0: the blades that come back
 var strength := 0.0                     # +0xf8
 const TWIST_HOLD := 90.0
 const TWIST_RISE := 0.049999997
@@ -56,39 +58,53 @@ func step(camera: Transform3D, half: Vector2, floor_at: Callable) -> void:
 	var inv := camera.affine_inverse()
 	if not twister.is_empty() and twister.get("active", true):
 		strength = TWIST_HOLD
+		count = BLADES
 	else:
 		strength = maxf(strength - 1.0, 0.0)
 	phase = Vector2(rng.libc_float(), rng.libc_float())
 	for i in blades.size():
 		var b: Dictionary = blades[i]
-		b.pos += b.v
-		b.rot += b.spin
-		if not twister.is_empty():
-			_pull(b)
+		var respawn := false
+		if not b.on:
+			if i >= count:
+				continue
+			b.on = true
+			respawn = true
+		move(b)
 		var m := Transform3D(StageAnim.euler(b.rot.x, b.rot.y, b.rot.z), b.pos)
 		var v1: Vector3 = m * (SHAPE[1] as Vector3)
-		phase = Vector2(fposmod(phase.x + 1.0 / BLADES, 1.0), fposmod(phase.y + 1.0 / BLADES, 1.0))
+		if count > 0:
+			phase = Vector2(fposmod(phase.x + 1.0 / count, 1.0), fposmod(phase.y + 1.0 / count, 1.0))
 		var c := inv * (b.pos as Vector3)
 		var z := -c.z
-		var respawn := false
 		if (frame + 2 * i) & 3 == 0:
 			if z > DEPTH or absf(c.x) > z * half.x + EDGE or absf(c.y) > z * half.y + EDGE:
 				respawn = true
 			elif v1.y < LOW and v1.y <= float(floor_at.call(v1.x, v1.z)):
 				respawn = true
+		if respawn and i >= count:
+			b.on = false
+			continue
 		if respawn:
 			var p := _spawn((place + 2 * i) % 5, half)
 			b.pos = camera * Vector3(p.x, p.y, -p.z)
 			z = p.z
-			b.a = 0.0
-		var a := 1.0
+		var a := 0.0 if respawn else 1.0             # a frame unseen at its new place
 		if DEPTH - FADE < z:
-			a = minf(1.0, (DEPTH - z) / FADE)
+			a = minf(a, (DEPTH - z) / FADE)
 		elif z < FADE:
-			a = minf(1.0, z / FADE)
+			a = minf(a, z / FADE)
 		b.a = a
 	frame += 1
 	place += 1
+
+
+## A blade's own way in a frame.
+func move(b: Dictionary) -> void:
+	b.pos += b.v
+	b.rot += b.spin
+	if not twister.is_empty():
+		_pull(b)
 
 
 ## The Twister's pull on one blade (FUN_002f7698's loop).

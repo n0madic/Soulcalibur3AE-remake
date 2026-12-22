@@ -133,7 +133,8 @@ In a4 the number of used records is 9..25 (histogram: 9:2, 10:2, 11:7, 12:17, 13
 Decoded example a4/0284: 15 records with scrambled 7-letter names (`DLWRCIW`, `IKQEDLU`, ...) hold **point-light positions** `(x, y, z, 1)` -
 `(0,0,0)`, `(0,8,0)`, `(-8,0,-8)`, `(8,0,-8)`, `(8,0,8)`, `(-8,0,8)`, `(0,0,-9.5)`, `(9.5,0,0)`, `(0,0,9.5)`, `(-9.5,0,0)`, `(-13.3,2.6,2.7)` ... with intensities 0.25 .. 1.75 at +0x20;
 then `A-SPEC` (specular direction vector, e.g. (0.863, 0.505, 0.011)), `CONSTANT`, `AMBIENT` (two records each, flag words 1 and 6: the channel
-masks of the background's and the fighters' lights, 4.1). Header floats (e.g. 2.5, 0.3, 0.3, 1.0, 25.0, 150.0, 0.25, 0.95) are probably fog/ambient parameters [H].
+masks of the background's and the fighters' lights, 4.1). The header's floats (e.g. 2.5, 0.3, 0.3, 1.0, 25.0, 150.0, 0.25, 0.95) are the stage's fog (4.2) [C code; corrected 2026-12-22:
+"probably fog/ambient parameters" H].
 The scrambled names are most likely hashed references from the model nodes to lights [H].
 The table's tail holds the **frame background** (`stage-geometry.md` 4.1 "Frame background") [C code + capture]: +0x1650 HSV (hue in
 sixths, saturation, value) of the colour above the split line, +0x165c HSV of the colour below it, +0x1668 the line's height, +0x166c
@@ -146,8 +147,8 @@ background words (0040, 0150, ...) clear to black.
 
 `STAGE LIGHT` (FUN_001e9c88: `sc3_container_chunk(stage, 2)` -> FUN_0022b8f8 -> FUN_0022b770 -> FUN_0022bbc0) builds light objects
 (0xf0 bytes, FUN_00142248) for the light list 0x39bb70 (`stage-geometry.md` 3.1 type 7). Header: u8 +0 record count, u8 +1 version (2:
-the loader runs), u16 +2, f32 +4..+0xc and +0x14..+0x20 copied to DAT_0041b424.. (+0x1c / +0x20 as `1 - x`; fog / depth-cue
-parameters [L]: 0284 (2.5, 0.3, 0.3, 1.0 / 25, 150, 0.25, 0.95)). Records (0xb0 bytes from +0x50, loaded last to first):
+the loader runs), u16 +2, f32 +4..+0xc and +0x14..+0x20 copied to DAT_0041b424.. (+0x1c / +0x20 as `1 - x`): the stage's
+**fog**, 4.2 (0284: 2.5, 0.3, 0.3, 1.0 / 25, 150, 0.25, 0.95). Records (0xb0 bytes from +0x50, loaded last to first):
 
 ```
 +0x00 f32 a, +0x04 f32 b   direction angles in turns (fraction kept -> object +0x50 / +0x54)
@@ -195,7 +196,8 @@ ambient colour (w = 1), +0xb0 the constant colour (zero in the captures, `work/c
 
 **Into VU1** [C code]: a draw method queues render-context entry 7 with the channel's block (FUN_001078b8; e.g. the stage's
 FUN_00115b08 with `channel = record byte 7`) and entry 8 with a brightness (FUN_001078f0: `sin(x/4) x` the evaluator's per-channel
-+0x8c / +0xcc / +0x10c factors); the entry interpreter FUN_001050e8 keeps them in 0x70001bf8 / 0x70001be4 (clamped 0..1). FUN_00108dd0 /
++0x8c / +0xcc / +0x10c factors: `sin(+0x10c / 4 turn) x +0x8c x +0xcc` of the stage's channel 0; it scales every op 0x0b's ambient and is the
+env passes' whole colour. The port held 1 for the stage until 2026-12-22, `StageLights.stage_brightness`); the entry interpreter FUN_001050e8 keeps them in 0x70001bf8 / 0x70001be4 (clamped 0..1). FUN_00108dd0 /
 FUN_00109100 build the colour constants per material (indices into the model's tables at 0x70001c14 (ambient / diffuse, 0x10) and
 0x70001c18 (specular, 0x20)): ambient `0x70000260 = min(material ambient + block +0xa0, 1) x brightness` (w = 0x70001be0), diffuse
 `0x70000220..0x70000250 = block +0x60..+0x90 x material diffuse`, specular `0x70000280 = block +0x50 x material specular` (+ its
@@ -231,7 +233,7 @@ body part, a weapon's rigid part its own node's translation. The save states' li
 **Programs 6 .. 11** [C VU1 disassembly, 2026-11-27]: the table's set A reads `329, 27, 792, 933, 1064, 683, 387, 86, 855, 992, 1128,
 742` (programs 0 .. 11); program k + 6 is program k without the fog word: 387 / 86 / 855 do 329 / 27 / 792's sums and lack only
 the clamp of vf15's fog value and its `mtir vi03`. Op 1's arg bit 0x80 adds the 6 (`a5_parse.light_op`) and comes with op 0x0b's
-mode bit 2: on the DVD flags 0x81 with mode 6 select program 6 (24 draws, fighters 0087 .. 0096), 0x83 mode 4 program 7 (19), 0x87
+mode bit 2 in the files; the loader sets it on **every** draw of a fighter or weapon (4.2). On the DVD flags 0x81 with mode 6 select program 6 (24 draws, fighters 0087 .. 0096), 0x83 mode 4 program 7 (19), 0x87
 mode 4 program 8 (21), and the env passes `w0 0x0489080b` program 9 (13 draws of weapons 0384, 0424, 0425, 0481, 0483, 0484, 0487,
 0535, 0561; `model.md` 2.2). They light as 0 / 1 / 2 (`FighterLight.lighting`); shading program 8 as program 1 gave 891's P1
 (the fighter 0096 costume) a green fourth light, fit 7.6 once fixed. 0008's entries give a sharp lobe from d = 0.84 (x 5.1) on a broad one from d = 0.62 (x 0.76, capped at 0.17). The
@@ -239,8 +241,12 @@ fighters' draw (FUN_00115d70) queues the brightness `(0.5 + 0.5 sin(+0x10c / 2 -
 factors at 1). The clamp (vf16.x) is 255: FUN_0010a710 stores 255.0 at scratchpad 0x1c0 (vf16) and no other store writes its x (the other stores to that quadword, B03 0x108f60 / 0x1092c8, write y and z) [C code, 2026-11-27; corrected: earlier "taken as 255", L]. The render context's camera angles (FUN_00143160) are pitch +0x5d0 =
 `asin(-forward.y)` and yaw +0x5d4 = `0.75 - atan2(forward.z, forward.x)` of the view's forward axis (turns) [C capture]; the vector
 0x39bb80 is (0, 0, 0, 1) in the captures. The viewer runs all of it (`remake/engine/fighter_light.gd` with `StageLights`; the
-channel point there is the mean of the body node (the hips' slot 1) and the weapon bone `buki_1` (slot 0x17), as in the game [C PCSX2x6 probe, 2026-11-27, below; corrected: earlier L]; `--light=off` keeps the Godot sun):
-`docs/samples/remake/viewer_0008_stage0040_light_on_off.png`.
+channel point there is the mean of the body node (the hips' slot 1) and the weapon bone `buki_1` (slot 0x17), as in the game [C PCSX2x6 probe, 2026-11-27, below; corrected: earlier L]; `docs/samples/remake/viewer_0008_stage0040_light_on_off.png`).
+**The viewer's `--light=off`** (port, 2026-12-22): the same shaders, blends, passes and `GammaFrame` without the stage's table: the
+fighters under one white light over a high ambient (`FighterLight.PLAIN_BLOCK`), the stage on its vertex colours alone (every state
+row at an ambient of 1 and program 0), no fog, no effect lights, no shadows [corrected 2026-12-22: Godot's own materials in linear
+values, whose blends are not the GS's: Night Terror's flames and Abyss's aura were barely seen, 0102's sea ended in a pale edge at
+the horizon, and an env pass over a blended draw took what lies behind that draw].
 
 **Port and capture check** [C code + capture]. `remake/engine/stage_lights.gd` (`StageLights`) ports the light update and
 FUN_00145378; `remake/tests/test_stage_lights.gd` checks it one step at a time against `tools/light_capture.py` captures
@@ -334,13 +340,52 @@ channel 1, all equal. Findings of the port:
 * Colour space: the GS modulates texture and vertex colour in their 8-bit gamma-encoded values (`(Ct x Cf) >> 7`, clamped at
   255). The port's shaders sample the texture undecoded, multiply, clamp at 1 and write the product as the frame buffer's value,
   which `GammaFrame` decodes once after the frame's blends (`05` 3.5, 2026-11-28; corrected: "only then converts to linear",
-  which made Godot blend linear values); with `--light=off` the stage's vertex-coloured materials decode their colour as sRGB
-  (`vertex_color_is_srgb`), which makes Godot's linear product match the GS's for a power curve and comes close for sRGB's
-  [L: no clamp]. (Corrected 2026-10-18: multiplying in linear space showed a
+  which made Godot blend linear values). (Corrected 2026-10-18: multiplying in linear space showed a
   factor k as about k^(1/2.2) and flattened the lighting: `docs/samples/remake/viewer_0008_gamma_before_after.png`.)
 * A fresh evaluator starts with the channel levels +0x1894.. at 1 (every `sc3_frame` leaves them there before an evaluation);
   zeroed levels made the first evaluation's ambient almost black (0.02 instead of 0.27 on 0216).
 * The clamp bounds -1..0 (dominant +8) and 0..1 (specular f30) are register leftovers in the decompile [L].
+
+### 4.2 The fog [C code (B03) + C data + C state; 2026-12-22]
+
+The light table's header holds one distance fog for the stage model:
+
+| offset | meaning |
+|---|---|
+| u16 +2 | on (not 0) |
+| f32 +4, +8, +0xc | the fog colour as HSV (hue in sixths) |
+| f32 +0x14, +0x18 | the near and the far distance, m |
+| f32 +0x1c, +0x20 | the share of the draw's **own** colour left at the far / the near distance |
+
+FUN_00252158 writes them into the evaluator (+0x540 the HSV, +0x5c on, +0x60 near and +0x64 far, both clamped to 0.08 .. 10000,
++0x80 / +0x84 the shares, +0x68 / +0x6c the shares x 255) and leaves the fog off when both distances lie below 0.01.
+FUN_00147df0 hands it to every frame's render context (entries 4 and 5, FUN_00107818): the colour is the HSV's RGB x channel 0's
+factors +0x8c x +0xcc, so the fades that darken the stage darken its fog. FUN_0010a940 writes FOGCOL = int(c x 255). It is on in
+41 of the 65 stages; 0792's (20 .. 700 m) covers its sky.
+
+**The fog word**: op 0x0b (`stage-geometry.md` 4) with mode bit 2 clear loads vf17.w / vf18.w / vf15.xy (FUN_00109100), and the
+micro-programs 0 .. 5 send with each vertex
+
+```
+F = clamp((w + b) k, F_min, F_max),  k = (F_far - F_near) / (far - near)      w = the view depth
+```
+
+F_near at the near distance, F_far at the far one. The GS interpolates F over the triangle on the screen, without perspective,
+and mixes after the texture function: `C = (F Cs + (255 - F) FOGCOL) / 255`, As unchanged. With mode bit 2 the programs 6 .. 11
+send no fog word. On the 65 stages mode bit 2 clear, op 1's arg without 0x80 and a packet PRIM with FGE (0x20) come together on
+every draw: 35,315 fogged draws, 29,732 of them on the 41 stages (`tools/test_a4_parse.py`). A `Cd x As` layer has no Cs of its
+own, so it is not fogged.
+
+**Fighters and weapons take no fog** [C code + state]. Their files read like the stages' (op 0x0b's mode mostly 0, the packets'
+PRIM 0x7c with FGE), but the model loader FUN_001173e0(blob, flags) passes `(flags & 0x300) == 0x100` down to the draw lists'
+relocation FUN_0014abc8, which then sets 0x80 in every op 1's arg and clears FGE in every packet's tag. The fighters (FUN_001dffa8)
+and the weapons (sc3_wpnmdl_task_update) load with 0x102, the stage (sc3_stage_load_task) with 0. The save states show it: the
+section-2 triangles in the effects' ordering tables (`model.md` 2.2) have PRIM 0x5c where their files have 0x7c. The effects'
+own packets (every GIF tag in the tables of 39 save states: PRIM 0x54, 0x56, 0x246, 0x25c ..) have FGE 0 as well.
+
+**Ported** (2026-12-22): `StageLights.fog` (`_load_fog`), `remake/engine/gs_fog.gd` (`GsFog`: the vertex share and the mix, F x w
+over w to undo Godot's perspective), `StageShade` and the stage's env passes in `StageTex`; not under `--light=off`. Against the
+game's picture of save states: 0792's sky was 30 levels too dark without it.
 
 ## 5. Sound banks (chunk 10) [C]
 
@@ -391,5 +436,5 @@ Open questions:
 4. The collision attribute words beyond the surface class and the ring-edge level, and the cell record `lo/hi` floats ([stage-geometry.md](stage-geometry.md) 6).
 5. Mapping stage id -> slot (game executable / a1 tables) and real stage names; which variant is used in which game mode (day/night, arcade route).
 6. ~~Which of K+1 / K+3 is used for what, the fov / roll~~: answered (stage-geometry.md 7: intro / panorama, the MotionCamera's fixed 54.77 degrees, no roll).
-7. Light record fields (+0x10..+0x70), fog/ambient header floats, link from node records to light ids.
+7. Light record fields (+0x10..+0x70), link from node records to light ids.
 8. Nine texture descriptors without pixel data and the exact segment selection rule when two segments contain the same VRAM address.

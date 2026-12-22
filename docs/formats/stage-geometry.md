@@ -89,31 +89,41 @@ Typical packet size is 3 KB (n = 20..125 vertices); 55.7 k packets, 2.3 M vertic
 
 37 of the 65 stages carry **skinned packets**: the geometry of the gimmick objects (3.1) whose bones live in a matrix array. A draw
 node with a `(0x10, n, palette[0x20], pp)` tuple (361 nodes, one tuple each, none with op-4 blocks) draws lists (its `(0xb)` tuples) of
-the form `0xb` (VU1 constants), `3` (texture), `1` (VU1 program, arg 0xc1), `5` (one to twenty times); op 5 (FUN_0010a378) calls a DMA
+the form `0xb` (VU1 constants), `3` (texture), `1` (VU1 program, arg 0xc1), `5` (one to twenty times), but for 0564's nodes 73 .. 75, the
+ropes, whose seven packets (204 vertices) are drawn by op 2 in section 2 (3.2 "The draw modes"); op 5 (FUN_0010a378) calls a DMA
 chain of `ref` packets (`cnt` 0 between them, `ret` at the end). FUN_00104960 points the skinning at the array's `current` buffer and
 FUN_0010a378 / FUN_0010b1c8 upload palette entry `k` = element `palette[k]` of the array to VU1 address `4 k`; the matrices stay
 for all chains of the list. A packet is `NOP NOP STCYCL(1,1) UNPACK V4-32` (TOPS-relative) of a GIFtag (NLOOP vertices, `PRIM 0x5c`,
 `ST RGBAQ XYZ2`) and per vertex:
 
 ```
-per influence (1..10)  qw {f32 x, y, z (bone space), f32 weight}
+per influence (1..10)  qw {f32 x, y, z (bone space, x weight), f32 weight}
                        qw {f32 nx, ny, nz (bone space, x weight), u32 4 x palette entry | 0x8000 on the last influence}
 then                   qw {f32 s, t, q (1), u32 1 = no kick (ADC)}   qw {f32 r, g, b, a (128 = 1)}
 ```
 
-so a vertex is `sum w_i (p_i x A[palette[k_i]])` in world space (the node's `(6)` matrix is not applied). The positions of the
-influences of one vertex do not coincide in the file pose (median 0.2 m apart): there is no common bind pose, and standard glTF skinning
-cannot express it. Strips restart with two no-kick vertices; a **null vertex** (all zero, weight word 0x8000) stands before every
-restart (1,329) and is never part of a triangle. Counts over the 65 stages: 2,325 packets, 92,284 vertices (90,955 drawn: 76,512 with
-one influence, 13,694 with two, 341 with three, 306 with four, 102 with ten - the wing tips of the eagles of 0000), the weights of
+so a vertex is `sum (p_i, w_i) x A[palette[k_i]]` in world space (the node's `(6)` matrix is not applied): the packet's positions
+already hold their weight and `w_i` scales the matrix's translation alone, as in the fighters' packets [C code; C picture,
+2026-12-22: 0102's gate and sails on the states `s0102_300` / `s0102_900`, the stage's mean difference 4.90 -> 3.03 on the second].
+Divided by its weight, every influence of a vertex is one point in the file pose, within 2e-3 m on 0000, 0102 and 0606
+(`check_influences_meet`): the arrays' file pose is the bind pose. (Corrected 2026-12-22: "`sum w_i (p_i x A[palette[k_i]])`" with
+"no common bind pose, the influences 0.2 m apart" weighted the positions twice: the vertices of several influences, the eagles'
+wings, the sails, the curtains, the bats and the mice, were drawn up to 9.9 m off their place.) Strips restart with two no-kick vertices; a **null vertex** (all zero, weight word 0x8000) stands before every
+restart (1,329) and is never part of a triangle. Counts over the 65 stages: 2,332 packets, 92,488 vertices (91,159 drawn: 76,524 with
+one influence, 13,884 with two, 343 with three, 306 with four, 102 with ten - the wing tips of the eagles of 0000), the weights of
 every drawn vertex sum to 1 within 3e-6 (`a4_parse.skin_parts`, `skin_pose`). (Corrected 2026-10: the earlier reading "4..10
 quadwords per vertex, a VU1 micro-program not in the blob, not decoded".)
 
-**Placement**: the array is written by its gimmick object. 286 of the 361 nodes belong to systems the remake runs: the clip players
+Twelve vertices of 0414's node 162 have a normal of three words 0xffc00000: ordinary huge numbers to the VU, as on 33 of the
+models (`model.md` 5.4 "Normals of no number", `a5_parse.vu_numbers`) [C data, 2026-12-22; corrected, port: they reached the engine
+as NaN]. The skinned packets' normals are the plain sums over their influences too, not normalised (`model.md` 5.4 "The lit normal").
+
+**Placement**: the array is written by its gimmick object on 286 of the 361 nodes: the clip players
 (type 0; the eagles of 0000 / 0014 / 0021 ride kind-3 movers, 3.1), the types 5 (splash pieces), 6 (fire arrows), 10 (mice) and 12
 (bats), and the types 1 / 2 / 3 / 4 / 8 whose arrays keep their reset pose (types 2 / 4 / 8 are hidden at a round start). The other
-75 use arrays without a gimmick (9 stages: 0102, 0130, 0137, 0202, 0250, 0257, 0564, 0578, 0674), stand at an authoring pose at the
-origin or hold zeros (0102: a 16 m water column) and are not exported (`a4_parse.skin_placed`).
+75 (9 stages: 0102, 0130, 0137, 0202, 0250, 0257, 0564, 0578, 0674) are cloth and chains on the **stage's springs** (3.2 "Springs"),
+0102's sails among them. All 361 are exported and run. (Corrected 2026-12-22: "arrays without a gimmick ...
+stand at an authoring pose or hold zeros (0102: a 16 m water column) and are not exported".)
 
 ## 3. Node area [partial]
 
@@ -221,7 +231,7 @@ code; counts = records in the 65 stage containers, a4 slots in brackets):
 | 13 | 0x2e7ca0 | `Hitodama` | 2 (0130, 0592) | will-o'-wisp flames floating about the points with tails (created only when np > 0) [C code] (3.3; ported) |
 | 14 | 0x291080 | `SplashMng` | 3 (0088, 0202, 0536) | **falling-water streaks** from point pairs with splash sprites where they land; `a` / `b` = the manager's / a faucet's cap (below; ported) |
 | 15 | 0x168c50 | `ｻﾞﾌﾞﾝﾎﾞｽ` ("splash boss") | 1 (0102) | the cannon shot / splash controller of 0102: its points are the shot triples (start, mid, target) [C code; 3.1 "Cannon splashes"] |
-| 16 | 0x15b018 | `raftctrl` | 0 | raft movement (singleton) [L] |
+| 16 | 0x15b018 | `raftctrl` | 0 | raft movement (singleton) [L]: tasks 0x4b1860 / 0x4b1830 (updates FUN_0015b2e0 / FUN_0015ba50, on the instance motion's frame); no stage has a record |
 | 18 | 0x2f0e38 | `FLAME`, `KN_FLAME` | 0 | flames on 21 bones of a fighter (colours per fighter id 0x13 / 0x2b / 0x2c) [L] |
 | 19 | 0x2e6ed0 | `SnowM`, `Snow` | 10 (0054, 0061, 0310, 0324, 0331, 0400, 0474) | falling particles (snow / ash / embers), `a` = count, `b` = fall speed x 60 [C code] (3.3; ported) |
 | 21 | 0x15be08 | `FallCtrl` | 9 (0400, 0414) | rocks falling from a box when it comes into view [C code] (3.3; ported) |
@@ -234,7 +244,7 @@ code; counts = records in the 65 stage containers, a4 slots in brackets):
 | 29 | 0x2ed8d8 | `SplashM` | 21 | the fighters' **water splashes** (singleton `0x540f6c`, first record only; below; ported) |
 | 32-43 | 0x29e078 + 0x68 k | `BGEFSStH`, `BGEFSPeH`, `BGEFSWoH`, `BGEFSSoH`, `BGEFSWaH`, `BGEFSGrH`, `BGEFSWiH`, `BGEFSMeH`, `BGEFSCaH`, `BGEFSIcH`, `BGEFSLaH`, `BGEFSSaH` | 32: 39, 33: 1, 34: 20, 35: 5, 38: 5, 39: 9, 40: 5 | per-surface **smoke texture** of the fighters' floor dust (stone, pebble, wood, soil, water, grass, wire, metal, carpet, ice, lava, sand) [C]: the record's task publishes the record as DAT_0046963c + 4 k (FUN_0037eb90, cleared by FUN_0037eba0); command 6016's smokes of surface class k take a random texture of it and none without it (`motion-commands.md` 5; exported in `extras.sc3_stage_fx`, run by `remake/engine/fighter_fx.gd`) |
 | 64 | 0x2f2288 | `FeatherM`, `Feather` | 0 | feathers [L] |
-| 65 | 0x2f6f30 | `GrassM`, `Grass` | 1 (0522) | **drifting grass blades** around the camera (below; the `Twister` pull of command 5007 too) |
+| 65 | 0x2f6f30 | `GrassM`, `Grass` | 1 (0522) | **drifting grass blades** in the view of a bout's first frames (below; around the camera all the time after the `Twister` of command 5007) |
 | 68 | 0x15eca8 | `StgSnd` | 22 (0000, 0040, 0074, 0088, 0236, 0270, 0310, 0372, 0428) | **stage sound** [C code]: `a` = mode 0..4 (0 timed one-shots at points or model matrices, 1 one-shots on a matrix's swing reversal, 2 the music level by distance, 3 / 4 move a sound slot: to the point nearest the eye / from point 0 to point 1), `b` = the sound 0xca + 2 b (modes 0..2) or the slot (`FUN_0027c898(stage id, slot)`, modes 3 / 4); at most 8 entries a stage. Ported (3.3 "Stage sounds", `StageSound`) |
 
 None of these objects except the wind changes the fight. `a4_parse.stage_objects` decodes the records; the remake runs the wind and the lens flare (3.3).
@@ -308,19 +318,26 @@ FUN_00174998 / init FUN_001749b0 / update FUN_00174b08 / draw FUN_00174b68; both
   AREF) with their raw alphas and levels (`extras.sc3_glow_mask`, `tools/sc3_gltf.py` `glow_masks`, `a4_parse.decode_textures`
   `raw_alpha` / `raw_levels`), and `StageGlow.mark` gives each of their drawn surfaces two alpha passes, child instances sorted
   right after the mesh node (Godot orders an instance's next passes by its depth alone, so they stacked in any order): the
-  clear multiplies Godot's colour alpha by 1/1024 (blend_mul, the RGB x 1), the write adds 256 + As (blend_add adds ALPHA
-  squared, the RGB nothing), both where the draw's own alpha test passes, the write outside the shadows' mask (a ShadowPass
+  clear multiplies Godot's colour alpha by 1/16384 (blend_mul, the RGB x 1), the write adds 4096 + 16 As (blend_add adds ALPHA
+  squared, the RGB nothing; corrected 2026-12-22: 1/1024 and 256 + As, to which the additive layers over 0792's clouds, As 128,
+  added 1 and passed its AREF 129), both where the draw's own alpha test passes, the write outside the shadows' mask (a ShadowPass
   client); both draw the surface's triangles in reverse order under the stencil (the clear sets 0, the write passes where it
   is not 2 and sets it), so the first passing triangle in Godot's order is the GS's last.  The copy reads a game pixel's alpha
-  as `a - 256` where the nearest port pixel was written, the full alpha elsewhere, and pass 5 puts the alpha back.  Checked
+  as `(a - 4096) / 16`, rounded, where the nearest port pixel was written, the full alpha elsewhere, and pass 5 puts the alpha
+  back.  Checked
   on 0428's pair (`remake/tests/render_state.gd` renders the port's mask on the state's camera, node matrices and shadow
   volumes, the `glowmask` picture; `glow_capture.py compare --mask` runs the model on the scene behind the game's picture
-  without the glow through that mask): the game adds (3.57, 3.88, 4.48) on average, the model (3.38, 3.69, 4.30), the block
-  means' correlation 0.96 .. 0.98, 95 % within 6.35 levels (the spots' edges); without the shadows' rule the model added
-  (4.12, 4.44, 5.22) and the bottom spot ran into P2's shadow, with the passes as next passes node 131's two writes on one
-  pixel summed 2 x 256 + .., which read as passing over the sky.  [port: a draw without alpha passes (the fighters' and the
-  effects' blended layers, the ALPHA_1 RGB_ONLY ones) scales a written alpha as Godot's blend does (x (1 - a) for a mix,
-  + a squared for an add), where the GS keeps it (RGB_ONLY) or writes its own As].  **A low AREF** [C picture, 2026-11-28;
+  without the glow through that mask): the game adds (2.13, 2.41, 3.10) on average, the model (2.12, 2.39, 3.10), 95 % of the
+  blocks within 0.92 levels (2026-12-22, a new pair; on the first one, before the encoding above and `scene_estimate`, (3.57, 3.88,
+  4.48) against (3.38, 3.69, 4.30)); without the shadows' rule the model added too much and the bottom spot ran into P2's shadow, with
+  the passes as next passes node 131's two writes on one pixel summed, which read as passing over the sky.  **The fighters' blended
+  layers take the marks away** [C picture, state `s0428_300`, 2026-12-22]: they write their own As (sections 0 and 1 before End, whose A
+  replaces it under the volumes, section 2 after it: `model.md` 2.2 "The frame's three lists") [corrected 2026-12-22: "sections 1 /
+  2 after End", in the port's passes too], so 0428's floor does not glow behind Abyss's dark aura, a billboard twice his width whose As is far below 250;
+  `StageGlow.mark_model` gives them the passes with every AREF (their opaque surfaces only with a low one: their depth hides the
+  marks behind them).  Before, the port added a bright spot there; the whole picture's mean difference goes 6.23 -> 5.50.  [port: a
+  draw without alpha passes (the effects', the ALPHA_1 RGB_ONLY layers) scales a written alpha as Godot's blend does (x (1 - a) for a
+  mix, + a squared for an add), where the GS keeps it (RGB_ONLY) or writes its own As].  **A low AREF** [C picture, 2026-11-28;
   corrected: "0764's AREF 40 passes the whole frame (no mask)"]: up to 0x80 every alpha writer can fail the test, so 0764 (AREF
   40, `StageGlow.marks_all`) marks them all: the stage's alpha-writing layers (`glow_masks` takes every alpha-writing draw of
   a stage whose AREF is at most 0x80, not only those whose texture reaches it), the fighters' and weapons' own surfaces
@@ -340,10 +357,12 @@ FUN_00174998 / init FUN_001749b0 / update FUN_00174b08 / draw FUN_00174b68; both
   weight 1) pass its AREF 222.  Ported: an env pass whose texture goes above 0x80 carries its raw alpha (`glow` = {max, alpha,
   levels}, `tools/sc3_gltf.py` `env_glow`; a stage's only where `max` reaches its AREF), and `StageGlow.mark_env` chains a mask
   pass after the env material on the same sphere-map coordinates (`StageTex.ENV_UV_GLSL`, shared with the env shader), Av 1,
-  a ShadowPass client only in section 0 (the fighters' sections 1 / 2 draw after End).  The other pairs: 0606 (AREF 129, only
+  a ShadowPass client but in section 2 (drawn after End).  The other pairs: 0606 (AREF 129, only
   a fighter's chest pass passes; the port's mask on the fighters' previous matrix arrays, `_glowmask_1`, 29 pixels): the
-  game's and the model's means equal within 0.01, the block means' correlation 0.95, block error at most 3.8; 0488 and 0792:
-  no glow in the game nor in the model; 0764 (AREF 40, the port's mask on the state's previous matrix arrays): the game adds
+  game's and the model's means equal within 0.01, the block means' correlation 0.95, block error at most 3.8 (2026-12-22, a new
+  pair without Talim: nothing added by either); 0488: no glow in the game nor in the model; 0792 (2026-12-22, its shards in view;
+  corrected: "no glow"): the shards' env passes (224) pass AREF 129, the game adds (1.15, 2.14, 2.62), the model (1.15, 2.13,
+  2.63), 95 % of the blocks within 0.76 levels; 0764 (AREF 40, the port's mask on the state's previous matrix arrays): the game adds
   (6.49, 9.32, 12.27), the model (6.45, 9.31, 12.29), correlation 0.9959 / 0.9974 / 0.9969, 95 % of the blocks within 1.44
   levels, against 1.53 and 0.9953 for the whole frame (the regression in `tools/test_glow_capture.py`: the mask must fit
   better; with Hwang's section-2 layers below: 1.42, 0.996 / 0.9977 / 0.9971).  **The spot at (432, 168)** [C picture + state
@@ -358,10 +377,14 @@ FUN_00174998 / init FUN_001749b0 / update FUN_00174b08 / draw FUN_00174b68; both
   packets in the picture frame's ordering table (the effects'): Hwang's section-2 layers, descriptors 0x1e80 / 0x1f00 / 0x2700
   (ALPHA_1 0x44, TEST_1 0x5002d / 0x50000; `model.md` 2.2 "Section 2"), which the export had no geometry of.  Their As = At x
   Av >> 7 rasterized from the packets over the port's mask gives the game's glow at every block of the spot (the port's own
-  mask writes every pixel of a blended layer, those its alpha test drops too, a `TODO:` of `StageGlow.mark_model`); with the export
+  mask wrote every pixel of a blended layer, those its alpha test drops too, until 2026-12-22: the passes now test As > 2 as the
+  draw does, which AFAIL KEEP leaves alone); with the export
   fixed, the port's own mask (`render_state.gd`) gives (8.91, 17.48, 13.73) at (432, 168) against the game's (8.75, 16.88,
-  13.25) (`tools/test_glow_capture.py` `SPOT_FLOORS`: 7.74 without them), 0428's p95 1.79 -> 1.68 too.  Open [H]: the fighters'
-  blocks and the right edge (x 616 .. 632, y 272 .. 328) 2 .. 2.5 levels low.  What the spot is not [C picture + data, 2026-11-28]:
+  13.25) (`tools/test_glow_capture.py` `SPOT_FLOORS`: 7.74 without them), 0428's p95 1.79 -> 1.68 too.  The fighters'
+  blocks and the right edge (x 616 .. 632, y 272 .. 328), 2 .. 2.5 levels low, were the picture's own ceiling: the 16-bit picture
+  ends at 248 and its steps hide up to 7 levels, so the model now runs on the scene estimated behind the picture without the glow
+  (`glow_capture.scene_estimate`) and is compared as a picture (2026-12-22, a new pair: the game (7.93, 11.88, 14.65), the model
+  (7.84, 11.77, 14.63), 95 % within 1.3 levels) [C picture].  What the spot is not [C picture + data, 2026-11-28]:
   it lies off the fighters (4 % of its block on their depth picture, which then held their blended layers of sections 1 / 2
   and the alpha-tested ones' holes too and no back faces), on the brightest part of the trail (the picture frame's
   own strip of fx 14 / 5, `draw_records.picture` `back`: up to 132 levels of green there) over the stage; the trail as a whole
@@ -448,7 +471,9 @@ FUN_00174998 / init FUN_001749b0 / update FUN_00174b08 / draw FUN_00174b68; both
   (`GammaFrame.add_before`; corrected 2026-11-28: the viewer had replaced the camera's compositor, so the haze stages' frame was
   not decoded).  Through the picture's rule (`compare_haze` `picture`: the packet on the scene behind the flat picture) the
   game's haze pictures are 99.82 .. 100 % within one 5-bit step and 56 .. 61 % equal, the mean difference 1.26 .. 1.55 levels
-  (`HAZE_PICTURE_FLOORS`).
+  (`HAZE_PICTURE_FLOORS`).  On new pairs of the four (2026-12-22) the packet's
+  model puts 99.84 / 99.21 / 99.68 / 96.31 % of the pixels within a step, the changes' correlation 0.89 .. 0.95, 0.88 .. 0.95, 0.80 ..
+  0.93 (0331's are small, 2.45 levels on average) and 0.96 .. 0.99, and through the picture's rule 99.77 .. 100 % within a step.
 
 **Gimmick objects (kind 4)** [C code, L for the roles]: the objects that own the **matrix arrays** of 3.2 and write their `current`
 element pointer and their **weight word** (array header `+0xc`). FUN_0016bbd8 walks the records at stage load and calls
@@ -471,9 +496,10 @@ element pointer and their **weight word** (array header `+0xc`). FUN_0016bbd8 wa
 | 5 | 0x168ba0 | 4 (0102) | **cannon splash pieces**: registered with the controller of effect type 15 (`ｻﾞﾌﾞﾝﾎﾞｽ`, DAT_003dd310) by byte 5 (slots 0..3), weight 0 at load (below; ported) |
 | 6 | 0x15fc18 | 12 (0102) | **projectile launchers** (`factrl` / `traj`, the fire arrows; below; ported) |
 | 7 | 0x165ab0 | 1 (0236) | **clip player with two point lights** (FUN_00164fb0 = FUN_0016c160, task vtable 0x4b2280; update FUN_001651a8 = the player FUN_0016c2a0, then keeps element 9's position): FUN_00164ff0 starts two light tasks (FUN_00165938, vtable 0x4b2250: ids 0x80000001 / 0x80000006 of the light list at 0x39bb70 (FUN_00142248 / FUN_00144c98), colours (0.346, 0.58, 1.11, 1) / (0.433, 0.58, 1.11, 1), radii 100 / 90, intensities 0.04 / 0.15) that follow it [C code]: their task names are `bgLight` (0x4c01a0, background) and `huLight` (0x4c01a8, the fighters), ids are channel bit masks of the list object 0x39bb70 (FUN_001444f8 turns a mask into its lowest channel; FUN_00144c98 links a light into each channel of its mask, sorted by +0x34; FUN_00147d68 returns the channel's vec4 at +0x600 divided by w above 1) [C code; how the fighters' VU1 programs read the lists is not traced]; the player is ported (140-frame clip), the lights are not (the viewer does not use the stage lighting) |
-| 9 | 0x171120 | 1 (0291) | **rings under the fighters** (FUN_00170eb8, task vtable 0x4b2730; init FUN_00170ed0, update FUN_00170fd0): each frame element 2k := diagonal s1, translation (P1 root x, the record matrix's y, P1 root z) and element 2k + 1 the same for P2 (`fighter + 0x4420`), s = 1 while the fighter takes part (`+0x2340` and `+0x2334`), else 0; the model table +0x44 entries 2 / 3 (version above 9004) get s as well. 0291 draws 11 per fighter through `(0xc, 0x1800, k)` nodes: untextured blended rings of radius 1 (PRIM 0x4c, white, vertex alpha 0.1 -> 0) [C code]; ported (`StageAnim._run_marks`; the viewer has no second fighter) |
+| 9 | 0x171120 | 1 (0291) | **rings under the fighters** (FUN_00170eb8, task vtable 0x4b2730; init FUN_00170ed0, update FUN_00170fd0): each frame element 2k := diagonal s1, translation (P1 root x, the record matrix's y, P1 root z) and element 2k + 1 the same for P2 (`fighter + 0x4420`), s = 1 while the fighter takes part (`+0x2340` and `+0x2334`), else 0; the model table +0x44 entries 2 / 3 (version above 9004) get s as well. 0291 draws 11 per fighter through `(0xc, 0x1800, k)` nodes: untextured blended rings of radius 1 (PRIM 0x4c, white, vertex alpha 0.1 -> 0) [C code]; ported (`StageAnim._run_marks`). They and the clear sheet under them write the frame's alpha the floor reads, 4.1 "Layers that read the frame" |
 | 16 | 0x28aec8 | 7 (0522, 0592, 0688) | **switched clip players** (FUN_0028acc8 = the type 0 player FUN_0016c160 with task vtable 0x4b52f0; init FUN_0028acf8 links it into DAT_00468370 with id = byte 5; update FUN_0028ada8 runs the player FUN_0016c2a0 only while `+0x28 == 1`). The motion-script VM (FUN_00174e18) switches them in context 2 only: command 0x1395 -> FUN_0028add8(id) on, 0x1396 -> FUN_0028ae20(id) off; FUN_0028ae68(frame, id) seeks (no caller found). No fighter package uses the commands, so in a bout they keep their file pose; byte 5 doubles as the player variant once on. Drawn by `(0xc, array, k)` nodes (0522: 5 x 3 elements, clips of 901 frames; 0592: 3001; 0688: 301) [C code]; ported (`StageAnim.switch_players` / `seek_players`); not called in a bout: no KH11 script of the 54 fighter packages issues 0x1395 / 0x1396 (`data/mscript_usage.csv`), so only the event scenes' scripts could switch them |
 | 10 | 0x16a838 | 9 (0040, 0236) | **mice** (wandering animals; below; ported) |
+| 11 | 0x160b50 | 0 | swinging chains on a moving stage (task vtable 0x4b1a40, update FUN_00160d98: the root on the instance motion's frame, each bone turned by the damped swing) [C code]; no stage has a record, not ported |
 | 12 | 0x1610e0 | 30 (0176, 0183, 0190) | **bats** (fly-bys in front of the camera; below; ported) |
 | 8 | 0x170e18 | 90 (27) | **breakable** (FUN_00170570, manager task DAT_003dd410, FUN_00170628): pieces of `level` 0..2 join group `byte 5` of the manager and get weight 0; on a hit near them (FUN_00170e38 events from the combat code, FUN_00170b48 / FUN_00170760) they become **debris** tasks (FUN_0016f648 / 0016fd48 / 001700e8: weight 1, the bones fly and turn by Euler angles, `+0x50` / `+0x54` time and speed) that write the array's buffers. Pieces of level >= 3 get weight `+8` at load and `+0xc` when a hit lands within radius `+0x54` of their position `+0x40`. FUN_00170bd0 resets every group (round start) Debris [C code]: a hit event (FUN_00170e38: from the motion-script command executor FUN_00174e18 and from FUN_002806c0 with power 1) of power p at point P on group g breaks the next piece (round robin) of each level 0..2 of the group and replaces its running task: level 0 (FUN_0016f648 / FUN_0016fb48) and 1 (FUN_0016fd48 / FUN_0016fda0) bones start at their bone offset (turned toward the eye when point 1 y >= 1) + P with speed `normalize(offset - pos + (point 0 - pos, or up)) x +0x54 p (0.8 + 0.4 r)`, a random spin axis at `+0x54 p 0.002 (0.9 + 0.2 r)` turns a frame, `y -= b t^2 / 2`, alpha falls by `dt / (+0x50 p)` after a delay `point 1 x p` (weight alpha^2 at level 0, alpha at level 1); level 1 bounces up to twice on the floor `a p` (speed halved, spin x 0.8) and is scaled by p; level 2 (FUN_001700e8 / FUN_00170208) puts its element -1 at P, turned at random about y and scaled by p, keeps it while within 15 m and in view (120 frames otherwise) and fades it over a second. Ported: `StageAnim.break_group` / `reset_breakables` (no combat calls them yet; the viewer's `--break=G` hits group G in front of the fighter; `viewer_0008_stage0428_debris_0_3s_1s.png`) |
 
@@ -582,9 +608,9 @@ which then flips to the other buffer, so the draw shows the previous frame's):
   rise to 24 / 11.5 / 5 / 0 / 2.4 m by t = 0.123 and sink (exponents 3, 1.5, 1), widening from 2.46 / 1.35 / 1.04 / 0.92 / 0 to
   6 / 4.5 / 2.97 / 1.96 / 0; the weight follows ring 4 (`f^0.765` rising, `f^4.32` falling).
 Effect tasks [C code]: the shot (FUN_00167dd8 / FUN_00167ff0, task flags 0x303 = draw type 3, the effect object's texture 1 (16 x 16),
-colour DAT_00393b50 = (1, 1, 1, 1) set at boot, half size 0.25, ALPHA 0x44 in flight) follows the path; at the impact it turns additive
-(0x48), drifts by `v = end - last position` damped x (0.33, 0.5, 0.33) a frame and halves its alpha every frame. Its trail is a chain of
-4 tasks (0x4b22e0, FUN_00167a30 / post FUN_00167c50; each starts the next while its depth - the shot's < 4): a link is drawn at
+colour DAT_00393b50 = (1, 1, 1, 1) set at boot, half size 0.25, ALPHA 0x44 in flight) follows the path, each frame's place x `M^-1`
+(FUN_00167d58); at the impact it turns additive (0x48), stays there and drifts by `v = end - last drawn place` damped x (0.33, 0.5, 0.33) a frame and halves its alpha every frame. Its trail is a chain of
+4 tasks (0x4b22e0, FUN_00167a30 / post FUN_00167c50; each starts the next while its depth - the shot's < 4): a link is drawn, on the drawn places, at
 `lerp(where its parent was last frame, where it is, 0.75)` with the parent's colour x 0.6 and blend; after the impact the links die from
 the tail, then the shot. The spray (0x4b2340, FUN_00166228 / FUN_00166640 / FUN_001668a8; flags 0x305 = draw type 5, texture 0
 (32 x 32), additive) starts with a column (the first frame its delayed progress is above 0): `u16 +6` of the column record particles (32
@@ -656,16 +682,21 @@ middle row 0.01 / 0.03 up; one of the 2 x 2 cells of the UV table 0x43a620 at ra
 x, z +-2, y 0..10 m, its velocity `(r, -r, r) / 60` a frame, its Euler angles r turns, its spin `0.02 r - 0.01` turns a frame per axis
 (per-blade state in the spare vertex slots +0x30 / +0x70 / +0xb0 / +0xf0). Each frame it moves and turns; every 4th frame (frame
 counter + 2 x the blade) a blade whose camera depth is over 30 m (+0xf4), that is outside the view cone (`320 / focal` x 1, x 0.75
-vertically, x 1.244 in wide screen) by 0.1 m, or whose vertex 1 is under 0.5 m and at or below the floor (FUN_001c28d8) restarts at
-place `(DAT_00399598 + 2 x blade) % 5`: the top, right, bottom or left edge at depth `r1 x 30` (offsets (r2 - 0.5) x 30 / r2 x -15;
+vertically, x 1.244 in wide screen) by 0.1 m, or whose vertex 1 is under 0.5 m and at or below the floor (FUN_001c28d8) is **gone** (its eight
+kick flags +0x0c set to 1: not drawn, not moved) unless its number is under the task's count +0xf0.  The init sets that count to 0 at its end
+(FUN_002f8060 would give it the manager's 50, but only in the frame DAT_00399590 the manager's +0x54 names, which nothing writes), so **a bout
+without a Twister shows only the leaves that lie in the first frames' view, each until it leaves it** [C code + capture, corrected
+2026-12-22: "drift around the camera all the time"; `commands_twister1.json`: 45 of the 50 gone after four frames, all after 160].  An
+active Twister sets the count to 50 for good: every gone blade comes back at once, and one that leaves is put back.  A new place is
+`(DAT_00399598 + 2 x blade) % 5`: the top, right, bottom or left edge at depth `r1 x 30` (offsets (r2 - 0.5) x 30 / r2 x -15;
 r1, r2 two phases that start at random each frame and step by 1/50 a blade), else the far plane; its alpha ramps over the nearest
-and farthest 3 m. The `Twister` (DAT_00540f70, FUN_002f1da0) is the object of motion command 5007 (only in event scripts: four
-arguments create it at the half-float point (FUN_002f1db0; active byte +0x60 = 1, radius factor +0x64 = 1), three set +0x60 (first
-argument 0) or +0x64 (1, half) by FUN_002f1e90). While it is active the count is held at 50 and the strength +0xf8 at 90 (else it falls
-by one a frame); whenever it exists each blade, after its move, goes toward the centre +0x50 on a spiral: the horizontal offset d
+and farthest 3 m, and is 0 in the frame that puts it back [corrected 2026-12-22: the port took the new place's]. The `Twister` (DAT_00540f70, FUN_002f1da0) is the object of the motion commands 5007 and 5009 (only in event scripts:
+5007 puts it at a half-float point (FUN_002f1db0; a new one has the active byte +0x60 = 1 and the radius factor +0x64 = 1), 5009 sets
++0x60 (first argument 0) or +0x64 (1, half) by FUN_002f1e90 [corrected 2026-12-22: 5007 was read for both]). While it is active the count is 50 and the strength +0xf8 at 90 (else it falls
+by one a frame; the command draws a whirl of arcs too, `motion-commands.md` 5 "The effect commands 5000 .. 6015"); whenever it exists each blade, after its move, goes toward the centre +0x50 on a spiral: the horizontal offset d
 plus `cross(d, +Y)` normalised x 2 r (r = the blade's height x +0x64), normalised, times `r x 0.25 x strength / 90 / (|d| + 1)`, and
 within r it rises by `0.05 x strength / 90 / (|d| + 1)` a frame (FUN_002f7698) [C code]. Ported:
-`remake/engine/stage_grass.gd` (`StageGrass`, from StageFx; `--grass=off`, `--twister` puts one at the fighter, the viewer takes command 5007 from the VM's hooks; `docs/samples/remake/viewer_0008_stage0522_grass_on_off.png`).
+`remake/engine/stage_grass.gd` (`StageGrass`, from StageFx; `--grass=off`, `--twister` puts one at the fighter, `CommandFx.twister` holds what the commands 5007 / 5009 set; `docs/samples/remake/viewer_0008_stage0522_grass_on_off.png`, from before the count was read: such grass needs a Twister).
 
 **Falling water** (effect type 14 `SplashMng`: 0088, 0202, 0536; FUN_00291080 -> FUN_002910e0, vtable 0x4b54e0) [C code,
 2026-10-18; the colour scale C 2026-10-19: the streaks' task is draw type 9 (flags 0x309), whose float vertex colours x 128 are
@@ -867,8 +898,8 @@ frame. Tuples are `{u8 type, u8 a, u16 b; u32 value}` (8 bytes) unless noted; va
 | `(0x12, anim)` | run the **stage animation** (below, FUN_00105ae0) into fresh float / vec4 / matrix channel arrays (one per stage; `0102` at 0x1b9d0) |
 | `(2, p)` | evaluate the **occluder quads** at `p` (FUN_00107120, below) into the float table read by animation record 1 (instance `+0x64`) |
 | `(0xd, m)` | matrix pair {M, M^-1} for the following `(0x12)` and `(2)` tuples (FUN_00104300 passes it to FUN_00105ae0 / FUN_00107120; none before it): record 2's point x M^-1, record 3's direction x M^-1 (rotation), record 8's camera position x M, and the occluder quads with byte `+0x41` set: `M x Q` for the camera / target test, `corner x Q x M^-1 x VP` for the screen test; on the 13 stages that have it, the instance-motion pair (below) [C code; C on 0074] |
-| `(0xb, p, q)` (12 bytes) | collision hook (FUN_001d0980) |
-| `(0xf, n, i; pp, table)` (12 bytes) | 10 tuples (0102, 0130, 0137, 0202, 0250, 0257, 0564, 0578, 0592, 0674): while dt != 0, `i := (i + 1) mod n` (kept in byte 2 of the tuple) and `*pp := table[i]`; `pp` is the `current` word of a matrix array header whose `{base, end, ..}` words are the table itself, so the array cycles through `n` = 3 buffers (triple buffering of the arrays the `(0x11)` stores fill and the skinned packets read; 0102: 0x4880) [C code]. The port keeps one buffer: the stores and the draws of a frame meet in it either way |
+| `(0xb, pp, state)` (12 bytes) | 10 tuples: the **springs** of the matrix array `*pp` (FUN_001d0958 -> FUN_001d0980, below), not with dt 0 (Corrected 2026-12-22: "collision hook") |
+| `(0xf, n, i; pp, table)` (12 bytes) | 10 tuples (0102, 0130, 0137, 0202, 0250, 0257, 0564, 0578, 0592, 0674): while dt != 0, `i := (i + 1) mod n` (kept in byte 2 of the tuple) and `*pp := table[i]`; `pp` is the `current` word of a matrix array header whose `{base, end, ..}` words are the table itself, so the array cycles through `n` = 3 buffers (triple buffering of the arrays the `(0x11)` stores fill, the springs swing and the skinned packets read; 0102: 0x4880) [C code]. The port steps through the buffers too: the springs read the two frames before (below) |
 | `(0x14, c)` | 56 tuples: **flip-book counter** `c` = `{u8, u8 count, u16; f32 rate, f32, f32 frame}`: `frame += rate x dt`, minus `count` once it reaches `count` (rates 30 / s for 45 counters, 10..24 for the others; 16 or 32 frames; the file `frame` is the start phase, 15 on 4 counters) [C code, C data]; read by the draw tuple `(0x14)` |
 
 **Draw stream** at header `+0x30` (w12; relocated by FUN_00149858, run by **FUN_00104960** from FUN_001050e8); sizes 12 for types
@@ -885,12 +916,57 @@ frame. Tuples are `{u8 type, u8 a, u16 b; u32 value}` (8 bytes) unless noted; va
 | `(0x10, n, slots[0x20], pp)` (0x28 bytes) | 361 tuples: the skinning state of FUN_00104960, like the fighters' `(7)` but over the matrix array `*pp` of a gimmick object (3.1): `n` matrices picked by the slot palette from the array's `current` buffer for the skinned packets (2.1) of the next `(0xb, list)` [C]; exported when a ported system places the array (193 nodes) |
 | `(0x14, a, table, pf)` (12 bytes) | 56 tuples: **texture flip-book upload**: sends the DMA call program `table[(int) *pf]` (FUN_0010f6d8; FUN_0010d868 when `a` != 0, never in the data); `table` is the frame list of a flip-book track of the texture pack (5) and `pf` the frame word +0xc of a `(0x14)` counter of the transform stream, so every frame uploads the current frame (texture + CLUT) into the track's VRAM hole [C code, C data: all 56 tables are the 56 tracks]; exported (`a4_parse.texture_flipbooks`, 7.1) |
 | `(0xd, a, b)` | starts **section** `a` (the variable FUN_00104960 tests for negative weights): every stage has `(0xd, 0, 0)` first (5,622 draw nodes), `(0xd, 1, 1)` (4,261 nodes: the blended layers) and `(0xd, 2, 0)` at the end (6 nodes); `a` < 2 with `b` = 0 selects GS buffer set `a` (FUN_0010e908 / FUN_0010ea18) [C code, C counts] |
-| `(5)`, `(0xc)`, `(0xe)`, `(0x13)` | GS state passes (alpha, z, FBMSK) |
+| `(5, mode << 8)` | FUN_00108800(mode): the **draw mode** of the lists that follow ("The draw modes" below) [C code; corrected 2026-12-22: "GS state pass"] |
+| `(0xc)`, `(0xe)`, `(0x13)` | GS state passes (alpha, z, FBMSK) |
+
+**The draw modes** [C code (A10 = B03) + C data + C state, 2026-12-22]: bit 0 of the mode sends op 2 to VU1 (FUN_00109640, sphere cull),
+else to the EE's draw objects (FUN_00109820); bits 1 and 2 pick op 1's program: both clear VU1's by op 1's arg (FUN_00109528), bit 2 alone
+FUN_001095b0, bits 1 and 2 the EE's (FUN_001094a0, `model.md` 2.2 "Section 2"), **bit 1 alone the null program** 0xc290019, under which
+op 2 draws nothing; bit 1 also sends the skinning tuples to VU0 (FUN_0010b1c8). The stages' (section, mode) pairs: (0, 1) 197, (0, 4) 64,
+(1, 1) 115, (1, 4) 34, (2, 3) 2 and (2, 6) 1; the models of a5 use (0, 0), (0, 4), (1, 0), (1, 4) and (2, 6), those of a2 and a3 the mode 0 alone.
+So the null program occurs in two places: 0564's node 76 (2 draws) and 0442's nodes 371 / 372 (8 draws) are in the files and **never
+drawn**; the export leaves their draws out and keeps the nodes (`a4_parse.node_streams`). The only (2, 6) of a stage is 0564's nodes
+73 .. 75: the swinging **ropes**, seven skinned packets the EE draws triangle by triangle into the effects' ordering table; the states
+`s0564_300` / `s0564_900` hold 403 / 256 of their packets (PRIM 0x7c: Gouraud, textured, fogged, blended). [port: `StageAnim`
+skins them and sorts their triangles in the table's order (`TableSort.order_points`); they are drawn with the effects and
+take no shadow]
+
+**Draw sections** [C data + C picture + C state, 2026-12-22]: every opaque stage draw is a section-0 draw; the blended ones lie in
+section 0 or 1, and the section decides whether they write z. The frame's list draws section 0 with ZBUF_1 ZMSK 0 and section 1
+with ZMSK 1 (`model.md` 2.2 "Draw sections"), and ZTE is on in every TEST_1, so
+
+* a **section-0** draw writes the z of every pixel its alpha test passes, whatever its blend and its As: TEST_1 0x50000 every
+  pixel, 0x5002d those of As > 2, 0x53001 none (ATST NEVER with AFAIL RGB_ONLY writes neither z nor alpha; blended draws of it
+  lie in section 0 on 0014, 0021 and 0028 alone). A later draw behind such a blend is rejected by the z test, even where the blend
+  is almost clear: 0028's sky sheets do not shine through the holes' edges in its floor, 0344's trunks not through the leaves'.
+  The shadows' End sprite darkens such a pixel by the volumes at the blend's **own** point, the one in the z buffer.
+* a **section-1** draw writes no z.
+
+Ported: `StageTex._depths` (the depth mode per section, `DrawLayers.SECTION_META`), `StageShade.OWN_BLEND_SHADE`, and for the opaque
+draws the stream has after such a blend `sc3_gltf.stage_late` -> `extras.sc3_stage_late`: Godot draws every opaque surface before the first
+blend, so the runtime draws these in the transparent pass, in their place (`DrawLayers.late_copy`). Pixels of a view more than
+8 levels off a render that draws each layer alone in the game's order, before -> after: 0344 2,146 -> 5, 0074 630 -> 0, 0028 477 -> 0,
+0688 73 -> 55 [C render]; against the game's picture 0028's two save states come from 5.97 / 8.29 to 5.52 / 7.31 levels of mean difference,
+0074's from 3.62 to 2.67 [C picture]. [Corrected, port: glTF's BLEND comes in as ALPHA_DEPTH_PRE_PASS, which wrote the z of the
+opaque texels alone, in both sections.] The **env passes** of section 0 write z too, over a base that has already written the same: all
+their 184,141 triangles in the stages lie on an opaque 0x50000 draw of the same geometry [C data], so nothing changes for them.
 
 So **every packet is drawn as `p x world`**, `world` = the `(6, p)` matrix of its node. A block's commands run from its op 4 up to the
 next op 4 (FUN_001088e0). On all 65 stages every one of the 82,617 draws is reached from a node; 52,838 of them have a non-identity
 rest matrix (0102: 313 of 396 blocks, 159 with translations of 10 m and more); 643 node matrices scale non-uniformly and 521 mirror
-(10,339 draws), so normals need the inverse transpose [C, `a4_parse.node_streams`].
+(10,339 draws).
+
+**A rigid node's normals** [C code, 2026-12-22; corrected: "so normals need the inverse transpose [C]"]: the game turns a packet's
+normal `n` by `Rn`, the rows of the node's current matrix each normalised (FUN_00104300's tuple 6 -> FUN_001023a8 -> FUN_00100fa8; the
+tuple 7 puts the lights into that frame, 9 / 0xe the env matrix `Rn x V`), and nothing normalises it again. On a node that only
+turns, scales or mirrors along its axes `n x Rn` is the plain rotation; on a sheared one (the title's shards, whose rest matrices
+are far from orthogonal) the normals lean, and their length changes. The tuple 8 (FUN_001041f8) takes program 2's eye vector from
+the node's own world translation. The port bakes a node at its rest matrix and moves it by `rest^-1 x world`, which holds
+the node's rows no more, so the nodes that turn carry their rest matrix as custom channels (`sc3_gltf.rest_channels`: CUSTOM0 ..
+CUSTOM2, one row each with a component of the translation) and `engine/node_normals.gd` rebuilds `Rn` from them in the lit
+shader, the env passes and the glow's marks; the others are baked with the rows at rest. `tests/test_node_normals.gd`,
+`tests/render_node_normals.gd` (with a display). On the title the shards show the highlights of the game's facets [C picture, the
+states `r0291_title1 / 2`].
 
 **Modifier program** of `(0x13, prog)` (FUN_00106af8; layout by FUN_0014a248): entries `{u8 op, u8 form, u8 k, u8 flags[, u32 ptr]}`,
 `form` 0 = channel index `k` into the animation arrays (4 bytes), else a pointer (8 bytes); terminated by op 0. The weight ops come
@@ -921,11 +997,14 @@ then sets the camera's matrices +0x458 := `M^-1 x` view-projection (+0x448) and 
 point into the camera's double-buffered block (+0x140 / +0x180, FUN_0012a090). No code of A10 or B03 reads them (no load of +0x458 /
 +0x45c, no use of the block offsets +0x140 / +0x180, and the stage render entries carry only the view +0x44c and projection +0x454,
 FUN_0012a310) [C static, both builds]: the camera stays in the world frame for every object, and only the node programs apply
-`M^-1`. The nodes that apply `M^-1` (op 0x42 with the pointer operand) are the surroundings, not the arena: on 0102 the deck under
+`M^-1`; the camera tracks of four stages take their keys through it (section 7 "The tracks that move with the stage"). The nodes that apply `M^-1` (op 0x42 with the pointer operand) are the surroundings, not the arena: on 0102 the deck under
 the start points (node 36) has no program and stays put while 48 nodes (the other ships, the sea) move, as seen from a camera on
 the rocking ship; the fighters stay in the world frame on the deck [C: the viewer's earlier guess hung the fighter under `M^-1`
 and it sank through the deck by up to 0.33 m]. The light list reads the same pair: its directions turn by `M^-1` (context +0x414), the bit-10 spots and
-points follow `M` / `M^-1` (`root-a4.md` 4.1 "The scene matrices"; equal to a capture on 0428) [C].
+points follow `M` / `M^-1` (`root-a4.md` 4.1 "The scene matrices"; equal to a capture on 0428) [C]. The pair's other readers are
+the camera tracks (section 7), the clip player's variants 1 and 3, the launchers, the cannon's shot, spray and splash (0102), the lens flare's sun, the wave sheets, the
+stage sounds and the voices' pan, all ported; the lights' debug drawing (FUN_001427b8, no caller) and two objects without records (gimmick type 11, effect type 16) are not
+[C code, B03: every load of +0x414 / +0x418].
 
 **Stage animation** of `(0x12, anim)` (FUN_00105ae0, relocated by FUN_00149fc0): header `{u32 ?, u32 floats, u32 vec4s, u32
 matrices}`, then records `{u8 op, u8 out, u8 b2, u8 b3, ...}` until op 0. Every frame the channel arrays are new (scratchpad), each record
@@ -1100,13 +1179,28 @@ carry their id in byte 5, and the port ran the ids 2 / 3 as the mover variants, 
 alone (FUN_0028ada8 runs the plain player FUN_0016c2a0); fixed. 0564 shows the skinned arrays no gimmick owns (2.1 / 3.2): array
 0x2740 holds three chains of 4 slots (the palettes of its three kind-1 records `0 1 2 3`, `4 5 6 7`, `8 9 10 11`): slots 0 / 1
 of each stay fixed (anchors at y 13.5 / 18.7 / 9.8), slots 2 / 3 swing by a few cm (z 0.24 -> 0.35 -> 0.45 over 300 frames), in
-both buffers alike; the (0x11) stores of slots 12..14 write zeros. Their writer (a chain physics outside the gimmick and
-spring code: `sc3_collision_pass` has only the fighters' two callers) is still unknown [H: a hanging-chain swing]. A save state taken the moment 0564
+both buffers alike; the (0x11) stores of slots 12..14 write zeros. Their writer is the springs' tuple `(0xb)` (below; corrected
+2026-12-22: "still unknown [H: a hanging-chain swing]"). A save state taken the moment 0564
 loaded (`stage_capture.py --savestate 7`, PCSX2x6 `sstates/*.p2s`: zstd members, `eeMemory.bin` 128 MB) holds pointers to the
 array's buffers only in the stage blob's own stream tuples, in two VIF packets (DMA REF tags `0x30000004` of 4 qwords: the
 skinned draws reading slots 0..3, 4..7, 8..11) and in the render state object at A10 0x394f60 + 0x18 (vtable 0x4b1248, FUN_0012f350:
-the stream walker's current matrix): readers only, so the writer computes the address from the stage blob each frame [L]. The
+the stream walker's current matrix): readers only, as the tuple takes the array from the stage blob each frame. The
 kind-1 records are only relocated by the loader FUN_00149108 (no system registers them) [C code].
+
+**Springs** [C code, 2026-12-22; C state on nine stages]: ten stages (0102, 0130, 0137, 0202, 0250, 0257, 0564, 0578, 0592, 0674) end
+their transform stream with a tuple `(0xb; pp, state)`, which runs the fighters' spring solver (FUN_001d0958 -> FUN_001d0980,
+`model.md` 5.6) over the matrix array `*pp`.  The model's bone table (header word 8, 0x40-byte records as a fighter's, the count in
+word 2's high half) gives the springs: bone i = element i of the array, the kind-11 bones swing, the others are the anchors the
+`(0x11, k, pp)` stores fill from the node matrices.  Against a fighter's pass: the floor is y -1000 (none), no centrifugal term, no
+scaled weapon slots and no branch of the fighters' `+0x4b`.  The wind is `DAT_0055b720`, the output of the stage's wind root at its
+default point (0, 64, 0), level 0 (FUN_001f0160, `model.md` 5.6 "Stage wind").  The array has three buffers (`(0xf)`): each step
+reads the one before and the one before that for the velocity.  An instance dt (`+0x2c`) of 0 skips both tuples, so the cloth
+stands in a pause; the loader FUN_00149320 runs one pass, from the springs' rest, and FUN_0014a338 (from FUN_0028e648 alone)
+rebuilds the array [C code; not ported: no bout reaches it].  0592's four bones are stored nowhere and read by no draw.  The export
+gives them as `extras.sc3_stage_anim.springs` (`a4_parse.spring_sets`, `spring_rest`), `StageAnim` runs them on `SwingSystem` with
+`stage` set and `StageWind.far`.  Checked one step on two save states each of 0102, 0130, 0137, 0202, 0250, 0257, 0564, 0578 and
+0674 (`SC3_SPRING_STATES`, `tests/test_stage_anim.gd`): the worst tip lies 0.17 mm (0102), 0.01, 0.008, 0.10, 0.10, 0.10, 0.006, 0.01 and
+0.07 mm from the game's [corrected 2026-12-22: checked on 0102 alone].
 
 **0102** [C]: the "pavilion over the start points" of the earlier export was not stage geometry the game hides in a bout but local
 objects drawn at the origin: e.g. block 0x22c50 (a dark lacquered panel 8.3 x 4 m, local bbox +-4.1 x +-2.0 x +-0.2) has the rest
@@ -1160,7 +1254,8 @@ write none.  The packed XYZF2's Z is the 24-bit field (bits 68 .. 91) of `vftoi4
   streaks 0.5 (-0.5 with the emitter's flags bit 0, FUN_00207f80).
 The Z is the field of `vftoi4`: past 2^24 it wraps (a 1.2 sprite at w below 0.0796 x 1.2 m, a glare strip vertex at w below
 0.13 m fall behind everything), from 2^27 it saturates at the nearest, and a negative z wraps from the top (beyond the far end at
-10075 m, or a streak corner nearer than its bias: at w = bias - 0.2 the Z of w 0.132).  A triangle record's header `+0x20` /
+10075 m, or a streak corner nearer than its bias: at w = bias - 0.2 the Z of w 0.132).  A vertex nearer than w 0.08 or 2048 pixels from the
+frame's centre has no coordinates: its sprite or its strip's triangles are not drawn (`motion-commands.md` 5 "The frame's edge").  A triangle record's header `+0x20` /
 `+0x24` is added to every vertex's s / t (0x11372c).  **A sprite's corners** [C code: FUN_00110d30 0x1110b0 .. 0x111138; C
 state]: the half sizes x scales x `+0x380 / w` (617.68), turned, then the screen x offsets x the context's `+0x388` (1.1) and
 the y offsets x `+0x38c` (1.02667) (vf27, loaded by FUN_0010fc48), so that 617.68 x them is the projection's 679.45 / 634.15 and
@@ -1188,7 +1283,8 @@ or the block leaves (-8, 648) x (-8, 456). The controller smooths it: `v += (raw
   else `v (1 - f2 (d - 50) / 350)`; scale `s = 1` below 50, 0.3 beyond 300, else `0.3 + 0.7 (1 - (d - 50) / 250)`, then `1 - (1 - s) f1`;
   `f1, f2 = 1 - 360 f1', 1 - 360 f2'`.
 * `a` > 0 (0088, 0164: 0.8) adds a smoothed screen tint `(0.133, 0.1, 0.067, 0.065) x raw x a` to DAT_003941b0 + 0xd0..0xdc; its
-  consumer is not found and the port does not apply it [H].
+  consumer is the colour of command 5015's rings, which takes it back out of the picture they read (`motion-commands.md` 5 "The
+  lens and the rings of 5015") [C code, 2026-12-22; corrected: "not found"]; ported (`StageFx.tint`).
 
 **Particles** (type 19 `SnowM` / `Snow`, FUN_002e6ed0, init FUN_002e7028, update FUN_002e73c8; draw type 5 = world billboards
 turned by `+0x3c`): `a` particles (texture 0, half size 1/32, colour 1, additive) kept in the world and tested in the camera frame
@@ -1474,12 +1570,12 @@ The game walks it every frame in `FUN_001088e0` (A10; handlers in 4.1); at load 
 |---:|---:|---|---|
 | 0x04 | 8 | `u32 ptr` | start of an object block; `ptr` = start of the next block (linked list) [C] |
 | 0x06 | 0x14 | `f32 x, y, z, r` | bounding sphere of the block: if it is outside the view (VU0 clip test) the walker jumps to the `ptr` of the last op 4 [C] |
-| 0x0b | 8.. | arg bytes `flags, mode` + u16 indices (arg 0x8106) | loads VU1 constants for the following draws (`FUN_00109100`): light colours / directions, ambient, fog, from per-object tables selected by the flag bits [C for the role] |
+| 0x0b | 8.. | arg bytes `flags, mode` + u16 indices (arg 0x8106) | loads VU1 constants for the following draws (`FUN_00109100`): light colours / directions, ambient, fog, from per-object tables selected by the flag bits (`root-a4.md` 4.1, the fog 4.2) [C] |
 | **0x03** | 0x14 | `u32 desc, u32 desc, f32 f0, f32 f1` (arg 0x0601) | **bind texture**: `desc` = absolute offset of a 80-byte texture descriptor inside the pack (`w9 + (B[i] & ~0xf)`; the two pointers are equal); arg byte 3 = its quad-word count (6 = GIFtag + 5 registers, 7 with MIPTBP1), sent with the next draws; when arg byte 2 != 0 the floats go to the VU1 UV scale (`0x700002a0/a4`) [C]. `f0, f1` = **UV scale in units of the TEX0 size** (`tw = th = 10`, the 1024 placeholder, for most textures), see 4.1 [C] |
-| 0x09 | 8 | `u32 ptr` | **UV offset** := the float pair at `ptr` (`FUN_00108db0`; 759 commands, every pair (0, 0) in the files, no writer found) [C code] |
+| 0x09 | 8 | `u32 ptr` | **UV offset** := the float pair at `ptr` (`FUN_00108db0`; 759 commands): the offset an op 8 of the stage's **UV table** stored, see "UV offset" below [C code + data; corrected 2026-12-22: "every pair (0, 0) in the files, no writer found"] |
 | 0x01 | 4 | - (arg 0x0085 / 0x00a0) | **selects the VU1 micro-program** for the following draws: arg byte 2 bits 0-3 index, 0x80 +6 entries, 0x20 / 0x40 choose one of the tables at `0x392180 / 0x3921b0 / 0x3921e0 / 0x392210` (`FUN_00109528` / `FUN_001095b0`) [C] |
 | **0x02** | 0x18 | `f32 x,y,z,r` (bounding sphere of the packet), `u32 packet_ptr` | **draw one vertex packet** (`FUN_00109640` / `FUN_00109820`: sphere cull, then a DMA `ref` of the bound descriptor + the packet); `arg` = quad-word count related to the packet (the value of the packet's NLOOP times 1.9..2.6) [C for the pointer]; in the fighters' section 2 (mode 6 of the tuple `(5)`) the packet is drawn on the EE, one triangle at a time into the effects' ordering table (`model.md` 2.2 "Section 2") [C code] |
-| 0x08 | 0x14..0x1c | arg byte 2 = mode, byte 3 = columns, byte 7 = store into the op instead (0 in all data); floats from `+8` | **UV animation** (`FUN_00108bc8`, 1,976 commands): hands the **UV offset** of this frame to the block's draws, then steps its floats by dt. Mode 0 (1,332, size 0x18) scroll `{u, v, du, dv}`: offset `(u, v)`, `u += du dt`, `v += dv dt`; mode 1 (496, size 0x14) sprite sheet `{t, n, speed}`: offset = cell `((int) t mod cols, (int) t div cols)`, `t += speed dt`, once `t >= n`: `t -= n` and `t := 0` below `0.01 dt` (8 columns, 32 frames, 30 / s on the fire sheets of 0102); mode 2 (148, size 0x1c) wave `{phase, v, amp, dphase, dv}`: offset `(sin(phase) x amp, v)` (FUN_001009b8, phase in turns), `phase += dphase dt`, `v += dv dt`; modes 0 / 2 keep the fractional part (FUN_0035cf70 = `modff`) [C code]. 34 commands are all zero |
+| 0x08 | 0x14..0x1c | arg byte 2 = mode, byte 3 = columns, byte 7 = store the offset behind the op's own floats instead (set in the UV tables, below) [corrected 2026-12-22: "0 in all data"]; floats from `+8` | **UV animation** (`FUN_00108bc8`, 1,976 commands in the blocks, 759 in the UV tables): hands the **UV offset** of this frame to the block's draws, then steps its floats by dt. Mode 0 (1,332, size 0x18) scroll `{u, v, du, dv}`: offset `(u, v)`, `u += du dt`, `v += dv dt`; mode 1 (496, size 0x14) sprite sheet `{t, n, speed}`: offset = cell `((int) t mod cols, (int) t div cols)`, `t += speed dt`, once `t >= n`: `t -= n` and `t := 0` below `0.01 dt` (8 columns, 32 frames, 30 / s on the fire sheets of 0102); mode 2 (148, size 0x1c) wave `{phase, v, amp, dphase, dv}`: offset `(sin(phase) x amp, v)` (FUN_001009b8, phase in turns), `phase += dphase dt`, `v += dv dt`; modes 0 / 2 keep the fractional part (FUN_0035cf70 = `modff`) [C code]. 34 commands are all zero |
 | 0x0c | 4 | arg byte 2 | FRAME_1 write mask: 0 -> `FBMSK = 0xff000000` (keep the destination alpha), else the default (`FUN_0010aad0`) [C] |
 | 0x05 | 8 | `u32 chain` | **call a DMA chain** of skinned packets (`FUN_0010a378`, 2.1) [C] |
 | 0x07, 0x0a | | | animated-packet calls (`DAT_70001c0c` handler), not decoded |
@@ -1487,8 +1583,8 @@ The game walks it every frame in `FUN_001088e0` (A10; handlers in 4.1); at load 
 
 **Draws without a texture bind** [C data]: 53 draws of two stages (0291: 50, 0164: 3) have no op 3 in their block; their packets'
 GIFtag PRIM is 0x4c (triangle strip, Gouraud, TME 0, ABE 1), so they draw vertex colours only, blended. On 0291 node 0 is a 16 x 16 m
-floor-shaped sheet with vertex alpha 0 everywhere and the 22 type-9 nodes are rings of alpha 0.1 -> 0: invisible in colour [H: they
-write the destination alpha a later `C = Ad` pass reads]. The ALPHA register they inherit is not known; the export takes
+floor-shaped sheet with vertex alpha 0 everywhere and the 22 type-9 nodes are rings of alpha 0.1 -> 0: invisible in colour, they
+write the frame's alpha that the floor, a `C = Ad` layer, reads (4.1 "Layers that read the frame") [C picture, 2026-12-22; was H]. The ALPHA register they inherit is not known; the export takes
 `(Cs - Cd) As + Cd` [L] (`stage_untextured_blend`, vertex colours forced on in the viewer).
 
 **UV offset** [C code, C data]: ops 8 / 9 write the offset to the scratchpad (`0x700002b0`); op 1 latches it into the VU1 constants of
@@ -1507,6 +1603,13 @@ FUN_001079d8's side planes through the eye (`normalize(+-pr, 0, (640 / 1.1) / 2)
 `tests/test_stage_tex.gd` (`SC3_TEX_STATES`: 0102's ranking states give the game's seven sea layers, on the picture's frame's
 node worlds, `motion-commands.md` 5 "It is the frame before"). [Corrected: the port stepped
 every block every frame [L].]
+**The UV tables** [C code + data + picture, 2026-12-22]: on 22 stages (0000 75, 0054 30, 0061 27, 0074 48, 0088 26, 0130 9, 0137 9,
+0150 / 0157 / 0164 / 0688 1 each, 0176 61, 0183 / 0190 62 each, 0202 10, 0310 32, 0344 80, 0372 131, 0386 44, 0428 9, 0522 2, 0592 38) the
+draw stream's first tuple is a `(0xb, list)` before any node: a list of op-8 commands alone, 759 in all (modes 0 / 1 / 2: 534 / 123 /
+102), each with byte 7 set. FUN_00108bc8 then writes the frame's offset behind the command's floats, at +8 + 4 x their count (4 / 3 /
+5), instead of handing it to a block; the op 9 of a block points there (FUN_00108db0 loads it). So several blocks share one
+animation, and it steps **every frame**, whether a block that reads it is in view or not. The pairs are (0, 0) in the files because
+the game fills them. Ported: `a4_parse.uv_table` / `uv_anims` (`table`), `StageTex.step`; before that these 759 blocks stood still.
 
 The **texture state is persistent**: a draw command uses the last texture-bind command before it (the max distance observed is ~1.6 KB; in all
 65 stages every draw has a preceding bind: 82,564/82,617 draws are textured, the others are untextured planes). A packet can be drawn several times
@@ -1525,11 +1628,11 @@ constants, op 0xc only FBMSK), and the packets' GIFtags (`PRIM = 0x5c`, ABE = 1,
 | `Cs` (`A = B = 0`, `D = Cs`; `0x0a`) | 3,416 | opaque | OPAQUE (MASK when TEST_1 has an alpha test, below) |
 | `(Cs-Cd)*As + Cd` (`0x44`) | 1,595 | blend | BLEND |
 | `Cs*As + Cd` (`0x48`) | 806 | add | BLEND + name suffix `__add` -> `BLEND_MODE_ADD` |
-| `Cs*Ad + Cd` (`0x58`) | 119 | add; the env passes take Ad from the pass under them (4.2) [L] | same; env passes: `stage_tex.gd` env shader |
+| `Cs*Ad + Cd` (`0x58`) | 119 | add by the frame's alpha: the env passes take the pass's under them (4.2), the others what the draws before them left ("Layers that read the frame" below) [C] | same; env passes: `stage_tex.gd` env shader; the others `stage_under.gd` |
 | `Cd*As` (`0x89`) | 72 | mul | `__mul` -> `BLEND_MODE_MUL`, texture RGB := alpha |
 | `Cd - Cs*As` (`0x42`) | 7 | sub | `__sub` -> `BLEND_MODE_SUB` |
-| `(Cs-Cd)*Ad + Cd` | 4 | blend [L] | BLEND |
-| `Cs + Cd*As` | 1 (0102 idx 112, near-black) | mul [L] | `__mul` |
+| `(Cs-Cd)*Ad + Cd` (`0x54`) | 4 | blend by the frame's alpha (0291's floor, the same passage) [C] | BLEND, `stage_under.gd` |
+| `Cs + Cd*As` (`0x09`) | 1 (0102's shadow under the ship's gate, texels up to 31) | its colour over the frame x As [C pictures: `s0102`, corrected 2026-12-22, port: drawn as `Cd*As`, up to 25 levels too dark] | `__over` -> `BLEND_MODE_PREMULT_ALPHA`, `ALPHA = 1 - As` |
 
 TEST_1 values: `0x50000` (z test GEQUAL, no alpha test) 5,708; `0x5002d` (alpha test GREATER 2/128) 274; `0x53001` (ATST NEVER + AFAIL
 RGB_ONLY = no Z write) 38.
@@ -1540,31 +1643,27 @@ MASK with the alphaCutoff 3 / 128 (`a4_parse.blend_state`). The other 173 (147 `
 the select's three backgrounds blend, which glTF cannot give a cutoff:
 `extras.sc3_stage_tex.tests` names their materials (their own and their UV-animated blocks'; no env pass has a test) with the
 threshold `above` 2, `StageTex.bind` puts the cutoff on them (the meta `sc3_cutoff`) and `StageShade`'s shader drops the
-fragments below it, on the alpha a node's weight has faded (3.2: the weight scales the vertex alpha, before the GS) [L]. Under
-`--light=off` those blends draw `StageMips.godot`'s copy with the same line, which reads the vertex colours, decoded as the
-stage's others, also where Godot's importer left them off (176 surfaces, 104 with alphas below 1) [corrected 2026-12-21: the test was a >= 2 / 128, so the texels at 2 (4,162
+fragments below it, on the alpha a node's weight has faded (3.2: the weight scales the vertex alpha, before the GS) [L]. [corrected 2026-12-21: the test was a >= 2 / 128, so the texels at 2 (4,162
 of the opaque descriptors, 20,171 of the blended ones on the 65 stages) were drawn, and a blend had none, port]. On 96 lit views
 of sixteen stages the blends' test changes 207,115 pixels by at most 12 levels, all but 58 (one level each) where a tested draw
-has a fragment below 3 / 128, and the opaque ones' 492 pixels, by up to 195; under `--light=off` the blends' test changes 205,293
-by at most 39, all but 54 there [C render: rest pose of the nodes' first frame, no effects; not compared with a picture of the
-game]. Open: the export clips a vertex alpha above 0x80, so the 81 texels at 2 of 0372's descriptor 25, drawn with vertex alphas
-up to 204 (As 3), are left out [C data].
+has a fragment below 3 / 128, and the opaque ones' 492 pixels, by up to 195 [C render: rest pose of the nodes' first frame, no effects; not compared with a picture of the
+game]. **Vertex alphas above 0x80** [C data; port, 2026-12-22]: 109 materials of 15 stages (0000, 0074, 0202, 0216, 0223, 0270, 0310,
+0324, 0331, 0358, 0372, 0428, 0660, 0674, 0778) have some, up to 255. Godot's import clips COLOR_0 at 1, so the export divides a
+material's alphas by a factor named in `extras.sc3_stage_tex.alpha_scales` (`sc3_gltf.scale_bright_alphas`: 255 over a whole number
+of steps, an alpha of 1 comes back exactly) and the shaders multiply it back [corrected: "Open: the export clips a vertex alpha
+above 0x80", which left out the 81 texels at 2 of 0372's descriptor 25 (As 3 under alphas up to 204)]. Against the game's
+picture of save states the changed pixels of 0074 come from 5.25 to 4.04 levels of it.
 
-**Vertex colours under `--light=off`** (port, 2026-12-21): there a surface draws its texel x its vertex colours, decoded from sRGB,
-in Godot's own material or `StageMips.godot`'s copy; the lit shaders read the colours themselves. Godot 4.7's glTF importer sets
-`vertex_color_use_as_albedo` on a primitive's material only when an earlier primitive of the same mesh has a COLOR_0, so a
-material that is only ever its meshes' first one lacks the flag [C code: `gltf_document.cpp` `_parse_meshes`; C data: the flags of
-all 319 materials of 0428 and 0324 follow it]; `BoutViewer.apply_gs_blend` sets it on every surface that has colours
-(`tests/test_stage_shade.gd`: every kind of material, and the 21,031 surfaces of the 65 stages but the env passes, whose shader
-reads COLOR itself) [corrected 2026-12-21: 5,911 of them drew without their colours, white at full alpha; of 4,566 the colours are
-not white (1,855 opaque, 307 alpha-tested, 2,404 blended, 1,253 of these with alphas below 1), port]. On 96 views of sixteen
-stages the mean distance of the changed pixels to the texel x vertex colour of the lit shader (`StageShade` with every light
-state at 1, the frame in the GS's values) falls from 44.1 to 12.6 levels over a black background and from 44.2 to 13.8 over a
-grey one; the opaque pixels alone from 10.7 to 2.7, and 97 % of what is left lies under a blend or an env pass, which Godot mixes
-in linear values there. One view goes farther, 0372's fifth (26.6 to 35.1): the lit shader then left out
-a `Cd x As` layer's vertex alpha (4.2, corrected since); with it that view falls too, 56.5 to 6.8. The lit pictures and the character select's stay as they were (two pixels of two of the
-96 lit views aside, which repeated runs give back; the viewer's own on 0428 and 0660 and the select's equal) [C render: rest
-pose of the nodes' first frame, no effects; not compared with a picture of the game].
+**As above 1** [C data; C picture on the title; port, 2026-12-22]: As = At x Av >> 7 goes up to 1.99 where a texel's GS alpha is above
+0x80, and 17 stages blend such textures: 0040 (descriptor 21), 0054 / 0061 (20, a flip-book), 0088 (115), 0236 (13, 15), 0250 / 0257
+(38, 59), 0270 (56), 0284 (16), 0298 (24), 0414 (32, 51), 0428 (32, 38 and the env pass 34), 0488 (1 .. 4), 0550 (11, 14), 0606 (23),
+0778 (2 and the env passes 25, 26), 0792 (5 .. 7 and the env pass 9). A `Cd x As` layer brightens the frame there, an over-blend
+takes `Cs x As + Cd x (1 - As)` with a negative factor. The export keeps the GS's byte as such a texture's alpha
+(`sc3_gltf.wide_alpha`, every mip and flip-book frame) and names its materials in `extras.sc3_stage_tex.texel_scales`; the
+shaders multiply by 255 / 128 (`StageShade` `texel_scale`, the env passes' `alpha_scale`, StageGlow's marks) [corrected: "GS alpha
+above 0x80 is clipped to 1"]. The title's shards had lacked half of their gloss. A multiplying layer writes the picture's alpha as 1:
+Godot's blend_mul multiplies the frame's alpha too, where the glow's marks are. No other stage texture that is blended goes
+above 0x80, nor any of the effect objects' 445.
 
 **Coplanar opaque draws** (2026-12-11) [C code for the rule; C render for the port; not compared with a picture of the game]:
 with ZTST GEQUAL a later draw at the same Z replaces an earlier one, so where two opaque packets lie on one plane the later one
@@ -1580,13 +1679,13 @@ every opaque stage surface on a material of its own with its render priority by 
 pixels of a view, with and without StageAnim's weights; each surface's clip z moved nearer by its rank (the later or the
 earlier draw nearer) changes 0 .. 26, the lines where surfaces meet. 0660's arena floor is another matter
 (2026-12-21): node 46's tiles and node 30's rubble lie at exactly the same depth, and Godot's shader and material ids decided, which
-depend on what was loaded before: under `--light=off` and, after the 58 stages before it in the file order, lit too the rubble lay
-on top (up to 57,189 pixels of a view). So the opaque materials draw in the order of their last use in the stream, lit and under
-`--light=off` (`StageShade.order_opaque`, their render priorities, at most 216 of the 256; the glow's mask passes keep the blended
-layers' priority 0, and the fighters' marks and redraws draw with the transparent ones, after all of these). Against every opaque
-surface ranked on its own, 65 stages, six views each, 249 pixels of 390 lit views differ (115,532 before) and 224 under
-`--light=off`; the order of the first use left 0028 40 pixels of a view wrong [C render] [corrected 2026-12-21: "the port keeps its
-order", port]. A glb loaded at run time
+depend on what was loaded before: after the 58 stages before it in the file order the rubble lay
+on top (up to 57,189 pixels of a view). The game shows the tiles [C picture: two save states of 0660]. So an opaque surface's render
+priority is above that of every one of another material before it in the stream whose box touches its own
+(`StageShade.opaque_ranks`, 2026-12-22): at most 79 ranks of the 128 below 0 on the 65 stages, so every pair that can share a pixel
+is in the stream's order; the glow's mask passes keep the blended layers' priority 0, and the fighters' marks and redraws draw with
+the transparent ones, after all of these [corrected 2026-12-21: "the port keeps its order", port; 2026-12-22: one rank per material,
+by its last use, left 249 pixels of 390 views in the wrong order (115,532 before any), 0298's, 0449's and 0778's, port]. A glb loaded at run time
 through `GLTFDocument` draws the collision-only mesh (`collision-colonly`, untextured on the floor), which the import drops:
 pictures for comparisons go through the import (`ResourceLoader`).
 
@@ -1594,6 +1693,31 @@ The alpha channel of opaque textures is not transparency (gloss / destination-al
 the earlier texture-alpha heuristic made such surfaces semi-transparent. Untextured / additive water: **the stages have no opaque sea plane** -
 water is additive layers over the cleared frame, its body colour baked into those textures (0102: idx 74/75 glints, idx 73 moon reflection,
 idx 80 spray), laid over the frame's **background** below. (Before 2026-10-30 this said "the frame must be cleared to black [L]".)
+
+**Layers that read the frame** [C data + C picture + C state, 2026-12-22]: two kinds of stage layers depend on what the frame holds
+in a way Godot's blends cannot see.
+
+* **`C = Ad`** (ALPHA_1 0x58 and 0x54) outside the env passes: 393 draws of six stages, 0014, 0021, 0028 (descriptor 15), 0291
+  (node 23, the floor, 0x54), 0310 (nodes 11 .. 21) and 0750 (node 4). They scale by the **frame's** alpha, the As of the last draw that
+  wrote the pixel (the frame's fill leaves the full 0x80), not by their own texture's. 0310's glowing sheets follow the alpha of the
+  lava's texture under them. 0291's floor shows only in soft round spots under the two fighters: node 0's sheet clears the alpha
+  around them, and the type-9 rings (3.1) write it back, 0.1 at the centre .. 0 at the rim; the rest of the floor is black (its fill,
+  light table +0x1650, has the value 0).
+* **`Cd - Cs x As`** (0x42) on 0074, 0102, 0216, 0223, 0428 and 0792: the GS clamps the result of every draw to 0 .. 255 (COLCLAMP 1), so what the
+  next layer adds starts from 0. The port's float frame clamped once at its end, and the next layer first filled the overshoot.
+
+Ported: `sc3_gltf.stage_under` lists for each such layer the draws that can lie under it (`extras.sc3_stage_under`), and `StageUnder`
+(`remake/engine/stage_under.gd`) draws those again, before the frame, into a picture of the view's size that the layer's shader reads: the
+last As for a `C = Ad` layer (with its view distance, against which the layer tests whether the opaque scene hides that draw: a half
+float keeps a distance to 1 / 1024, but not the depth buffer's value of a sky 3 000 m off), the blends' sum over the opaque scene for a
+subtracting one, which it clamps. Mean difference from the
+game's picture of save states without the port's effects: 0291 116 -> 2.5 and 103.7 -> 2.3 levels, 0310 10.8 -> 8.3 and 5.6 -> 5.4 (its haze and
+flames apart), 0792 5.8 -> 3.6.  0750's clouds in view (state `s0750_192`, an attract bout forced to it) [C state, 2026-12-22]: the
+stage's pixels within 1 level at the median; the hard edges around its near clouds are the game's: nodes 1 .. 3, additive sheets of
+section 0 at 69 m, write their z where As > 2 (3.2 "Draw sections"), and the haze layers of section 1 behind them stay out there. Against a render of every layer alone with the GS's clamp after each, the subtracting stages' pixels off
+fall from 33,908 to 666 (0792, the worst view), 6,590 to 3,871 (0428), 3,343 to 2,039 (0216). Left [L]: the clamp at 255 of every other blend
+(`05` 3.5), and the alpha one such layer writes for another over it (none overlap in the rest pose). [Corrected: these layers
+"keep the C = As mapping" L: 0310's lava glowed two to four times too strongly, 0291's whole floor was lit.]
 
 **Frame background** [C code, C capture 2026-10-30; C code + state 2026-11-28]: it is **the frame's first draw**. sc3_frame
 (A10 0x12db20 = B03) sends the context registers (FUN_0013b528) and then FUN_0012c718's fill in its first packet, before any model
@@ -1692,8 +1816,9 @@ object's draw method), 0x1000000 / 0x2000000 the constant blocks of FUN_0010ae80
   blended `Cs x Ad + Cd` (4,829 draws), `Cs x As + Cd` (2,246) or opaque (112). Every `Cs x Ad + Cd` pass follows another draw of
   the **same packet** (3,925 opaque, 848 additive, 56 blended), so the destination alpha it scales by is the alpha that pass wrote:
   the gloss masks in the alpha of the opaque textures (0640: sword blades under glint idx 119, varnished beams under idx 115)
-  [L: other draws between the two passes and FBMSK are not modelled; GS alpha above 0x80 is clipped to 1].
-* The other 393 `C = Ad` draws (programs 0 / 5) have no earlier draw of their packet and keep the C = As mapping of 4.1 [L].
+  [L: other draws between the two passes and FBMSK are not modelled]; no such base has a texel above 0x80 [C data].
+* The other 393 `C = Ad` draws (programs 0 / 5) have no earlier draw of their packet: they read the alpha other draws left, 4.1
+  "Layers that read the frame" [C picture; corrected 2026-12-22: "keep the C = As mapping of 4.1" L].
 * **Vertex colours and lighting of programs 0 / 1 / 5** [C code, C capture 2026-10-30]. The run-time program tables (read with
   PINE; zero in the image) give set A entries 329 / 86 / 683 for indices 0 / 1 / 5 with the variant 0x80 entries 387 / 86 / 742 (0102:
   917 of its 1,124 draws use index 1, 75 index 5, 35 index 0, 97 index 3). The default constant block (FUN_0010ac90: the matrix
@@ -1734,26 +1859,29 @@ object's draw method), 0x1000000 / 0x2000000 the constant blocks of FUN_0010ae80
   (= 2.0, 12 % of 0216's lit vertices above 128). Up to 47 distinct (program, op 0xb) states per stage (0102: 8).
   **Ported** (2026-10-31): `a4_parse.block_states` reads each block's constants with `a5_parse.light_op` (the stage model's tables are
   the fighters' layout, header +0x48); `sc3_gltf.light_states` numbers the distinct states, writes them to `extras.sc3_light.states`
-  and the state of every vertex to TEXCOORD_1.x (0 = none: the skinned packets, whose skinning programs are not traced [L]); the
-  packets' vertex colours are floats up to 2 (alpha clipped at 1), and Godot's import stores them in 8 bits, clips them at 1 and drops
+  and the state of every vertex to TEXCOORD_1.x (the skinned packets' too: their lists hold ops 1, 0xb and 8 as the rigid blocks do, and
+  the set-B programs light, fog and move their UVs alike; an env pass, program 840, takes the skinned normal alone, k = 0 [C code +
+  data, 2026-12-22; corrected: "0 = none: the skinned packets, whose skinning programs are not traced" L]); the
+  packets' vertex colours are floats up to 2 (the alphas too, 4.1 "Vertex alphas above 0x80"), and Godot's import stores them in 8 bits, clips them at 1 and drops
   the fraction of a step, so the export divides the colours of a material that has one above 1 by their maximum, rounds them to whole
   steps (`sc3_gltf.scale_bright_colours`; the skinned nodes' `col` with them) and names the factor in
-  `extras.sc3_stage_tex.colour_scales`; `StageTex.bind` puts it on the material (the meta `sc3_colour_scale`) and both modes multiply
-  it back, under `--light=off` in `StageMips.godot`'s copy, before the sRGB decode [corrected 2026-12-21, port: 0216's node 11,
+  `extras.sc3_stage_tex.colour_scales`; `StageTex.bind` puts it on the material (the meta `sc3_colour_scale`) and the shader multiplies
+  it back [corrected 2026-12-21, port: 0216's node 11,
   (1.3, 1.2, 1.1), drew as (1, 1, 1); 192,601 vertices of 1,615 materials on 49 of the 65 stages, the env passes, which read no
   colour, apart; the imported colours are within 0.5 of the GS's units (128 = 1) of the packets' now, C data; lit pixels up to 128
   levels brighter, darker ones where the layer subtracts, 0792's, C render, not compared with a picture of the game]. Another glTF
   viewer shows these materials darker by their factor. `remake/engine/stage_shade.gd` (`StageShade`) gives every stage material
   but the env passes and `Cd x As` a shader that reads its state from a float texture, evaluates `A + sum C_i max(n . d_i, 0)` per
   vertex in world space (FighterLight.constants on the block of channel 0, which the viewer now evaluates every frame with the
-  stage's point at the origin [L]; brightness 1) and modulates the texel in its gamma values with the GS clamp; it copies the
+  stage's point at the origin [L]; the brightness `StageLights.stage_brightness` since 2026-12-22, 1 before) and modulates the texel in its gamma values with the GS clamp; it copies the
   source materials' texture and UV offset every frame (StageTex). `tests/test_stage_shade.gd`: 0102's deck facing up
   (0.718, 0.649, 0.868). The shader of a `Cd x As` layer takes the vertex alpha from the
   colours' RGB, where the stage export writes it, with alpha 1 (`sc3_gltf.stage_gltf` `colour_uv`; the fighters' keep it in COLOR.a)
   [corrected 2026-12-21, port: it read COLOR.a, so ten surfaces of 0054, 0061, 0324, 0331, 0372 and 0660, with alphas down to 0.49,
   drew without it; 0372's floor lacked a shadow, up to 76,200 pixels of a view and 91 levels, C data; C render]. Samples: `viewer_0008_stage0102_vertex_light_off_on.png` (deck, gate and rails cooler and darker),
   `stage0102_vertex_light_game_off_on.png` (the game's ranking frame, the remake without and with it; the remake's camera is close
-  but not equal), `viewer_0008_stages0640_0216_0000_vertex_light_off_on.png`. Fog (mode bit 2 clear) is not ported.
+  but not equal), `viewer_0008_stages0640_0216_0000_vertex_light_off_on.png`. The fog (mode bit 2 clear) follows the texture
+  function (`root-a4.md` 4.2; 2026-12-22).
 
 The export (`sc3_gltf`, 7.1) gives every env pass its own material, NORMAL = the direction of `(n + p x k) x Rn(rest)`,
 TEXCOORD_1.x = its length and TEXCOORD_0 = the UVs of the pass before it; `remake/engine/stage_tex.gd` replaces the material by a
@@ -1940,7 +2068,7 @@ then ntri  x 64 B  polygons     { 3 x { f32 x, y, z; u32 attr },  f32 nx, ny, nz
 ## 7. Camera track files (116 non-container files) [C]
 
 ```
-u32 1; u32 n_blocks (1, 2 or 4); n_blocks x { u32 flags; u32 size };  zero fill up to 0x48
+u32 1; u32 n_blocks (1, 2 or 4); n_blocks x { s16 moving; s16 end; u32 size };  zero fill up to 0x48
 block (size bytes each, back to back from 0x48): u16 1, u16 2, u32 frames, f32 0.9, u32 1, u32 0, u32 128, u32 frames*24, u32 0   (0x20 byte header)
   then frames x { f32 eye.x, eye.y, eye.z, target.x, target.y, target.z }
 ```
@@ -1954,8 +2082,8 @@ frames) [C data]. **Who plays them** (2026-10-19) [C code]: the camera director'
 (`sc3_stage_slot_ex(stage, variant) + 1`) for the **stage intro** (director mode 1 -> FUN_00224188: sub-camera 3 a MotionCamera
 "StageIntro" alone, slot 3 of type 3), FUN_00224628 loads K + 3 for the **panorama** (director mode 0xd, slot type 13; started by
 the screen task FUN_002861a0 [L: a menu / ranking backdrop]); both play the file as the director's track format 0 (the block
-table `n_blocks x {flags, size}` = the segments, keys from +0x48, each block's frame count at its +4, 24-byte frames eye /
-target in metres in world space), one frame per game frame (DAT_00399570), looped, keys more than 1.8 m apart snapping instead of
+table `n_blocks x {moving, end, size}` = the segments, keys from +0x48, each block's frame count at its +4, 24-byte frames eye /
+target in metres), one frame per game frame (DAT_00399570), looped, keys more than 1.8 m apart snapping instead of
 blending; the MotionCamera keeps its fixed 54.77-degree horizontal fov (0x425b1893) and no roll, which is why none is stored
 (`05-rendering-audio-ui.md` 3.2). Ported: `ThrowCamera.setup_track` / `track_slot` (`engine/throw_camera.gd`), equal to the
 file frame by frame on 0103 (601 frames) and 0781 (four blocks, 2,000 frames) with the loop, and on **all 116 track files** (2026-11-03: 111 equal to the file, with the loop; 0177 / 0184 / 0191 have 39 frames whose eye lies below the floor, which `motion_step` lifts to y = 0 (FUN_0022abd8 keeps the eye above the floor and the stage's ground, here an empty world); 0131 / 0138 have 24 frames whose keys are more than 1.8 m apart, so the camera shows the next key (the cut rule above)) (`tests/test_throw_camera.gd`,
@@ -1965,10 +2093,23 @@ file frame by frame on 0103 (601 frames) and 0781 (four blocks, 2,000 frames) wi
 with 0103 / 0105 some views show the frame background (4.1 "Frame background"; black in the viewer before 2026-10-30) where the
 sky planes end or a camera zone hides them [L].
 
+**The tracks that move with the stage** (2026-12-22).  A segment whose `moving` is not 0 stands in the frame of the scene's instance
+motion (3.2): the player takes both keys, eyes and targets, through `M^-1` (the render context's +0x414) before the 1.8 m cut and the
+blend (B03 FUN_00225388; format 1 asks the table's first row for all its keys, FUN_00224de8; format 2 has no such rule), without an
+instance motion through nothing; `end` 2 is the cross-fade of the segment's end (`05-rendering-audio-ui.md` 3.2) [C code].  Set in the
+files [C data]: the intro and the panorama of 0040, 0250, 0564 and 0592, which have an instance motion, and the intros of 0578, 0606,
+0613, 0626, 0640, 0647, 0750, 0764 and 0792, which have none; 0102's, 0257's and 0428's are 0: their camera stays in the world.  So on
+those four stages the camera goes round with the surroundings.  Checked [C capture, `tools/track_capture.py`, `test_throw_camera.gd` with
+`SC3_TRACK_CAPTURE`]: nine stage intros of a Standard run (`track_intro1.json`, the four among them, 3,226 frames, keys within 0.000008 m)
+and four rankings (`track_ranking1.json`, 0040 three times and 0250, 6,006 frames, within 0.000004 m but for the 1 .. 3 % that were
+read while the game wrote them).  In a bout the cameras step before the stage's tasks, so the keys take the `M^-1` of the frame before; in
+the ranking the stage steps first and they take the same frame's [C live: the order in which the words change within 55,000 reads].
+[corrected: the port played every track in the world: up to 3.3 m off in 0040's intro, 1.1 m in 0250's]
+
 ## 7.1 glTF export and what is still missing for a faithful look (`tools/sc3_gltf.py stage_gltf`, 2026-10)
 
 * Every draw command (op 0x02) becomes geometry with the texture state in force; 1,124 draws / 1,012 packets in 0102, none unresolved; the
-  collision polygons become the `collision-colonly` node. Vertex colours (128 = 1.0, up to 2.0, divided by their material's `colour_scales` factor above 1, 4.2; the alpha clipped at 1) carry the
+  collision polygons become the `collision-colonly` node. Vertex colours (128 = 1.0, up to 2.0, divided by their material's `colour_scales` factor above 1, 4.2, the alphas by `alpha_scales`, 4.1) carry the
   baked shading; the VU1 lighting of op 0xb is applied at run time (4.2, `stage_shade.gd`), so the glTF materials are unlit.
 * **GS blend state**: materials follow ALPHA_1 / TEST_1 of the descriptor (4.1, `sc3_gltf.stage_material`); modes glTF cannot express carry a
   material-name suffix (`__add`, `__sub`, `__mul`) that `remake/viewer/viewer.gd` maps to `BaseMaterial3D.blend_mode` (and plain alpha
@@ -1979,26 +2120,25 @@ sky planes end or a camera zone hides them [L].
   material (`stage_tex_NN_uvK[__mode]`) and the runtime sets its `uv1_offset` to the op-8 offset x the bind's UV scale; every
   animated descriptor carries its frames (one PNG, frames top to bottom) and counter, and the runtime swaps the albedo texture of its
   materials (0102: 66 UV animations, 3 flip-books; 0216: 71 / 3). An op 8 steps only while its block is drawn, as in the game (each
-  entry carries its node and op-6 sphere; 4 "UV offset") [corrected 2026-11-28: the port stepped every op 8 every frame [L]].
+  entry carries its node and op-6 sphere; 4 "UV offset"), a UV table's every frame [corrected 2026-11-28: the port stepped every op 8 every frame [L]].
 * **Env-mapped passes** (VU1 program 3, 4.2): exported with the env vector and the base pass's UVs, drawn by the env shader of
   `stage_tex.gd` (C = Ad from the base pass's texture alpha x vertex alpha).
 * **Draw order inside a node**: the primitives of a node follow its draw commands (before 2026-10-18 they were sorted by material
   key, which put an additive dust beam of 0640 above or below its shadow decals by chance). Godot does not keep the order of one
   node's blended surfaces (they share the node's depth) [L].
-* Not reproduced: the destination alpha of the 393 non-env `C = Ad` draws, FBMSK (op 0xc), the fog of op 0xb (mode bit 2
-  clear) and the lighting of the skinned packets (4.2).
+* Not reproduced: FBMSK (op 0xc) and the clamp at 255 of every single blend (`05` 3.5) [corrected 2026-12-22: "the destination alpha
+  of the 393 non-env `C = Ad` draws ... the fog of op 0xb (mode bit 2 clear) and the lighting of the skinned packets", all ported].
 * **The skinned nodes' materials** (`StageAnim._skin_mesh`, 2026-12-21): a skinned node's mesh is rebuilt on its instance every
   frame, and Godot's MeshInstance3D cuts its surface overrides to the surfaces the mesh has as each one comes back, so
   `StageAnim` puts them back after the rebuild [corrected: only the first surface's was kept, and from the second frame on 98
   surfaces on 11 stages (0157, 0164, 0202, 0236, 0284, 0298, 0344, 0442, 0474, 0488, 0660) drew the glb's own material in place
   of `StageShade`'s, port]. 18 of them are in nodes drawn at the start: a weapon on 0442's table, the poles, trims and crests of
   0488's banners and 0660's sword were too dark, by up to 74 levels; the other 80 are in nodes hidden there [C render: 20 close
-  views of the three stages equal, pixel for pixel, those with the overrides put back by hand; `--light=off` unchanged there;
-  not compared with a picture of the game]. 35 of the 98 have the game's mip levels, whose copies under `--light=off`
-  (`StageShade.bind_unlit`) were lost the same way. `tests/test_stage_anim.gd` `_skinned_overrides`, `tests/test_draw_layers.gd`
+  views of the three stages equal, pixel for pixel, those with the overrides put back by hand;
+  not compared with a picture of the game]. 35 of the 98 have the game's mip levels. `tests/test_stage_anim.gd` `_skinned_overrides`, `tests/test_draw_layers.gd`
   `_stage_skinned_all`.
 * **Node matrices: rest pose only** (3.2): `a4_parse.node_streams` walks both node streams and `draw_mesh` places every packet by its
-  node's rest matrix (positions `p x M`, normals by the inverse transpose). Before that the exporter treated packets as world space and
+  node's rest matrix (positions `p x M`, normals by its normalised rows or left as they are, 3.2 "A rigid node's normals"). Before that the exporter treated packets as world space and
   52,838 of 82,617 draws stood at the wrong place (0102 drew a "pavilion" over the start points, `docs/samples/remake/
   viewer_0008_stage0102_start_p1_deck_layers.png`; the Clock Tower 0040 piled its gears at the centre, 0428 showed a fragment of its
   arena, `viewer_0008_stage0040_0428_node_matrices_before_after.png`). The stage animation `(0x12)`, the occluders `(2)` and the modifier

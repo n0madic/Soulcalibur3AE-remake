@@ -459,6 +459,7 @@ func _hit_test() -> void:
 	var drop_marks := 0                                     # the HUD's chips, stored length and recoverable chips then
 	m.wf(p2 + RoundFlow.BAR, m.f32(p2 + 0x3a0c))            # the bar full, as after the intro the harness skips (it fills from 0)
 	hud.step(bout.vm, bout.round.fighters)
+	var posed := {}                                         # Bout.posed of the scripts' commands: [side, mask] -> their number
 	for k in 90:
 		var bar := m.f32(p2 + RoundFlow.BAR)
 		_tick(t, FighterMotion.PAD_A if k < 3 else 0, 0)
@@ -466,6 +467,10 @@ func _hit_test() -> void:
 		if drop_bits < 0 and m.f32(p2 + RoundFlow.BAR) < bar:
 			drop_bits = m.u32(p2 + HitReact.HUD_BITS)
 			drop_marks = hud.chips.size() + hud.keeps.size() + int(hud.stored[1] > 0.0)
+		for s in bout.sides:
+			for e in s.effects:
+				posed[[s.side, e[4]]] = int(posed.get([s.side, e[4]], 0)) + 1
+				check(e[4] != 3 or m.s32(p2 + HitResolve.RESULT) != 0, "a command after both poses comes with the hit (tick %d)" % k)
 		if hit_at < 0 and m.s32(p2 + HitResolve.RESULT) != 0:
 			hit_at = k
 		var r1 := m.s16(MotionVM.ch(p2, 1) + 2)              # the reaction runs on channel 1 (HitReact: entry slots 0 / 1)
@@ -476,6 +481,12 @@ func _hit_test() -> void:
 	check(hit_at >= 0, "P1's A reaches P2 (contact pass)")
 	check(m.f32(p2 + 0x3a0c) < 240.0, "the hit takes P2's life")
 	check(react >= 0x2000, "P2 plays a reaction motion of bank 2")
+	# regression: the reaction starts its scripts after the frame's poses, whose matrices their commands read (commands_forced3.json,
+	# frame 382); the port gave every command the frame before's
+	check(int(posed.get([0, 0], 0)) > 0, "P1's step runs its script before both poses (%s)" % posed)
+	check(int(posed.get([1, 3], 0)) > 0, "P2's reaction runs its script after both (%s)" % posed)
+	check(not posed.has([0, 1]) and not posed.has([0, 2]) and not posed.has([1, 0]) and not posed.has([1, 2]),
+			"P2's step comes after P1's pose (%s)" % posed)
 	check(m.f32(MotionVM.P1 + 0x3a0c) == 240.0, "P1 keeps its life")
 	check(drop_bits > 0 and drop_marks > 0, "the hit's bit stands on the tick the bar drops (ai_standard1.json), so the HUD "
 			+ "marks the loss (bits 0x%x, %d chips / keeps)" % [drop_bits, drop_marks])

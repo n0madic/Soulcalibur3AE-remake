@@ -117,7 +117,7 @@ static func attach(cam: Camera3D) -> void:
 
 
 ## Put `effect` (a screen filter on the frame buffer: StageHaze) into `cam`'s compositor before the decoding, so that it mixes
-## the GS's values as the game's filter does; a camera without GammaFrame (the viewer's --light=off) gets it alone.
+## the GS's values as the game's filter does; a camera without GammaFrame gets it alone.
 ## Regression: the viewer gave the haze stages' camera a compositor of the haze alone, and their frame was never decoded.
 static func add_before(cam: Camera3D, effect: CompositorEffect) -> void:
 	var c := cam.compositor if cam.compositor else Compositor.new()
@@ -129,7 +129,7 @@ static func add_before(cam: Camera3D, effect: CompositorEffect) -> void:
 
 
 ## The decoding of compositor `c` alone: a compositor of its GammaFrame (the same effect), its screen filters (StageGlow,
-## StageHaze) left out; null without a compositor or a GammaFrame in it (--light=off).  For a view drawn without the stage's
+## StageHaze) left out; null without a compositor or a GammaFrame in it.  For a view drawn without the stage's
 ## filters, the viewer's VS draw mode.
 static func decoding(c: Compositor) -> Compositor:
 	if c == null:

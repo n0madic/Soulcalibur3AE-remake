@@ -29,9 +29,11 @@ const BYTE_NEG := -0.00039215683        # record 1: weight below 2 / 255 (negati
 const GRAVITY := 9.799999               # record 0xc
 const ROCK_K: Array[float] = [0.01, 0.0009999999, 0.0009999999, 0.0019999999]   # record 9: phase rate factors (p0..p3)
 const SKINNED_MESH := "sc3_skinned"     # mesh meta: a skinned node's mesh, rebuilt every frame (`_skin_mesh`)
+const SKIN_MARGIN := 0.25               # m of slack around a skinned node's bounds (`skin_unseen`)
 const ROCK_C: Array[float] = [0.0029999998, 0.005, 0.0009999999, 0.0009999999]  # record 9: phase drift per frame
 const ROCK_LIFT := 0.14999999           # record 9: heave amplitude factor
 const PROG_WEIGHT_END := 0x40           # modifier ops 1..0x3f are weight ops
+const PROG_WEIGHT_START := 2.0          # the weight a program that starts with one of them starts from
 const FPS := 60.0
 const PAIR_INVERSE := 0x40              # instance-motion pair: M^-1 after M
 const PLAYER_POSE := 7                  # gimmick clip poses: per stored frame and bone slot translation xyz, quaternion xyzw
@@ -46,6 +48,7 @@ const MOVER_ALL := 7
 const MOVER_TURN_MASK := 0xf0           # (flags & 0xf0) == 0x80: the matrix faces along the motion
 const MOVER_TURN := 0x80
 const MOVER_STILL := 9.9999997e-05      # no turn when the position moved less than this (float32 0.0001)
+const SPRING_FLOOR := -1000.0           # DAT_004e4afc of the stage's springs (0xc47a0000): none
 const BRANCH_LOOP := 0                  # next-path entries: by the loop count, random, fixed (stage-geometry.md 3.1)
 const BRANCH_RANDOM := 1
 const BRANCH_FIXED := -1
@@ -66,6 +69,8 @@ var bats: Array = []
 var breakables := {}                    # gimmick type 8: {groups: {id: {levels: [[pieces], [], []], rr: [0, 0, 0]}}, solid: [pieces], debris: []}
 var marks: Array = []                   # gimmick type 9: [{array, pairs, height, words}]
 var walls: StageWalls                   # gimmick types 1..4: the breakable walls (manager DAT_003dd40c), null without records
+var springs: Array = []                 # [{array, buffers, slot, count, sim: SwingSystem}]: the stage's springs (3.2 "Springs")
+var wind := Vector3.ZERO                # the wind root's at its default point (+0x100), set by the host each frame: the springs'
 var flock: Array = []                   # gimmick type 10 animals, newest first (DAT_003dd34c list order)
 var fighters: Array = []                # set by the host each frame: [{root: Vector3 (+0x4420), body: Vector3 (+0x4450), id, active,
 										#   bones: [4 Transform3D]}], P1 first
@@ -81,6 +86,8 @@ var consts := {}                        # address -> float / vec4 constants of p
 var arrays := {}                        # matrix-array header address -> current-element address (other systems advance it)
 var occluders: Array = []               # [{quads: [Transform3D], flags: [int], band: [Vector2], v: PackedFloat32Array}]
 var nodes: Array = []                   # [{name, world, weight, section, rest_inv, mesh: GeometryInstance3D, layers, blended, skin}]
+var _placed: Array[Transform3D] = []    # the world matrix and fade each node's instance holds (`apply`)
+var _faded := PackedFloat32Array()
 var mem := {}                           # matrix address -> Transform3D (file matrices, overwritten by (0x11) stores)
 var world := {}                         # world-matrix address -> Transform3D
 var weights := {}                       # weight-word address -> float
@@ -91,6 +98,7 @@ var warnings := 0
 var ch_f := PackedFloat32Array()
 var ch_v: Array[Vector4] = []
 var ch_m: Array[Transform3D] = []
+var cam_world := Transform3D.IDENTITY  # the camera's world transform
 var cam_pos := Vector3.ZERO
 var cam_fwd := Vector3.FORWARD
 var cam_up := Vector3.UP
@@ -150,6 +158,11 @@ func _init(extras: Dictionary, seed_value := 0) -> void:
 		walls = StageWalls.new(self, extras.walls)
 	if extras.get("waves") is Dictionary:
 		_init_waves(extras.waves)
+	for sp in extras.get("springs", []):            # FUN_00149320: built and stood at their rest at the stage's load
+		var sim := SwingSystem.new(sp)
+		sim.stage = true
+		springs.append({"array": int(sp.array), "buffers": sp.buffers, "slot": 0, "count": int(sp.count), "sim": sim})
+		_run_springs(springs.back())
 	for a in extras.get("anims", []):
 		rb = Marshalls.base64_to_raw(a.records)
 		_relocate()
@@ -176,8 +189,11 @@ func _init(extras: Dictionary, seed_value := 0) -> void:
 			var surfaces := []
 			for sf in n.skin.surfaces:
 				surfaces.append({"counts": Marshalls.base64_to_raw(sf.counts), "slots": Marshalls.base64_to_raw(sf.slots),
-					"infl": Marshalls.base64_to_raw(sf.infl).to_float32_array(),
+					"infl": _influences(Marshalls.base64_to_raw(sf.infl)),
 					"uv": Marshalls.base64_to_raw(sf.uv).to_float32_array(), "col": Marshalls.base64_to_raw(sf.col).to_float32_array(),
+					"uv2": Marshalls.base64_to_raw(sf.uv2).to_float32_array(),
+					"nrm": Marshalls.base64_to_raw(sf.get("nrm", "")).to_vector3_array(),     # only where a draw reads it
+					"env": bool(sf.get("env", false)),
 					"tris": Marshalls.base64_to_raw(sf.tris).to_int32_array()})
 			skin = {"array": int(n.skin.array), "palette": n.skin.palette, "surfaces": surfaces, "parts": [], "arrays": [],
 				"materials": []}
@@ -303,6 +319,20 @@ static func sin_t(x: float) -> float:
 	return sin(x * TAU)
 
 
+## The steps of the animation records the fighters' and weapons' models share with the stages (FUN_00105ae0; FighterRig.step_model,
+## FighterLight.step_flicker): record 4's angle (turns) after `dt`, record 6's value at its time `t` and its time after `dt`.
+static func spin_angle(angle: float, speed: float, dt: float) -> float:
+	return fmod(f32(angle + f32(speed * dt)), 1.0)
+
+
+static func flicker(a: float, b: float, t: float) -> float:
+	return maxf(0.0, a * sin_t(t * 10.0) + 1.0 + b * sin_t(t))
+
+
+static func flicker_time(t: float, dt: float) -> float:
+	return fmod(f32(t + dt), 1.0)
+
+
 ## FUN_00101638: Euler angles in turns -> rotation Rz(z) Ry(y) Rx(x) (formats/model.md 5.1).
 static func euler(x: float, y: float, z: float) -> Basis:
 	return Basis(Vector3.BACK, z * TAU) * Basis(Vector3.UP, y * TAU) * Basis(Vector3.RIGHT, x * TAU)
@@ -397,23 +427,82 @@ func _bind_skin(n: Dictionary, mesh_i: MeshInstance3D) -> void:
 		for j in (p.surfaces as PackedInt32Array).size():
 			_skin_arrays(sk, p.surfaces[j], (p.src as Mesh).surface_get_material(j))
 	sk.parts = parts
+	sk.reach = _reaches(sk)
 
 
-## Skinned surface `s`'s arrays but the positions, from the extras, and its imported material.
+## How far the vertices of the skinned node `sk` can lie from the bones of its palette: {palette index: the largest |p_i| / w_i}.
+static func _reaches(sk: Dictionary) -> Dictionary:
+	var out := {}
+	for sf in sk.surfaces:
+		var slots: PackedByteArray = sf.slots
+		var w: PackedFloat32Array = sf.infl.w
+		var p: PackedVector3Array = sf.infl.p
+		for j in slots.size():
+			out[slots[j]] = maxf(out.get(slots[j], 0.0), p[j].length() / w[j] if w[j] > 0.0 else INF)
+	return out
+
+
+## Whether no vertex of the skinned node `i` can be in the view: a vertex, the weighted mean of its influences' points, lies in
+## the hull of the balls of radius `_reaches` about the bones, so a plane of the frustum (`frustum`, their normals outward) with
+## every ball before it hides them all.  False without a frustum.
+func skin_unseen(i: int) -> bool:
+	if frustum.is_empty():
+		return false
+	var sk: Dictionary = nodes[i].skin
+	var cur := int(arrays.get(sk.array, 0))
+	var at := PackedVector3Array()
+	var radius := PackedFloat32Array()
+	for k: int in sk.reach:
+		var m: Transform3D = mem.get(cur + 0x40 * int(sk.palette[k]), Transform3D.IDENTITY)
+		at.append(m.origin)
+		radius.append(sk.reach[k] * sqrt(maxf(m.basis.x.length_squared(), maxf(m.basis.y.length_squared(), m.basis.z.length_squared()))) + SKIN_MARGIN)
+	for pl: Plane in frustum:
+		var before := true
+		for k in at.size():
+			if pl.distance_to(at[k]) <= radius[k]:
+				before = false
+				break
+		if before:
+			return true
+	return false
+
+
+## A skinned surface's influences {w: weights, p: their points x w} of the extras' rows (w, x, y, z).
+static func _influences(raw: PackedByteArray) -> Dictionary:
+	var f := raw.to_float32_array()
+	var w := PackedFloat32Array()
+	var p := PackedVector3Array()
+	for o in range(0, f.size(), 4):
+		w.append(f[o])
+		p.append(Vector3(f[o + 1], f[o + 2], f[o + 3]))
+	return {"w": w, "p": p}
+
+
+## Skinned surface `s`'s arrays but the positions and normals, from the extras, and its imported material.  The triangles turn
+## as Godot's importer turns the glb's (glTF's front is counter-clockwise, Godot's clockwise): StageShade drops the back faces of
+## the draws whose micro-program culls them.
 static func _skin_arrays(sk: Dictionary, s: int, material: Material) -> void:
 	var sf: Dictionary = sk.surfaces[s]
 	var uv := PackedVector2Array()
+	var uv2 := PackedVector2Array()
 	var col := PackedColorArray()
 	var f: PackedFloat32Array = sf.uv
+	var f2: PackedFloat32Array = sf.uv2
 	var c: PackedFloat32Array = sf.col
 	for v in (sf.counts as PackedByteArray).size():
 		uv.append(Vector2(f[2 * v], f[2 * v + 1]))
+		uv2.append(Vector2(f2[2 * v], f2[2 * v + 1]))
 		col.append(Color(c[4 * v], c[4 * v + 1], c[4 * v + 2], c[4 * v + 3]))
+	var tris: PackedInt32Array = (sf.tris as PackedInt32Array).duplicate()
+	for t in range(0, tris.size(), 3):
+		tris[t] = sf.tris[t + 2]
+		tris[t + 2] = sf.tris[t]
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_TEX_UV] = uv
+	arr[Mesh.ARRAY_TEX_UV2] = uv2
 	arr[Mesh.ARRAY_COLOR] = col
-	arr[Mesh.ARRAY_INDEX] = sf.tris
+	arr[Mesh.ARRAY_INDEX] = tris
 	sk.arrays[s] = arr
 	sk.materials[s] = material
 
@@ -423,6 +512,7 @@ static func _skin_arrays(sk: Dictionary, s: int, material: Material) -> void:
 ## the model's draw FUN_00103cd8) only when the model is `drawn`: a battle load makes the tasks at its stage load's case 3 and
 ## draws the model from the frame the stage is shown (STG_MDL +0x69), 6 frames later (stage-geometry.md 3.1 "Every scene").
 func step(dt: float, camera: Transform3D, view_frustum: Array = [], target_points: Array = [], drawn := true) -> void:
+	cam_world = camera
 	cam_pos = camera.origin
 	cam_fwd = -camera.basis.z.normalized()
 	cam_up = camera.basis.y.normalized()
@@ -491,6 +581,27 @@ func _run_stream(dt: float) -> void:
 				_run_anim(anims[int(e[1])], dt)
 			2:
 				_run_occluders(occluders[int(e[1])])
+			15:                     # FUN_00104300 0xf: the array's next buffer, whose springs hold their matrices of the last turn
+				if dt != 0.0:
+					var sp: Dictionary = springs[int(e[1])]
+					sp.slot = (int(sp.slot) + 1) % (sp.buffers as Array).size()
+					arrays[sp.array] = int(sp.buffers[sp.slot])
+			11:                     # 0xb, after the stores of the springs' parents
+				if dt != 0.0:
+					_run_springs(springs[int(e[1])])
+
+
+## FUN_001d0958 on a spring set: the fighters' solver (SwingSystem) over the array's current buffer, element i = bone i, in the
+## wind root's own wind, without a floor and without the centrifugal term (DAT_0055b714 = 0).
+func _run_springs(sp: Dictionary) -> void:
+	var cur := int(arrays[sp.array])
+	var mats := []
+	for i in int(sp.count):
+		mats.append(mem[cur + 0x40 * i])
+	var sim: SwingSystem = sp.sim
+	sim.step(mats, wind, SPRING_FLOOR)
+	for s: SwingSystem.Spring in sim.springs:
+		mem[cur + 0x40 * s.bone] = mats[s.bone]
 
 
 # ------------------------------------------------------------------------------------------------ FUN_0016c2a0
@@ -730,8 +841,14 @@ static func _drawn(n: Dictionary, w: float) -> bool:
 	return w > 0.0 or (w < 0.0 and int(n.section) == 0)
 
 
-## Write this frame's transforms and weights to the bound nodes.
+## Write this frame's transforms and weights to the bound nodes: a place or fade that changed only (each write goes to the
+## renderer, and most of a stage stands still), and no skinned node's vertices out of the view (`skin_unseen`; hidden, as its
+## mesh is an older frame's).
 func apply() -> void:
+	if _placed.size() != nodes.size():
+		_placed.resize(nodes.size())
+		_faded.resize(nodes.size())
+		_forget()
 	for i in nodes.size():
 		var n: Dictionary = nodes[i]
 		var mi: GeometryInstance3D = n.mesh
@@ -742,15 +859,31 @@ func apply() -> void:
 		if n.skin != null and not (n.skin.parts as Array).is_empty():
 			mi.transform = Transform3D.IDENTITY         # the skinned vertices are in world space (the layers' too, under it)
 			if mi.visible:
-				_skin_mesh(i)
+				if skin_unseen(i):
+					mi.visible = false
+				else:
+					_skin_mesh(i)
 		else:
-			mi.transform = _world_of(n) * n.rest_inv   # node_transform
+			var at := _world_of(n)
+			if at != _placed[i]:
+				_placed[i] = at
+				mi.transform = at * n.rest_inv         # node_transform
 		if n.blended:
-			_fade(n, 1.0 - clampf(absf(w), 0.0, 1.0))
+			var t := 1.0 - clampf(absf(w), 0.0, 1.0)
+			if t != _faded[i]:
+				_faded[i] = t
+				_fade(n, t)
+
+
+## `apply` writes every node again.
+func _forget() -> void:
+	_placed.fill(Transform3D(Basis(), Vector3.INF))
+	_faded.fill(-1.0)
 
 
 ## Put the bound nodes back at rest, fully visible.
 func rest() -> void:
+	_forget()
 	for n in nodes:
 		var mi: GeometryInstance3D = n.mesh
 		if mi:
@@ -769,7 +902,9 @@ static func _fade(n: Dictionary, t: float) -> void:
 		layer.transparency = t
 
 
-## Skinned packets (stage-geometry.md 2.1): vertex = sum w_i (p_i x A[palette[k_i]]) over the array's current buffer.
+## Skinned packets (stage-geometry.md 2.1): vertex = sum (p_i, w_i) x A[palette[k_i]] over the array's current buffer, the
+## packet's p_i already x w_i.  Regression (2026-12-22): the port weighed them twice, which pulled every vertex of more than one
+## influence toward the bones' origins (0000's eagles, 0606's curtains, 0102's sails and splashes).
 func skin_positions(i: int) -> Array:
 	var sk: Dictionary = nodes[i].skin
 	var cur := int(arrays.get(sk.array, 0))
@@ -780,18 +915,58 @@ func skin_positions(i: int) -> Array:
 	for sf in sk.surfaces:
 		var counts: PackedByteArray = sf.counts
 		var slots: PackedByteArray = sf.slots
-		var infl: PackedFloat32Array = sf.infl
+		var w: PackedFloat32Array = sf.infl.w
+		var at: PackedVector3Array = sf.infl.p
 		var pos := PackedVector3Array()
 		pos.resize(counts.size())
 		var j := 0
-		for v in counts.size():
+		var v := 0
+		for n in counts:
 			var p := Vector3.ZERO
-			for _k in counts[v]:
-				var o := 4 * j
-				p += (mats[slots[j]] * Vector3(infl[o + 1], infl[o + 2], infl[o + 3])) * infl[o]
+			for _k in n:
+				var m := mats[slots[j]]
+				p += m.basis * at[j] + m.origin * w[j]
 				j += 1
 			pos[v] = p
+			v += 1
 		out.append(pos)
+	return out
+
+
+## The skinned normals of node `i`'s surfaces, sum (n_i x A[palette[k_i]]) with the packet's n_i already x w_i (set B's programs 27
+## and 840): per surface {nrm: their directions, uv2: the surface's TEXCOORD_1 with their lengths, which the programs light and map
+## with as they are (docs/formats/model.md 5.4): an env pass's x (StageTex.ENV_UV_GLSL's `k`) the length, a lit draw's its light
+## state + (length - 1) / StageShade.NORMAL_STEP}; both empty for a surface no lit draw or env pass reads.
+func skin_normals(i: int) -> Array:
+	var sk: Dictionary = nodes[i].skin
+	var cur := int(arrays.get(sk.array, 0))
+	var mats: Array[Basis] = []
+	for slot in sk.palette:
+		mats.append((mem.get(cur + 0x40 * int(slot), Transform3D.IDENTITY) as Transform3D).basis)
+	var out := []
+	for sf in sk.surfaces:
+		var nrm := PackedVector3Array()
+		var uv2 := PackedVector2Array()
+		var f: PackedVector3Array = sf.nrm
+		if not f.is_empty():
+			var counts: PackedByteArray = sf.counts
+			var slots: PackedByteArray = sf.slots
+			var rest: PackedFloat32Array = sf.uv2
+			var env: bool = sf.env
+			nrm.resize(counts.size())
+			uv2.resize(counts.size())
+			var j := 0
+			var v := 0
+			for c in counts:
+				var n := Vector3.ZERO
+				for _k in c:
+					n += mats[slots[j]] * f[j]
+					j += 1
+				var l := n.length()
+				nrm[v] = n / l if l > 0.0 else Vector3.UP
+				uv2[v] = Vector2(l if env else rest[2 * v] + (minf(l, StageShade.NORMAL_TOP) - 1.0) / StageShade.NORMAL_STEP, rest[2 * v + 1])
+				v += 1
+		out.append({nrm = nrm, uv2 = uv2})
 	return out
 
 
@@ -799,9 +974,11 @@ func skin_positions(i: int) -> Array:
 ## its layers keeps its own empty mesh).  The instance's surface overrides (StageShade's lit materials) are put back after it:
 ## MeshInstance3D cuts them to the surfaces the mesh it draws has as each one comes back.  Regression: from the second frame on
 ## every surface of a part but its first drew the glb's own material (98 surfaces of the stages, 0488's banner poles).
+## The triangles of a section-2 node (0564's ropes) go in the order the effects' ordering table draws them (TableSort).
 func _skin_mesh(i: int) -> void:
 	var sk: Dictionary = nodes[i].skin
 	var pos := skin_positions(i)
+	var nrm := skin_normals(i)
 	for p: Dictionary in sk.parts:
 		var surfaces: PackedInt32Array = p.surfaces
 		if surfaces.is_empty():
@@ -815,11 +992,25 @@ func _skin_mesh(i: int) -> void:
 		for j in surfaces.size():
 			var arr: Array = sk.arrays[surfaces[j]]
 			arr[Mesh.ARRAY_VERTEX] = pos[surfaces[j]]
+			if int(nodes[i].section) == FighterLight.TABLE_SECTION:
+				arr[Mesh.ARRAY_INDEX] = _table_order(pos[surfaces[j]], arr[Mesh.ARRAY_INDEX])
+			var read: Dictionary = nrm[surfaces[j]]
+			if not (read.nrm as PackedVector3Array).is_empty():
+				arr[Mesh.ARRAY_NORMAL] = read.nrm
+				arr[Mesh.ARRAY_TEX_UV2] = read.uv2
 			dyn.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 			dyn.surface_set_material(j, sk.materials[surfaces[j]])
 		mi.mesh = dyn
 		for j in overrides.size():
 			mi.set_surface_override_material(j + 1, overrides[j])
+
+
+## The triangles `tris` of the points `pos` as the ordering table draws them, seen from the frame's camera.
+func _table_order(pos: PackedVector3Array, tris: PackedInt32Array) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for t in TableSort.order_points(pos, tris, cam_world):
+		out.append_array(tris.slice(3 * t, 3 * t + 3))
+	return out
 
 
 # ------------------------------------------------------------------------------------------------ FUN_00105ae0
@@ -883,7 +1074,7 @@ func _eval_records(dt: float) -> void:
 					f = absf(f)
 				_set_f(out, 1.0 if flags & FLAG_FULL else _ramp(f, rb.decode_float(q + 8), rb.decode_float(q + 0xc), b2 != 0))
 			4:      # rotation about y (+ jitter)
-				var ang := fmod(f32(rb.decode_float(q + 8) + f32(rb.decode_float(q + 4) * dt)), 1.0)
+				var ang := spin_angle(rb.decode_float(q + 8), rb.decode_float(q + 4), dt)
 				rb.encode_float(q + 8, ang)
 				var t := Transform3D(rot_y(ang), Vector3.ZERO)
 				if b3 != 0:
@@ -892,9 +1083,8 @@ func _eval_records(dt: float) -> void:
 				_set_m(out, t)
 			6:      # flicker
 				var t := rb.decode_float(q + 0xc)
-				var v := maxf(0.0, rb.decode_float(q + 4) * sin_t(t * 10.0) + 1.0 + rb.decode_float(q + 8) * sin_t(t))
-				rb.encode_float(q + 0xc, fmod(f32(t + dt), 1.0))
-				_set_f(out, v)
+				_set_f(out, flicker(rb.decode_float(q + 4), rb.decode_float(q + 8), t))
+				rb.encode_float(q + 0xc, flicker_time(t, dt))
 			7:      # drifting point
 				var life := rb.decode_float(q + 4)
 				var fade := rb.decode_float(q + 8)
@@ -1139,7 +1329,7 @@ func _run_program(i: int, weight: float, cur: Transform3D, force: bool) -> Array
 	var prog: Array = programs[i]
 	var e := 0
 	if not prog.is_empty() and int(prog[0][0]) > 0 and int(prog[0][0]) < PROG_WEIGHT_END:
-		weight = 2.0
+		weight = PROG_WEIGHT_START
 	var neg := false
 	while e < prog.size() and int(prog[e][0]) > 0 and int(prog[e][0]) < PROG_WEIGHT_END:
 		var en: Array = prog[e]

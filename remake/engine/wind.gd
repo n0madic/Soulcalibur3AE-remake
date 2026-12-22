@@ -125,6 +125,7 @@ var para: Emitter = null                # null: the stage has no wind object
 var ring: Emitter = null                # null: a new root before its first rebuild
 var scale := SCALE_BATTLE               # WindRoot + 0x54
 var enabled := true                     # DAT_00419e10
+var far := Vector3.ZERO                 # +0x100: this frame's wind at the default point, which the stage's springs take (FUN_001f0160)
 var gusts: Array = []                   # Gust, oldest first
 var blasts: Array = []                  # Blast, oldest first
 var rng: GameRng
@@ -274,6 +275,7 @@ static func direction(el: float, az: float) -> Vector3:
 ## (children follow their parent in the task list, sc3_task_create).
 func step(pos := FAR_POINT, level := 0) -> Vector3:
 	var w := sample(pos, level)
+	far = sample(FAR_POINT)
 	if para:
 		update(para, rng)
 	if ring:

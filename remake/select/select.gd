@@ -244,6 +244,7 @@ func _args(args: PackedStringArray = OS.get_cmdline_user_args() + OS.get_cmdline
 				model.stage_cell = c
 		elif a.begins_with("--screenshot="):
 			shot_path = a.trim_prefix("--screenshot=")
+			Pad.unplug(get_viewport())
 		elif a.begins_with("--shot-frames="):
 			shot_frames = a.trim_prefix("--shot-frames=").to_int()
 

@@ -30,7 +30,7 @@ extends RefCounted
 ## (0, 1), (1, 1): the default table B03 0x391ec0), a positive angle turning it counter-clockwise on the screen [C disassembly,
 ## B03 0x1110b0 .. 0x111158, 2026-11-27; earlier L].
 ## Checked against the game: `tests/test_weapon_glare.gd` with SC3_GLARE_CAPTURE (tools/glare_capture.py on the character select:
-## types 0, 1 and 3, every word, tip, vertex and alpha of 886 frame pairs equal, model.md 5.10).
+## types 0, 1 and 3, every word, tip, vertex, alpha and flash of glare_select3's 6472 frame pairs equal, model.md 5.10).
 
 const PACK := "res://assets/fx_0006.glb"   # a2/0006: the texture set 0x42ef80 (FUN_001fd730)
 const SPRITE_STAR := 1                     # descriptor 0 (sprite ids are descriptor + 1)
@@ -92,8 +92,7 @@ const W_REJECT := 0.08                     # FUN_00113388: a strip vertex with w
 ## vertex's depth after its store and vf19.z is rewritten before the next read, and 10000 goes to f19, which nothing reads; its
 ## 0.08 (f18) rejects a vertex with w below it: the loop sets the ADC bit on it and on the next two (s3 = 2, counted down at
 ## 0x1138bc), so no strip triangle that holds it is drawn (`strips`, W_REJECT) [C disassembly B03 0x113844 .. 0x1138e8,
-## 2026-11-27; earlier L].  The same path rejects a vertex the VU clip test flags (0x1138a4, the GS's guard band); the port lets
-## the GPU clip instead.  x / y from the plain projection: the strips on the blade's centre line show over it [C code].  The
+## 2026-11-27; earlier L].  The same path rejects a vertex off the GS's coordinates (0x1138a4), as every draw's (GsDepth.SPAN).  x / y from the plain projection: the strips on the blade's centre line show over it [C code].  The
 ## strips' Z is the GS's field of A + B / (w - bias) (GsDepth.biased_w): a strip vertex at w below about 0.13 m wraps past 2^24
 ## and falls behind (stage-geometry.md 3.3 "The effects' depth").
 const SHADER := """
@@ -104,14 +103,19 @@ uniform float bias = 0.05;
 uniform bool held = true;                  // the flash's w - bias held in depth_floor .. depth_ceiling (FUN_00110d30)
 uniform float depth_floor = 0.08;
 uniform float depth_ceiling = 10000.0;
+varying float lost;
 GS_DEPTH_FUNCS
 void vertex() {
 	vec4 view = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
 	// w less the bias: the flash's held (its Z within 24 bits), the strips' unclamped through the GS's Z (GsDepth)
 	float d = held ? clamp(-view.z - bias, depth_floor, depth_ceiling) : gs_biased_w(-view.z, bias);
 	POSITION = gs_at_depth(PROJECTION_MATRIX, view, d);
+	lost = gs_lost(PROJECTION_MATRIX, view.xyz, vec2(0.0)) ? 1.0 : 0.0;
 }
 void fragment() {
+	if (lost > 0.0) {
+		discard;                                  // a triangle with a vertex off the GS's coordinates
+	}
 	// vertex colours reach the shader as 8-bit unorm (0 .. 1): the records' colours are <= 1 and the alphas <= 0.55
 	vec4 t = texture(tex, UV);
 	ALBEDO = t.rgb * COLOR.rgb * (t.a * COLOR.a);
@@ -425,8 +429,6 @@ func _add_set(r: Dictionary, bones: Dictionary, axis: Vector3) -> void:
 func step(on: bool, eye: Vector3, shadow_dir: Vector3, bone_world: Callable) -> void:
 	shadow = shadow_dir
 	_bone_world = bone_world
-	for f in flashes.duplicate():
-		_flash_step(f)
 	for p: Part in parts:
 		p.view = on
 		p.eye = eye
@@ -447,6 +449,8 @@ func step(on: bool, eye: Vector3, shadow_dir: Vector3, bone_world: Callable) -> 
 					_set_part_update(p)
 		if p.kind != SET:
 			_prep(p)
+	for f in flashes.duplicate():                  # their tasks come after the parts': a new one runs in its own frame already
+		_flash_step(f)
 	for p: Part in parts:                          # FUN_001e1878: the weapon model's task, after the glare's, every frame
 		p.strip_on = on                            # FUN_002954c0 (all on) / FUN_00295528 (all off)
 
@@ -820,7 +824,7 @@ func _new_flash(p: Part) -> void:
 
 
 ## FUN_00298a80: dies at life 0 or a zero position, else shrinks and fades with its life (the task's counter +0x26, one a
-## frame [L]); the destructor 0x298890 clears the part's +0xe0.
+## frame, 59 left at the end of the frame that made it [C capture, glare_select3]); the destructor 0x298890 clears the part's +0xe0.
 func _flash_step(f: Flash) -> void:
 	if f.pos == Vector3.ZERO or f.life <= 0:
 		flashes.erase(f)
@@ -850,27 +854,39 @@ func strips(cam := Transform3D.IDENTITY, culled := false) -> Dictionary:
 			if a <= 0.0:
 				continue
 			var c := Color(p.colour.r, p.colour.g, p.colour.b, a)
+			var out := PackedByteArray()                   # per vertex of the block: rejected
+			out.resize(2 * p.segs)
+			if culled:
+				for i in out.size():
+					out[i] = int(-(view * p.pos[base + i]).z < W_REJECT)
 			for j in p.segs - 1:
-				var i := base + 2 * j
 				var t0 := float(j) / (p.segs - 1)
 				var t1 := float(j + 1) / (p.segs - 1)
-				for tri in [[[i, 0.0, t0], [i + 1, 1.0, t0], [i + 2, 0.0, t1]], [[i + 1, 1.0, t0], [i + 3, 1.0, t1], [i + 2, 0.0, t1]]]:
-					if culled and tri.any(func(q): return -(view * p.pos[q[0]]).z < W_REJECT):
-						continue
-					for q in tri:
-						v.append(p.pos[q[0]])
-						uv.append(Vector2(q[1], q[2]))
-						col.append(c)
+				var k := 2 * j
+				var i := base + k
+				if out[k + 1] or out[k + 2]:               # the pair's two triangles share this edge
+					continue
+				if not out[k]:
+					v.append_array([p.pos[i], p.pos[i + 1], p.pos[i + 2]])
+					uv.append_array([Vector2(0, t0), Vector2(1, t0), Vector2(0, t1)])
+					col.append_array([c, c, c])
+				if not out[k + 3]:
+					v.append_array([p.pos[i + 1], p.pos[i + 3], p.pos[i + 2]])
+					uv.append_array([Vector2(1, t0), Vector2(1, t1), Vector2(0, t1)])
+					col.append_array([c, c, c])
 	return {vertices = v, uvs = uv, colours = col}
 
 
 ## The flashes as camera-facing quads turned by their +0x3c turns (FUN_00110d30's corner order, above): {vertices, uvs, colours}.
-func flash_quads(cam: Transform3D) -> Dictionary:
+## `lim`: GsDepth.reach of the view (a flash with a corner outside it is not drawn).
+func flash_quads(cam: Transform3D, lim := Vector2(INF, INF)) -> Dictionary:
 	var v := PackedVector3Array()
 	var uv := PackedVector2Array()
 	var col := PackedColorArray()
 	for f: Flash in flashes:
 		if f.half <= 0.0 or not _viewed(parts[f.owner]):
+			continue
+		if not GsDepth.on_frame(cam.affine_inverse() * f.pos, lim, GsDepth.turned_box(Vector2(f.half, f.half), f.turn) / GsDepth.CONTEXT_ASPECT):
 			continue
 		var ang := TAU * f.turn
 		var bx := cam.basis.x / GsDepth.CONTEXT_ASPECT.x
@@ -929,9 +945,9 @@ static func _mesh(parent: Node, tex: Texture2D, bias: float, held: bool) -> Mesh
 
 
 ## This frame's strips and flashes into the meshes.
-func draw(cam: Transform3D) -> void:
+func draw(cam: Transform3D, half_tan: float) -> void:
 	_fill(_strip_mesh, strips(cam, true))
-	_fill(_flash_mesh, flash_quads(cam))
+	_fill(_flash_mesh, flash_quads(cam, GsDepth.reach(half_tan)))
 
 
 static func _fill(mi: MeshInstance3D, d: Dictionary) -> void:

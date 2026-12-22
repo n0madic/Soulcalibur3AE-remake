@@ -34,6 +34,7 @@ func _initialize() -> void:
 	_flat_floor()
 	_step_back()
 	_gs_drop()
+	_owner()
 	_mask_level()
 	await _pass()
 	if ShadowVolumes.tables().is_empty():
@@ -207,12 +208,24 @@ func _step_back() -> void:
 	check(before.drawn and _mdiff(before.matrix, a.matrix) < 1e-5, "the frame before's matrix %s / %s" % [before.matrix, a.matrix])
 	# the same through volumes(age) on a state whose current array is frame b's and previous one frame a's
 	st.data = {fighters = [{cur = ShadowState.ARRAYS[1], arrays = [ShadowState.ARRAYS[1], ShadowState.ARRAYS[0]],
-			matrices = [_array_b64(frame_b.call(0)), _array_b64(frame_a.call(0))]}]}
+			matrices = [_array_b64(frame_b.call(0)), _array_b64(frame_a.call(0))]}], fx_camera = _far_camera(200.0)}
+	st.data.merge(_far_camera(100.0))
+	check(st.depth_at(0) == Vector4(0, 0, 0, 200.0) and st.depth_at(1) == Vector4(0, 0, 0, 100.0),
+			"the newest frame's camera is the effects', the picture's the state's")
 	st.pairs = [p]
 	var v0 := st.volumes(0)
 	var v1 := st.volumes(1)
 	check(v0.size() == 1 and _mdiff(v0[0].matrix, newest) < 1e-5, "volumes(0): the saved frame's volume")
 	check(v1.size() == 1 and _mdiff(v1[0].matrix, a.matrix) < 1e-5, "volumes(1): the frame before's volume, not one more step")
+
+
+## An extract's view / projection of a camera that gives every point the depth `w`.
+func _far_camera(w: float) -> Dictionary:
+	var proj := PackedFloat32Array()
+	proj.resize(16)
+	proj[15] = w
+	return {view = Marshalls.raw_to_base64(PackedFloat32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]).to_byte_array()),
+			proj = Marshalls.raw_to_base64(proj.to_byte_array())}
 
 
 ## FUN_001fabc0's drop: a camera at the origin looking down +z (the engine view = identity), the states' focal.
@@ -226,6 +239,72 @@ func _gs_drop() -> void:
 	check(not ShadowVolumes.gs_dropped(box.call(Vector3(2.5, 0, 1)), 0, view, fy), "off the frame but inside the band: drawn")
 	check(ShadowVolumes.gs_kept([{matrix = box.call(Vector3(0, 0, 3)), kind = 0, sign = 1},
 			{matrix = box.call(Vector3(0, 0, 0.1)), kind = 1, sign = 1}], view, fy).size() == 1, "gs_kept drops the near one")
+	# the box around a volume spares its vertices' tests where it lies inside every bound: never where a vertex drops it
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var spared := 0
+	var dropped := 0
+	var wrong := 0
+	for i in 4000:
+		var turn := Basis(Quaternion(rng.randfn(), rng.randfn(), rng.randfn(), rng.randfn()).normalized())
+		var m := Transform3D(turn.scaled(Vector3(rng.randf_range(0.01, 1.5), rng.randf_range(0.01, 3.0), rng.randf_range(0.01, 1.5))),
+				Vector3(rng.randf_range(-8, 8), rng.randf_range(-8, 8), rng.randf_range(-0.5, 6)))
+		var eye := Transform3D(Basis(Vector3.UP, rng.randf() * TAU), Vector3(rng.randf(), rng.randf(), rng.randf()))
+		var v := PackedFloat32Array()
+		for r in 4:
+			var row: Vector3 = [eye.basis.x, eye.basis.y, eye.basis.z, eye.origin][r]
+			v.append_array([row.x, row.y, row.z, float(r == 3)])
+		var kind := i % ShadowVolumes.MESHES.size()
+		var out := _vertex_out(eye * m, kind, fy)
+		var kept := ShadowVolumes.box_kept(m, v, fy * ShadowVolumes.PIXEL_ASPECT, fy)
+		spared += int(kept)
+		dropped += int(out)
+		wrong += int(kept and out) + int(ShadowVolumes.gs_dropped(m, kind, v, fy) != out)
+	check(wrong == 0 and spared > 300 and dropped > 300, "the box test and the vertices agree (%d spared, %d dropped, %d wrong)" % [
+			spared, dropped, wrong])
+
+
+## Whether a vertex of the volume drops it, `m` in the camera's space (gs_dropped's rule, written apart from it).
+func _vertex_out(m: Transform3D, kind: int, fy: float) -> bool:
+	for q in ShadowVolumes.outline(kind):
+		for y in 2:
+			var p := m * Vector3(q.x, y, q.y)
+			if p.z < ShadowVolumes.NEAR_W:
+				return true
+			for g: float in [2048.0 - fy * ShadowVolumes.PIXEL_ASPECT * p.x / p.z, 2048.0 - fy * p.y / p.z]:
+				if g <= -1.0 / 16.0 or g >= 4096.0:
+					return true
+	return false
+
+
+## A subtracting volume goes with the volume made just before it (FUN_001fb3a8 +0xd8, FUN_001f9eb0): hidden, and none of its
+## eased values stepped, while that one is not drawn or FUN_001fabc0 dropped it on the frame before.  Regression: Tira's ring
+## alone darkened a patch of its own (level 15) once the camera came near her blade (states strong_001072_d10, 001388_d2).
+func _owner() -> void:
+	var sv := ShadowVolumes.new()
+	var adds := [0.2, 0.2, 0.2, 0.0, 0, 0, 0, 4.0]
+	var subs := [0.1, 0.1, 0.1, 0.0, 0, 0, 0, -4.0]
+	sv.objs[0] = ShadowVolumes.volumes_of([subs, adds, subs, adds], 0)
+	var o: Array = sv.objs[0]
+	check(o[0].owner == null and o[1].owner == null and o[2].owner == o[1] and o[3].owner == null,
+			"a subtracting volume is the one before's, an adding one nobody's")
+	sv.floors[0] = PackedFloat32Array()
+	sv.floors[0].resize(ShadowVolumes.FLOORS)
+	var at := {z = 5.0}
+	var slot := func(_i: int) -> Transform3D: return Transform3D(Basis(), Vector3(0, 1, at.z))
+	var ground := func(_x: float, _z: float) -> float: return 0.0
+	var view := PackedFloat32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+	var frame := func(body: bool) -> Array:
+		var vols := sv.step(0, slot, Vector4(0, -1, 0, 0), ground, 1.0, Vector4(0, 0, 1, 0), body)
+		return [vols.size(), ShadowVolumes.gs_kept(vols, view, 634.15).size()]
+	check(frame.call(true) == [4, 4], "all four drawn")
+	at.z = 0.1                                       # the camera inside them: the adding ones are dropped as they are drawn
+	check(frame.call(true) == [4, 0], "the frame they are dropped on still steps the ring")
+	var s: float = o[2].s
+	at.z = 5.0
+	check(frame.call(true) == [3, 3] and not o[2].drawn and o[2].s == s, "the next one hides it, its start not stepped")
+	check(frame.call(true) == [4, 4], "its owner drawn again: drawn")
+	check(frame.call(false) == [0, 0] and frame.call(true) == [4, 4], "the model hidden and shown again")
 
 
 ## ShadowPass's globals (docs/05 3 "Shadows"): every shader that holds the mask (mask_glsl) reads the frame's volumes from global
@@ -393,6 +472,7 @@ func _state(path: String) -> void:
 		var g: Dictionary = p.g
 		var bad := _fields(p.o, g)
 		check(bad == "", "%s: side %d slot %d: %s" % [name, g.side, g.slot, bad])
+		check(p.o.owner == st.owner_of(p), "%s: side %d slot %d: another volume's than the game's" % [name, g.side, g.slot])
 		fields_ok += 1 if bad == "" else 0
 		drawn += 1 if g.drawn else 0
 		var line := "%s side %d slot %d kind %d:" % [name, g.side, g.slot, g.kind]

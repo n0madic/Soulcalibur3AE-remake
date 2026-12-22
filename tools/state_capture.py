@@ -52,7 +52,9 @@ from PIL import Image, ImageFilter
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import a4_parse  # noqa: E402
 import draw_records  # noqa: E402
+import glow_capture  # noqa: E402
 import light_packets  # noqa: E402
+import model_anims  # noqa: E402
 from light_capture import DATA_SHIFT, EVAL_SIZE, addrs, lights  # noqa: E402
 from pine_dump import Pine  # noqa: E402
 from pad_script import force_fighters_early  # noqa: E402
@@ -84,7 +86,8 @@ CTX_BUFFER = 0x1c0                       # the render context's two camera buffe
                                          # projection +0xc0); its pointers name the current one
 CTX_ROT = 0x80                           # a buffer's second view (+0x80): the picture's rotation rows when the view word is the next
                                          # frame's (draw_records.picture_view)
-CAMERA = ('view', 'proj', 'viewproj')    # the picture's fighters stand on the current buffer's camera (the frame's placement in the
+CAMERA = ('view', 'proj', 'viewproj')    # the picture's fighters stand on the current buffer's camera (the other one's while the
+                                         # pointers have not turned yet, light_packets.pointers_late; the frame's placement in the
                                          # picture stays constant on it), the effects' draw records on the other one's (`fx_camera`: every visible
                                          # sprite keeps the w of that camera, written by its draw: the newest frame's, a frame after
                                          # the picture [L]), docs formats/motion-commands.md 5
@@ -222,12 +225,17 @@ def picture_buffer(p: int, ctx: int) -> int:
 _STAGE_FILES: dict[str, Any] = {}        # stage_files per a4 folder (stage_nodes)
 
 
+SPRING_WIND = 0x55b720                     # B03: W of the last spring pass, the stage's (FUN_001d0958)
+
+
 def stage_nodes(ee: bytes, a4dir: str) -> dict[str, Any] | None:
     """The stage's node-stream outputs in a B03 state (stage-geometry.md 3.2): the a4 file whose footer the stage file's model
     blob (draw_records.stage_file) holds, and at its file offsets (stage_capture.layout; the blob's pointers are `base + offset`)
     every drawn node's world matrix (`world`: offset -> b64 of 16 floats) and weight word (`weight`: offset -> float), each
     matrix array's current element (`arrays`: header offset -> element offset) and elements (`mem`: first offset -> b64), the
-    skinned packets' palettes; None without the stage file or its a4 file."""
+    skinned packets' palettes, the springs' arrays' current element a frame earlier, the picture's (`previous`: they step through
+    three buffers, a4_parse.spring_sets) with the wind their last pass took (`wind`), and the model's own animated floats (`anims`, model_anims.stage_anims); None without the
+    stage file or its a4 file."""
     sf = draw_records.stage_file(ee)
     if sf is None:
         return None
@@ -240,23 +248,39 @@ def stage_nodes(ee: bytes, a4dir: str) -> dict[str, Any] | None:
         return None
     slot, m, h = hit
     base = sf['base']
-    out: dict[str, Any] = dict(slot=slot, base=base, world={}, weight={}, arrays={}, mem={})
+    draws = a4_parse.parse_stage(_stage_bytes(a4dir, slot), deep=False)['draws']
+    out: dict[str, Any] = dict(slot=slot, base=base, world={}, weight={}, arrays={}, mem={}, previous={})
     arrays = dict(stage_layout(m, h)['arrays'])
+    springs = a4_parse.spring_sets(m, h)
     for n in a4_parse.node_streams(m, h)[2]:          # every node, the skinned packets' too (stage_capture.layout's are the
         if n['world'] is not None:                    # rigid drawn ones: a skinned node's weight 0 read as 1)
             out['world'][str(n['world'])] = b64(ee[base + n['world']:base + n['world'] + 0x40])
         if n['weight'] is not None:
             out['weight'][str(n['weight'])] = f32(ee, base + n['weight'])
         if n.get('skin'):                             # their arrays (the gimmick objects' too, 3.1)
-            first, start, end = struct.unpack_from('<3I', m, n['skin']['array'])
-            arrays.setdefault(str(n['skin']['array']), (min(first, start) - 0x40, end + (end - start)))
+            arrays.setdefault(str(n['skin']['array']), a4_parse.array_range(m, springs, n['skin']['array']))
     for pp, (lo, hi) in arrays.items():
         out['arrays'][pp] = u32(ee, base + int(pp)) - base
         out['mem'][str(lo)] = b64(ee[base + lo:base + hi])
+    for s in springs:
+        pp = str(s['array'])
+        if out['arrays'][pp] in s['buffers']:
+            out['previous'][pp] = s['buffers'][s['buffers'].index(out['arrays'][pp]) - 1]
+            out['wind'] = list(struct.unpack_from('<3f', ee, SPRING_WIND))
+    out['anims'] = model_anims.stage_anims(ee, base, m, h, draws)
     return out
 
 
-def extract(path: str, build: str = 'B03', a4dir: str | None = None) -> dict[str, Any]:
+def _matrices(b64s: dict[str, str]) -> dict[str, np.ndarray]:
+    return {k: np.frombuffer(base64.b64decode(v), '<f4').reshape(4, 4).astype(np.float64) for k, v in b64s.items()}
+
+
+def _stage_bytes(a4dir: str, slot: int) -> bytes:
+    with open(os.path.join(a4dir, '%04d.bin' % slot), 'rb') as f:
+        return f.read()
+
+
+def extract(path: str, build: str = 'B03', a4dir: str | None = None, a5dir: str | None = None) -> dict[str, Any]:
     m = members(path)
     ee = m['eeMemory.bin']
     A = addrs(build)
@@ -276,6 +300,12 @@ def extract(path: str, build: str = 'B03', a4dir: str | None = None) -> dict[str
         if p and k in CAMERA:
             q = picture_buffer(p, ctx)
             out['fx_camera'][k] = b64(ee[q:q + 0x40])
+    if out['viewproj'] and light_packets.pointers_late(ee, out):
+        out.update({k: out['fx_camera'][k] for k in CAMERA}, fx_camera={k: out[k] for k in CAMERA})
+    if out['viewproj'] and out['viewproj'] == out['fx_camera']['viewproj']:       # no buffer holds the picture's any more
+        vp = light_packets.picture_viewproj(ee, out)
+        if vp:
+            out['viewproj'] = b64(vp)
     rotations = [ee[ctx + b + CTX_ROT:ctx + b + CTX_ROT + 0x40] for b in (0, CTX_BUFFER)]
     view, proj, viewproj = (base64.b64decode(out[k]) for k in CAMERA)
     pv, out['picture_view_exact'] = draw_records.picture_view(view, proj, viewproj, rotations)
@@ -301,12 +331,43 @@ def extract(path: str, build: str = 'B03', a4dir: str | None = None) -> dict[str
         out['panel'] = profile_panel(ee)
         out['draws'] = draw_records.extract(ee, build)
         out['picture_light'] = light_packets.picture_blocks(ee, out)
+        if a5dir:                                     # the fighters' and weapons' op 8 floats, gears and flickers (model_anims)
+            out['models'] = model_anims.fighter_models(ee, a5dir)
         if a4dir:
             out['stage_nodes'] = sn = stage_nodes(ee, a4dir)
-            if sn:                                    # the picture's frame's worlds of the nodes the state's frame moved
-                sn['picture'] = light_packets.picture_nodes(ee, out, {
-                    k: np.frombuffer(base64.b64decode(v), '<f4').reshape(4, 4).astype(np.float64) for k, v in sn['world'].items()})
+            if sn:
+                out['haze'] = haze_packet(ee, a4dir, sn['slot'])
+                # the picture's frame's worlds of the nodes the state's frame moved
+                worlds = _matrices(sn['world'])
+                sn['picture'] = light_packets.picture_nodes(ee, out, worlds)
+                stage_light = light_packets.picture_stage_light(ee, out, worlds, _matrices(sn['picture']['world']))
+                if stage_light:
+                    out['picture_light'][str(light_packets.STAGE_CH)] = stage_light
+                if sn['picture']['camera_lost']:
+                    log.warning('%s: both cameras are the newest frame\'s and no packet holds the picture\'s: save another frame',
+                                os.path.basename(path))
     return out
+
+
+def haze_packet(ee: bytes, a4dir: str, slot: int) -> dict[str, Any] | None:
+    """The distortion haze's draw packet the picture's frame drew (stage-geometry.md 3.1 type 2), None on a stage without one: of
+    the task's three buffers the one built before its current one, the grid as the strips' texture coordinates
+    (glow_capture.warp_meshes: `st` rows x strips x 2 x 2, `x` / `y` their edges), and the mix's FIX, mode and colour."""
+    try:
+        rec = glow_capture.filter_record(a4dir, slot)
+    except ValueError:
+        return None
+    if rec['type'] != glow_capture.HAZE:
+        return None
+    meshes = sorted(glow_capture.warp_meshes(ee, *rec['cfg'][2:4]), key=lambda m: m['addr'])
+    at = [m['addr'] for m in meshes]
+    cur = glow_capture.haze_current(ee, at)
+    if cur not in at:
+        return None
+    m = meshes[(at.index(cur) - 1) % len(at)]
+    fix, mode, tint = glow_capture.mix_params(rec)
+    return dict(st=b64(m['st'].astype('<f4').tobytes()), shape=list(m['st'].shape), x=[int(v) for v in m['x']],
+                y=[int(v) for v in m['y']], fix=fix, mode=mode, tint=list(tint))
 
 
 def shadow_tasks(ee: bytes) -> dict[str, Any]:
@@ -602,12 +663,82 @@ def measure(game: np.ndarray, port: Image.Image, nored: Image.Image | None, hits
     return r
 
 
-def effects(data: dict[str, Any], packs: dict[str, draw_records.Pack], depth_path: str) -> np.ndarray:
-    """draw_records.picture's change map of the state's effects in the picture's frame (`back`: the game's own packets of that
-    frame), tested against the fighters' depth of that age's arrays (render_state.gd's depth picture; without it every
-    effect counts as drawn)."""
+def effects(data: dict[str, Any], packs: dict[str, draw_records.Pack], depth_path: str) -> tuple[np.ndarray, np.ndarray]:
+    """draw_records.picture's added colours and change map of the state's effects in the picture's frame (`back`: the game's
+    own packets of that frame), tested against the fighters' depth of that age's arrays (render_state.gd's depth picture;
+    without it every effect counts as drawn).  Where the next frame wrote over a packet's vertices (`lost`), what it drew is
+    unknown: the newest frame's records count too, the same effects a step on (s0310_900: a trail over half of P2)."""
     depth = draw_records.load_depth(depth_path) if os.path.exists(depth_path) else None
-    return draw_records.picture(data, packs, depth, back=True)[1]
+    add, change, counts = draw_records.picture(data, packs, depth, back=True)
+    if counts['lost']:
+        newest = draw_records.picture(data, packs, depth)
+        add, change = np.maximum(add, newest[0]), np.maximum(change, newest[1])
+    return add, change
+
+
+def scene_only(scene: Image.Image, port: Image.Image) -> Image.Image:
+    """The scene picture (render_state.gd `<state>_scene_<age>.png`: the stage under the fighters) with only the stage's pixels
+    drawn: those where the port picture has no trace of a fighter, its shadow darkening them included."""
+    return only(scene.convert('RGBA'), np.asarray(port)[..., 3] == 0)
+
+
+def glowed(scene: Image.Image, slot: int, a4dir: str, mask: str | None = None, fx: np.ndarray | None = None) -> Image.Image:
+    """The scene picture under the soft glow of its stage a4/`slot` (glow_capture.run: the packet's passes; the picture itself
+    where the stage has none, or the haze), the frame's alpha from the port's glow mask `mask` where the glow tests it.  `fx`:
+    what the game's effects add to the frame (`effects`): the glow blurs them too, so it is run on the scene with them and what
+    it changes is put on the scene without."""
+    try:
+        rec = glow_capture.filter_record(a4dir, slot)
+    except ValueError:
+        return scene
+    if rec['type'] != glow_capture.GLOW:
+        return scene
+    base = np.asarray(scene.convert('RGB')).astype(np.int64)
+    rgb = base if fx is None else np.clip(base + np.rint(fx).astype(np.int64), 0, 255)
+    alpha = glow_capture.mask_alpha(mask, rgb.shape[:2])
+    out = glow_capture.run(np.concatenate([rgb, alpha[..., None]], axis=-1), rec['cfg'], glow_capture.hsv_tint(*rec['params'][:3]))
+    return Image.fromarray(np.clip(base + out['scene'][..., :3].astype(np.int64) - rgb, 0, 255).astype(np.uint8))
+
+
+def with_glow(picture: Image.Image, scene: Image.Image, lit: Image.Image) -> Image.Image:
+    """A picture of the fighters (their alpha kept) with what the stage's soft glow adds to the frame: `lit` less `scene`,
+    the whole frame with and without it (`glowed`)."""
+    px = np.asarray(picture).astype(np.int64)
+    px[..., :3] += np.asarray(lit.convert('RGB')).astype(np.int64) - np.asarray(scene.convert('RGB')).astype(np.int64)
+    return Image.fromarray(np.clip(px, 0, 255).astype(np.uint8), 'RGBA')
+
+
+def composite(picture: Image.Image, scene: Image.Image) -> np.ndarray:
+    """(h, w, 3) int: a picture of the fighters laid over the scene picture by its alpha."""
+    px = np.asarray(picture).astype(np.float64)
+    a = px[..., 3:] / 255
+    return np.rint(px[..., :3] * a + np.asarray(scene.convert('RGB')) * (1 - a)).astype(np.int64)
+
+
+def haze_change(picture: Image.Image, scene: Image.Image, haze: dict[str, Any], fx: np.ndarray | None = None) -> np.ndarray:
+    """(h, w, 3) int: what the distortion haze (`haze_packet`) adds to the frame of the fighters' picture over the scene, the
+    game's effects `fx` in it (glow_capture.haze: the packet's own arithmetic)."""
+    rgb = composite(picture, scene)
+    if fx is not None:
+        rgb = np.clip(rgb + np.rint(fx).astype(np.int64), 0, 255)
+    mesh = dict(st=np.frombuffer(base64.b64decode(haze['st']), '<f4').reshape(haze['shape']).astype(np.float64),
+                x=np.array(haze['x']), y=np.array(haze['y']))
+    full = np.full(rgb.shape[:2] + (1,), glow_capture.FULL_ALPHA, dtype=np.int64)
+    out = glow_capture.haze(np.concatenate([rgb, full], axis=-1), mesh, haze['fix'], haze['mode'], tuple(haze['tint']))
+    return out[..., :3] - rgb
+
+
+def changed(picture: Image.Image, d: np.ndarray) -> Image.Image:
+    """The picture with `d` added to its colours, its alpha kept."""
+    px = np.asarray(picture.convert('RGBA')).astype(np.int64)
+    px[..., :3] += d
+    return Image.fromarray(np.clip(px, 0, 255).astype(np.uint8), 'RGBA')
+
+
+def measure_scene(game: np.ndarray, scene: Image.Image, port: Image.Image, excl: np.ndarray, change: np.ndarray | None = None,
+                  hits: list[tuple[float, float]] | None = None, panel: dict[str, Any] | None = None) -> dict[str, Any]:
+    """`measure` of the stage alone (`scene_only`), fitted on its own pixels: the lit stage against the game's picture."""
+    return measure(game, scene_only(scene, port), None, hits or [], excl, change, panel=panel)
 
 
 def compare(json_path: str, side_by_side: str | None = None, a4dir: str | None = None) -> list[dict[str, Any]]:
@@ -615,7 +746,8 @@ def compare(json_path: str, side_by_side: str | None = None, a4dir: str | None =
     fighter on its own (its pixels fitted alone: the frame's placement differs a little per fighter, see FIT_START; a fighter
     with fewer than FIT_PIXELS pixels outside the overlays on both fighters' placement, nudged by up to NUDGE_MAX).
     `a4dir` (the extracted a4 files): the effects drawn with the stage's textures (draw_records.load_stage_pack), else those
-    untextured."""
+    untextured, and the soft glow of the state's stage over the fighters and the stage (`glowed`); the distortion haze of the
+    extract's `haze` packet runs over both too (`haze_change`)."""
     base = os.path.splitext(json_path)[0]
     game = np.asarray(Image.open(base + '.png').convert('RGB'), dtype=np.float32)
     with open(json_path) as f:
@@ -630,7 +762,7 @@ def compare(json_path: str, side_by_side: str | None = None, a4dir: str | None =
         path = '%s_port_%d.png' % (base, a)
         if not os.path.exists(path):
             continue
-        change = effects(data, packs, '%s_depth_%d.png' % (base, a)) if 'draws' in data else None
+        fx, change = effects(data, packs, '%s_depth_%d.png' % (base, a)) if 'draws' in data else (None, None)
         excl = overlays(game, [(FIT_START[1][0] + FIT_START[0][0] * (x - FRAME[0] / 2),
                                 FIT_START[1][1] + FIT_START[0][1] * (y - FRAME[1] / 2)) for x, y in hits],
                         None if change is None else fx_mask(change, (game.shape[1], game.shape[0]), *FIT_START)) \
@@ -638,6 +770,19 @@ def compare(json_path: str, side_by_side: str | None = None, a4dir: str | None =
         port = Image.open(path).convert('RGBA')
         nored_path = '%s_nored_%d.png' % (base, a)
         nored = Image.open(nored_path).convert('RGBA') if os.path.exists(nored_path) else None
+        scene_path = '%s_scene_%d.png' % (base, a)
+        scene = lit = None
+        if os.path.exists(scene_path):
+            scene = lit = Image.open(scene_path)
+            mask = '%s_glowmask_%d.png' % (base, a)
+            if a4dir and data.get('stage_nodes'):       # the stage's soft glow lies over the fighters too
+                lit = glowed(scene, data['stage_nodes']['slot'], a4dir, mask if os.path.exists(mask) else None, fx)
+                port = with_glow(port, scene, lit)
+                nored = nored and with_glow(nored, scene, lit)
+            if data.get('haze'):                        # so does the distortion haze, which bends them (no stage has both)
+                d = haze_change(port, scene, data['haze'], fx)
+                nored = nored and changed(nored, haze_change(nored, scene, data['haze'], fx))
+                port, lit = changed(port, d), changed(scene, d)
         r: dict[str, Any] = dict(age=a, **measure(game, port, nored, hits, excl, change, panel=panel))
         masks = sides(base, a)
         if masks is not None:
@@ -649,6 +794,8 @@ def compare(json_path: str, side_by_side: str | None = None, a4dir: str | None =
                           measure(game, only(port, m), nored, hits, excl, change,
                                   (given[0], nudge(game, only(port, m), *given, excl)), panel)
                           for x, m in zip(r['sides'], masks)]
+        if a == DRAWN_AGE and lit is not None:
+            r['scene'] = measure_scene(game, lit, port, excl, change, hits, panel)
         out.append(r)
     if side_by_side and any(r['age'] == DRAWN_AGE for r in out):
         a = [r['age'] for r in out].index(DRAWN_AGE)
@@ -681,6 +828,7 @@ def main(argv: list[str]) -> int:
     e.add_argument('out')
     e.add_argument('--build', default='B03', choices=sorted(DATA_SHIFT))
     e.add_argument('--a4-dir', help='the extracted a4 files: the stage\'s node matrices and weights (stage_nodes)')
+    e.add_argument('--a5-dir', help='the extracted a5 files: the fighters\' and weapons\' animated floats (models)')
     m = sub.add_parser('compare')
     m.add_argument('json')
     m.add_argument('--side-by-side')
@@ -695,7 +843,7 @@ def main(argv: list[str]) -> int:
                       a.force, a.layout, [int(x, 0) for x in a.fighters.split(',')] if a.fighters else None)
         log.info('%d states', len(got))
         return 0 if got else 1
-    data = extract(a.state, a.build, a.a4_dir)
+    data = extract(a.state, a.build, a.a4_dir, a.a5_dir)
     with open(a.out, 'w') as f:
         json.dump(data, f)
     with open(os.path.splitext(a.out)[0] + '.png', 'wb') as f:

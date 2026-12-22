@@ -11,11 +11,9 @@ func _init() -> void:
 	_colours()
 	_rows()
 	_bind()
-	_bind_unlit()
-	_unlit_colours()
-	_unlit_colours_all()
-	_opaque_order(true)
-	_opaque_order(false)
+	_every_surface()
+	_opaque_order()
+	_table_section()
 	_mul_colour()
 	_bright_colours()
 	_alpha_test()
@@ -82,6 +80,7 @@ func _bind() -> void:
 	mats[1].blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	mats[1].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mats[2].blend_mode = BaseMaterial3D.BLEND_MODE_MUL
+	mats[2].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mats[3].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
@@ -138,7 +137,7 @@ func _bind() -> void:
 	check(sm0.get_shader_parameter("mip") == StageMips.NONE, "a material without levels: the base level")
 	var mipped := StandardMaterial3D.new()
 	mipped.set_meta(StageMips.META, Vector4(-1.5625, 2, 1, 1))
-	var mipped_sm := sh._material(mipped)
+	var mipped_sm := sh.material_for(mipped, StageShade.USE_DRAW)
 	check(mipped_sm.get_shader_parameter("mip") == Vector4(-1.5625, 2, 1, 1) and mipped_sm.shader == sh.shader_for(StandardMaterial3D.new()),
 			"a mip-mapped one: its TEX1 fields, the same shader")
 	# model.md 2.2 "Back-face culling": regression, the stage drew the draws of the culled micro-programs on both sides; their
@@ -153,147 +152,95 @@ func _bind() -> void:
 	mats[0].albedo_texture = tex
 	sh.sync()
 	check(sm0.get_shader_parameter("uv_offset") == Vector3(0.25, 0.5, 0) and sm0.get_shader_parameter("tex") == tex, "sync")
+	# every material made of a source follows it, one made after a change too; each source is looked at once
+	var late := sh.material_for(mats[0], StageShade.USE_COLLECT)
+	mats[0].uv1_offset = Vector3(0.75, 0, 0)
+	sh.sync()
+	check([sm0, late].all(func(m: ShaderMaterial) -> bool: return m.get_shader_parameter("uv_offset") == Vector3(0.75, 0, 0))
+			and late.get_shader_parameter("tex") == tex, "all the materials of one source")
+	check(sh.sources.size() < sh.mats.size() and sh.sources.all(func(e: Dictionary) -> bool: return e.sms.size() >= 1), "listed by source")
 	root.free()
 
 
-## --light=off (`bind_unlit`): the materials with the game's levels draw StageMips.godot's copy, at the GS's level, one per
-## source material; the others and the overridden surfaces (StageTex's env passes) keep theirs; `sync` moves the copies'
-## texture and offset with the source's (flip-books, op 8).  Regression: under --light=off the stage's mip-mapped materials
-## read the level Godot picks from the screen derivatives, trilinear.
-func _bind_unlit() -> void:
+## A section-2 layer goes out with the effects' ordering table (formats/model.md 2.2 "Section 2"): after every other draw and the
+## shadows' End, so nothing darkens it.  The same material in section 1 keeps its place and its shade.
+func _table_section() -> void:
+	var sh := StageShade.new({"states": [DECK]})
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
 	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mesh.surface_set_material(0, mat)
+	var root := Node3D.new()
+	var got: Array[ShaderMaterial] = []
+	for section in [1, 2]:
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.set_meta(DrawLayers.SECTION_META, section)
+		root.add_child(mi)
+	sh.bind(root)
+	for mi: MeshInstance3D in root.get_children():
+		got.append(mi.get_surface_override_material(0))
+	check(got[0].render_priority == 0 and got[0].shader.code.contains("sdw_masked(SCREEN_UV"), "section 1: among the stage's layers, shaded")
+	check(got[1].render_priority == StageFx.EFFECT_PRIORITY and not got[1].shader.code.contains("sdw_"), "section 2: with the effects, no shadow")
+	root.free()
+
+
+## The opaque stage surfaces draw in the stream's order where they touch: of two opaque draws at one depth the later one shows
+## (ZTST GEQUAL, stage-geometry.md 4.1 "Coplanar opaque draws").  Regressions: Godot's own order (shader, then material ids, which
+## depend on what was loaded before) drew 0660's rubble (node 30) over the tiles of its floor (node 46); one rank per material
+## put a draw over the later ones where its material came once more (0298, 0449, 0778).
+func _opaque_order() -> void:
+	var root := Node3D.new()
 	var mats: Array[StandardMaterial3D] = []
-	var mip := Vector4(-1.5625, 2, 1, 1)
-	for i in 3:
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	for i in 4:
 		mats.append(StandardMaterial3D.new())
-		mats[i].albedo_texture = ImageTexture.create_from_image(Image.create_empty(4, 4, false, Image.FORMAT_RGBA8))
-		mats[i].shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mesh.surface_set_material(i, mats[i])
-	mats[0].set_meta(StageMips.META, mip)                # levelled
-	mats[2].set_meta(StageMips.META, mip)                # levelled, but overridden below on mi2
-	var mi := MeshInstance3D.new()
-	mi.mesh = mesh
-	var mi2 := MeshInstance3D.new()
-	mi2.mesh = mesh
-	var env := ShaderMaterial.new()
-	mi2.set_surface_override_material(2, env)
-	var root := Node3D.new()
-	root.add_child(mi)
-	root.add_child(mi2)
-	var sh := StageShade.new({})
-	check(sh.bind_unlit(root) == 2, "the two levelled materials get a copy")
-	var c0 := mi.get_surface_override_material(0) as ShaderMaterial
-	check(c0 != null and c0 == mi2.get_surface_override_material(0), "one copy per source material")
-	check(c0 != null and c0.shader.code.contains("textureLod(tex, UV, gs_lod(-VERTEX.z, mip))") and c0.get_shader_parameter("mip") == mip
-			and c0.get_shader_parameter("tex") == mats[0].albedo_texture and c0.shader.code.get_slice("\n", 2).contains("unshaded"),
-			"Godot's material at the GS's level")
-	check(mi.get_surface_override_material(1) == null and mi2.get_surface_override_material(1) == null, "no levels: its own material")
-	check(mi2.get_surface_override_material(2) == env and mi.get_surface_override_material(2) is ShaderMaterial,
-			"an overridden surface is left alone")
-	var tex := ImageTexture.create_from_image(Image.create_empty(2, 2, false, Image.FORMAT_RGBA8))
-	mats[0].uv1_offset = Vector3(0.25, 0.5, 0)
-	mats[0].albedo_texture = tex
-	sh.sync()
-	var off: Variant = c0.get_shader_parameter("uv_offset")
-	check(off is Vector2 and off == Vector2(0.25, 0.5) and c0.get_shader_parameter("tex") == tex, "sync: the offset as its vec2")
-	root.free()
-
-
-## --light=off draws the stage on its vertex colours (stage-geometry.md 4.1 "Vertex colours under --light=off"): every kind of
-## material on a mesh with colours multiplies its texel by them, decoded from sRGB, Godot's own ones and StageMips.godot's
-## copies.  Regression: Godot's importer sets vertex_color_use_as_albedo on a primitive's material only when an earlier
-## primitive of its mesh has colours, so 5,911 surfaces of the 65 stages drew without them (white, at full alpha).
-func _unlit_colours() -> void:
-	var arr := []
-	arr.resize(Mesh.ARRAY_MAX)
-	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
-	var bare := arr.duplicate()
-	arr[Mesh.ARRAY_COLOR] = PackedColorArray([Color(0.5, 0.25, 0.125, 0.5), Color.WHITE, Color.WHITE])
-	var root := Node3D.new()
-	var parts: Array[MeshInstance3D] = []
-	var kinds := {"stage_tex_00": BaseMaterial3D.TRANSPARENCY_DISABLED, "stage_tex_01": BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR,
-			"stage_tex_02": BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS, "stage_tex_03__add": BaseMaterial3D.TRANSPARENCY_ALPHA,
-			"stage_tex_04__sub": BaseMaterial3D.TRANSPARENCY_ALPHA, "stage_tex_05__mul": BaseMaterial3D.TRANSPARENCY_ALPHA,
-			"stage_tex_06_levelled": BaseMaterial3D.TRANSPARENCY_DISABLED, "stage_untextured": BaseMaterial3D.TRANSPARENCY_DISABLED,
-			"stage_untextured_blend": BaseMaterial3D.TRANSPARENCY_DISABLED, "no_colours": BaseMaterial3D.TRANSPARENCY_DISABLED}
-	for n: String in kinds:                              # each its mesh's first and only primitive, as the importer leaves it
-		var mat := StandardMaterial3D.new()
-		mat.resource_name = n
-		mat.transparency = kinds[n]
-		if n.ends_with("levelled"):
-			mat.set_meta(StageMips.META, Vector4(-1.5625, 2, 1, 1))
-		var mesh := ArrayMesh.new()
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, bare if n == "no_colours" else arr)
-		mesh.surface_set_material(0, mat)
-		var mi := MeshInstance3D.new()
-		mi.mesh = mesh
-		root.add_child(mi)
-		parts.append(mi)
-	BoutViewer.apply_gs_blend(root)
-	BoutViewer.shade_stage(root, {}, true)
-	for mi in parts:
-		var n: String = mi.mesh.surface_get_material(0).resource_name
-		check(_reads_colours(mi, 0) == (n != "no_colours"), "%s: drawn %s its vertex colours, decoded" % [n,
-				"without" if n == "no_colours" else "with"])
-		check((mi.get_surface_override_material(0) != null) == n.ends_with("levelled"), "%s: its material" % n)
-	check((parts[8].mesh.surface_get_material(0) as BaseMaterial3D).transparency == BaseMaterial3D.TRANSPARENCY_ALPHA,
-			"stage_untextured_blend blends")
-	root.free()
-
-
-## True when surface `s` of `mi` draws its vertex colours, decoded from sRGB (Godot's own material or StageMips.godot's copy).
-static func _reads_colours(mi: MeshInstance3D, s: int) -> bool:
-	var over := mi.get_surface_override_material(s) as ShaderMaterial
-	if over:
-		return over.get_shader_parameter("vertex_colour") == true and over.get_shader_parameter("srgb_colour") == true
-	var mat := mi.mesh.surface_get_material(s) as BaseMaterial3D
-	return mat != null and mat.vertex_color_use_as_albedo and mat.vertex_color_is_srgb
-
-
-## The opaque stage materials draw in the stream's order (their last use), lit and under --light=off: of two opaque draws at one
-## depth the later one shows (ZTST GEQUAL, stage-geometry.md 4.1 "Coplanar opaque draws").  Regression: Godot's own order (shader,
-## then material ids, which depend on what was loaded before) drew 0660's rubble (node 30) over the tiles of its floor (node 46).
-func _opaque_order(off: bool) -> void:
-	var arr := []
-	arr.resize(Mesh.ARRAY_MAX)
-	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
-	var root := Node3D.new()
-	var mats: Array[StandardMaterial3D] = []
-	for i in 5:                                          # opaque, blended, alpha-tested, levelled, then the first one again
-		if i < 4:
-			mats.append(StandardMaterial3D.new())
-		var mesh := ArrayMesh.new()
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-		mesh.surface_set_material(0, mats[i % 4])
-		var mi := MeshInstance3D.new()
-		mi.mesh = mesh
-		root.add_child(mi)
 	mats[1].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mats[2].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-	mats[3].set_meta(StageMips.META, Vector4(-1.5625, 2, 1, 1))
-	BoutViewer.shade_stage(root, {"sc3_light": {"states": [DECK]}}, off)
-	var prio := root.get_children().map(func(mi: MeshInstance3D) -> int: return _drawn(mi, 0).render_priority)
-	check(prio[2] < prio[3] and prio[3] < prio[4] and prio[4] == prio[0],
-			"off %s: the opaque materials draw in their last use's order %s" % [off, prio])
-	check(prio[4] < 0 and prio[1] == 0, "off %s: a blend keeps its priority, 0, after them" % off)
+	# opaque, blended, alpha-tested, another opaque, the first one again; then two far away, the second beside the first
+	for e: Array in [[0, 0.0], [1, 0.0], [2, 0.0], [3, 0.0], [0, 0.0], [3, 50.0], [2, 51.5], [2, 50.0]]:
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		mesh.surface_set_material(0, mats[e[0]])
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.position.x = e[1]
+		root.add_child(mi)
+	BoutViewer.shade_stage(root, {"sc3_light": {"states": [DECK]}})
+	var prio := root.get_children().map(func(mi: MeshInstance3D) -> int: return _drawn(mi, 0).render_priority + 128)
+	check(prio == [0, 128, 1, 2, 3, 0, 0, 1], "a rank above every earlier draw it touches; a blend's priority 0 after them %s" % [prio])
+	check(_drawn(root.get_child(0), 0) != _drawn(root.get_child(4), 0), "one source material at two ranks: two materials")
+	check(_drawn(root.get_child(2), 0) == _drawn(root.get_child(7), 0) and mats.all(func(m: Material) -> bool: return m.render_priority == 0),
+			"one a rank; the glb's shared ones untouched")
 	root.free()
-	var path := "res://assets/stage_0660.glb"
-	if not ResourceLoader.exists(path):
-		return
-	var scene := (load(path) as PackedScene).instantiate()
-	var stage: Node = scene if scene.name == "stage" else scene.find_child("stage", true, false)
-	BoutViewer.apply_gs_blend(scene)
-	BoutViewer.shade_stage(stage, stage.get_meta("extras", {}), off)
-	var by_name := {}
-	for mi: MeshInstance3D in stage.find_children("*", "MeshInstance3D", true, false):
-		for s in mi.mesh.get_surface_count():
-			by_name[mi.mesh.surface_get_material(s).resource_name] = _drawn(mi, s).render_priority
-	check(by_name.get("stage_tex_35", 0) < by_name.get("stage_tex_72", 0), "off %s: 0660's tiles draw after the rubble under them" % off)
-	scene.free()
+	for id in ["0298", "0449", "0660", "0778"]:
+		var path := "res://assets/stage_%s.glb" % id
+		if not ResourceLoader.exists(path):
+			continue
+		var scene := (load(path) as PackedScene).instantiate()
+		var stage: Node = scene if scene.name == "stage" else scene.find_child("stage", true, false)
+		var ex: Dictionary = stage.get_meta("extras", {})
+		BoutViewer.apply_gs_blend(scene)
+		BoutViewer.order_stage_nodes(stage, ex.sc3_stage_anim)
+		var ranks := StageShade.opaque_ranks(stage)
+		BoutViewer.shade_stage(stage, ex)
+		var seen := []
+		var wrong := 0
+		for k: Array in ranks:
+			var mi: MeshInstance3D = k[0]
+			var m := mi.mesh.surface_get_material(k[1])
+			var box := (StageShade._world(mi, stage) * (RenderingServer.mesh_get_surface(mi.mesh.get_rid(), k[1]).aabb as AABB)).grow(0.05)
+			var p := _drawn(mi, k[1]).render_priority
+			wrong += seen.filter(func(b: Array) -> bool: return b[0] != m and b[2] >= p and (b[1] as AABB).intersects(box)).size()
+			seen.append([m, box, p])
+		check(wrong == 0 and ranks.values().max() < 127, "%s: no draw at or above a later one it touches (%d; %d ranks)" % [id, wrong, ranks.values().max() + 1])
+		scene.free()
 
 
 static func _drawn(mi: MeshInstance3D, s: int) -> Material:
@@ -310,7 +257,16 @@ func _mul_colour() -> void:
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.blend_mode = BaseMaterial3D.BLEND_MODE_MUL
 	var code := sh.shader_for(mat).code
-	check(code.contains("c = min(t.rgb * COLOR.r, vec3(1.0));"), "Cd x As: the vertex alpha of the colours' RGB")
+	check(code.contains("c = t.rgb * texel_scale * COLOR.r;"), "Cd x As: the vertex alpha of the colours' RGB, above 1 too")
+	# blend_mul multiplies the frame's alpha, the glow's marks, by ALPHA: a scaled one doubled the title's glow under node 232
+	check(code.contains("t.a = 1.0;") and code.find("t.a = 1.0;") > code.find("t.a *= texel_scale;"), "and the frame's alpha stays")
+	mat.resource_name = "stage_tex_115__over"
+	check(FighterLight.gs_blend(mat) and mat.blend_mode == BaseMaterial3D.BLEND_MODE_PREMULT_ALPHA, "Cs + Cd x As by the name's suffix")
+	code = sh.shader_for(mat).code
+	check(code.contains("blend_premul_alpha") and code.contains("ALPHA = 1.0 - t.a * COLOR.a;") and not code.contains("COLOR.r,")
+			and code.contains("c *= 1.0 - sdw_alpha;"), "Cs + Cd x As: its own lit colour over the frame x As, darkened by End as an additive one")
+	code = sh.shader_for(mat, StageShade.USE_COLLECT).code
+	check(code.contains("blend_premul_alpha") and code.contains("ALPHA = 1.0 - a;"), "and collected under a layer that reads the frame")
 	var path := "res://assets/stage_0372.glb"
 	if not ResourceLoader.exists(path):
 		return
@@ -329,34 +285,42 @@ func _mul_colour() -> void:
 
 
 ## The vertex colours above 1 (the GS's 0x80; up to 2.0): the export divides a material's by its extras.sc3_stage_tex
-## colour_scales entry, and both modes multiply it back.  Regression: Godot's import holds colours in 8 bits, clipped at 1:
+## colour_scales entry, and the shader multiplies it back.  Regression: Godot's import holds colours in 8 bits, clipped at 1:
 ## 194,571 vertices of the stages drew darker than their colours.
 func _bright_colours() -> void:
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
 	arr[Mesh.ARRAY_COLOR] = PackedColorArray([Color.WHITE, Color.WHITE, Color.WHITE])
-	for off in [false, true]:
-		var root := Node3D.new()
-		for n: String in ["stage_tex_00", "stage_tex_01"]:
-			var mat := StandardMaterial3D.new()
-			mat.resource_name = n
-			var mesh := ArrayMesh.new()
-			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-			mesh.surface_set_material(0, mat)
-			var mi := MeshInstance3D.new()
-			mi.mesh = mesh
-			root.add_child(mi)
-		BoutViewer.apply_gs_blend(root)
-		StageTex.new({colour_scales = [{material = "stage_tex_01", scale = 1.5}]}).bind(root)
-		BoutViewer.shade_stage(root, {"sc3_light": {"states": [DECK]}}, off)
-		var plain := (root.get_child(0) as MeshInstance3D).get_surface_override_material(0) as ShaderMaterial
-		var bright := (root.get_child(1) as MeshInstance3D).get_surface_override_material(0) as ShaderMaterial
-		check(plain == null if off else plain.get_shader_parameter("colour_scale") == 1.0, "off %s: no scale, x 1" % off)
-		check(bright != null and bright.get_shader_parameter("colour_scale") == 1.5
-				and bright.shader.code.contains("COLOR.rgb *= colour_scale;"), "off %s: the colours x their scale" % off)
-		check(not off or _reads_colours(root.get_child(1), 0), "under --light=off the copy reads the colours, decoded")
-		root.free()
+	var root := Node3D.new()
+	for n: String in ["stage_tex_00", "stage_tex_01", "stage_tex_02", "stage_tex_03"]:
+		var mat := StandardMaterial3D.new()
+		mat.resource_name = n
+		if n == "stage_tex_02":
+			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		mesh.surface_set_material(0, mat)
+		var part := MeshInstance3D.new()
+		part.mesh = mesh
+		root.add_child(part)
+	BoutViewer.apply_gs_blend(root)
+	StageTex.new({colour_scales = [{material = "stage_tex_01", scale = 1.5}], alpha_scales = [
+			{material = "stage_tex_02", scale = 1.6}, {material = "stage_tex_03", scale = 1.7}],
+			texel_scales = [{materials = ["stage_tex_02"], scale = 1.9}]}).bind(root)
+	BoutViewer.shade_stage(root, {"sc3_light": {"states": [DECK]}})
+	# the vertex alphas above 1 of a blend, and of an opaque draw (the glow's mask alone reads it).  Regression: the export
+	# clipped them (0428's light shafts at 1.5)
+	var want := [[1.0, 1.0], [1.5, 1.0], [1.0, 1.6], [1.0, 1.7]]
+	for i in 4:
+		var sm := (root.get_child(i) as MeshInstance3D).get_surface_override_material(0) as ShaderMaterial
+		check(sm != null and sm.shader.code.contains("COLOR *= vec4(vec3(colour_scale), vertex_alpha_scale);")
+				and [sm.get_shader_parameter("colour_scale"), sm.get_shader_parameter("vertex_alpha_scale")] == want[i],
+				"stage_tex_0%d: its colours and alphas x %s" % [i, want[i]])
+		# regression: a blend's texels above the GS's 0x80 were clipped at 1 (stage-geometry.md 4.1 "As above 1")
+		check(sm.shader.code.contains("t.a *= texel_scale;") and sm.get_shader_parameter("texel_scale") == (1.9 if i == 2 else 1.0),
+				"stage_tex_0%d: its texels' alphas" % i)
+	root.free()
 	var path := "res://assets/stage_0216.glb"
 	if not ResourceLoader.exists(path):
 		return
@@ -375,9 +339,9 @@ func _bright_colours() -> void:
 	scene.free()
 
 
-## Every stage in res://assets, set up as the viewer sets it up under --light=off: each of its surfaces but the env passes
-## (StageTex's shader reads COLOR itself) draws its vertex colours.
-func _unlit_colours_all() -> void:
+## Every stage in res://assets, set up as the viewer does: each surface draws with one of the port's shaders, StageShade's or
+## StageTex's env pass, whose values GammaFrame decodes; a material of Godot's own would write linear ones.
+func _every_surface() -> void:
 	var stages := 0
 	var surfaces := 0
 	var lost := {}
@@ -393,28 +357,24 @@ func _unlit_colours_all() -> void:
 		BoutViewer.order_stage_nodes(root, ex.get("sc3_stage_anim", {}))
 		var tex := StageTex.new(ex.get("sc3_stage_tex", {}))
 		tex.bind(root)
-		BoutViewer.shade_stage(root, ex, true)
-		var env := tex.env.map(func(e: Dictionary) -> ShaderMaterial: return e.get("shader"))
+		BoutViewer.shade_stage(root, ex, tex)
 		for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
 			for s in mi.mesh.get_surface_count() if mi.mesh else 0:
-				if env.has(mi.get_surface_override_material(s)) and mi.get_surface_override_material(s) != null:
-					continue
 				surfaces += 1
-				if not _reads_colours(mi, s):
-					lost[f] = lost.get(f, 0) + 1
+				if not mi.get_active_material(s) is ShaderMaterial:
+					lost[f] = lost.get(f, []) + ["%s/%d" % [mi.name, s]]
 		node.free()
 	if stages == 0:
 		print("SKIP: no stage in res://assets (make import)")
 		return
-	var n: int = lost.values().reduce(func(a: int, b: int) -> int: return a + b, 0)
-	print("stage surfaces under --light=off: %d on %d stages" % [surfaces, stages])
-	check(n == 0, "every stage surface draws its vertex colours: %d on %d stages do not" % [n, lost.size()])
+	print("stage surfaces: %d on %d stages" % [surfaces, stages])
+	check(lost.is_empty(), "every stage surface draws with a shader of the port: %s do not" % [lost])
 
 
 ## The stages' alpha test (stage-geometry.md 4.1: TEST_1 0x5002d draws the pixels of As > 2): the opaque materials' is the glb's
 ## cutoff (MASK, 3 / 128), a blend's the meta StageTex.bind gives it from extras.sc3_stage_tex.tests, and the shader drops its
-## fragments of a lower ALPHA, the node's fade in it (the weight scales the vertex alpha before the GS, 3.2); under --light=off
-## the tested blends draw StageMips.godot's copy, levels or not.  A material without a test has no such line.  Regression: the
+## fragments of a lower ALPHA, the node's fade in it (the weight scales the vertex alpha before the GS, 3.2).
+## A material without a test has no such line.  Regression: the
 ## test was a >= 2 / 128 and a blend's was left out, so the texels at 2 / 128 and below were blended.
 func _alpha_test() -> void:
 	var arr := []
@@ -434,32 +394,36 @@ func _alpha_test() -> void:
 	mats[1].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mats[3].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 	mats[3].alpha_scissor_threshold = 3.0 / 128.0
+	var bare := MeshInstance3D.new()                     # a blended draw without a texture bind (0291's rings): apply_gs_blend
+	bare.mesh = ArrayMesh.new()
+	(bare.mesh as ArrayMesh).add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var bare_mat := StandardMaterial3D.new()
+	bare_mat.resource_name = "stage_untextured_blend"
+	bare.mesh.surface_set_material(0, bare_mat)
+	BoutViewer.apply_gs_blend(bare)
+	check(bare_mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA, "stage_untextured_blend blends")
+	bare.free()
 	var test := StageMips.ALPHA_TEST
 	check(test.contains("if (ALPHA < cutoff)") and test.contains("discard;"), "the line drops ALPHA below the cutoff")
-	for off in [false, true]:
-		var root := Node3D.new()
-		var mi := MeshInstance3D.new()
-		mi.mesh = mesh
-		root.add_child(mi)
-		BoutViewer.apply_gs_blend(root)                  # as the viewer: the blends and the vertex colours first
-		StageTex.new({tests = [{materials = ["stage_tex_00", "stage_tex_01__add"], above = 2.0}]}).bind(root)   # 02: no test
-		check(mats.map(StageShade.alpha_cutoff) == [3.0 / 128.0, 3.0 / 128.0, 0.0, 3.0 / 128.0], "the materials' cutoffs")
-		var sh := BoutViewer.shade_stage(root, {} if off else {"sc3_light": {"states": [DECK]}}, off)
-		check(sh.mats.size() == (2 if off else 4), "off %s: the tested blends take a material (%d)" % [off, sh.mats.size()])
-		for i in 4:
-			var sm := mi.get_surface_override_material(i) as ShaderMaterial
-			if sm == null:
-				check(off and i >= 2, "off %s: %s keeps Godot's own material" % [off, names[i]])
-				continue
-			var frag := sm.shader.code.get_slice("void fragment()", 1)
-			check(frag.contains(test) == (i < 2), "off %s: %s, the test's line" % [off, names[i]])
-			check(i == 2 or sm.get_shader_parameter("cutoff") == 3.0 / 128.0, "off %s: %s at 3 / 128" % [off, names[i]])
-			if i < 2:
-				check(frag.find(test) > frag.find("ALPHA *="), "off %s: %s, on the faded alpha" % [off, names[i]])
-				check(not frag.contains("ALPHA_SCISSOR"), "off %s: %s stays blended" % [off, names[i]])
-				check(sm.shader.code.contains("blend_add") == (i == 1), "off %s: %s, its blend" % [off, names[i]])
-				check(not off or _reads_colours(mi, i), "off %s: %s reads its vertex colours, decoded" % [off, names[i]])
-		root.free()
+	var root := Node3D.new()
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	root.add_child(mi)
+	BoutViewer.apply_gs_blend(root)
+	StageTex.new({tests = [{materials = ["stage_tex_00", "stage_tex_01__add"], above = 2.0}]}).bind(root)   # 02: no test
+	check(mats.map(StageShade.alpha_cutoff) == [3.0 / 128.0, 3.0 / 128.0, 0.0, 3.0 / 128.0], "the materials' cutoffs")
+	var sh := BoutViewer.shade_stage(root, {"sc3_light": {"states": [DECK]}})
+	check(sh.mats.size() == 4, "each takes a material (%d)" % sh.mats.size())
+	for i in 4:
+		var sm := mi.get_surface_override_material(i) as ShaderMaterial
+		var frag := sm.shader.code.get_slice("void fragment()", 1)
+		check(frag.contains(test) == (i < 2), "%s, the test's line" % names[i])
+		check(i == 2 or sm.get_shader_parameter("cutoff") == 3.0 / 128.0, "%s at 3 / 128" % names[i])
+		if i < 2:
+			check(frag.find(test) > frag.find("ALPHA *="), "%s, on the faded alpha" % names[i])
+			check(not frag.contains("ALPHA_SCISSOR"), "%s stays blended" % names[i])
+			check(sm.shader.code.contains("blend_add") == (i == 1), "%s, its blend" % names[i])
+	root.free()
 
 
 ## The imported stage's materials (0216): an alpha-tested one's threshold is 3 / 128, and every blended one that the extras list
@@ -504,7 +468,7 @@ func _real() -> void:
 	var tex := StageTex.new(ex.get("sc3_stage_tex", {}))
 	tex.bind(root)
 	var sh := StageShade.new(ex.get("sc3_light", {}))
-	check(sh.states.size() == 8, "stage_0102.glb: eight light states (%d)" % sh.states.size())
+	check(sh.states.size() == 11, "stage_0102.glb: eleven light states, three of them the skinned packets' (%d)" % sh.states.size())
 	var deck := -1
 	for i in sh.states.size():
 		var s: Dictionary = sh.states[i]

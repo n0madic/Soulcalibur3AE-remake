@@ -5,16 +5,18 @@ extends SceneTree
 ##   godot --headless --path remake --script res://tests/test_camera_director.gd
 ##
 ## Always: the helpers, the showcase's intro modes on a synthetic world.  With SC3_DIRECTOR_CAPTURE (tools/camera_capture.py
-## --director, camera_director2.json): from each captured frame the showcase slot, its camera, the follow slot and the record
-## camera stepped once (or twice: the
-## camera ticks out of phase with the counter) must give the next frame's state; the steps where the free mode drew a new
-## sub-mode at random are counted apart (the game's generators are not aligned).  The fighters' screen sides +0x22c7
+## --director --settle captures, comma-separated): from each captured frame the showcase slot, its camera, the follow slot and
+## the record camera, stepped as STEPS says, must give the next frame's state; the steps where a new shot begins (the free
+## mode's random draw, mode 7's start) are counted apart (the game's generators are not aligned).  The fighters' screen sides +0x22c7
 ## (MotionVM.screen_order, FUN_0022c5b0) too, on every frame of the phases 2 and 3, from the frame before's view eye.
 
 const TOL := 1e-4
 const SHOWCASE_SLOT := 3
 const FOLLOW_SLOT := 7
 const SLOT_FIELDS := [0x0, 0x18, 0x1c, 0x20, 0x24, 0x28, 0x2c, 0x30, 0x34, 0x38]
+## The updates between two samples a and b, by the frame whose fighters and globals each runs on: b's; a's and b's when a was
+## read before its own frame's update; a's when both were.
+const STEPS := ["b", "ab", "a"]
 const FOLLOW_FIELDS := [0x20, 0x24, 0x28]
 const CAM_FIELDS := [0x40, 0x44, 0x48, 0x50, 0x54, 0x58, 0x60, 0x100, 0x104, 0x108, 0x110, 0x120, 0x124, 0x128]
 const INT_FIELDS := [0x0, 0x28, 0x2c]
@@ -27,6 +29,8 @@ const F_BLOCKS := {"f0": 0x0, "f400": 0x400, "f1540": 0x1540, "f2300": 0x2300, "
 const G_BLOCKS := {"g3995": 0x399500, "g419d": 0x419d00, "g5237": 0x5237b0, "g41b3": 0x41b310}
 
 var failures := 0
+var mode7 := {requests = 0, requests_off = 0, starts = 0, starts_ok = 0, phases = {}}   # over all the captures
+var victory_starts := 0
 
 
 func _init() -> void:
@@ -34,8 +38,12 @@ func _init() -> void:
 	_synthetic()
 	var cap := OS.get_environment("SC3_DIRECTOR_CAPTURE")
 	if cap != "":
-		_capture(cap)
-		_screen_sides(cap)
+		for path in cap.split(","):
+			_capture(path)
+			_screen_sides(path)
+		check(mode7.phases.has(1) and mode7.phases.has(2) and mode7.starts >= 4 and mode7.starts_ok == mode7.starts,
+				"mode 7's starts as the game's (%d of %d)" % [mode7.starts_ok, mode7.starts])
+		check(victory_starts > 0, "the captures have victory starts")
 	else:
 		print("capture test skipped (set SC3_DIRECTOR_CAPTURE)")
 	print("FAILED (%d)" % failures if failures else "OK")
@@ -161,9 +169,24 @@ func _screen_sides(path: String) -> void:
 			vm.m.wf(at[k] + 0x4458, pos.decode_float(0x4458 - 0x4370))
 		for k in 2:
 			checked += 1
-			off += int(vm.screen_order(at[1 - k], at[k]) != (b.f[k].f22c0 as String).hex_decode().decode_u8(7))
+			var side := vm.screen_order(at[1 - k], at[k])
+			if side != (b.f[k].f22c0 as String).hex_decode().decode_u8(7):
+				off += 1
+				print("  screen side of P%d at frame %d: the game not %d" % [k + 1, i, side])
 	print("screen sides: %d of %d off" % [off, checked])
 	check(checked > 1000 and off == 0, "the screen sides equal the game's")
+
+
+## Frame a's state after one `step` on each of the worlds `steps` names ("a" / "b").
+static func _stepped(a: Dictionary, b: Dictionary, steps: String, step: Callable) -> EeMem:
+	var worlds := {a = a, b = b}
+	var m := _memory(a, worlds[steps[0]])
+	var d := CameraDirector.new(m)
+	for i in steps.length():
+		if i > 0:
+			_add_world(m, worlds[steps[i]])
+		step.call(d)
+	return m
 
 
 func _capture(path: String) -> void:
@@ -191,33 +214,25 @@ func _capture(path: String) -> void:
 		stats.pairs += 1
 		var hit := ""
 		var best := {}
-		for order in ["slot,cam", "cam,slot"]:
-			for n in [1, 2]:
-				var m := _memory(a, b)
-				var d := CameraDirector.new(m)
-				for k in n:
-					for step in order.split(","):
-						if step == "slot":
-							d.showcase(CameraDirector.slot(SHOWCASE_SLOT))
-						else:
-							d.camera_step(cam)
-				var errs := _errors(m, cam, sb, so, want_cam)
-				if OS.get_environment("SC3_DIRECTOR_VERBOSE") != "" and stats.pairs < 4:
-					print("  %d %s x%d: %s" % [int(b.c), order, n, errs])
-				if errs.is_empty():
-					hit = "%s x%d" % [order, n]
-					break
-				if best.is_empty() or errs.size() < best.size():
-					best = errs
-			if hit != "":
+		for steps: String in STEPS:
+			var m := _stepped(a, b, steps, func(d: CameraDirector) -> void:
+				d.showcase(CameraDirector.slot(SHOWCASE_SLOT))
+				d.camera_step(cam))
+			var errs := _errors(m, cam, sb, so, want_cam)
+			if OS.get_environment("SC3_DIRECTOR_VERBOSE") != "" and stats.pairs < 4:
+				print("  %d on %s: %s" % [int(b.c), steps, errs])
+			if errs.is_empty():
+				hit = steps
 				break
+			if best.is_empty() or errs.size() < best.size():
+				best = errs
 		var mode := sb.decode_s32(so + 0x2c)
 		if hit != "":
 			stats.ok += 1
 			orders[hit] = int(orders.get(hit, 0)) + 1
 			modes[mode] = int(modes.get(mode, 0)) + 1
-		elif mode < 5 and (sb.decode_s32(so) == 0 or sb.decode_s32(so + 0x28) != sa.decode_s32(so + 0x28)):
-			stats.random += 1                           # the free mode's random draw (counter reset, a new limit)
+		elif mode < 5 and (sb.decode_s32(so) < sa.decode_s32(so) or sb.decode_s32(so + 0x28) != sa.decode_s32(so + 0x28)):
+			stats.random += 1                           # a new shot: the free mode's random draw (counter reset, a new limit), mode 7's start
 		else:
 			stats.bad += 1
 			if stats.bad <= 8:
@@ -226,33 +241,31 @@ func _capture(path: String) -> void:
 		var fo := FOLLOW_SLOT * CameraDirector.SLOT_STRIDE + CameraDirector.SLOT_OBJ
 		if sa.decode_s32(4 * FOLLOW_SLOT) == 5 and sa.slice(fo, fo + 0x30) != sb.slice(fo, fo + 0x30):
 			stats.follow += 1
-			var m2 := _memory(a, b)
-			CameraDirector.new(m2).follow(CameraDirector.slot(FOLLOW_SLOT))
-			var good := true
-			for k in FOLLOW_FIELDS:
-				if absf(m2.f32(CameraDirector.slot(FOLLOW_SLOT) + k) - sb.decode_float(fo + k)) > TOL:
-					good = false
-			if good:
-				stats.follow_ok += 1
+			for steps: String in STEPS:
+				var m2 := _stepped(a, b, steps, func(d: CameraDirector) -> void: d.follow(CameraDirector.slot(FOLLOW_SLOT)))
+				if FOLLOW_FIELDS.all(func(k: int) -> bool:
+						return absf(m2.f32(CameraDirector.slot(FOLLOW_SLOT) + k) - sb.decode_float(fo + k)) <= TOL):
+					stats.follow_ok += 1
+					break
 	_record_capture(frames)
 	_victory_capture(frames)
 	_mode7_capture(frames)
 	print("director capture: %s; orders %s; modes %s" % [stats, orders, modes])
 	check(stats.pairs > 0, "the capture has showcase steps")
-	check(stats.bad * 20 <= stats.pairs, "at most 5 %% of the showcase steps off (%d of %d)" % [stats.bad, stats.pairs])
-	check(stats.follow_ok * 20 >= stats.follow * 19, "the follow slot (%d of %d)" % [stats.follow_ok, stats.follow])
+	check(stats.bad == 0, "every showcase step equals the game's (%d of %d off)" % [stats.bad, stats.pairs])
+	check(stats.follow_ok == stats.follow, "the follow slot (%d of %d)" % [stats.follow_ok, stats.follow])
 
 
 ## Director mode 7 in the attract bouts (ThrowCamera.showcase_start, AttractDirector.REQUESTS): the request word follows the
 ## schedule (the latest entry of the phase at or before its frame, else the earlier phase's); each start the capture holds
 ## (the showcase's counter back to 0 or 1 in phase 1 / 2) is rebuilt from the last clean sample before it: at counter 0 the slot
 ## (its random goals in FUN_0021c268's ranges) and sub-camera 3 (fresh, alone) as the game holds them, at counter 1 the first
-## step from the game's goals (camera_director2.json: the counter-0 samples read torn, so its four starts are counter 1).
+## step from the game's goals.
 func _mode7_capture(frames: Array) -> void:
 	var so := SHOWCASE_SLOT * CameraDirector.SLOT_STRIDE + CameraDirector.SLOT_OBJ
 	var want_req := 0
 	var known := false
-	var stats := {requests = 0, requests_off = 0, starts = 0, starts_ok = 0}
+	var stats := mode7
 	for i in frames.size():
 		var b: Dictionary = frames[i]
 		if not b.ok:
@@ -268,7 +281,7 @@ func _mode7_capture(frames: Array) -> void:
 				want_req = int(r[1])
 				known = true
 		var req := (b.g5237 as String).hex_decode().decode_s32(CameraDirector.REQUEST & 0xf)
-		if known:
+		if known and int(b.c) > 0:                      # on the reset frame (counter 0) the director's task may not have run yet
 			stats.requests += 1
 			if req != want_req:
 				stats.requests_off += 1
@@ -284,9 +297,14 @@ func _mode7_capture(frames: Array) -> void:
 			j -= 1
 		var a: Dictionary = frames[j]
 		var sa := (a.slots as String).hex_decode()
+		if sa.slice(so, so + 0x40) == sb.slice(so, so + 0x40):
+			continue                                    # the same start again: read before this frame's update
 		if not a.ok or j < i - 2 or (sa.decode_s32(4 * SHOWCASE_SLOT) == CameraDirector.SHOWCASE_TYPE and sa.decode_s32(so) == n - 1):
 			continue                                    # no new start between the two samples
+		if t > 1:
+			continue                                    # the running showcase's own next shot (the free mode's draw, a sub-mode's end)
 		stats.starts += 1
+		stats.phases[ph] = int(stats.phases.get(ph, 0)) + 1
 		var m := _memory(a, b)
 		var d := CameraDirector.new(m)
 		var tc := ThrowCamera.new(d)
@@ -321,7 +339,6 @@ func _mode7_capture(frames: Array) -> void:
 			print("  mode 7 start (frame %d, phase %d, counter %d): %s" % [i, ph, n, errs])
 	print("mode 7 capture: %s" % stats)
 	check(stats.requests > 1000 and stats.requests_off == 0, "the attract's showcase requests follow the schedule")
-	check(stats.starts >= 4 and stats.starts_ok == stats.starts, "mode 7's starts as the game's (%d of %d)" % [stats.starts_ok, stats.starts])
 
 
 ## The slot and camera fields that differ from the next frame (name -> "game / port").
@@ -404,12 +421,10 @@ func _record_capture(frames: Array) -> void:
 			continue
 		pairs += 1
 		var best := {}
-		for n in [1, 2]:
-			var m := _memory(a, b)
-			var d := CameraDirector.new(m)
-			for k in n:
+		for steps: String in STEPS:
+			var m := _stepped(a, b, steps, func(d: CameraDirector) -> void:
 				d.record_step(CameraDirector.slot(RECORD_SLOT))
-				d.camera_step(cam)
+				d.camera_step(cam))
 			var errs := {}
 			if m.s32(CameraDirector.slot(RECORD_SLOT)) != sb.decode_s32(so):
 				errs["slot+0"] = "%d / %d" % [sb.decode_s32(so), m.s32(CameraDirector.slot(RECORD_SLOT))]
@@ -426,7 +441,7 @@ func _record_capture(frames: Array) -> void:
 			print("  record counter %d: %s" % [int(b.c), best])
 	print("record camera: %d of %d steps" % [good, pairs])
 	if pairs > 0:
-		check(good * 20 >= pairs * 19, "the record camera (%d of %d)" % [good, pairs])
+		check(good == pairs, "the record camera (%d of %d)" % [good, pairs])
 	var recs := 0                                    # the victory camera's records (ThrowCamera.VICTORY_RECORDS, mode 10)
 	var rec_bad := 0
 	for a in frames:
@@ -460,13 +475,13 @@ func _victory_capture(frames: Array) -> void:
 			continue
 		var prev := last
 		last = i
-		if b.dir != "0a000000" or prev < 0 or frames[prev].dir == "0a000000":
-			continue
+		if b.dir != "0a000000" or prev < i - 3 or prev < 0 or frames[prev].dir == "0a000000":
+			continue                                    # no start, or no clean sample close to it
 		var a: Dictionary = frames[prev]
 		var nb: Dictionary = frames[i + 1]
-		starts += 1
 		var sb := (b.slots as String).hex_decode()
 		var so := RECORD_SLOT * CameraDirector.SLOT_STRIDE + CameraDirector.SLOT_OBJ
+		starts += 1
 		var cam := int(b.subs[CameraDirector.RECORD_VIEW])
 		var m := _memory(a, b)
 		for at in [ThrowCamera.FADE_OVERRIDE, ThrowCamera.DIRECTOR_MODE]:
@@ -485,14 +500,17 @@ func _victory_capture(frames: Array) -> void:
 		if m.s32(BoutCamera.g(CameraDirector.SLOTS) + 4 * RECORD_SLOT) != sb.decode_s32(4 * RECORD_SLOT):
 			errs["type"] = m.s32(BoutCamera.g(CameraDirector.SLOTS) + 4 * RECORD_SLOT)
 		check(o == CameraDirector.slot(RECORD_SLOT), "victory start: slot 5's object")
+		var stepped := sb.decode_s32(so)                # 1 when the sample was read after the frame's own step
+		for k in stepped:
+			tc.victory_step(o)
 		for k in [0x0, 0x10, 0x18, 0x1c, 0x20]:
 			if m.u32(o + k) != sb.decode_u32(so + k):
 				errs["slot+%x" % k] = "%x / %x" % [sb.decode_u32(so + k), m.u32(o + k)]
 		var want := (b.sub[str(CameraDirector.RECORD_VIEW)] as String).hex_decode()
-		for k in range(0, CameraDirector.CAMERA_SIZE, 4):
+		for k in (CAM_FIELDS if stepped > 0 else range(0, CameraDirector.CAMERA_SIZE, 4)):
 			if k in UNMODELLED_CAMERA_WORDS:
 				continue
-			if m.u32(cam + k) != want.decode_u32(k):
+			if _off(want.decode_float(k), m.f32(cam + k), k in [0x44, 0x124]) if stepped > 0 else m.u32(cam + k) != want.decode_u32(k):
 				errs["cam+%x" % k] = "%08x / %08x" % [want.decode_u32(k), m.u32(cam + k)]
 		for k in b.sub:
 			var w := (b.sub[k] as String).hex_decode().decode_float(0x8c)
@@ -503,7 +521,8 @@ func _victory_capture(frames: Array) -> void:
 		check(errs.is_empty(), "victory start at counter %d equals the game's (%d fields off)" % [int(b.c), errs.size()])
 		if not nb.ok or int(nb.c) != int(b.c) + 1:
 			continue
-		tc.victory_step(o)
+		if stepped == 0:
+			tc.victory_step(o)
 		_add_world(m, nb)
 		tc.victory_step(o)
 		var nsb := (nb.slots as String).hex_decode()
@@ -518,4 +537,4 @@ func _victory_capture(frames: Array) -> void:
 			print("  victory steps at counter %d: %s" % [int(nb.c), step_errs])
 		check(step_errs.is_empty(), "victory camera's first two steps at counter %d (%d fields off)" % [int(nb.c), step_errs.size()])
 	print("victory starts: %d" % starts)
-	check(starts > 0, "the capture has victory starts")
+	victory_starts += starts

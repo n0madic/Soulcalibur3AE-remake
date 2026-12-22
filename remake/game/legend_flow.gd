@@ -171,6 +171,7 @@ func _args() -> void:
 			skip_bouts = true
 		elif a.begins_with("--screenshot="):
 			shot_path = a.trim_prefix("--screenshot=")
+			Pad.unplug(get_viewport())
 		elif a.begins_with("--shot-frames="):
 			shot_frames = a.trim_prefix("--shot-frames=").to_int()
 
@@ -261,7 +262,6 @@ func launch() -> void:
 	b.legend_enter = run.enter[0]
 	b.run = {"battle": run.battle}
 	b.flow = SCENE
-	b.stage_id = at.x
 	b.legend_hud = hud_panel(run)
 	b.legend_need = LoadHelp.need_of(run)
 	b.versus = _versus()

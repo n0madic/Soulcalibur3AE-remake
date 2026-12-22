@@ -160,7 +160,50 @@ class Textures(unittest.TestCase):
 
 
 class Extract(unittest.TestCase):
-    def test_keeps_the_pools_shown_draws_of_types_5_and_9(self):
+    def test_a_gs_sprites_two_ends_are_four_corners(self):
+        # FUN_00112028's packet (the hit's sparks): ST and XYZF2 of the top left and the bottom right corner
+        one = struct.unpack('<I', struct.pack('<f', 1.0))[0]
+        ends = np.array([[0, 0, one, 0], [100, 200, 77 << 4, 0], [one, one, one, 0], [116, 232, 77 << 4, 0]], '<u4')
+        raw = D._rect_corners(np.array([128, 89, 83, 64], '<u4'), ends)
+        self.assertEqual(len(raw), 4 * D.PK_VERTEX)
+        got = [(struct.unpack_from('<2f', raw, o + D.PK_ST), struct.unpack_from('<2I', raw, o + D.PK_XYZ)) for o in range(0, len(raw), D.PK_VERTEX)]
+        self.assertEqual(got, [((0, 0), (100, 200)), ((1, 0), (116, 200)), ((0, 1), (100, 232)), ((1, 1), (116, 232))])
+        self.assertEqual({struct.unpack_from('<4I', raw, o + D.PK_RGBA) for o in range(0, len(raw), D.PK_VERTEX)}, {(128, 89, 83, 64)})
+
+    def test_the_near_fade_is_draw_type_5s_alone(self):
+        rec = sprite(0.5)
+        raw = bytearray(base64.b64decode(rec['records']))
+        raw[D.S_FLAGS] = 4                                        # a float colour
+        struct.pack_into('<4f', raw, D.S_COLOUR, 1, 1, 1, 1)
+        rec['records'] = b64(bytes(raw))
+        header_, one = base64.b64decode(rec['header']), np.eye(4)
+        proj = np.array([[1, 0, 0, 0], [0, 1, 0, 0], [2048, 2048, 1, 1], [0, 0, 0, 0]], float)
+        for typ, alpha in ((5, 0.5), (3, 1.0)):
+            (_, _, _, col, _), = D.sprite_quads(dict(rec, type=typ), header_, one @ proj, proj, (100.0, 1.0, 1.0))
+            self.assertAlmostEqual(float(col[3]), alpha)
+        # a float colour is clamped to 0 .. 255: 0324's embers of alpha -0.05 went out with 0 (state s0324_300)
+        struct.pack_into('<4f', raw, D.S_COLOUR, 3, 1, 1, -0.05)
+        (_, _, _, col, _), = D.sprite_quads(dict(rec, records=b64(bytes(raw)), type=3), header_, one @ proj, proj, (100.0, 1.0, 1.0))
+        np.testing.assert_allclose(col, [255 / 128, 1, 1, 0])
+
+    def test_a_sprite_off_the_gs_coordinates_is_not_drawn(self):
+        # 0291's and 0298's fireflies beside the eye: a corner past 4095 (or below 0) and the game sends no packet
+        rec, header_ = sprite(0.5), base64.b64decode(sprite(0.5)['header'])
+        proj = np.array([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 1], [0, 0, 0, 0]], float)
+        n = lambda x: len(D.sprite_quads(rec, header_, np.eye(4) @ (proj + np.array([[0] * 4] * 2 + [[x, 2048, 0, 0], [0] * 4])),   # noqa: E731
+                                         proj, (100.0, 1.0, 1.0)))
+        self.assertEqual([n(x) for x in (2048, D.GUARD - 1, 1)], [1, 0, 0])
+
+    def test_a_quad_of_a_ribbons_size_is_no_ribbon(self):
+        # state s0660_900: a quad emitter's 34 vertices were rebuilt as a ribbon of k 0
+        from sprite_capture import CODE_SHIFT, KINDS
+        code = {k: a for a, k in KINDS.items()}
+        for kind in ('quad', 'streak', 'burst'):
+            ee = bytearray(0x1000)
+            struct.pack_into('<I', ee, 0x100 + D.T_UPDATE, code[kind] + CODE_SHIFT['B03'])
+            self.assertIsNone(D.ribbon_of(bytes(ee), 0x100, 34, {0x100: {}}))     # an array it does not even read
+
+    def test_keeps_the_pools_shown_draws_of_types_3_5_and_9(self):
         ee = memory()
         struct.pack_into('<I', ee, addrs('B03')['manager'], MANAGER)
         base = (MANAGER + 0x1af) & ~0xf
@@ -173,7 +216,7 @@ class Extract(unittest.TestCase):
         sprite[D.S_SHOWN] = 1
         ee[recs + 0x1000:recs + 0x1000 + D.SPRITE] = sprite
         for i, (flags, count, r, shown) in enumerate(((0x309, 3, recs, 1), (0x305, 1, recs + 0x1000, 1), (0x302, 3, recs, 1),
-                                                      (0x309, 3, recs, 0), (0x309, 0, recs, 1))):
+                                                      (0x309, 3, recs, 0), (0x309, 0, recs, 1), (0x303, 1, recs + 0x1000, 1))):
             t = base + i * 0x190
             struct.pack_into('<H', ee, t + D.T_FLAGS, flags)
             h = header(D.SET_TEXTURE, SET, 1, count, r)
@@ -187,11 +230,13 @@ class Extract(unittest.TestCase):
         struct.pack_into('<f', ee, base + D.W_TOTAL, 10.0)
         out = D.extract(bytes(ee))
         self.assertEqual(out['fx_set'], SET)
-        self.assertEqual([(r['type'], r['texture']) for r in out['tasks']], [(9, ['fx', 1, 0]), (5, ['fx', 1, 0])])
+        self.assertEqual([(r['type'], r['texture']) for r in out['tasks']], [(9, ['fx', 1, 0]), (5, ['fx', 1, 0]), (3, ['fx', 1, 0])])
         self.assertEqual((out['tasks'][0]['piece']['left'], round(out['tasks'][0]['piece']['radius'], 4),
                           out['tasks'][0]['piece']['total']), (6.0, 1.95, 10.0))
         self.assertNotIn('piece', out['tasks'][1])
         self.assertEqual(len(base64.b64decode(out['tasks'][0]['records'])), 3 * D.VERTEX)
+        self.assertEqual((out['clipped'], out['lines'], out['packets'], out['sprites']), ([], [], [], []))
+        self.assertEqual([(e['addr'], e['kind']) for e in out['commands']], [(base, 'flame_up')])    # 6001's pieces have the wave's class
         self.assertEqual(len(base64.b64decode(out['tasks'][1]['table'])), 2 * D.UV_ENTRY)   # entries 0 .. the last used
 
 
@@ -445,6 +490,21 @@ class RewindRibbon(unittest.TestCase):
         self.assertLess(max(abs(a - b) for a, b in zip(got['oldest'][1], lost[1])), 0.05)
         self.assertEqual(np.abs(D._drawn_xyz(D.projected(got, hdr, vp, proj), cut, 'cell')).max(), 0.0)
 
+
+class SpriteMoved(unittest.TestCase):
+    def test_a_record_placed_anew_after_its_draw(self):
+        # the draw writes each record's w into the offset's w; state s0202_300's record 2 held 6.361 at a place of w 7.93
+        def rec(place: float, saved: float) -> dict:
+            b = bytearray(2 * D.SPRITE)
+            struct.pack_into('<4f', b, D.SPRITE, 0.0, 0.0, place, 1.0)
+            struct.pack_into('<4f', b, D.SPRITE + D.S_OFFSET, 0.0, 0.0, 1.0, saved)
+            return dict(records=base64.b64encode(bytes(b)).decode())
+        vp = np.eye(4)
+        vp[2, 3], vp[3, 3] = 1.0, 0.0                   # w = z
+        self.assertFalse(D.sprite_moved(rec(4.0, 5.0), 1, vp))
+        self.assertTrue(D.sprite_moved(rec(4.0, 4.0), 1, vp))
+
+
 class RewindTrail(unittest.TestCase):
     """The weapon trails: a frame back from the master and its sampler's rings (draw_records.rewind_trail)."""
 
@@ -488,6 +548,16 @@ class RewindTrail(unittest.TestCase):
         self.assertEqual(len(some(D.trail_candidates(self.trail(14, 5.0, points=14), 1.0))), 2)
         self.assertEqual(len(some(D.trail_candidates(self.trail(5, 3.0), 1.0))), 1)
 
+    def test_a_held_time_runs_on(self):
+        # the eye ribbons (flags 0x10, time 5): no time is taken off, so even a time of 0.5 was as much the frame before
+        rec = self.trail(5, 0.5)
+        rec['trail']['flags'] = D.TRAIL_HOLD
+        self.assertEqual([D.trail_start(dict(rec['trail'], flags=f), 1.0) for f in (0, D.TRAIL_HOLD)], [1.5, 0.5])
+        then = base64.b64decode(some(D.rewind_trail(rec, 1.0))['records'])
+        self.assertEqual(len(then) // D.VERTEX, 2 * len(D.trail_band(rec['trail'], 4, 4)[1]))
+        rec['trail'].update(n=10)
+        self.assertEqual(len(some(D.trail_candidates(rec, 1.0))), 3)
+
     def test_frozen_after_its_time_keeps_its_band_and_head(self):
         # states 798 / 891: flags 8, time -3, the master's head 3 slots behind its sampler's (the band is not rebuilt)
         rec = self.trail(10, -3.0)
@@ -501,6 +571,23 @@ class RewindTrail(unittest.TestCase):
             # each vertex's alpha times (0.5 - 2 fade) / (0.5 - fade)
             self.assertAlmostEqual(D.f32(back, o + D.V_COLOUR + 12), D.f32(vs, o + D.V_COLOUR + 12) * (0.5 + 2 / 14) / (0.5 + 1 / 14),
                                    places=5)
+
+    def test_a_natural_trail_runs_through_its_points(self):
+        """Command 1024 (flags 1).  Regression: rebuilt as a B-spline, 166 vertices for the 128 of state s0250_300."""
+        rec = self.trail(10, 0.0)
+        tr = dict(rec['trail'], flags=D.TRAIL_NATURAL)
+        b, a = D.trail_band(tr, 3, 10)
+        self.assertEqual(len(a), 7 * 9 + 1)                             # 7 points a segment and the last
+        for k in range(10):
+            tip, base = (np.array(tr[w][3 + k]) for w in ('tips', 'bases'))
+            self.assertTrue(np.allclose(a[7 * k if k < 9 else 63], tip, atol=1e-6))
+            self.assertTrue(np.allclose(b[7 * k if k < 9 else 63], tip + (base - tip) * (1 - (k / 9) ** 3), atol=1e-6))
+        # half way between: the natural cubic's value on y = 1, 0, 0 (second derivative M1 = 1.5: y = 0.5 - 1.5 / 16)
+        mid = D.natural_spline([[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]], 1)
+        self.assertTrue(np.allclose([p[1] for p in mid], [1.0, 0.5 - 1.5 / 16, 0.0, -1.5 / 16, 0.0]))
+        rec = dict(rec, trail=dict(tr, time=-3.0, n=4), records=base64.b64encode(strip_records(*D.trail_band(tr, 3, 4), (1, 1, 1, 0.5))).decode())
+        then = base64.b64decode(some(D.rewind_trail(rec, 1.0))['records'])
+        self.assertEqual(len(then) // D.VERTEX, 2 * len(D.trail_band(tr, 4, 6)[1]))
 
     def test_a_ribbon_widens_over_its_lead_and_narrows_to_its_tail(self):
         # FUN_00217548 on a straight curve along x (camera frame = world): half widths 0, w / k .. w over the k points below
@@ -538,6 +625,32 @@ class RewindTrail(unittest.TestCase):
         self.assertIsNone(D.rewind_trail(rec, 1.0))
 
 
+class Section2(unittest.TestCase):
+    """A section-2 triangle lies in the slot of the mean of its vertices' 1 / w, the last linked first."""
+
+    def test_the_slots_and_the_order_in_them(self):
+        lo, hi, top = 0x1000, 0x1000 + 16 * D.OT_SLOTS, 0x40000
+        ee = bytearray(top)
+        for s in range(D.OT_SLOTS):
+            struct.pack_into('<4I', ee, lo + 16 * s, D.DMA_NEXT << 28, lo + 16 * (s + 1), 0, 0)
+        linked = []
+        for ws in ((2.0, 2.0, 2.0), (4.0, 4.0, 4.0), (2.0, 2.0, 2.0), (0.05, 0.05, 0.05)):
+            top -= 16 * 12
+            key = sum(1 / w for w in ws) / 3
+            slot = int(min(0.12 * key, 1.0) * 8168)
+            head = lo + 16 * slot + 4
+            struct.pack_into('<4I', ee, top, D.DMA_REF << 28 | 3, 0x100, 0, 0)                          # the descriptor's state
+            struct.pack_into('<4I', ee, top + 16, D.DMA_NEXT << 28 | 10, D.u32(ee, head), 0, 0)
+            struct.pack_into('<4I', ee, top + 32, 0x8001, 0x30000000 | 1 << 14 | D.SECTION2_PRIM << 15, 0x412, 0)
+            for k, w in enumerate(ws):
+                struct.pack_into('<4f', ee, top + 48 + 48 * k, 0.0, 0.0, 1 / w, 1.0)
+            struct.pack_into('<I', ee, head, top)
+            linked.append((slot, top + 16))
+        got = D.section2_triangles(bytes(ee), (lo, hi))
+        self.assertEqual([(s, a) for s, _, a in got], [linked[1], linked[2], linked[0], linked[3]])
+        self.assertEqual([w for _, w, _ in got], [245, 490, 490, 8168])
+
+
 class StateStrips(unittest.TestCase):
     """SC3_DRAW_STATES=<extract json>[,...] (tools/state_capture.py extract): every ribbon and trail draw of the states
     rebuilt from their particles / master and sampler (ribbon_strip, trail_band) equals the game's records."""
@@ -572,7 +685,11 @@ class StateStrips(unittest.TestCase):
                 else:
                     continue
                 self.assertEqual(len(want), len(got), '%s task 0x%x' % (path, rec['task']))
-                self.assertLess(float(np.abs(np.array(want, np.float64) - got).max()), 2e-6, '%s task 0x%x' % (path, rec['task']))
+                if not len(got):
+                    continue
+                # two units of the last place at the strip's farthest coordinate: 0564's fighter 40 m under the ship is 7.6e-6 off
+                tol = max(2e-6, 2.0 * float(np.spacing(np.float32(np.abs(got).max()))))
+                self.assertLessEqual(float(np.abs(np.array(want, np.float64) - got).max()), tol, '%s task 0x%x' % (path, rec['task']))
                 n += 1
         print('strips rebuilt: %d' % n)
         self.assertGreater(n, 0)
@@ -609,6 +726,9 @@ class StateStrips(unittest.TestCase):
         for path in os.environ['SC3_DRAW_STATES'].split(','):
             with open(path) as f:
                 data = json.load(f)
+            if ((data.get('stage_nodes') or {}).get('picture') or {}).get('camera_lost'):
+                left['state (its picture\'s camera lost)'] += 1        # neither the buffers nor the packets hold it (no state of the 58)
+                continue
             (view, own), proj, dt = D.picture_camera(data), D._rows(data['proj']), data.get('dt', 1.0)
             strips = [D.strip_vertices(st) for st in data['draws']['picture']]
             used: set[int] = set()
@@ -668,11 +788,27 @@ class StateStrips(unittest.TestCase):
         self.assertGreater(sum(checked.values()), 0)
 
     @unittest.skipUnless(os.environ.get('SC3_DRAW_STATES'), 'set SC3_DRAW_STATES')
+    def test_every_section_2_triangle_is_in_its_slot(self):
+        n = 0
+        for path in os.environ['SC3_DRAW_STATES'].split(','):
+            state = os.path.splitext(path)[0] + '.p2s'
+            state = state if os.path.exists(state) else os.path.join(os.path.dirname(path), 'st', os.path.basename(state))
+            if not os.path.exists(state):
+                continue
+            ee = S.members(state)['eeMemory.bin']
+            q = np.frombuffer(ee[:len(ee) // 16 * 16], '<u4').reshape(-1, 4)
+            for table in D._ordering_tables(q):
+                tris = D.section2_triangles(ee, table)
+                n += len(tris)
+                self.assertEqual([t for t in tris if t[0] != t[1]], [], path)
+        print(f'section-2 triangles in their slots: {n}')
+
+    @unittest.skipUnless(os.environ.get('SC3_DRAW_STATES'), 'set SC3_DRAW_STATES')
     def test_the_newest_sprite_packets_are_the_records(self):
         """Every shown sprite record (sprite_quads through the effects' camera) is one of the newest frame's sprite packets
         (picture_strips(newest)) and every such packet a record's: corners within the ftoi4 step, GS Z within 1, the colour
         bytes and UV equal, the alpha the header's (context 2)."""
-        checked = 0
+        checked = moved = 0
         for path in os.environ['SC3_DRAW_STATES'].split(','):
             with open(path) as f:
                 data = json.load(f)
@@ -685,7 +821,7 @@ class StateStrips(unittest.TestCase):
             pk = [D.strip_vertices(st) for st in packets]
             used: set[int] = set()
             for rec in data['draws']['tasks']:
-                if rec['type'] != 5:
+                if rec['type'] not in D.WORLD_SPRITES:
                     continue
                 header = base64.b64decode(rec['header'])
                 for k, corners, uvs, col, depth in D.sprite_quads(rec, header, vp, proj, focal):
@@ -693,12 +829,16 @@ class StateStrips(unittest.TestCase):
                         max(abs(c[0] - p[0][0]), abs(c[1] - p[0][1])) <= XY_STEP and abs(depth - p[0][2]) <= 1
                         and np.abs(np.floor(col * D.COLOUR_ONE) / D.COLOUR_ONE - p[2]).max() < 1.5 / D.COLOUR_ONE
                         for c, p in zip(corners, st))), None)
+                    if hit is None and D.sprite_moved(rec, k, vp):
+                        moved += 1                      # started anew after the frame's draws (a spark, 0202's drops)
+                        continue
                     if hit is None:
                         self.fail('%s task 0x%x record %d' % (path, rec['task'], k))
                     used.add(hit)
                     checked += 1
-            self.assertEqual(len(used), len(pk), '%s: sprite packets without a record' % path)
-        print('newest sprite packets = the records:', checked)
+            if not data['draws']['others']:             # a lens flare's sprites go out in the same packets
+                self.assertEqual(len(used), len(pk), '%s: sprite packets without a record' % path)
+        print('newest sprite packets = the records:', checked, 'started anew since:', moved)
         self.assertGreater(checked, 0)
 
 
@@ -1002,6 +1142,35 @@ class PictureStrips(unittest.TestCase):
         self.assertIsNone(D.picture_strips(bytes(ee), SET))
         self.assertIsNone(D.picture_strips(bytes(memory()), SET))
 
+    def test_the_newest_tables_clipped_strips_and_lines(self):
+        ee = memory()
+        ordering_table(ee, OT_NEW)
+        at = 0x680000                               # FUN_00113f40's: a ref to the texture, the ALPHA_2 alone, four vertices, two killed
+        struct.pack_into('<IIQ', ee, at, D.DMA_REF << 28 | 4, BLOCK, 0)
+        struct.pack_into('<IIQ', ee, at + 0x10, D.CNT2, 0, 0)
+        struct.pack_into('<IIQ', ee, at + 0x20, 1, 0x10000000, 0xe)
+        struct.pack_into('<QQ', ee, at + 0x30, 0x42, D.R_ALPHA_2)
+        struct.pack_into('<IIQ', ee, at + 0x40, D.DMA_NEXT << 28 | 13, OT_NEW + 16 * 6, 0)
+        struct.pack_into('<IIQ', ee, at + 0x50, 4, 3 << 28 | 0x25d << 15, D.PACKED_REGS)
+        for k, killed in enumerate((0, 0, 0, 1)):
+            struct.pack_into('<I', ee, at + 0x60 + 0x30 * k + 0x2c, D.ADC_BIT * killed)
+        struct.pack_into('<I', ee, OT_NEW + 16 * 5 + 4, at)
+        line = 0x690000                             # FUN_00121d50's
+        struct.pack_into('<IIQ', ee, line, D.DMA_NEXT << 28 | 6, OT_NEW + 16 * 9, 0)
+        struct.pack_into('<QQ', ee, line + 0x10, *D.LINE_TAG)
+        struct.pack_into('<QQ', ee, line + 0x20, 0x44, D.R_ALPHA_2)
+        struct.pack_into('<4I', ee, line + 0x30, 255, 255, 255, 98)
+        struct.pack_into('<4I', ee, line + 0x40, 0x7000, 0x7800, 1, 0)
+        struct.pack_into('<4I', ee, line + 0x50, 0, 127, 255, 0)
+        struct.pack_into('<4I', ee, line + 0x60, 0x7010, 0x7820, 1, 0)
+        struct.pack_into('<I', ee, OT_NEW + 16 * 8 + 4, line)
+        ee[0x6a0000:0x6a0070] = ee[line:line + 0x70]                                     # an older frame's, linked no more
+        self.assertEqual(D.newest_clipped(bytes(ee), SET), [dict(slot=5, prim=0x25d, alpha=0x42, texture=['fx', 1, 0], triangles=1)])
+        x, y = D.XY_OFFSET
+        self.assertEqual(D.newest_lines(bytes(ee)), [dict(slot=8, alpha=0x44, ends=[
+            [0x700 - x, 0x780 - y, [255, 255, 255, 98]], [0x701 - x, 0x782 - y, [0, 127, 255, 0]]])])
+        self.assertEqual((D.newest_clipped(bytes(memory()), SET), D.newest_lines(bytes(memory()))), ([], []))
+
     def test_the_reset_tables_sprites_are_the_pictures(self):
         ee = memory()
         ordering_table(ee, OT_NEW)
@@ -1168,6 +1337,14 @@ class Raster(unittest.TestCase):
         strip = [vertex(-0.5, 0.5, 5), vertex(0.5, 0.5, 5), vertex(-0.5, -0.5, 5, adc=1), vertex(0.5, -0.5, 5)]
         _, _, counts = D.picture(state([triangles(strip, 0)]), {})
         self.assertEqual(counts['triangles'], 1)   # its own ADC kills only that kick
+        # a fan about a vertex outside it goes on from its third triangle, about the vertex wrapped in 16 bits: 4096 pixels off
+        fan = triangles([vertex(18.0, 0, 5), vertex(0.5, 0, 5), vertex(0, 0.5, 5), vertex(-0.5, 0, 5)], 0x0d)
+        _, change, counts = D.picture(state([fan]), {})
+        self.assertEqual(counts['triangles'], 1)
+        self.assertGreater(change[224 - 20, 320 + 100], 200)
+        self.assertEqual(change[224 - 20, 320 - 100], 0)
+        fan = triangles([vertex(0, 0, -5), vertex(0.5, 0, 5), vertex(0, 0.5, 5), vertex(-0.5, 0, 5)], 0x0d)
+        self.assertEqual(D.picture(state([fan]), {})[2]['triangles'], 0)       # behind the eye the game computes no point
 
     def test_sprite_size_turn_and_colour(self):
         task = sprite(10)

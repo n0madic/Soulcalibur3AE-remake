@@ -25,6 +25,11 @@ const STAGE_MOVER := "res://assets/stage_0074.glb"
 const MOVER_T := [0.008333333767950535, 0.03749999776482582]
 const MOVER_POS := [Vector3(0.119, 0.0, -0.026), Vector3(0.964, 0.0, -0.215)]
 const POS_EPS := 0.0006
+## The game's eye in a Standard run's stage intros [C capture track_intro1.json]: {the track's frames played: the eye}.  The track of
+## 0040 and 0250 turns with the stage's instance motion, whose task has run 7 frames before the track's first.
+const INTRO_EYES := {"res://assets/stage_0040.glb": {2: Vector3(-5.9523, 1.0981, 3.0673), 101: Vector3(-5.0787, 1.7728, 7.4497), 359: Vector3(2.6517, 2.2199, 8.0329)},
+		"res://assets/stage_0250.glb": {2: Vector3(-2.9852, 0.9432, -6.9082), 101: Vector3(-6.0518, 0.7696, 1.8198), 359: Vector3(-0.5838, 1.7617, 6.9948)}}
+const EYE_EPS := 0.0002
 
 var failures := 0
 
@@ -52,6 +57,11 @@ func _run() -> void:
 		else:
 			print("mover check skipped (run make import)")
 		await _wind_root()
+		for stage in INTRO_EYES:
+			if FileAccess.file_exists(stage):
+				await _intro_eyes(stage)
+			else:
+				print("intro check on %s skipped (run make import)" % stage)
 	var abyss := EnbuDemo.files(ABYSS)
 	if not abyss.is_empty() and FileAccess.file_exists(abyss.fighter) and FileAccess.file_exists(abyss.stage):
 		await _flow_clock(_demo_piece(ABYSS), false)
@@ -204,6 +214,35 @@ func _check_mover(w: BoutViewer, i: int, at: String) -> void:
 	var pos: Vector3 = (w.stage_anim.mem.get(int(mv.target), Transform3D.IDENTITY) as Transform3D).origin
 	check(float(mv.t) == StageAnim.f32(MOVER_T[i]) and pos.distance_to(MOVER_POS[i]) < POS_EPS,   # the float32 the game read
 			"0074's mover after %s: t %.9f at %s, the game's %.9f at %s" % [at, mv.t, pos, MOVER_T[i], MOVER_POS[i]])
+
+
+## The stage intro on a moving stage: the camera goes with the surroundings (ThrowCamera.scene_inverse), in step with the stage's
+## tasks since its load.  Regression: the port's track stood in the world, up to 3.3 m off on 0040.
+func _intro_eyes(stage: String) -> void:
+	BoutViewer.next_bout = BoutHarness.flow_bout(stage, GameFlow.MODE_STANDARD, 0, [true, false])
+	var w: BoutViewer = load("res://viewer/viewer.gd").new()
+	root.add_child(w)
+	w.set_process(false)
+	var n := 0
+	while w.bout.round.phase() != 6 and n < LOAD_FRAMES:
+		_frame(w)
+		n += 1
+	check(w.bout.round.phase() == 6, "%s: a Standard bout's load ends in the stage intro" % stage)
+	var want: Dictionary = INTRO_EYES[stage]
+	var played := 0
+	while played < 359 and w.bout.round.phase() == 6 and n < 2 * LOAD_FRAMES:
+		if w.cameras.start_slot != 0 and w.cameras.start_cam == 6:
+			played = int(w.bout.m.f32(w.cameras.start_slot + 4))
+			if want.has(played):
+				var eye := CameraBlend.transform(w.bout.m, BoutCameras.DIRECTOR_AT).origin
+				check(eye.distance_to(want[played]) < EYE_EPS, "%s: the intro's eye after %d frames %s, the game's %s" % [
+						stage, played, eye, want[played]])
+		_frame(w)
+		n += 1
+	check(played == 359, "%s: the intro runs (%d frames)" % [stage, played])
+	check(await BoutHarness.drain_sounds(self, w), "%s: the bout's sounds let go" % stage)
+	w.queue_free()
+	await process_frame
 
 
 ## The arcade's one wind root through a flow bout's load: the bout blows the root the scene before left (its emitters and its

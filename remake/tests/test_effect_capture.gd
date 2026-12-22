@@ -19,6 +19,7 @@ extends SceneTree
 const SERIAL := 0x34
 const UPDATE := 0x14
 const LIGHT_UPDATE := 0x204c48         # FUN_00204c48 (B03): its vtable is the tasks' shared base, so the update tells a light
+const TASK_FREE := 0x7fffffff            # the serial of a task given back
 const MESSAGE := 0x28
 const LEFT := 0x2c
 const DATA_PTR := 0x5c
@@ -94,7 +95,7 @@ func _initialize() -> void:
 			var b: Array = fx[i + 1].get(key, [])
 			match a[0]:
 				"light":
-					_light(a[1], b[1] if b else PackedByteArray(), frames[i], frames[i + 1])
+					_light(a[1], b[1] if b else PackedByteArray(), frames[i], frames[i + 1], _replaced(a[1], fx[i + 1]))
 				"wave_up", "wave_down":
 					if b:
 						_piece(a, b, _most(frames[i], frames[i + 1]))
@@ -219,10 +220,34 @@ static func _dim_of(b: PackedByteArray, o: int) -> PackedFloat32Array:
 	return d
 
 
-## One effect light from frame a's task bytes, stepped until its clock matches frame b's (or it ends).
-func _light(ta: PackedByteArray, tb: PackedByteArray, fa: Dictionary, fb: Dictionary) -> void:
+## Whether a later one-a-side light of the same fighter is among a frame's effects `by`: FUN_00204700 fades the old one as it makes it.
+static func _replaced(ta: PackedByteArray, by: Dictionary) -> bool:
+	if ta.decode_s32(L_ONE) == 0 or ta.decode_u32(L_OWNER) == 0:
+		return false
+	for key in by:
+		var t: PackedByteArray = by[key][1]
+		if by[key][0] == "light" and t.decode_s32(L_ONE) != 0 and t.decode_u32(L_OWNER) == ta.decode_u32(L_OWNER) \
+				and t.decode_u32(SERIAL) > ta.decode_u32(SERIAL) and t.decode_u32(SERIAL) < TASK_FREE:
+			return true
+	return false
+
+
+## One effect light from frame a's task bytes, stepped until its clock matches frame b's (or it ends); `replaced`: the frame b read may
+## lie between its fade (EffectLights.fade) and its last update.
+func _light(ta: PackedByteArray, tb: PackedByteArray, fa: Dictionary, fb: Dictionary, replaced: bool) -> void:
 	if ta.decode_s32(MESSAGE) == 1:
 		return
+	if replaced and not tb.is_empty() and tb.decode_float(L_RATE) == 0.0 and (ta.decode_float(L_RATE) != 0.0 or ta.decode_s32(L_LIFE) >= 0):
+		for k in _most(fa, fb) + 1:
+			var r := _light_run(ta, k, fa, fb)
+			var t: EffectLights.Light = r[0]
+			if t.ended:
+				break
+			EffectLights.fade(t)
+			if f32(t.level) == tb.decode_float(L_LEVEL) and t.life == tb.decode_s32(L_LIFE) and t.rate == 0.0 \
+					and (r[1] as PackedByteArray).decode_float(0x44) == tb.decode_float(OBJECT + 0x44):
+				_count("light faded by the fighter's next one ok")
+				return
 	var n := 0
 	var port: Array = []
 	var most := _most(fa, fb)

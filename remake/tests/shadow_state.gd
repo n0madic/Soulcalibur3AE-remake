@@ -13,7 +13,8 @@ var sv := ShadowVolumes.new()
 var pairs := []                           # [{g: the instance (inst), o: ShadowVolumes.Sdw}]
 var unmatched := []                       # instances without a volume of the port's build
 var ev: PackedByteArray
-var depth: Vector4
+var depth: Vector4                        # the camera depth of `step_to` (`depth_at`)
+var tasks := {}                           # task address -> its pair
 
 
 ## The state's volumes (null without a shadow block).
@@ -37,7 +38,7 @@ static func of(state: Dictionary) -> ShadowState:
 		st.sv.dirs[side] = Vector4(dirs.decode_float(16 * side), dirs.decode_float(16 * side + 4), dirs.decode_float(16 * side + 8),
 				dirs.decode_float(16 * side + 12))
 	st.ev = Marshalls.base64_to_raw(state.eval)
-	st.depth = depth_of(Marshalls.base64_to_raw(state.view), Marshalls.base64_to_raw(state.proj))
+	st.depth = st.depth_at(0)
 	var used := [{}, {}]
 	for it in sh.sdw:
 		var g := inst(Marshalls.base64_to_raw(it.inst))
@@ -47,7 +48,13 @@ static func of(state: Dictionary) -> ShadowState:
 			continue
 		used[g.side][o] = true
 		st.pairs.append({g = g, o = o})
+		st.tasks[int(it.task)] = st.pairs[-1]
 	return st
+
+
+## The port's volume of the one pair `p`'s goes with (its task's +0xd8), null without.
+func owner_of(p: Dictionary) -> ShadowVolumes.Sdw:
+	return tasks[p.g.owner].o if tasks.has(p.g.owner) else null
 
 
 static func v3(b: PackedByteArray, o: int) -> Vector3:
@@ -65,7 +72,7 @@ static func inst(b: PackedByteArray) -> Dictionary:
 			side = b[0x67], weapon = b[0x68] & 0x10 != 0, kind = b[0x69], flipped = b[0x6a] != 0, ref_b = b[0x6b],
 			ref_c = b[0x6c], ref_d = b[0x6d], far = b[0x6f] != 0, f70 = b.decode_float(0x70), f74 = b.decode_float(0x74),
 			f78 = b.decode_float(0x78), reach = b.decode_float(0x7c), fade = b.decode_float(0x90), row0 = v3(b, 0xa0),
-			matrix = mat(b, 0xf0), gs = b.decode_float(0x2c)}
+			matrix = mat(b, 0xf0), gs = b.decode_float(0x2c), owner = b.decode_u32(0x88)}
 
 
 static func _match(objs: Array, g: Dictionary, used: Dictionary) -> ShadowVolumes.Sdw:
@@ -80,9 +87,15 @@ static func _match(objs: Array, g: Dictionary, used: Dictionary) -> ShadowVolume
 	return best
 
 
-## The depth column (column 3 of view x projection, row vectors) of a camera buffer's view / projection (the render context's
-## +0x44c / +0x454): the volumes' camera depth.  Not the product +0x448 points at: in a state saved before the update's camera
-## that one is two frames old (798's pushed weapon volume sits 0.0191 nearer on the newer one, as the game's matrix shows).
+## The camera depth of the frame `age` frames before the newest: the newest frame's volumes were built on its own camera, the
+## effects' one of the extract (`fx_camera`: every drawn volume of the 42 states of 2026-12-22 equals), the picture's frame's on
+## the picture's.  Regression: the newest frame's stood on the picture's camera, up to 1.1 m off where the camera cuts them.
+func depth_at(age: int) -> Vector4:
+	var cam: Dictionary = data.get("fx_camera", data) if age == 0 else data
+	return depth_of(Marshalls.base64_to_raw(cam.view), Marshalls.base64_to_raw(cam.proj))
+
+
+## The depth column (column 3 of view x projection, row vectors) of a camera buffer's view / projection.
 static func depth_of(view: PackedByteArray, proj: PackedByteArray) -> Vector4:
 	var c := Vector4.ZERO
 	for i in 4:
@@ -120,6 +133,9 @@ func restore(p: Dictionary, s: float, row0: Vector3, fade: float) -> void:
 	o.row0 = row0
 	o.flipped = p.g.flipped
 	o.fade = fade
+	if o.owner and tasks.has(p.g.owner):             # as the saved frame left the one it goes with [L: for the frames before too]
+		o.owner.drawn = tasks[p.g.owner].g.drawn
+		o.owner.dropped = float(tasks[p.g.owner].g.gs) < 0.0
 
 
 ## The saved instance's eased values: those its last step ended with.
@@ -169,6 +185,7 @@ func volumes(age: int) -> Array:
 		var post := saved(p)
 		var r := {}
 		for k in age + 1:
+			depth = depth_at(k)
 			r = step_to(p, slots(p.g.side, k), post)
 			post = r.pre
 		if r.drawn:

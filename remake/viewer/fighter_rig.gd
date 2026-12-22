@@ -49,12 +49,12 @@ var face_layers_off := false              # FacePose without FaceCtl's expressio
 var swing: SwingSystem = null             # the spring bones
 var swing_bones := {}                     # engine bone -> Skeleton3D bone
 var swing_mats: Array = []                # engine bone -> world matrix this frame
-var light: FighterLight = null            # the materials' VU1 lighting (bind_light), or under --light=off their op-8 UV animations
-										  #   alone (bind_unlit)
+var light: FighterLight = null            # the materials' VU1 lighting (bind_light)
 var env: StageTex = null                  # the fighter's and weapon's env passes (bind_env)
 var face_pose: FacePose = null            # the face bones and eyes (setup_controls)
 var hand_bones := {}                      # engine finger bone -> Skeleton3D bone
 var mech: WeaponMech = null
+var spins: Array = []                     # the joints that turn draws of the model (extras.sc3_spin): [{bone, speed, angle}]
 
 
 ## The fighter glb at `fighter_path` under `parent`, with the clips of `motions_path` and the weapon glb `weapon_path` (default: the
@@ -75,6 +75,7 @@ func _init(fighter_path := "", motions_path := "", parent: Node = null, ik_off :
 	var froot: Node = node if node.has_meta("extras") else node.find_child("fighter", true, false)
 	extras = froot.get_meta("extras", {}) if froot else {}
 	helpers = HelperBones.of(extras, skeleton)
+	spins = spins_of(extras, skeleton)
 	var motions := (load(motions_path) as PackedScene).instantiate()
 	lib = (motions.find_child("AnimationPlayer", true, false) as AnimationPlayer).get_animation_library(&"")   # read only: shared
 	var mroot: Node = motions if motions.has_meta("extras") else motions.find_child("fighter", true, false)
@@ -89,6 +90,30 @@ func _init(fighter_path := "", motions_path := "", parent: Node = null, ik_off :
 	motions.free()
 	if not ik_off:
 		_setup_ik()
+
+
+## The joints of `ex` = the fighter root's extras that turn draws of the model (`sc3_spin`, tools/sc3_gltf.py `spin_joints`:
+## Yoshimitsu's gears): a child joint per bone and matrix channel of the modifier op 0x41 (docs/formats/model.md 3.2).
+static func spins_of(ex: Dictionary, sk: Skeleton3D) -> Array:
+	var out := []
+	for e in ex.get("sc3_spin", []):
+		out.append({bone = sk.find_bone(String(e.bone)), speed = float(e.speed), angle = float(e.angle)})
+	return out
+
+
+## One drawn frame of the model's own animations: the materials' (FighterLight.step) and the turning joints (record 4: the frame
+## draws the stepped angle, a rotation about y in the bone's frame).
+func step_model(dt: float) -> void:
+	if light:
+		light.step(dt)
+	for s in spins:
+		s.angle = StageAnim.spin_angle(s.angle, s.speed, dt)
+	_turn_spins()
+
+
+func _turn_spins() -> void:
+	for s in spins:
+		skeleton.set_bone_pose_rotation(s.bone, StageAnim.rot_y(s.angle).get_rotation_quaternion())
 
 
 ## FUN_001e1c20's draw flags on the fighter scene `node`: the body's meshes drawn while `body` (+0x2334), the weapon's
@@ -318,19 +343,13 @@ func bind_light() -> bool:
 		return false
 	light = FighterLight.new()
 	light.bind(node, ops, side)
+	TableSort.bind(node, ops, extras.get("sc3_env", []))
 	return true
 
 
-## The materials in Godot's own shading (the viewer's --light=off, FighterLight.unlit): `light` holds their op-8 UV animations,
-## which the viewer steps as the lit ones (FighterLight.step_uv), and no lit material.
-func bind_unlit() -> void:
-	light = FighterLight.new()
-	light.unlit(node, light_ops())
-
-
-## The fighter's and weapon's env passes (env_passes); false without any.  `linear`: under --light=off (StageTex.linear).
-func bind_env(linear := false) -> bool:
-	env = env_passes(node, extras, side, linear)
+## The fighter's and weapon's env passes (env_passes); false without any.
+func bind_env() -> bool:
+	env = env_passes(node, extras, side)
 	return env != null
 
 
@@ -341,11 +360,11 @@ func bind_env(linear := false) -> bool:
 ## black patches on the metal of the select's previews and the viewer's P2).  The blended passes (additive, Cd x As) take their
 ## section's render priority (FighterLight.priority) for the fighter of side `side` (0 = P1); the weapon's are named
 ## `weapon_env_..` (tools/sc3_gltf.py env_materials).
-static func env_passes(root: Node, ex: Dictionary, side := 0, linear := false) -> StageTex:
+static func env_passes(root: Node, ex: Dictionary, side := 0) -> StageTex:
 	var e: Array = ex.get("sc3_env", [])
 	if e.is_empty():
 		return null
-	var t := StageTex.new({"env": e}, linear)
+	var t := StageTex.new({"env": e})
 	StageMips.apply_ops(root, ex.get("sc3_light", {}).get("materials", {}))   # the passes' base level as FighterLight draws it
 	t.bind(root)
 	for p in t.env:
@@ -458,6 +477,7 @@ func capture() -> PackedFloat32Array:
 
 func replay(a: PackedFloat32Array, b: PackedFloat32Array, t: float) -> void:
 	replay_pose(node, skeleton, a, b, t)
+	_turn_spins()                             # the game's recorded matrices hold no node of the model: the gears run on
 
 
 ## A fighter's pose for the K.O. replay (the port's stand-in for the game's 87 world matrices, FUN_001c99b0): the node's world

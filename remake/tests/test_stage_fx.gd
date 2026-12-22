@@ -179,6 +179,18 @@ func _unit_tests() -> void:
 	tm.free()
 	# GsDepth: Z = k z' / w as the depth of the plain projection (tools/test_draw_records.py's cases)
 	check(absf(GsDepth.scaled_w(4.0, 1.0) - 4.0) < 1e-4, "k = 1: the same depth")
+	# 2048 pixels from the centre of a 448-row frame: at half the angle's tangent t, |y| / w = 2048 / 224 t; a column is 1.0267 / 1.1 of a row
+	var lim := GsDepth.reach(0.35)
+	check(lim.is_equal_approx(Vector2(3.2 * 1.0266667 / 1.1, 3.2)), "the GS's coordinates end at %s" % lim)
+	check(GsDepth.on_frame(Vector3(0, 6.39, -2), lim) and not GsDepth.on_frame(Vector3(0, -6.41, -2), lim) and not GsDepth.on_frame(Vector3(6.0, 0, -2), lim)
+			and not GsDepth.on_frame(Vector3(0, 0, -0.079), lim) and not GsDepth.on_frame(Vector3(0, 0, 2), lim)
+			and not GsDepth.on_frame(Vector3(0, 6.0, -2), lim, Vector2(0, 0.5)), "a point on it, past it, at the eye, behind it, a sprite's corner past it")
+	check(GsDepth.wrapped(Vector3(0, 6.6, -2), lim).is_equal_approx(Vector3(0, -6.2, -2))
+			and GsDepth.wrapped(Vector3(-lim.x * 2.0 * 2.25, 1, -2), lim).is_equal_approx(Vector3(-lim.x * 2.0 * 0.25, 1, -2))
+			and GsDepth.wrapped(Vector3(1, 2, -2), lim).is_equal_approx(Vector3(1, 2, -2)),
+			"a point past the GS's coordinates comes in again at the other side, at its depth")
+	check(GsDepth.turned_box(Vector2(2, 1), 0.25).is_equal_approx(Vector2(1, 2))
+			and GsDepth.turned_box(Vector2(1, 1), 0.625).is_equal_approx(Vector2.ONE * sqrt(2.0)), "a turned sprite's box")
 	check(GsDepth.scaled_w(4.2, 1.1) < 4.0 and GsDepth.scaled_w(3.8, 0.9) > 4.0 and GsDepth.scaled_w(4.5, 1.2) < 4.0,
 			"1.1 at 4.2 and 1.2 at 4.5 in front of 4, 0.9 at 3.8 behind it")
 	check(absf(GsDepth.scaled_w(10.0, 1.2) - 1336010.25 / (1.2 * (-132.60104 + 133601.025) + 132.60104)) < 1e-3, "the formula")
@@ -444,6 +456,20 @@ func _splash() -> void:
 	for i in 6:
 		fx.splash_step(w, Transform3D.IDENTITY)
 	check(not fx.splash.shot.on, "the shot is gone a few frames after the impact")
+	# on the rocking stage: the shot takes each frame's M^-1 (FUN_00167d58), its trail and drift go on from the drawn places
+	w = {shot_pos = Vector3(0, 10, 0), at = Vector3.ZERO, events = [{kind = "shot"}]}
+	fx.splash_step(w, Transform3D(Basis.IDENTITY, Vector3(1, 0, 0)))
+	fx.splash_step(w, Transform3D(Basis.IDENTITY, Vector3(2, 0, 0)))
+	check(fx.splash.shot.pos == Vector3(2, 10, 0) and is_equal_approx(fx.splash.shot.links[0].pos.x, 1.75),
+			"the first link lies between the shot's two places (%s)" % fx.splash.shot.links[0].pos)
+	w.at = Vector3(0, 9, 0)
+	w.events.append({kind = "land"})
+	fx.splash_step(w, Transform3D(Basis.IDENTITY, Vector3(3, 0, 0)))
+	var fell: Vector3 = Vector3(3, 9, 0) + (Vector3(0, 9, 0) - Vector3(2, 10, 0)) * StageFx.SHOT_DRAG
+	check(fx.splash.shot.pos.is_equal_approx(fell), "it drifts by the end less the last drawn place (%s, %s)" % [fx.splash.shot.pos, fell])
+	var stay: Vector3 = fx.splash.shot.pos + fx.splash.shot.v * StageFx.SHOT_DRAG
+	fx.splash_step(w, Transform3D(Basis.IDENTITY, Vector3(9, 0, 0)))
+	check(fx.splash.shot.pos.is_equal_approx(stay), "and no longer follows the stage")
 	var col := {rec = {level = 0}, height = 1.0, radius = 1.0, pd = 0.0}
 	var parts := fx._spray_parts(col, Vector3.ZERO)
 	check(parts.size() == StageFx.SPRAY_DEFAULT, "32 particles for a record level of 0")
@@ -585,10 +611,34 @@ func _cascade() -> void:
 	check(q.size() == 4 and absf((q[1] - q[0]).length() - 0.08) < 1e-6 and absf(q[2].y - 1.016) < 1e-6, "the ribbon: 0.08 wide, ends 0.016 out")
 
 
-## Type 65 (StageGrass): 50 blades drift by their velocity and spin; one that leaves the view comes back at a view edge within
-## 30 m (or the far plane) and fades in / out over the nearest and farthest 3 m.
+## Type 65 (StageGrass): 50 blades drift by their velocity and spin; one that leaves the view is gone, and with a Twister (or after
+## one) it comes back at a view edge within 30 m (or the far plane) and fades in / out over the nearest and farthest 3 m.
 func _grass() -> void:
+	# Regression: without a Twister the blades came back for ever; FUN_002f7138 leaves the count +0xf0 at 0 (commands_twister1.json)
+	var bare := StageGrass.new(null, GameRng.seeded(0))
+	var near_view := Transform3D(Basis.IDENTITY, Vector3(0, 1.5, 6))
+	for i in 4:
+		bare.step(near_view, Vector2(0.7, 0.4), func(_x, _z): return 0.0)
+	var left := bare.blades.filter(func(b: Dictionary) -> bool: return b.on).size()
+	check(left > 0 and left < 50, "the blades in view fly on, the others are gone (%d)" % left)
+	for i in 4:
+		bare.step(Transform3D(Basis.IDENTITY, Vector3(0, 1.5, 40)), Vector2(0.7, 0.4), func(_x, _z): return 0.0)
+	check(bare.blades.all(func(b: Dictionary) -> bool: return not b.on), "out of the view: none is left")
+	var still: Vector3 = bare.blades[0].pos
+	bare.step(near_view, Vector2(0.7, 0.4), func(_x, _z): return 0.0)
+	check(bare.blades[0].pos == still, "a gone blade stands still")
+	bare.twister = {center = Vector3.ZERO, active = false, radius = 1.0}
+	bare.step(near_view, Vector2(0.7, 0.4), func(_x, _z): return 0.0)
+	check(bare.blades.all(func(b: Dictionary) -> bool: return not b.on), "a Twister switched off calls none back")
+	bare.twister.active = true
+	bare.step(near_view, Vector2(0.7, 0.4), func(_x, _z): return 0.0)
+	check(bare.blades.all(func(b: Dictionary) -> bool: return b.on and b.a == 0.0), "an active one all at once, unseen in that frame")
+	bare.twister = {}
+	for i in 4:
+		bare.step(Transform3D(Basis.IDENTITY, Vector3(0, 1.5, 90)), Vector2(0.7, 0.4), func(_x, _z): return 0.0)
+	check(bare.blades.all(func(b: Dictionary) -> bool: return b.on), "and they keep coming back after it")
 	var g := StageGrass.new(null, GameRng.seeded(0))
+	g.count = StageGrass.BLADES
 	check(g.blades.size() == 50, "50 blades")
 	var b0: Dictionary = g.blades[0]
 	var p0: Vector3 = b0.pos
@@ -623,6 +673,19 @@ func _grass() -> void:
 	tw.twister.active = false
 	tw.step(view, half, func(_x, _z): return 0.0)
 	check(tw.strength == StageGrass.TWIST_HOLD - 1.0, "inactive: the strength falls by 1 a frame")
+	# Regression: a blade put back at the view's edge was drawn in that frame already, by its new depth's alpha
+	var back := StageGrass.new(null, GameRng.seeded(0))
+	back.count = StageGrass.BLADES
+	var gone: Array[int] = []
+	for i in back.blades.size():
+		back.blades[i].pos = Vector3(500, 1, 0)
+	back.step(cam, half, func(_x, _z): return 0.0)
+	for i in back.blades.size():
+		if (back.blades[i].pos as Vector3).x < 400.0:
+			gone.append(i)
+	check(gone.size() == 25 and gone.all(func(i: int) -> bool: return back.blades[i].a == 0.0), "put back unseen (%d)" % gone.size())
+	back.step(cam, half, func(_x, _z): return 0.0)
+	check(gone.any(func(i: int) -> bool: return back.blades[i].a > 0.0), "and seen from the next frame on")
 	# FUN_002806c0's wall-hit burst: 7 particles near the root, their speeds in the wall's plane mostly, alive 28 frames
 	var hb := HitBurst.new(GameRng.seeded(3))
 	check(HitBurst.frame_to(Vector3(0, 0, 1)) * Vector3.UP == Vector3(0, 0, 1).normalized() or

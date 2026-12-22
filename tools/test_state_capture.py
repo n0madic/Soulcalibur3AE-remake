@@ -6,27 +6,29 @@ game states against the game's (remake/tests/render_state.gd; docs/formats/motio
     SC3_STATE_RENDER=<abs paths of extracted state json files, comma-separated> python3 -I tools/test_state_capture.py
 """
 import base64
+import json
 import os
 import struct
 import sys
+import types
 import unittest
+from unittest import mock
 
 import numpy as np
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import state_capture as S  # noqa: E402
+from test_glow_capture import warp_packet  # noqa: E402
 
-# a fighter pixel of the port may differ from the game's by this much in the median per channel, on the states that fit well
-# (the 8-bit picture, the PS2's dithering, bilinear texels on both sides, the fit's 2D placement of a frame whose camera is a
-# frame older than the state's view matrix); the redness of the strong hit's light showed as +40 .. +90 on R alone before the
-# light's evaluation equalled the game's
-MEDIAN_TOL = 14.0
-FIT_CLEAN = 16.0                         # a state that fits this well is compared on every fighter pixel
-FIT_MAX = 25.0                           # a worse fit: the game's picture is the effects' (shock wave), not the fighters'
-RED_MEDIAN_TOL = 6.0                     # the median difference of the reddened pixels, per channel
-LIT_SHARE_TOL = 0.1                      # the median share of the port's added red the game shows, about 1
-MIN_RED = 1000                           # reddened pixels outside the overlays for the redness to be compared
+# the comparison with the game's pictures, measured on the 58 states of 2026-12-22 (formats/motion-commands.md 5 "Results"); the
+# picture itself has 5 bits a channel and the PS2's dithering, so 2 .. 3 levels of a median are its own
+MEDIAN_TOL = 5.0                         # a fighter's median difference per channel (3 at most, 4 on 199 pixels of s0130_300)
+FIT_TOL = 8.0                            # a fighter's mean difference at its placement, its mean colour taken off (6.0 at most)
+SCENE_MEDIAN_TOL = 4.0                   # the stage's (3 at most)
+RED_MEDIAN_TOL = 3.0                     # the reddened pixels' median difference, per channel (1 at most)
+LIT_SHARE_TOL = 0.05                     # the median share of the port's added red the game shows, about 1 (1.00 .. 1.02)
+MIN_RED = 200                            # reddened pixels outside the overlays for the redness to be compared
 # 891's P2, whose light slot 2 holds the strong light and a fresh effect light of the same group (a second hit two frames
 # earlier), is compared since the port's frame buffer holds the GS's values (remake/engine/gamma_frame.gd, docs/05 3.5): in
 # Godot's linear blends the game showed 1.13 of the red the port added, -10 on R under the faint quad of that hit's glow
@@ -41,7 +43,6 @@ def light(kind: int, hue: float) -> str:
 
 class SlotPath(unittest.TestCase):
     def test_the_emulators_folder_from_the_environment(self):
-        from unittest import mock
         with mock.patch.dict(os.environ, {'SC3_SSTATES': '/states'}):
             self.assertEqual(S.slot_path(3), '/states/NM00031 (00000000).03.p2s')
         with mock.patch.dict(os.environ, {'SC3_SSTATES': ''}):
@@ -103,25 +104,42 @@ class StageNodes(unittest.TestCase):
         struct.pack_into('<I', ee, base + 0xc0, base + 0x180)            # its current element: the second buffer
         ee[base + 0x100:base + 0x1c0] = bytes(range(0xc0))
         nodes = [dict(world=0x40, weight=0x80), dict(world=None, weight=0x84, skin=dict(array=0xc0, palette=[0]))]
-        saved = (S.draw_records.stage_file, S.stage_files, S.stage_layout, S.a4_parse.node_streams, dict(S._STAGE_FILES))
+        # a spring array: three buffers of one element, the state's frame in the first, so the picture's in the third
+        nodes.append(dict(world=None, weight=None, skin=dict(array=0xd0, palette=[0])))
+        struct.pack_into('<I', ee, base + 0xd0, base + 0x200)
+        self.enterContext(mock.patch.object(S, 'SPRING_WIND', 0x40))
+        struct.pack_into('<3f', ee, 0x40, 1.0, 2.0, 3.0)
+        ee[base + 0x1c0:base + 0x2c0] = bytes(range(0x100))
+        springs = [dict(array=0xd0, buffers=[0x200, 0x240, 0x280], model=types.SimpleNamespace(bones=[None]))]
+        saved = (S.draw_records.stage_file, S.stage_files, S.stage_layout, S.a4_parse.node_streams, S._stage_bytes,
+                 S.a4_parse.parse_stage, S.model_anims.stage_anims, dict(S._STAGE_FILES), S.a4_parse.spring_sets)
         try:
             S._STAGE_FILES.clear()
             S.draw_records.stage_file = lambda e: dict(base=base, pack=0x200, footer=footer, stamp=base64.b64encode(m[footer:footer + 32]).decode())
             S.stage_files = lambda a4dir: {102: (bytes(m), dict(footer=footer))}
             S.stage_layout = lambda mm, h: dict(arrays={})
             S.a4_parse.node_streams = lambda mm, h: (None, None, nodes)
+            S.a4_parse.spring_sets = lambda mm, h: springs
+            S._stage_bytes = lambda a4dir, slot: b'file %d' % slot
+            S.a4_parse.parse_stage = lambda data, deep=True: dict(draws=[data])
+            S.model_anims.stage_anims = lambda ee, b, mm, h, draws: dict(uv=draws, books=[b])
             got = S.stage_nodes(bytes(ee), 'a4')
         finally:
-            S.draw_records.stage_file, S.stage_files, S.stage_layout, S.a4_parse.node_streams = saved[:4]
+            (S.draw_records.stage_file, S.stage_files, S.stage_layout, S.a4_parse.node_streams, S._stage_bytes,
+             S.a4_parse.parse_stage, S.model_anims.stage_anims) = saved[:7]
             S._STAGE_FILES.clear()
-            S._STAGE_FILES.update(saved[4])
+            S._STAGE_FILES.update(saved[7])
+            S.a4_parse.spring_sets = saved[8]
         assert got is not None
         self.assertEqual((got['slot'], got['base']), (102, base))
         self.assertEqual(list(got['world']), ['64'])
         self.assertEqual(struct.unpack('<16f', base64.b64decode(got['world']['64'])), tuple(float(i) for i in range(16)))
         self.assertEqual(got['weight'], {'128': 1.0, '132': 0.0})
-        self.assertEqual(got['arrays'], {'192': 0x180})
-        self.assertEqual(got['mem'], {'256': base64.b64encode(bytes(range(0xc0))).decode()})
+        self.assertEqual(got['arrays'], {'192': 0x180, '208': 0x200})
+        self.assertEqual(got['mem'], {'256': base64.b64encode(bytes(range(0xc0))).decode(),
+                                      '448': base64.b64encode(bytes(range(0x100))).decode()})
+        self.assertEqual((got['previous'], got['wind']), ({'208': 0x280}, [1.0, 2.0, 3.0]))
+        self.assertEqual(got['anims'], dict(uv=[b'file 102'], books=[base]))      # the file's draws, the state's floats
 
 
 class Fit(unittest.TestCase):
@@ -155,6 +173,63 @@ class Fit(unittest.TestCase):
         self.assertGreater(r['pixels'], 0)
         self.assertLess(r['pixels'], S.FIT_PIXELS)
         self.assertEqual(r['median_abs'], [40.0, 40.0, 40.0])
+
+    def test_measures_the_stage_where_no_fighter_is(self):
+        # the scene picture's pixels under a trace of a fighter (or its shadow) in the port picture are left out
+        rng = np.random.default_rng(2)
+        tex = rng.integers(0, 200, (S.FRAME[1] // 8, S.FRAME[0] // 8, 3)).astype(np.uint8)
+        rgb = np.asarray(Image.fromarray(tex).resize(S.FRAME, Image.Resampling.BICUBIC)).copy()
+        scene = Image.fromarray(np.dstack([rgb, np.full(rgb.shape[:2], 255, np.uint8)]), 'RGBA')
+        a = np.zeros(rgb.shape[:2], np.uint8)
+        a[100:200, 100:300] = 1
+        port = Image.fromarray(np.dstack([np.zeros_like(rgb), a]), 'RGBA')
+        kept = np.asarray(S.scene_only(scene, port))
+        self.assertEqual(int((kept[..., 3] == 0).sum()), 100 * 200)
+        self.assertFalse(kept[150, 200, 3])
+        self.assertTrue((kept[..., 3][a == 0] == 255).all())
+        game, _ = S.place(Image.fromarray(np.where(a[..., None] > 0, 0, rgb).astype(np.uint8)).convert('RGBA'), (640, 480), *S.FIT_START)
+        r = S.measure_scene(game, scene, port, np.zeros((480, 640), bool))
+        self.assertLess(r['abs'], 1.0)
+        self.assertGreater(r['pixels'], 200000)
+
+    def test_glows_the_scene_of_a_glow_stage_alone(self):
+        scene = Image.fromarray(np.full((S.FRAME[1], S.FRAME[0], 3), 90, np.uint8)).convert('RGBA')
+        gc = S.glow_capture
+        saved = gc.filter_record, gc.mask_alpha, gc.run
+        seen = []
+        try:
+            def none(a4dir, slot):
+                raise ValueError('no filter')
+            gc.filter_record = none
+            self.assertIs(S.glowed(scene, 1, 'a4'), scene)
+            gc.filter_record = lambda a4dir, slot: dict(type=gc.GLOW + 1, cfg=[], params=[])
+            self.assertIs(S.glowed(scene, 1, 'a4'), scene)                          # the haze
+            gc.filter_record = lambda a4dir, slot: dict(type=gc.GLOW, cfg=[128, 0, 72, 2], params=[0.0, 0.0, 1.0])
+            gc.mask_alpha = lambda mask, shape: np.full(shape, 7 if mask else 128, np.int64)
+
+            def run(rgba, cfg, tint):
+                seen.append((rgba.shape, int(rgba[0, 0, 3]), cfg))
+                return dict(scene=rgba + 10)
+            gc.run = run
+            got = np.asarray(S.glowed(scene, 1, 'a4', 'mask.png'))
+        finally:
+            gc.filter_record, gc.mask_alpha, gc.run = saved
+        self.assertEqual(seen, [((S.FRAME[1], S.FRAME[0], 4), 7, [128, 0, 72, 2])])
+        self.assertEqual(got.shape, (S.FRAME[1], S.FRAME[0], 3))
+        self.assertTrue((got == 100).all())
+
+    def test_the_glow_lies_over_the_fighters_too(self):
+        # regression: only the scene picture took the stage's soft glow; the fighters of 0291 (FIX 128) read 80 levels dark
+        size = S.FRAME[1], S.FRAME[0]
+        scene = Image.fromarray(np.full((*size, 3), 90, np.uint8)).convert('RGBA')
+        lit = np.full((*size, 3), 90, np.uint8)
+        lit[100:200] = 130
+        fighters = np.zeros((*size, 4), np.uint8)
+        fighters[50:250, 100:200] = (40, 60, 240, 255)
+        got = np.asarray(S.with_glow(Image.fromarray(fighters, 'RGBA'), scene, Image.fromarray(lit)))
+        self.assertEqual(got[150, 150].tolist(), [80, 100, 255, 255])       # + 40, held at 255
+        self.assertEqual(got[60, 150].tolist(), [40, 60, 240, 255])         # no glow there
+        self.assertTrue((got[..., 3] == fighters[..., 3]).all())
 
     def test_nudge_moves_a_small_fighter_by_a_pixel_at_most(self):
         # a small textured patch drawn 0.75 picture pixels left of the given placement is found there (1245 P2: (-0.75, 0.25)
@@ -304,6 +379,100 @@ class ProfilePanel(unittest.TestCase):
         self.assertEqual((xs.min(), xs.max(), ys.min(), ys.max()), (0, 325, 241, 274))   # y: 240 + 0.5 (226 - 224) .. ceil(275)
 
 
+class GlowedEffects(unittest.TestCase):
+    """`glowed` with what the game's effects add to the frame (`fx`)."""
+
+    SIZE = (640, 448)
+    REC = dict(type=S.glow_capture.GLOW, cfg=[128, 0, 72, 1], params=[0.0, 0.0, 1.0])
+
+    def lit(self, fx):
+        with mock.patch.object(S.glow_capture, 'filter_record', lambda a4dir, slot: self.REC):
+            return np.asarray(S.glowed(Image.new('RGB', self.SIZE), 0, '', fx=fx)).astype(int)
+
+    def test_the_glow_blurs_the_effects_and_leaves_them_out_of_the_scene(self):
+        # Regression: the glow ran on the scene without the effects, so the pixels beside a bright trail stayed too dark
+        fx = np.zeros(self.SIZE[::-1] + (3,))
+        fx[200:240, 300:340] = 120.0
+        black = self.lit(None)
+        self.assertEqual(int(black.max()), 0)                       # a black scene has no glow
+        out = self.lit(fx)
+        self.assertGreater(int(out[220, 342].min()), 0)             # beside the effect: its light
+        self.assertLessEqual(int(out[220, 320].max()), 120)         # on it: what the glow adds, not the effect itself
+        self.assertEqual(int(out[20, 20].max()), 0)                 # far away: nothing
+
+
+class LostPacketsTest(unittest.TestCase):
+    """`effects`: the mask of a packet the next frame wrote over."""
+
+    def change(self, lost):
+        maps = {True: np.array([[9.0, 0.0]]), False: np.array([[0.0, 7.0]])}         # the picture's packets, the newest records
+        with mock.patch.object(S.draw_records, 'picture', lambda d, p, z, back=False: (maps[back] * 2, maps[back], dict(lost=lost))):
+            add, change = S.effects({}, {}, '')
+        self.assertEqual(add.tolist(), (change * 2).tolist())
+        return change.tolist()
+
+    def test_a_lost_triangle_brings_the_newest_records_in(self):
+        # Regression: s0310_900 P2 was compared under a weapon trail whose vertices were gone (13.3 / 11 levels off, now 8.7 / 8)
+        self.assertEqual(self.change(0), [[9.0, 0.0]])
+        self.assertEqual(self.change(3), [[9.0, 7.0]])
+
+
+class HazeTest(unittest.TestCase):
+    """The distortion haze over the compared pictures (`haze_packet`, `haze_change`)."""
+    REC = dict(type=S.glow_capture.HAZE, cfg=[128, S.glow_capture.MODE_MIX, 11, 29], params=[0.0] * 7 + [1.0])
+
+    def packet(self, current):
+        ee, at = bytearray(0x100), []
+        for k in range(3):                                          # three buffers, node (4, 3) moved k texels to the right
+            off = np.zeros((29, 11, 2))
+            off[3, 4, 0] = k / 1024
+            at.append(len(ee))
+            ee += warp_packet(off)
+            ee += bytes(-len(ee) % 16)
+        gc, task = S.glow_capture, len(ee)
+        ee += bytes(0x100)
+        struct.pack_into('<3I', ee, task + gc.HAZE_TASK_PACKETS, *at)
+        struct.pack_into('<I', ee, task + gc.HAZE_TASK_CURRENT, at[current])
+        with mock.patch.object(gc, 'filter_record', lambda a4dir, slot: self.REC):
+            return S.haze_packet(bytes(ee), 'a4', 310)
+
+    def test_the_picture_drew_the_packet_before_the_current_one(self):
+        for current, want in ((0, 2), (1, 0), (2, 1)):
+            h = self.packet(current)
+            st = np.frombuffer(base64.b64decode(h['st']), '<f4').reshape(h['shape'])
+            self.assertAlmostEqual((st[3, 4, 0, 0] - 4 * 0.0625 - 1 / 2048) * 1024, want, places=2)
+        self.assertEqual((h['fix'], h['mode'], h['tint'][:3]), (128, S.glow_capture.MODE_MIX, [128, 128, 128]))
+        for rec in (dict(self.REC, type=S.glow_capture.GLOW), None):
+            def record(a4dir, slot, rec=rec):
+                if rec is None:
+                    raise ValueError('no filter')
+                return rec
+            with mock.patch.object(S.glow_capture, 'filter_record', record):
+                self.assertIsNone(S.haze_packet(b'', 'a4', 1))
+
+    def test_the_haze_bends_the_fighters_with_the_scene(self):
+        # Regression: 0310's and 0400's pictures were compared without their haze, 5 .. 11 levels off the game's (now 2 .. 3)
+        off = np.zeros((29, 11, 2))
+        off[..., 0] = 8 / 1024                                      # the whole grid reads 8 texels to the right
+        (m,) = S.glow_capture.warp_meshes(warp_packet(off), 11, 29)
+        haze = dict(st=S.b64(m['st'].astype('<f4').tobytes()), shape=list(m['st'].shape), x=list(m['x']), y=list(m['y']), fix=128,
+                    mode=S.glow_capture.MODE_MIX, tint=[128] * 4)
+        w, h = S.FRAME
+        scene = Image.fromarray(np.full((h, w, 3), 90, np.uint8)).convert('RGBA')
+        px = np.zeros((h, w, 4), np.uint8)
+        px[50:250, 100:200] = (40, 60, 240, 255)
+        port = Image.fromarray(px, 'RGBA')
+        d = S.haze_change(port, scene, haze)
+        got, stage = np.asarray(S.changed(port, d)), np.asarray(S.changed(scene, d))
+        self.assertEqual(got[100, 150].tolist(), [40, 60, 240, 255])
+        self.assertEqual(got[100, 195].tolist(), [90, 90, 90, 255])                 # the scene's colour from 8 pixels on
+        self.assertEqual(stage[100, 95].tolist(), [40, 60, 240, 255])               # and the fighter's before its left edge
+        self.assertTrue((got[..., 3] == px[..., 3]).all())
+        fx = np.zeros((h, w, 3))
+        fx[100, 158] = 50                                           # an effect: the haze moves it too
+        self.assertEqual((S.haze_change(port, scene, haze, fx) - d)[100, 148:160, 0].tolist(), [0, 0, 50] + [0] * 7 + [-50, 0])
+
+
 @unittest.skipUnless(os.environ.get('SC3_STATE_RENDER'), 'SC3_STATE_RENDER not set')
 class GameStates(unittest.TestCase):
     """The port's fighters (render_state.gd on the saved state) against the game's picture, each fighter on the array the
@@ -312,39 +481,37 @@ class GameStates(unittest.TestCase):
     (`red`)."""
 
     def test_fighters_colours_equal_the_games(self):
-        clean, reds = 0, 0
+        sides, reds = 0, 0
         for path in os.environ['SC3_STATE_RENDER'].split(','):
             res = S.compare(path, a4dir=os.environ.get('SC3_A4_DIR'))
             self.assertEqual([r['age'] for r in res], list(range(S.AGES)),
                              '%s: no port pictures (run remake/tests/render_state.gd)' % path)
             self.assertTrue(all('sides' in r for r in res), '%s: no side pictures (run remake/tests/render_state.gd)' % path)
+            scene = res[S.DRAWN_AGE].get('scene')
+            if scene and scene['pixels'] and os.environ.get('SC3_A4_DIR'):      # without the a4 files no soft glow
+                with self.subTest(scene=os.path.basename(path)):
+                    print('%s scene: %s' % (os.path.basename(path), scene))
+                    self.assertLess(max(scene['median_abs']), SCENE_MEDIAN_TOL)
             for side, r in enumerate(res[S.DRAWN_AGE]['sides']):
                 name = '%s P%d' % (os.path.basename(path), side + 1)
                 print('%s: %s' % (name, r))
                 with self.subTest(fighter=name):   # every fighter is checked; one off does not hide the others
-                    if r['fit'] > FIT_MAX:
-                        continue                    # on its own placement or both fighters' (912 P2's 3 pixels beside the PROFILE panel)
-                    if r['placed'] == 'given':
-                        # too few pixels outside the overlays to place the frame: both fighters' placement, every pixel compared
-                        for c in range(3 if r['pixels'] else 0):
-                            self.assertLess(r['median_abs'][c], MEDIAN_TOL, '%s channel %d median %s' % (name, c, r['median_abs']))
-                        continue
-                    if r['fit'] <= FIT_CLEAN:
-                        clean += 1
-                        for c in range(3):
-                            self.assertLess(r['median_abs'][c], MEDIAN_TOL, '%s channel %d median %s' % (name, c, r['median_abs']))
+                    if not r['pixels']:
+                        continue                    # off the screen or under the overlays
+                    sides += 1
+                    self.assertLess(r['fit'], FIT_TOL, name)
+                    self.assertLess(max(r['median_abs']), MEDIAN_TOL, name)
                     red = r.get('red')
                     if not red or red['pixels'] < MIN_RED:
                         continue
                     reds += 1
                     self.assertEqual(min(res, key=lambda x: x['sides'][side]['fit'])['age'], S.DRAWN_AGE,
                                      '%s: another age fits better' % name)
-                    for c in range(3):
-                        self.assertLess(abs(red['median_diff'][c]), RED_MEDIAN_TOL,
-                                        '%s reddened channel %d median %s' % (name, c, red['median_diff']))
+                    self.assertLess(max(map(abs, red['median_diff'])), RED_MEDIAN_TOL, name)
                     self.assertLess(abs(red['lit_share'] - 1), LIT_SHARE_TOL, '%s: the game shows %s of the red' % (name, red['lit_share']))
-        self.assertGreater(clean, 0, 'no fighter fits within %s' % FIT_CLEAN)
+        self.assertGreater(sides, 0, 'no fighter to compare')
         self.assertGreater(reds, 0, 'no fighter with %d reddened pixels outside the overlays' % MIN_RED)
+
 
 if __name__ == '__main__':
     unittest.main()

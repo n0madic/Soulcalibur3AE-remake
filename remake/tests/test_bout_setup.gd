@@ -13,7 +13,7 @@ var failures := 0
 ## The fields a handoff always gives (its files, its flow's state, a switch's camera): the command line's never come through.
 const FROM_HANDOFF := ["stage", "fighter", "motions", "weapon", "p2_weapon", "weapon_words", "flow", "battle_kind", "run",
 	"settings", "ending", "boss", "boss_record", "continuing", "incumbent", "versus", "legend_enter", "legend_need", "legend_hud",
-	"stage_id", "has_camera", "cam_yaw", "cam_pitch", "cam_dist", "cam_height", "cam_pan"]
+	"has_camera", "cam_yaw", "cam_pitch", "cam_dist", "cam_height", "cam_pan"]
 ## The kind of bout: a handoff that leaves it unset keeps the command line's.
 const KEEP_CLI := ["p2", "p2_motions", "mode", "humans", "legend", "exhibition", "demo", "training"]
 

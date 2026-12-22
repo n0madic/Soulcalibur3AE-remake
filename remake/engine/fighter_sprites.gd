@@ -234,12 +234,17 @@ render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
 uniform sampler2D tex : filter_linear;
 uniform float gain = 1.0;
 uniform float bias = 0.0;                  // the streaks' STREAK_BIAS: the depth of w less it (FUN_00113388 with +0x1f)
+varying float lost;
 GS_DEPTH_FUNCS
 void vertex() {
 	vec4 view = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
 	POSITION = gs_at_depth(PROJECTION_MATRIX, view, bias == 0.0 ? -view.z : gs_biased_w(-view.z, bias));
+	lost = gs_lost(PROJECTION_MATRIX, view.xyz, vec2(0.0)) ? 1.0 : 0.0;
 }
 void fragment() {
+	if (lost > 0.0) {
+		discard;                                  // a triangle with a vertex off the GS's coordinates
+	}
 	vec4 t = texture(tex, UV);
 	ALBEDO = t.rgb * COLOR.rgb * gain * (t.a * COLOR.a * 2.0);
 	ALPHA = 1.0;

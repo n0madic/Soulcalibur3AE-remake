@@ -16,6 +16,7 @@ func _initialize() -> void:
 	_touch_sides()
 	await process_frame
 	_held()
+	_unplugged()
 	_touch_held()
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
@@ -165,6 +166,28 @@ func _screen() -> void:
 func _send(e: InputEvent) -> void:
 	Input.parse_input_event(e)
 	Input.flush_buffered_events()
+
+
+## Regression: a --screenshot run read the keyboard while its window had the focus, so a key held on the machine moved P1 and
+## two runs of one command line gave two pictures (the likely cause of tools/test_render_thread.py's failures off and on).
+func _unplugged() -> void:
+	var key := InputEventKey.new()
+	key.physical_keycode = KEY_LEFT
+	key.pressed = true
+	_send(key)
+	_send(_button(1, JOY_BUTTON_X))
+	check(Pad.held(0) == Pad.LEFT and Pad.held(1) == Pad.A, "a key and a joypad's button are held")
+	Pad.unplug(root)
+	check(Pad.held(0) == 0 and Pad.held(1) == 0, "unplugged: no device plays")
+	check(root.is_input_disabled(), "unplugged: no event reaches the scene")
+	Pad.devices = true
+	root.set_disable_input(false)
+	key.pressed = false
+	_send(key)
+	var up := _button(1, JOY_BUTTON_X)
+	up.pressed = false
+	_send(up)
+	check(Pad.held(0) == 0 and Pad.held(1) == 0, "released")
 
 
 func _held() -> void:

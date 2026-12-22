@@ -3,7 +3,7 @@
 tools/state_capture.py (docs/formats/stage-geometry.md 3.3; B03 addresses).
 
 Every live task of the effect task pool (tools/sprite_capture.py: the manager's 0x200 tasks of 0x190 bytes) whose flags +0xc
-& 0x1f give draw type 5 (FUN_00110d30, world sprites) or 9 (FUN_00113388, triangles) is kept with its draw header (task +0x50:
+& 0x1f give draw type 3 or 5 (FUN_00112028 / FUN_00110d30, world sprites) or 9 (FUN_00113388, triangles) is kept with its draw header (task +0x50:
 u64 ALPHA_1, u16 count +0x8, PRIM bits +0xb, records +0xc, +0x10 the UV table (type 5) or the local matrix (type 9), +0x14
 the texture set or descriptor, +0x18 its sprite, +0x1c 0 when +0x14 is a texture set and +0x18 its sprite, else +0x14 a texture descriptor of +0x18 qwords (1: drawn in
 context 1, PRIM without CTXT; 2: context 2, the descriptor often the header's copy +0x30 with a palette, FUN_00119240), +0x1d
@@ -11,7 +11,8 @@ the matrix mode (type 9: 0 the view-projection, 1 the local matrix and it, 2 the
 view space), +0x1e shown), its records and what they point at:
 * type 9 vertices (0x40 bytes): (s, t, -, ADC) with ADC != 0 drawing no triangle at that vertex, the position, the colour as
   floats (1 = 128, the context's +0x384); PRIM type = (+0xb | 4) & 7: 4 a strip, 5 a fan about vertex 0; a vertex behind the
-  near plane or outside the guard band (its ftoi4 GS x or y not in 0 .. 4095) sets ADC on itself and the next two; the
+  near plane or outside the guard band (its ftoi4 GS x or y not in 0 .. 4095) sets ADC on itself and the next two (a fan about one
+  outside the band goes on about its 16 low bits' point; one behind the near plane gets no point of its own); the
   header's +0x20 / +0x24 are added to every vertex's s / t [C code].
 * type 5 sprites (0x50 bytes): position + offset (+0x10), the colour (+0x4a & 6: 0 u8 RGBA with 128 = 1, 2 a pointer, else
   floats), half sizes +0x30 / +0x34 x scales +0x40 / +0x44 in pixels per unit at depth w x the context's +0x380 / w, turned by
@@ -69,21 +70,30 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from sprite_capture import (CHANNEL_BLOCK, CODE_SHIFT, DATA_SHIFT, MAX_PARTICLES, P_BORN, P_CH,  # noqa: E402
-                            P_HALF, P_RING, PARTICLE, RING, TASK_SIZE, TASKS, addrs as sprite_addrs, effect_kind, effect_kinds,
-                            kinds as sprite_kinds, live_tasks, parse_array, particles as chain, pool_base)
+from sprite_capture import (CHANNEL_BLOCK, CODE_SHIFT, COMMAND_EFFECTS, DATA_KINDS, DATA_SHIFT, MAX_PARTICLES, P_BORN,  # noqa: E402
+                            P_CH, P_HALF, P_RING, PARTICLE, RING, TASK_SIZE, TASKS, addrs as sprite_addrs, effect_kind, effect_kinds,
+                            kinds as sprite_kinds, live_effects, live_tasks, parse_array, particles as chain, pool_base)
 
 FRAME = (640, 448)
 XY_OFFSET = (2048 - FRAME[0] / 2, 2048 - FRAME[1] / 2)   # the GS's XYOFFSET
 HEADER, HEADER_SIZE = 0x50, 0x70         # the draw header at task +0x50, with the palette copy of a descriptor at +0x30
 H_ALPHA, H_COUNT, H_PRIM, H_RECORDS, H_TABLE, H_TEX, H_SPRITE, H_CLUT, H_MODE, H_SHOWN, H_COPY = (
     0x0, 0x8, 0xb, 0xc, 0x10, 0x14, 0x18, 0x1c, 0x1d, 0x1e, 0x30)
-TYPES = (5, 9)                           # sc3_task_run's table 0x392628: FUN_00110d30 world sprites, FUN_00113388 triangles
+WORLD_SPRITES = (3, 5)                   # sc3_task_run's table 0x392628: FUN_00112028 / FUN_00110d30 world sprites ...
+TYPES = (*WORLD_SPRITES, 9)              # ... and FUN_00113388's triangles.  Regression: without type 3 the hit's sparks
+                                         # (FUN_00112028) were compared as the stage's and the fighters' pixels
+FRAME_SETS = (0x39f290, 0x39f640, 0x39fa50)      # B03: the texture sets over the frame buffer (DAT_0039ba04, by the frame's size)
+FRAME_COPY = ['frame', 0, 0]             # `texture` of a draw that takes the frame itself (commands 5010 / 5015's rings, which bend
+                                         # the picture: state s0310_900): drawn here as white, for the pixels it moves
+CLIPPED = 20                             # FUN_00113f40: FUN_00113388's triangles, those across the near plane cut (the motion commands'
+                                         # domes and beams): `clipped` of `extract`, not drawn by `picture`
+OTHER_SPRITES = (1, 2, 4, 6)             # the table's other sprites, not read here (the lens flare's 2 and sun's 6, the breath's 4)
 TYPE_MASK = 0x1f
 T_FLAGS, FREE = 0xc, 0xffff
 VERTEX, SPRITE, UV_ENTRY, MATRIX = 0x40, 0x50, 0x40, 0x40
 V_ADC, V_POS, V_COLOUR = 0xc, 0x10, 0x20
 S_OFFSET, S_COLOUR, S_HALF, S_TURN, S_SCALE, S_UV, S_FLAGS, S_SHOWN, S_FLIP = 0x10, 0x20, 0x30, 0x3c, 0x40, 0x48, 0x4a, 0x4c, 0x4d
+W_TOL = 1e-3                              # a saved w this much (relative) off its place belongs to another place (sprite_moved)
 S_FLOAT_BITS, S_COLOUR_PTR = 6, 2
 SET_TEXTURE = 0                          # +0x1c: +0x14 a texture set, +0x18 its sprite
 FAN, STRIP = 5, 4
@@ -154,6 +164,7 @@ M_TIME, M_ALPHA, M_FADE, M_HEAD, M_FLAGS, M_DRAW, M_FIGHTER = 0x54, 0x60, 0x64, 
 S_FIGHTER, S_TRAIL_SLOT, S_RING_HEAD, S_RINGS, S_BASES = 0x50, 0x90, 0x92, 0x94, 0x100
 TRAIL_NATURAL, TRAIL_FROZEN, TRAIL_HOLD = 1, 8, 0x10                  # master flags (WeaponTrail NATURAL / FROZEN / HOLD)
 TRAIL_K, TRAIL_MIN = 8, 3                 # FUN_00215cc0(.., 8, ..): 9 points a segment; under 3 points nothing is built
+NATURAL_K = 6                             # FUN_002160f0(.., 6, ..): 7 points a segment (WeaponTrail.NATURAL_STEPS)
 TRAIL_POINTS_MAX = 14                     # the most points a trail takes (case 1000's a3, WeaponTrail.POINTS_MAX)
 M_RIBBON_DRAW, R_WIDTH = 0xd4, 0xd8      # a ribbon trail's (modes 2 / 3) own draw task (camera-frame pairs (B, A)), its half
                                          # width at that task's +0xd8 [C state: FUN_002178f8's 0.08 on Tira's 7 draws]
@@ -168,7 +179,7 @@ RIBBON_LEAD = 0.099999994                # FUN_00217548: the leading points belo
 CHUNK = 0x9c
 OT_SLOTS = 8192
 DMA_CNT, DMA_NEXT, DMA_REF, DMA_REFS = 1, 2, 3, 4
-CNT3, AD_TAG, PACKED_REGS = 0x10000003, (2, 0x10000000, 0xe), 0x412
+CNT2, CNT3, AD_TAG, PACKED_REGS = 0x10000002, 0x10000003, (2, 0x10000000, 0xe), 0x412
 R_ALPHA_2, R_UV, R_TEX1_2, R_TEX0_2, R_CLAMP_2 = 0x43, 0x03, 0x15, 0x07, 0x09
 PK_VERTEX, PK_ST, PK_RGBA, PK_XYZ = 0x30, 0x00, 0x10, 0x20
 CTXT = 0x200                             # PRIM's context bit: the effect set's and the glare's descriptors set context 2
@@ -187,8 +198,13 @@ R_ALPHA_1, R_TEX1_1, R_TEX0_1, R_CLAMP_1 = 0x42, 0x14, 0x06, 0x08   # context 1'
 # -> its slot (QWC SPRITE_QWC) [GIF PACKED, NLOOP 1, NREG 12, REGS SPRITE_REGS: NOP, NOP, A+D ALPHA_2 (the record's), RGBAQ,
 # then ST / XYZF2 of the four corners, a strip; PRIM 0x54, 0x254 in context 2] [C: the eighteen states, every shown record's
 # packet in the newest frame's table]
+LINE_TAG = (0x5164c00000008001, 0x4141e)  # a line's GIF tag: PRIM 1 Gouraud, blended, context 2; A+D ALPHA_2, 2 x (RGBAQ, XYZ2)
 SPRITE_REGS, SPRITE_NREG, SPRITE_QWC, SPRITE_CORNERS = (0x42421eff, 0x4242), 12, 13, 4
 SP_ALPHA, SP_RGBA, SP_FIRST = 3, 4, 5    # qwords from the packet's tag: its A+D, RGBAQ, first corner's ST
+# FUN_00112028's (draw type 3, axis-aligned): NREG 6, A+D ALPHA_2, RGBAQ, then ST / XYZF2 of the top left and the bottom right
+# corner, a GS sprite (PRIM 6) [C: state s0428_300, the nine sparks drawn within 1/16 pixel and one Z step]
+RECT_REGS, RECT_NREG, RECT_QWC = (0x42421e, 0), 6, 7
+RC_ALPHA, RC_RGBA, RC_FIRST = 1, 2, 3
 
 
 def u32(b: bytes, o: int) -> int:
@@ -205,8 +221,10 @@ def b64(b: bytes) -> str:
 
 def texture(ee: bytes, h: int, fx_set: int, sf: dict[str, Any] | None = None) -> list[Any] | None:
     """[pack, sprite id, palette] a header at `h` draws with (pack 'fx': fx_0000.glb, 'glare': fx_0006.glb, 'stage': a
-    descriptor of the stage file `sf`, stage_texture), None for another texture."""
+    descriptor of the stage file `sf`, stage_texture), FRAME_COPY for a frame buffer's set, None for another texture."""
     tex = u32(ee, h + H_TEX)
+    if tex in FRAME_SETS:
+        return FRAME_COPY
     if ee[h + H_CLUT] == SET_TEXTURE:
         return ['fx', ee[h + H_SPRITE], 0] if tex == fx_set else None
     if GLARE_DESC <= tex < GLARE_DESC + GLARE_SPRITES * DESC and (tex - GLARE_DESC) % DESC == 0:
@@ -284,11 +302,12 @@ def emitter_arrays(ee: bytes, base: int, build: str = 'B03') -> dict[int, dict[s
 
 
 def ribbon_of(ee: bytes, task: int, verts: int, arrays: dict[int, dict[str, Any]], build: str = 'B03') -> dict[str, Any] | None:
-    """The particles behind a type-9 task's `verts` vertices when it is a ribbon emitter's draw (FUN_00208ef8: a strip of
-    15 (k + 1) + 2 pairs a particle after its first frame): its array's head and flags, channel block, the B-spline table k
+    """The particles behind a type-9 task's `verts` vertices when it is a ribbon emitter's draw (by its update function, a quad
+    emitter's 34 vertices are as many as a ribbon's of k 0; FUN_00208ef8: a strip of 15 (k + 1) + 2 pairs a particle after its
+    first frame): its array's head and flags, channel block, the B-spline table k
     with its weights (RIBBON_WEIGHTS) and the chain's particles."""
     a = arrays.get(task)
-    if a is None:
+    if a is None or sprite_kinds(build).get(u32(ee, task + T_UPDATE)) != 'ribbon':
         return None
     parts = [b for _, b in chain(ee[a['pool']:a['pool'] + a['count'] * PARTICLE], a['first'])]
     drawn = sum(1 for b in parts if not struct.unpack_from('<H', b, P_BORN)[0])
@@ -367,11 +386,65 @@ def _table_of(ee: bytes, a: int, tables: list[tuple[int, int]]) -> int | None:
     return None
 
 
+def _chain(ee: bytes, table: tuple[int, int]) -> dict[int, int]:
+    """The DMA tags hung into a linked ordering table's slots, address -> slot: the packets of its frame, without those of older
+    frames that the packet buffer still holds past the frame's own (they point into the table too)."""
+    lo, hi = table
+    out: dict[int, int] = {}
+    for i, a in enumerate(np.frombuffer(ee, '<u4', (hi - lo) // 4, lo).reshape(-1, 4)[:-1, 1]):
+        a = int(a)
+        if a == lo + 16 * (i + 1):
+            continue
+        while not lo <= a < hi and a not in out and 0 <= a <= len(ee) - 16:
+            out[a] = i
+            tag, addr = struct.unpack_from('<II', ee, a)
+            ident = tag >> 28 & 7
+            if ident == DMA_CNT:
+                a += 16 * ((tag & 0xffff) + 1)
+            elif ident == DMA_NEXT:
+                a = addr & ~0xf
+            elif ident in (DMA_REF, DMA_REFS):
+                a += 16
+            else:
+                break
+    return out
+
+
 def _linked(ee: bytes, table: tuple[int, int]) -> int:
     """How many slots of an ordering table hold packets (a reset slot points at the next one)."""
     lo, hi = table
     w = np.frombuffer(ee, '<u4', (hi - lo) // 4, lo).reshape(-1, 4)
     return int(np.count_nonzero(w[:-1, 1] != np.arange(lo + 16, hi, 16)))
+
+
+SECTION2_PRIM = 0x5c                                           # a section-2 triangle's: Gouraud, textured, blended (FUN_0010b370)
+DEPTH_KEY, TABLE_SIZE = 0.12, 0x1fea - 2                       # FUN_0010db58's slot min(0.12 k, 1) x DAT_004e4d34
+
+
+def section2_triangles(ee: bytes, table: tuple[int, int]) -> list[tuple[int, int, int]]:
+    """(slot, the slot FUN_0010db58 gives it, address) of every section-2 triangle (formats/model.md 2.2 "Section 2") linked in an
+    ordering table, in the order it draws them: a packet of 10 quad words, the GIF tag and three vertices of ST Q / RGBAQ / XYZF2.
+    Packets are allocated downwards, so within a slot a rising address is the last linked first."""
+    lo, hi = table
+    out = []
+    for s in range(OT_SLOTS):
+        at = u32(ee, lo + 16 * s + 4) & ~0xf
+        for _ in range(4 * OT_SLOTS):
+            if lo <= at < hi or not 0 <= at <= len(ee) - 16 * 11:
+                break
+            tag, addr = struct.unpack_from('<II', ee, at)
+            ident = tag >> 28 & 7
+            if ident == DMA_REF:
+                at += 16
+                continue
+            if ident != DMA_NEXT:
+                break
+            if tag & 0xffff == 10 and u32(ee, at + 20) >> 15 & 0x7ff == SECTION2_PRIM:
+                q = [struct.unpack_from('<2f', ee, at + 32 + 48 * k + 8) for k in range(3)]
+                key = sum(v[q[0][0] == 1.0] for v in q) / 3        # Q = 1 / w, or the word after it where Q is 1
+                out.append((s, int(min(DEPTH_KEY * key, 1.0) * TABLE_SIZE), at))
+            at = addr & ~0xf
+    return out
 
 
 def _ad_registers(ee: bytes, p: int, end: int, regs: dict[int, int]) -> None:
@@ -415,9 +488,9 @@ def _packet_look(ee: bytes, fx_set: int, prim: int, prologue: tuple[dict[int, in
 
 def picture_strips(ee: bytes, fx_set: int, newest: bool = False) -> list[dict[str, Any]] | None:
     """The effects' packets of the picture's frame, every one built for the reset ordering table (`newest`: the linked one's,
-    the records' frame): FUN_00113388's chunks and FUN_00110d30's sprites (`sprite`), [{prim, alpha, texture (_packet_look),
-    verts (PK_VERTEX bytes a vertex: a chunk's PACKED qwords, a sprite's corners with its colour), `torn` (_torn)}]; None
-    without the two tables, one with fewer linked slots (the reset one) than the other."""
+    the records' frame): FUN_00113388's chunks, FUN_00110d30's and FUN_00112028's sprites (`sprite`), [{prim, alpha, texture (_packet_look),
+    verts (PK_VERTEX bytes a vertex: a chunk's PACKED qwords, a sprite's corners with its colour), `torn` (_torn), `slot` (in the
+    linked table)}]; None without the two tables, one with fewer linked slots (the reset one) than the other."""
     q = np.frombuffer(ee[:len(ee) // 16 * 16], '<u4').reshape(-1, 4)
     tables = _ordering_tables(q)
     if len(tables) != 2:
@@ -427,7 +500,13 @@ def picture_strips(ee: bytes, fx_set: int, newest: bool = False) -> list[dict[st
         return None
     picture = links.index(max(links) if newest else min(links))
     sf = stage_file(ee)
-    mine = lambda k: _table_of(ee, int(q[k - 1, 1]) & ~0xf, tables) == picture   # noqa: E731
+    if newest:
+        sent = _chain(ee, tables[picture])
+        mine = lambda k: 16 * (k - 1) in sent                                        # noqa: E731
+        look = lambda k, tag: dict(_torn(tag), slot=sent[16 * (k - 1)])              # noqa: E731
+    else:                                       # the reset table sends nothing any more: the packets that point into it
+        mine = lambda k: _table_of(ee, int(q[k - 1, 1]) & ~0xf, tables) == picture   # noqa: E731
+        look = lambda k, tag: _torn(tag)                                             # noqa: E731
     i = np.nonzero((q[:, 2] == PACKED_REGS) & (q[:, 3] == 0) & (q[:, 1] >> 26 == 0xc))[0]   # NREG 3, PACKED
     i = i[i >= 6]
     n = q[i, 0] & 0x7fff
@@ -442,7 +521,7 @@ def picture_strips(ee: bytes, fx_set: int, newest: bool = False) -> list[dict[st
         prologue = _texture_registers(ee, q, k - 6, k - 5)
         alpha, tex = _packet_look(ee, fx_set, prim, prologue, struct.unpack_from('<Q', ee, 16 * (k - 3))[0], sf)
         out.append(dict(prim=prim, alpha=alpha, texture=tex,
-                        verts=b64(ee[16 * (k + 1):16 * (k + 1) + PK_VERTEX * int(q[k, 0] & 0x7fff)]), **_torn(prologue)))
+                        verts=b64(ee[16 * (k + 1):16 * (k + 1) + PK_VERTEX * int(q[k, 0] & 0x7fff)]), **look(k, prologue)))
     i = np.nonzero((q[:, 2] == SPRITE_REGS[0]) & (q[:, 3] == SPRITE_REGS[1]) & (q[:, 1] >> 28 == SPRITE_NREG)
                    & (q[:, 1] >> 26 & 3 == 0) & (q[:, 0] & 0x7fff == 1))[0]
     i = i[(i >= 2) & (i + SPRITE_QWC < len(q))]
@@ -456,7 +535,73 @@ def picture_strips(ee: bytes, fx_set: int, newest: bool = False) -> list[dict[st
         alpha, tex = _packet_look(ee, fx_set, prim, prologue, struct.unpack_from('<Q', ee, 16 * (k + SP_ALPHA))[0], sf)
         qw = lambda j: ee[16 * (k + j):16 * (k + j + 1)]   # noqa: E731
         corners = b''.join(qw(SP_FIRST + 2 * c) + qw(SP_RGBA) + qw(SP_FIRST + 2 * c + 1) for c in range(SPRITE_CORNERS))
-        out.append(dict(prim=prim, alpha=alpha, texture=tex, verts=b64(corners), sprite=True, **_torn(prologue)))
+        out.append(dict(prim=prim, alpha=alpha, texture=tex, verts=b64(corners), sprite=True, **look(k, prologue)))
+    i = np.nonzero((q[:, 2] == RECT_REGS[0]) & (q[:, 3] == RECT_REGS[1]) & (q[:, 1] >> 28 == RECT_NREG)
+                   & (q[:, 1] >> 26 & 3 == 0) & (q[:, 0] & 0x7fff == 1))[0]
+    i = i[(i >= 2) & (i + RECT_QWC < len(q))]
+    i = i[((q[i - 1, 0] >> 28 & 7) == DMA_NEXT) & ((q[i - 1, 0] & 0xffff) == RECT_QWC) & (q[i + RC_ALPHA, 2] & 0xff == R_ALPHA_2)]
+    i = i[q[i + RC_FIRST + 1, 2] == q[i + RC_FIRST + 3, 2]]     # one Z: a later packet's tags lie over the end of an old one's
+    for k in (int(k) for k in i):
+        if not mine(k):
+            continue
+        prim = int(q[k, 1] >> 15) & 0x7ff
+        prologue = _texture_registers(ee, q, k - 2, k - 1)
+        alpha, tex = _packet_look(ee, fx_set, prim, prologue, struct.unpack_from('<Q', ee, 16 * (k + RC_ALPHA))[0], sf)
+        out.append(dict(prim=prim, alpha=alpha, texture=tex, verts=b64(_rect_corners(q[k + RC_RGBA], q[k + RC_FIRST:k + RECT_QWC])),
+                        sprite=True, **look(k, prologue)))
+    return out
+
+
+def newest_clipped(ee: bytes, fx_set: int) -> list[dict[str, Any]]:
+    """FUN_00113f40's packets (draw type CLIPPED) in the linked ordering table, the records' frame: [{slot, prim, alpha, texture,
+    triangles (those the GS draws)}], each task's strip or fan and the triangles it cuts, a fan each."""
+    q = np.frombuffer(ee[:len(ee) // 16 * 16], '<u4').reshape(-1, 4)
+    tables = _ordering_tables(q)
+    if not tables:
+        return []
+    sent = _chain(ee, max(tables, key=lambda t: _linked(ee, t)))
+    i = np.nonzero((q[:, 2] == PACKED_REGS) & (q[:, 3] == 0) & (q[:, 1] >> 26 == 0xc))[0]   # NREG 3, PACKED
+    i = i[i >= 5]
+    out = []
+    for k in (int(k) for k in i[(q[i - 4, 0] == CNT2) & (q[i - 2, 2] == R_ALPHA_2)]):
+        if 16 * (k - 1) not in sent:
+            continue
+        prim, n = int(q[k, 1] >> 15) & 0x7ff, int(q[k, 0] & 0x7fff)
+        alpha, tex = _packet_look(ee, fx_set, prim, _texture_registers(ee, q, k - 5, k - 4),
+                                  struct.unpack_from('<Q', ee, 16 * (k - 2))[0], None)
+        kicks = sum(not int(q[k + 3 * v + 3, 3]) & ADC_BIT for v in range(2, n))
+        out.append(dict(slot=sent[16 * (k - 1)], prim=prim, alpha=alpha, texture=tex, triangles=kicks))
+    return out
+
+
+def newest_lines(ee: bytes) -> list[dict[str, Any]]:
+    """The untextured lines (FUN_00121d50, command 6002's drops) in the linked ordering table, the records' frame: [{slot, alpha,
+    ends: [[frame x, y, [r, g, b, a]] of both ends]}]."""
+    q = np.frombuffer(ee[:len(ee) // 16 * 16], '<u4').reshape(-1, 4)
+    tables = _ordering_tables(q)
+    if not tables:
+        return []
+    sent = _chain(ee, max(tables, key=lambda t: _linked(ee, t)))
+    tag = np.frombuffer(struct.pack('<2Q', *LINE_TAG), '<u4')
+    out = []
+    for k in (int(k) for k in np.nonzero((q == tag).all(1))[0]):
+        if 16 * (k - 1) not in sent:
+            continue
+        ends = [[*(float(q[k + j + 1, c]) / FTOI4 - XY_OFFSET[c] for c in (0, 1)), [int(v) for v in q[k + j]]] for j in (2, 4)]
+        out.append(dict(slot=sent[16 * (k - 1)], alpha=int(q[k + 1, 0]), ends=ends))
+    return out
+
+
+def _rect_corners(rgba: np.ndarray, ends: np.ndarray) -> bytes:
+    """A GS sprite's ST / XYZF2 qwords of its top left and bottom right vertex (`ends`, 4 x 4 words) as the four corners of
+    FUN_00110d30's strip (top left, top right, bottom left, bottom right), each with the colour `rgba`."""
+    st, xyz = ends[::2], ends[1::2]
+    out = b''
+    for y in (0, 1):
+        for x in (0, 1):
+            s, v = st[1].copy(), xyz[1].copy()       # the second vertex's q and Z are the sprite's
+            s[0], s[1], v[0], v[1] = st[x][0], st[y][1], xyz[x][0], xyz[y][1]
+            out += s.tobytes() + rgba.tobytes() + v.tobytes()
     return out
 
 
@@ -468,32 +613,42 @@ def _torn(prologue: tuple[dict[int, int], int | None]) -> dict[str, bool]:
 
 
 def extract(ee: bytes, build: str = 'B03') -> dict[str, Any]:
-    """The draw tasks (types 5 / 9) of the effect pool: [{task, type, header, records, table, texture}], a ribbon's, a
+    """The draw tasks (types 3 / 5 / 9) of the effect pool: [{task, type, header, records, table, texture}], a ribbon's, a
     weapon trail's and a wave piece's with what rebuilds its strip (`ribbon`, `trail`, `piece`); `picture`: the effects'
-    packets of the picture's frame (picture_strips)."""
+    packets of the picture's frame (picture_strips); `others`: the pool's other sprite draw types (OTHER_SPRITES); `clipped`: the
+    type-20 tasks as those of type 9; `commands`: the motion commands' own effect tasks (sprite_capture.COMMAND_EFFECTS) as a
+    `capture_commands` frame has them; `lines`: newest_lines; `packets`: newest_clipped;
+    `sprites`: the sprites of picture_strips' newest table."""
     base = pool_base(u32(ee, sprite_addrs(build)['manager']))
     fx_set = u32(ee, FX_SET)
     sf = stage_file(ee)
     arrays = emitter_arrays(ee, base, build)
     effects = effect_kinds(build)
     out = []
+    clipped = []
+    others = set()
     for i in range(TASKS):
         t = base + i * TASK_SIZE
         fl = struct.unpack_from('<H', ee, t + T_FLAGS)[0]
         typ = fl & TYPE_MASK
-        if fl == FREE or typ not in TYPES:
+        if fl != FREE and typ in OTHER_SPRITES:
+            others.add(typ)
+        if fl == FREE or typ not in (*TYPES, CLIPPED):
             continue
         h = t + HEADER
         n = struct.unpack_from('<H', ee, h + H_COUNT)[0]
         recs = u32(ee, h + H_RECORDS)
-        if n == 0 or recs == 0 or (typ == 9 and not ee[h + H_SHOWN]):
+        if n == 0 or recs == 0 or (typ in (9, CLIPPED) and not ee[h + H_SHOWN]):
             continue
         rec: dict[str, Any] = dict(task=t, type=typ, header=b64(ee[h:h + HEADER_SIZE]), texture=texture(ee, h, fx_set, sf))
         tab = u32(ee, h + H_TABLE)
-        if typ == 9:
+        if typ in (9, CLIPPED):
             rec['records'] = b64(ee[recs:recs + n * VERTEX])
             if ee[h + H_MODE] in (1, 2) and tab:
                 rec['table'] = b64(ee[tab:tab + MATRIX])
+            if typ == CLIPPED:
+                clipped.append(rec)
+                continue
             rb = ribbon_of(ee, t, n, arrays, build)
             if rb is not None:
                 rec['ribbon'] = rb
@@ -516,13 +671,26 @@ def extract(ee: bytes, build: str = 'B03') -> dict[str, Any]:
             if colours:
                 rec['colours'] = colours
         out.append(rec)
-    draws: dict[str, Any] = dict(fx_set=fx_set, tasks=out)
+    draws: dict[str, Any] = dict(fx_set=fx_set, tasks=out, others=sorted(others), clipped=clipped,
+                                 commands=command_effects(ee, base, build), lines=newest_lines(ee),
+                                 packets=newest_clipped(ee, fx_set),
+                                 sprites=[s for s in picture_strips(ee, fx_set, newest=True) or [] if s.get('sprite')])
     if sf is not None:
         draws['stage_file'] = sf
     strips = picture_strips(ee, fx_set)
     if strips is not None:
         draws['picture'] = strips
     return draws
+
+
+def command_effects(ee: bytes, base: int, build: str = 'B03') -> list[dict[str, Any]]:
+    """[{addr, kind, bytes, data}] of the motion commands' effect tasks in EE memory, as `sprite_capture.capture_commands` reads them."""
+    kinds = {a + DATA_SHIFT[build]: k for a, k in COMMAND_EFFECTS.items()}
+    out = []
+    for addr, kind, rec in live_effects(ee[base:base + TASKS * TASK_SIZE], base, (kinds, {})):
+        data = [b64(ee[u32(rec, o):u32(rec, o) + size] if u32(rec, o) else b'') for o, size in DATA_KINDS.get(kind, ())]
+        out.append(dict(addr=addr, kind=kind, bytes=b64(rec), data=data))
+    return out
 
 
 Pack = dict[int, list[np.ndarray]]
@@ -752,6 +920,8 @@ def projected(rec: dict, header: bytes, vp: np.ndarray, proj: np.ndarray) -> lis
             kill = 1
         if q is None or not all(0 <= c + XY_OFFSET[i] < GUARD for i, c in enumerate(q[:2])):
             adc, kill = True, KILL_NEXT
+            if q is not None:                        # the packet takes 16 bits of X and Y: a fan goes on about that point
+                q = (*((c + XY_OFFSET[i]) % GUARD - XY_OFFSET[i] for i, c in enumerate(q[:2])), *q[2:])
         else:
             adc = kill != 0
             kill = max(kill - 1, 0)
@@ -856,8 +1026,8 @@ def channel_back(v: float, r: float, b0: float, b1: float, wrap: bool, bounce: b
 
 def sprite_quads(rec: dict, header: bytes, vp: np.ndarray, proj: np.ndarray,
                  focal: tuple[float, float, float]) -> list[tuple[int, list, list | None, np.ndarray, float]]:
-    """FUN_00110d30's quads of a type-5 task's shown records: (record, frame corners top left, top right, bottom left,
-    bottom right, their (u, v) or None, the colour (1 = 128), GS Z)."""
+    """FUN_00110d30's quads of a type-5 task's shown records (type 3's FUN_00112028: the same without the near fade): (record,
+    frame corners top left, top right, bottom left, bottom right, their (u, v) or None, the colour (1 = 128), GS Z)."""
     rs = base64.b64decode(rec['records'])
     table = base64.b64decode(rec['table'])
     out = []
@@ -877,8 +1047,10 @@ def sprite_quads(rec: dict, header: bytes, vp: np.ndarray, proj: np.ndarray,
             col = np.array(struct.unpack('<4f', base64.b64decode(rec['colours'][str(k)])), np.float64)
         else:
             col = np.array(struct.unpack_from('<4f', rs, o + S_COLOUR), np.float64)
-        if bits and not header[H_BIASED] and q[2] < NEAR_FADE:   # the near fade, after the clamp (vmulx.w vf1,vf1,vf2)
-            col = np.array([col[0], col[1], col[2], min(max(col[3], 0.0), COLOUR_MAX) * q[2]])
+        if bits:                                         # a float colour is clamped to 0 .. 255 (vmax / vmini)
+            col = np.clip(col, 0.0, COLOUR_MAX)
+            if rec['type'] != 3 and not header[H_BIASED] and q[2] < NEAR_FADE:         # then the near fade (vmulx.w vf1,vf1,vf2)
+                col[3] *= q[2]
         sx, sy, turn, cell = f32(rs, o + S_SCALE), f32(rs, o + S_SCALE + 4), f32(rs, o + S_TURN), struct.unpack_from('<H', rs, o + S_UV)[0]
         k_ = focal[0] / q[2]
         hw = f32(rs, o + S_HALF) * sx * k_
@@ -889,6 +1061,8 @@ def sprite_quads(rec: dict, header: bytes, vp: np.ndarray, proj: np.ndarray,
         cs, sn = math.cos(a), math.sin(a)
         # corners 0 .. 3: top left, top right, bottom left, bottom right; a positive turn is counter-clockwise on the screen
         corners = [(q[0] + ax * (x * cs + y * sn), q[1] + ay * (-x * sn + y * cs)) for x, y in ((-hw, -hh), (hw, -hh), (-hw, hh), (hw, hh))]
+        if not all(0 <= c + o < GUARD for p in corners for c, o in zip(p, XY_OFFSET)):
+            continue                                     # a corner off the GS's coordinates: no packet
         e = cell * UV_ENTRY
         uvs = None
         if e + UV_ENTRY <= len(table):
@@ -903,9 +1077,19 @@ def sprite_quads(rec: dict, header: bytes, vp: np.ndarray, proj: np.ndarray,
     return out
 
 
+def sprite_moved(rec: dict[str, Any], k: int, vp: np.ndarray) -> bool:
+    """Whether record `k` was placed anew after the frame's draws: a draw writes each record's w into the offset's w (+0x1c), and this
+    one's place has another."""
+    rs = base64.b64decode(rec['records'])
+    c = np.array(struct.unpack_from('<4f', rs, SPRITE * k), np.float64) + np.array(struct.unpack_from('<4f', rs, SPRITE * k + S_OFFSET))
+    c[3] = 1.0
+    w = float(c @ vp[:, 3])
+    return abs(f32(rs, SPRITE * k + S_OFFSET + 12) - w) > W_TOL * abs(w)
+
+
 def _sprites(rec: dict, header: bytes, tex: np.ndarray | None, vp: np.ndarray, proj: np.ndarray, focal: tuple[float, float, float],
              tg: Target) -> int:
-    """Rasterize a type-5 task's sprites (sprite_quads)."""
+    """Rasterize a world sprite task's sprites (sprite_quads)."""
     additive = struct.unpack_from('<Q', header, H_ALPHA)[0] == ADD_ALPHA
     quads = sprite_quads(rec, header, vp, proj, focal)
     for _, corners, uvs, col, depth in quads:
@@ -1309,19 +1493,44 @@ def held_fit(rec: dict[str, Any], view: np.ndarray, dt: float, header: bytes, vp
     return None if out is None else dict(out, tails=tails)
 
 
+def natural_spline(pts: Any, steps: int = NATURAL_K) -> np.ndarray:
+    """FUN_00215e68 / FUN_002160f0 (WeaponTrail.natural_spline): the natural cubic spline through `pts` (unit spacing), steps + 1 points a
+    segment and the last point."""
+    p = np.array(pts, np.float64)
+    c = len(p)
+    d, r = np.zeros(c), np.zeros((c, 3))
+    if c >= 3:
+        d[1], r[1] = 4.0, (p[2] - p[1]) - (p[1] - p[0])
+        for i in range(1, c - 2):
+            r[i + 1] = ((p[i + 2] - p[i + 1]) - (p[i + 1] - p[i])) - r[i] / d[i]
+            d[i + 1] = 4.0 - 1.0 / d[i]
+        for i in range(c - 2, 0, -1):
+            r[i] = (r[i] - r[i + 1]) / d[i]
+    out = []
+    for i in range(c - 1):
+        for q in range(steps + 1):
+            t = q / (steps + 1)
+            out.append(p[i] + ((p[i + 1] - p[i]) - (2.0 * r[i] + r[i + 1])) * t + r[i] * (3.0 * t * t) + (r[i + 1] - r[i]) * t ** 3)
+    return np.array(out + [p[-1]])
+
+
 def trail_band(tr: dict[str, Any], head: int, n: int) -> tuple[np.ndarray, np.ndarray]:
-    """FUN_00219020 / FUN_002190e0 + FUN_00215cc0 (WeaponTrail.build, the B-spline kinds) in single precision truncated: (centre
+    """FUN_00219020 / FUN_002190e0 + FUN_00215cc0 (WeaponTrail.build) in single precision truncated: (centre
     B, rim A) of `n` points from ring slot `head`: rim A the tips [h, h, h + 1 .. h + n - 1, h + n - 1], centre B the same of
-    lerp(tip, base, 1 - (k / (n + 1))^3)."""
-    m = n + 2
+    lerp(tip, base, 1 - (k / (n + 1))^3).  A natural trail (flags 1, command 1024): `natural_spline` through the tips h .. h + n - 1 and
+    through lerp(tip, base, 1 - (k / (n - 1))^3)."""
+    natural = bool(tr.get('flags', 0) & TRAIL_NATURAL)
+    m = n if natural else n + 2
     tips, mids = [], []
     for k in range(m):
-        r = (head + min(max(k - 1, 0), n - 1)) & (RING - 1)
+        r = (head + (k if natural else min(max(k - 1, 0), n - 1))) & (RING - 1)
         t = k / (m - 1)
         f = _trunc(1.0 - float(_trunc(float(_trunc(t * t)) * t)))
         tip, bs = tr['tips'][r], tr['bases'][r]
         tips.append(tip)
         mids.append([_trunc(float(tip[a]) + float(_trunc(float(_trunc(bs[a] - tip[a])) * float(f)))) for a in range(3)])
+    if natural:
+        return natural_spline(mids), natural_spline(tips)
     return (np.array(bspline32(mids, n - 1, tr['weights']), np.float64),
             np.array(bspline32(tips, n - 1, tr['weights']), np.float64))
 
@@ -1365,11 +1574,16 @@ def trail_ribbon(tr: dict[str, Any], head: int, n: int, view: np.ndarray) -> tup
     return b.astype(np.float64), a.astype(np.float64), cs.astype(np.float64)
 
 
+def trail_start(tr: dict[str, Any], dt: float) -> float:
+    """The time a trail's last step began with: the step took dt off, but not off a held trail's (flags 0x10, the eye ribbons)."""
+    return tr['time'] + (0.0 if tr['flags'] & TRAIL_HOLD else dt)
+
+
 def trail_kept(tr: dict[str, Any], dt: float) -> bool:
     """A frozen trail (flags 8) whose time had run out when this frame's step began (time + dt <= 0): the master keeps
     its band and head while the sampler goes on (FUN_00216e58), so its band is not the rings' (a ribbon is rebuilt all
     the same, rewind_trail)."""
-    return bool(tr['flags'] & TRAIL_FROZEN) and tr['time'] + dt <= 0
+    return bool(tr['flags'] & TRAIL_FROZEN) and trail_start(tr, dt) <= 0
 
 
 def rewind_trail(rec: dict[str, Any], dt: float, view: np.ndarray | None = None,
@@ -1380,16 +1594,16 @@ def rewind_trail(rec: dict[str, Any], dt: float, view: np.ndarray | None = None,
     band rebuilt (trail_band) with the colours of the record's head and tail pairs; an empty draw when that count was under
     3.  A frozen trail (flags 8) whose time had run out already keeps its band and its head while the sampler goes on: only
     its alpha is undone.  A ribbon (modes 2 / 3, trail_ribbon) is rebuilt every frame in the camera of `view`'s rows (the
-    picture's), its frozen curve too.  None when the frame before cannot be had: a natural-spline trail (flags 1), a held time (0x10), a
+    picture's), its frozen curve too.  None when the frame before cannot be had: a natural-spline ribbon (flags 1, no state), a
     point count already at the points while the time ran (one less, the same or one more: the master counts no updates
     and n carries over a restart) unless `n_then` picks one (trail_candidates), none left, a running trail whose
     sampler's head is not the master's, or a ribbon without `view`."""
     tr = rec['trail']
     n: int = tr['n']
     flags, head = tr['flags'], tr['head']
-    start = tr['time'] + dt                         # the time this frame's step began with
+    start = trail_start(tr, dt)
     kept = trail_kept(tr, dt)
-    if flags & (TRAIL_NATURAL | TRAIL_HOLD) or (not kept and tr['sampler_head'] != head):
+    if flags & TRAIL_NATURAL and tr.get('ribbon') or (not kept and tr['sampler_head'] != head):
         return None
     vs = base64.b64decode(rec['records'])
     shown = tr['alpha'] - tr['fade'] if tr['time'] <= 0 else tr['alpha']
@@ -1450,7 +1664,7 @@ def trail_candidates(rec: dict[str, Any], dt: float, view: np.ndarray | None = N
     had."""
     tr = rec['trail']
     kept = trail_kept(tr, dt)
-    if not kept and tr['time'] + dt > 0 and tr['n'] == tr['points']:
+    if not kept and trail_start(tr, dt) > 0 and tr['n'] == tr['points']:
         ns = [k for k in (tr['points'] - 1, tr['points'], tr['points'] + 1) if 0 <= k <= TRAIL_POINTS_MAX]
         out = [rewind_trail(rec, dt, view, k) for k in ns]
     else:
@@ -1489,7 +1703,7 @@ def picture(data: dict[str, Any], packs: dict[str, Pack], depth: np.ndarray | No
             raise ValueError('the picture frame\'s packets are missing (draw_records.picture_strips)')
         for st in draws.get('picture', []):
             tex = _texture(packs, st['texture'])
-            counts['untextured'] += tex is None
+            counts['untextured'] += tex is None and st['texture'] != FRAME_COPY
             counts['torn'] += bool(st.get('torn'))
             n, lost = _packet_strip(st, tex, tg)
             counts['triangles'] += n
@@ -1500,7 +1714,7 @@ def picture(data: dict[str, Any], packs: dict[str, Pack], depth: np.ndarray | No
     for rec in draws.get('tasks', []):
         header = base64.b64decode(rec['header'])
         tex = _texture(packs, rec.get('texture'))
-        counts['untextured'] += tex is None
+        counts['untextured'] += tex is None and rec.get('texture') != FRAME_COPY
         if rec['type'] == 9:
             counts['triangles'] += _triangles(rec, header, tex, vp, proj, tg)
         else:

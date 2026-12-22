@@ -14,6 +14,9 @@ extends Control
 
 const SHEET := 0x16                        # a2/0022 (tools/convert.py MODE_SELECT_SHEET)
 const STAGE := 49                          # FUN_001e9318(0x31, ..): a4/0764, under the title's FreeCamera
+## The stage's updates before the one of the set-up's frame: STG_MDL's update count is the mode select task's (its +0xf0) + 2 and the stage's op 8
+## floats and flip-books have run as many steps [C state: four states of one run, 13 / 63 / 173 / 373 updates].
+const LEAD := 1
 const SCREEN := Vector2(640, 448)
 ## FUN_002920a8's sprites: [descriptor, centre, size, depth] (the half size is size / 2, the quad centre -+ half, + 1).
 const PILLARS := [[0, Vector2(64, 228), Vector2(128, 448), 2.0], [1, Vector2(576, 228), Vector2(128, 448), 2.0]]

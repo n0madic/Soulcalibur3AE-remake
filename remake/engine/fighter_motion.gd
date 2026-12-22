@@ -65,7 +65,7 @@ var side := 0
 var vm: MotionVM
 var m: EeMem
 var f := MotionVM.P1
-var effects: Array = []                  # [fighter, id, args, times] of the commands the port hands on (this tick)
+var effects: Array = []                  # [fighter, id, args, times, Bout.posed] of the commands the port hands on (this tick)
 var libs: Array = [null, null, null, null, null]   # [the fighter's clips (bank 0), the common clips (banks 1..3), the select's (bank 2), an a3
                                                  # scene's (bank 3), IVY COMMON MOTION's (bank 4)]
 var clip_yaw: Array = [{}, {}, {}, {}, {}]   # [own, common, select, scene, Ivy's common] motions glb extras.sc3_clip_yaw (MotionVM.root_base)

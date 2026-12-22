@@ -58,7 +58,8 @@ rendering-device objects on the render thread (`tools/test_render_thread.py`, `S
 times the fight phase's frames of the viewer's training bout without vertical sync (`SC3_BENCH_VSYNC=1` keeps it) and prints, in ms, a drawn frame by the VM
 ticks it ran, the nodes' and the viewer's parts (VM tick, springs, stage and light steps) and the engine's rest;
 `BENCH_SCENE="--training --camera=bout --stage=res://assets/stage_0428.glb ..."` picks the bout by the viewer's flags,
-`BENCH_FRAMES` the frames (900), `SC3_BENCH_WARMUP` the fight frames skipped first (180).
+`BENCH_FRAMES` the frames (900), `SC3_BENCH_WARMUP` the fight frames skipped first (180).  `BENCH_FIXED=1` (`--fixed-fps 60`) gives
+every drawn frame one VM tick whatever it cost: two builds then measure the same frames, and runs repeat within 0.1 ms.
 
 ### The arcade, the select and the viewer
 
@@ -169,7 +170,7 @@ battle phase 0x14; `engine/enbu_demo.gd`): fighter ID (default Zasalamel 0x24; T
 others; any of the 25 fighters with a MODE DATA record plays, Olcadan 0x25 his own kata, Abyss 0x26 Zasalamel's on his model) alone runs its kata, the small KH11 file after its pack, under that file's camera track, with weapon 1 and EnbuWind, on the
 stage, at the place and for the length of its MODE DATA record (`assets/data/mode_data.bin`, a2/0534, which `make import` copies), then
 again from its start; `--fighter` / `--weapon` / `--stage` replace its files; the console's caption DEMONSTRATION is not drawn
-(docs/03 2.3 "The demonstration on the console"); `--screenshot` renders, saves the image and quits; used for the checks
+(docs/03 2.3 "The demonstration on the console"); `--screenshot` renders, saves the image and quits, no key or joypad playing (`Pad.unplug`); used for the checks
 in `docs/samples/remake/`; `--fighter` / `--motions` need the files copied from `work/dvd/assets/` to `remake/assets/` and imported
 (`Godot --headless --path remake --import`); a fighter's pack is the large KH11 file of its roster entry (0074 = Xianghua -> 0629; `convert.py` pairs
 files and fighters wrongly after Hwang, see the corrections register), which `--fighter` without `--motions` plays (`ViewerArgs.cli_motions`); `make import` copies every stage and each roster entry's costumes and colours with its pack and its weapons
@@ -177,7 +178,7 @@ for the `,` `.` `[` `]` switch (`tools/viewer_assets.py`, about 2 GB)). `make im
 `tools/viewer_assets.py --ai <a1> <dest>`, failing without `make extract`'s a1) to `assets/ai/cmd_NNNN.bin`, which `engine/ai_brain.gd` (`AiBrain.load`) maps where the game's buffer is.
 
 Tests: `make test-godot` (also part of `make test`): `tools/godot_tests.py` runs every `tests/test_*.gd` in a headless Godot process of its own,
-half the CPU cores at a time (`TEST_JOBS=N make test-godot`; `TEST_JOBS=1` one by one; the run takes as long as `test_content.gd`, about 100 s from 6 at a time on), each with an empty user data dir of its own (its own HOME):
+half the CPU cores at a time (`TEST_JOBS=N make test-godot`; `TEST_JOBS=1` one by one; the run takes as long as `test_content.gd`, about 100 s from 6 at a time on, more than twice that on a loaded machine), each with an empty user data dir of its own (its own HOME):
 no test reads a file another one writes, nor the player's `operator.cfg`, `rankings.bin` or `legend_table.bin`; `--user-dirs <dir>` keeps the
 dirs to see what each test wrote. A test still running after 600 s is killed and fails, with what it printed until then (`TEST_TIMEOUT=S`,
 0 no limit; the full runs `SC3_CONTENT=1` of `test_content.gd` and `SC3_ENBU_ALL=1` of `test_enbu_demo.gd` have none by default). The outputs come in the tests' order, every failure listed at the end. A clone without the game data passes
@@ -221,7 +222,9 @@ run with 1188 engine errors once passed (the textures below). A test of an error
 The glb files' textures are extracted to PNG files and imported without compression; `StageMips` puts the game's own mip levels
 into their chains and the pictures are compared with the game's texel for texel. Godot's Detect 3D (the texture importer's
 default) re-imports a texture VRAM-compressed once an editor session draws it in a 3D view: its `.import` then reads
-`compress/mode=2`, the chain refuses the levels and the texels are lossy. `project.godot` turns it off for new files
+`compress/mode=2`, the chain refuses the levels and the texels are lossy. The importer's other default repaints every texel of
+alpha below 20 with its nearest neighbour of a higher one (`process/fix_alpha_border`), while the game draws those texels wherever
+the blend does not multiply by As and filters them into the others: 4,282 of the assets' textures were changed by it. `project.godot` turns both off for new files
 (`importer_defaults`, `texture`), and `make import` pins the files imported before that (`tools/import_pins.py`: Godot imports a
 file again when its `.import` changed; `--check` lists the files off the pins, `tools/test_import_pins.py` fails on them). `StageMips` reports
 a compressed base texture as an error (`StageMips.base_image`) instead of taking it without its levels.
@@ -583,7 +586,11 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
 * Controls: the joypads have no combination buttons.
 * Speed: a bout's game frame costs about 13 - 14 ms of GDScript on an Apple M4 Max with the editor binary (the fighters' motion VMs, the world step with
   the stage push and the ground pass, then the springs, the stage animation and the lights, all reading the game's objects through
-  `EeMem`; 13.3 - 13.5 ms in training on 0102, 13.0 - 13.1 ms on 0216, 13.9 - 14.1 ms on 0428).  The viewer runs at most `MAX_TICKS` (2) VM ticks a drawn
+  `EeMem`; 13.3 - 13.5 ms in training on 0102, 13.0 - 13.1 ms on 0216, 13.9 - 14.1 ms on 0428).  On the release template a drawn frame with one tick (median, training, 2026-12-22, `--fixed-fps 60`, below) takes 14.7 ms on
+  0102 (90th percentile 16.2), 13.1 on 0216 (14.2), 14.2 on 0310 (15.4) and 11.9 on 0291 (13.3).  The parts that came last cost 0.45 ms on
+  0102 for the stage's own springs (the sails and their skinned meshes; those out of the view are not rebuilt, `StageAnim.skin_unseen`),
+  0.5 on 0216 and 0.2 on 0102 for the second pictures of the layers that read the frame (`StageUnder`), and 0.1 - 0.15 for the
+  triangles sorted in the ordering table's order (`TableSort`).  The viewer runs at most `MAX_TICKS` (2) VM ticks a drawn
   frame; the springs, the stage animation and the lights step once a VM tick (`BoutViewer.frame_steps`), and what only the picture
   shows (the stage nodes' matrices and fades, the materials' copies, the effects' meshes, the shadow volumes, the fighters' light
   constants) is set for the drawn frame's last tick alone; the helper bones are set once a tick, by the world slots' pass from
@@ -597,7 +604,8 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   bout's two computer players on 0040, and a fixed-step run draws the editor binary's picture; with `RENDER_THREAD=separate`
   0.5 - 1.9 ms less (10.9 - 12.6 / 12.1 - 13.7 ms).  At the 90th percentile that leaves 1.6 - 2.7 ms of a game frame; under
   vertical sync (`SC3_BENCH_VSYNC=1`) a run on 0428 had no two-tick frame either (12.8 / 13.9 ms, the slowest 17.6 ms).
-  `make bench` / `make bench-release` measure these (`viewer/frame_bench.gd`; two runs differ by up to a millisecond and a half).
+  `make bench` / `make bench-release` measure these (`viewer/frame_bench.gd`; two runs differ by up to a
+  millisecond and a half, since the frames' pace decides how many VM ticks each draws; with `BENCH_FIXED=1` by 0.1 ms: compare builds with it).
   A slower machine falls behind the game's clock, as `MAX_TICKS` drops the backlog.
 * Texture filter: the fighters and the stages sample their textures bilinearly on the base level where their descriptors' TEX1 is
   0x61; the mip-mapped descriptors (two fighter draws, 561 stage textures) sample their own MIPTBP levels at the GS's LOD from the
@@ -609,11 +617,12 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   (`StageGlow.mark`, `extras.sc3_glow_mask`: each such surface's clear and write passes, its triangles in reverse order under the
   stencil, so a draw's last triangle on a pixel wins as on the GS; 0428 equal to the game's pair, `stage-geometry.md` 3.1 "The masks")
   or their env passes went above full alpha (the fighters' sphere maps, 0778's shards: `StageGlow.mark_env`, 0606 equal to the game's
-  pair); a draw without alpha passes (the fighters' and the effects' blended layers) scales a written alpha as Godot's blend does
-  where the GS writes its own (on the title's 0778 the port marks 8 pixels more than the game's 1124 and misses 5, single edge
+  pair), and where no fighter's blended layer wrote over them (Abyss's dark aura on 0428, `StageGlow.mark_model`); a draw without
+  alpha passes (the effects', the layers that write no alpha) scales a written alpha as Godot's blend does where the GS writes its
+  own (on the title's 0778 the port marks 8 pixels more than the game's 1124 and misses 5, single edge
   pixels of the shards: the GS rasterizes on 1/16-pixel vertices); 0764 (AREF 40) marks every alpha writer (`StageGlow.marks_all`:
-  the stage's layers, the fighters' own surfaces `mark_model`, the shadows' End alpha), closer to the game's pair than the whole
-  frame, with one spot under Kilik's trail 5 levels too bright (cause not found).  The faint VS picture in an attract
+  the stage's layers, the fighters' own surfaces `mark_model`, the shadows' End alpha), equal to the game's pair within 1.3 levels on
+  95 % of the blocks.  The faint VS picture in an attract
   intro's black bands (`work/captures/credit_shots3/demo_intro.png`) is the battle load's 60-frame cross-fade, not the glow, and is
   drawn (`docs/05` 3.3 "Status of the open parts" (3)).
 * Stage wind: bout scale; the attack gusts use the decoded attack data of the shown clip, not the VM's attack class; the stage-event blasts (`WindLBom`, `add_blast`) start with the wall hit (FUN_002806c0, at most once per 60 frames); the wind's battle rules 4 and 0x47 (the training / dummy option table of QUERY 0x77, `docs/formats/model.md` 5.6) are not modelled, the arcade sets neither; the wind draws the game's generators in the game's mix (TT800, taus88, Park-Miller, MRG,
@@ -670,7 +679,7 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   Olcadan, docs/04 2.2.1), as the game's loads do, whatever weapon is drawn. `tests/test_content.gd` runs the
   fighters, arenas and each weapon of each fighter on random pads (`SC3_CONTENT=1` for all of them), lists the commands / queries without a handler (none since 2026-11-21) and
   plays the computer players with every fighter (`SC3_CONTENT_ONLY=ai`; the only AI gap it accepts is a jump out of the data that Yun-seong's command file ships with, `docs/07` 1.7).
-* Motion-script VM: of the effect commands only the floor dust, the weapon trails and the sprite system's default emitter, streaks (1006), ribbons (1018 on the 1010 point, 1020 kinds 14..16), 1018's flash and 1029's bursts are drawn, with the trails' mode-2 / 3 ribbons and the standing effects of 1032 and the fighter resets
+* Motion-script VM: of the effect commands the ones of 5000 .. 6015 that the packs call (`engine/command_fx.gd`; the tasks equal forced captures of the game step by step, 5007 / 5009 of the scenes too, `tests/test_command_capture.gd` with `SC3_COMMAND_CAPTURE`; what they draw equals the captures' draw records, and on save states the frame's packets for 5000, 5001, 5017 and 6002 (`SC3_COMMAND_STATES`) and 5015's lens and rings; the arguments of 5019 past the size, which no script passes, are not), the floor dust, the weapon trails and the sprite system's default emitter, streaks (1006), ribbons (1018 on the 1010 point, 1020 kinds 14..16), 1018's flash and 1029's bursts are drawn, with the trails' mode-2 / 3 ribbons and the standing effects of 1032 and the fighter resets
   (the computer's Legend aura, the eye ribbons of Yoshimitsu / Night Terror / Abyss, Abyss's inhale `engine/inhale_fx.gd`; 1031 clears a side, its effect lights too) and the stun aura of the
   charge levels 1 .. 6 (`FighterFx.aura_step`, levels 1 .. 4 equal to a captured training charge, `SC3_AURA_CAPTURE`; the charge's levels and timing equal the game, `tests/test_soul_charge.gd`) (FighterFx: no
   kind 18, no 1029 camera ramp, no depth scale in the sprites' sort key (their GS depth runs, `GsDepth`), flashes (the trails' hit colours are unreachable in the game),
@@ -681,7 +690,7 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   of the side's effect group) and draw the strong hit's shock wave and code 3's spark mesh (`engine/effect_objects.gd`: additive
   fans and billboards; the lights, the dimming and both objects' pieces equal the attract's captures step by step,
   `tests/test_effect_capture.gd` with `SC3_EFFECT_CAPTURE`; under the strong hit's light the fighters' evaluated light equals the
-  game (`test_stage_lights.gd`) and their lit side saturates red as the game's does: on PCSX2x6 save states the game shows 1.00 of the
+  game (`test_stage_lights.gd`) and their lit side saturates red as the game's does: on PCSX2x6 save states the game shows 1.00 .. 1.02 of the
   red the port adds (each fighter on its own, the light at the picture's frame, the 5-bit frame buffer's top) (`tests/render_state.gd`, `tools/test_state_capture.py` with `SC3_STATE_RENDER`), the game's effects left out by their own draw records (`tools/draw_records.py`); the fighters cast their shadows (`engine/shadow_volumes.gd`, `engine/shadow_pass.gd`, docs/05 3 "Shadows": modifier volumes on the bones, stretched along the light channel's shadow direction past the floor, the pixels whose count of volumes (an adding one + 1, a subtracting one - 1, modulo 16) is not 0 darkened toward the shadow colour, the blended fighter materials where the opaque scene behind them is (the shaders that hold `ShadowPass.mask_glsl`, on the pass's global uniforms); equal to the game's volumes in twelve save states, `tests/test_shadow_volumes.gd` with `SC3_SHADOW_STATES`); a fighter's and a weapon's blended layers stack in their draw lists' order, the same on every load (`engine/draw_layers.gd`, docs/formats/model.md 2.2 "Draw order"), and the layers of the draw sections 1 / 2 after the stage's blended ones, without depth, P1's weapon, P2's weapon, P1's body, P2's body, a section-0 blend (Rock's face) with depth before them, over the frame background or the surfaces set 0 drew before it, the stage behind or in front of those hidden under it, as the game draws set 0 before the stage (set 0 drawn again where such a blend draws: its mark, the z reset, each model's section-0 surfaces and blends in set 0's order, `FighterLight` SET0 redraw, `tests/render_section0.gd` with a display) (`FighterLight.priority`, docs/formats/model.md 2.2 "Draw sections"); the effect vertex pool's exhaustion and the shared libc `rand` stream are not
   modelled, the fighter-0x31 mesh has no arcade fighter); the frame load that limits the strikes is not modelled (always 4), the screen order ignores the sub-camera types, the render context's +0x410 that scales the
   effect lights stays 1 (1029's ease is not ported) and 1021 / 1022's second ramp is not ported (its reader is unknown) [L]. With `--vm=off` a clip change jumps the pose and resets
@@ -702,7 +711,9 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   `viewer_0008_stage0216_caustics_flipbook_0s_0_5s.png`), an op-8 block stepping only while its node is walked and its op-6 sphere
   is in the camera's view, as in the game (`StageTex.sphere_in_view`); the env-mapped passes (VU1 program 3: glints on blades, varnish, light spots) are drawn by
   the env shader of `engine/stage_tex.gd`, their `Cs*Ad+Cd` blend taking Ad from the pass under them [L]; the other 393
-  destination-alpha draws are treated like source alpha.  The stage export places every packet by its node's **rest** matrix (`formats/stage-geometry.md`
+  destination-alpha draws (0291's floor, 0310's sheets over the lava) and the subtracting layers read what the draws under them left,
+  drawn once more into a picture of their own (`engine/stage_under.gd`, `formats/stage-geometry.md` 4.1 "Layers that read the frame"); the
+  blocks on a stage's UV table step every frame.  The stage export places every packet by its node's **rest** matrix (`formats/stage-geometry.md`
   3.2; before, local objects piled up around the origin: `docs/samples/remake/viewer_0008_stage0102_node_matrices_before_after.png`,
   `viewer_0008_stage0040_0428_node_matrices_before_after.png`); every draw node is its own MeshInstance3D (`node_NNNN`), drawn in the
   game's draw-stream order (`sorting_offset`), each node's blended draws as child instances in theirs (`DrawLayers.split`, `formats/stage-geometry.md` 3.2: before, 0270's sky planes took turns in front of its mountains' backdrop); a negative weight shows a node of section 0 and hides one of the blended section 1
@@ -717,7 +728,7 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   their target matrices along spline paths (`viewer_0008_stage0000_eagle_kind3_mover_1_9s_2s_2_1s.png`: an eagle of 0000;
   `viewer_0008_stage0074_raft_mover_banks_0_1s_10s_30s.png`: the river banks passing the raft of 0074; the mover and the nodes of
   0074 match a capture of the game, as do the eagles of 0000 / 0014 / 0021), the fire-arrow launchers (type 6), the bats (type 12) and the cannon splashes of 0102 (type 5 with effect type 15, with the shot, its trail and the spray) and the mice of 0040 / 0236 (type 10, reacting to the viewer's fighter) are ported, the debris flights (started with `--break=G` and by the effect command 6022) and the other gimmick types are ported too, among them the breakable walls of types 1..4 (`engine/stage_walls.gd`: the stage push's wall hits crack / break them, `--wall=G` / `--wall-break=G` by hand); the instance flags (attract / event fades, bounce kicks) stay 0 (the
-  pulse record's sound never plays: the DVD's only pulse record, on 0428, has b2 = 0); the skinned packets (0x10 tuples) are skinned on the CPU every frame over their arrays (`viewer_0008_stage0606_skinned_curtains_0_5s_2s_4s.png`)
+  pulse record's sound never plays: the DVD's only pulse record, on 0428, has b2 = 0); the skinned packets (0x10 tuples) are skinned on the CPU every frame over their arrays and lit like the rigid ones (`viewer_0008_stage0606_skinned_curtains_0_5s_2s_4s.png`)
   where a ported system places them, the others (the 75 nodes of arrays no gimmick owns, the sails of 0102 and the like) are not exported.  `--pos=15,-6,3` is the old view beside the hull,
   `--stage=res://assets/stage_0000.glb` an open ring (`viewer_0008_stage0000_start_p1_p2.png`).  Of the stage effect objects
   (`formats/stage-geometry.md` 3.1 / 3.3) the self-running ones run in `engine/stage_fx.gd`: lens flares (`viewer_0008_stage0216_lens_flare.png`; the sun's visibility
@@ -738,24 +749,16 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
 * Lights: the stage's light table (`extras.sc3_lights`, a4 chunk 2) loads into `engine/stage_lights.gd` (`StageLights`: the
   engine's loader, light update and per-channel evaluation, checked one step at a time against the game) and lights the fighter
   through `engine/fighter_light.gd` (the VU1 programs 0 / 1 / 2 with each material's constants, `extras.sc3_light`;
-  `viewer_0008_stage0040_light_on_off.png`); `--light=off` puts the Godot sun back, the glb materials in the lit shader's blend,
-  late sections' depth, alpha scale, alpha test and culling (`FighterLight.unlit`; the section-0 blends keep the importer's depth pre-pass,
-  the materials with the game's mip levels, the stage's (`StageShade.bind_unlit`) and 0086's +0x2b10, read the GS's level in
-  Godot's material (`StageMips.godot`), the other textures their base level as the GS does (the glb samplers follow TEX1,
-  `formats/model.md` 2.2 "The mip levels");
-  the op-8 UV animations run on the copies as on the lit materials, `FighterRig.bind_unlit`; the
-  billboard nodes (Abyss's aura, Inferno's and Night Terror's flames, the modifier op 0xc0, `formats/model.md` 3.2) turn to the
-  camera in an unshaded material of their own (program 5) at the GS's level, `FighterLight.unlit_billboard`). The fighter's
+  `viewer_0008_stage0040_light_on_off.png`); `--light=off` draws the fighters under one white light over a high ambient (`FighterLight.PLAIN_BLOCK`),
+  the shaders, blends and passes the same, without fog and shadows). The fighter's
   channel point is the mean of its body node and weapon bone [L]. The stage's vertices are lit like VU1 does with op 0xb's constants and the block of channel 0
-  (`engine/stage_shade.gd`, `extras.sc3_light.states` + TEXCOORD_1.x; stage-geometry.md 4.2;
-  `viewer_0008_stage0102_vertex_light_off_on.png`); `--light=off` leaves the stage on its vertex colours (its mip-mapped
-  materials at the GS's level, its blends with an alpha test under it, `StageShade.bind_unlit`; `BoutViewer.apply_gs_blend` sets the
-  vertex colours that Godot's importer leaves off, and the opaque materials draw in the stream's order, `stage-geometry.md` 4.1). The lightning's `LgtLight` re-colours the lights
+  (`engine/stage_shade.gd`, `extras.sc3_light.states` + TEXCOORD_1.x; stage-geometry.md 4.2) and fogged by its light table
+  (`engine/gs_fog.gd`, root-a4.md 4.2; the fighters and weapons take no fog;
+  `viewer_0008_stage0102_vertex_light_off_on.png`); `--light=off` leaves the stage on its vertex colours alone. The lightning's `LgtLight` re-colours the lights
   (`viewer_0008_stage0592_lightning_light.png`: before a strike / during its flash), and so does the meteor of 0324 / 0331
   (`MeteoSun`, `viewer_0008_stage0324_meteor_light.png`: far, approaching, the strike's flash).
   Colours are multiplied and blended like the GS does, in their stored gamma values: every shader writes the frame buffer's
   values and `engine/gamma_frame.gd` (`GammaFrame`, a CompositorEffect on each 3D camera) decodes the frame once after the
-  transparent pass (docs/05 3.5); with `--light=off` the stage's and the fighters' vertex colours are decoded as sRGB, the env passes
-  blend in the stored values and write linear ones (`StageTex.linear`), and the frame is not decoded:
+  transparent pass (docs/05 3.5):
   `viewer_0008_gamma_before_after.png`.
 * `assets/` and `.godot/` are generated and not part of the sources.

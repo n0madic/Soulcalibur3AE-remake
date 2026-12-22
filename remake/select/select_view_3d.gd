@@ -410,6 +410,7 @@ static func instance_stage(scene: PackedScene, parent: Node, id := -1, wind_root
 	(st.tex as StageTex).bind(root)
 	(st.tex as StageTex).link(st.anim)
 	(st.shade as StageShade).bind(root)
+	StageUnder.bind(root, ex.get("sc3_stage_under", []), st.shade, st.tex)
 	var table := Marshalls.base64_to_raw(ex.get("sc3_lights", {}).get("table", ""))
 	if not table.is_empty():
 		var l := StageLights.new()
@@ -828,10 +829,10 @@ func tick() -> void:
 	background_run.frame(stage_anim, camera, SelectPreview.TARGET)
 	_backdrop_frame()
 	stage_tex.step(TICK, camera)
-	for d in sides:                                  # the drawn previews' op-8 UV animations (FighterLight.step_uv)
+	for d in sides:                                  # the drawn previews' own animations (FighterRig.step_model)
 		var rig: FighterRig = d.rig
-		if rig and rig.light and rig.node.is_visible_in_tree():
-			rig.light.step_uv(TICK)
+		if rig and rig.node.is_visible_in_tree():
+			rig.step_model(TICK)
 	if stage.get("root") != null:
 		(stage.run as StageRun).frame(stage.anim, camera, SelectPreview.TARGET)
 		(stage.tex as StageTex).step(TICK, camera)
@@ -921,7 +922,7 @@ func _glare_frame(cam: Transform3D) -> void:
 		if (d.preview as SelectPreview).called:     # FUN_001e1c20 in the preview task, before the glare's tasks (the select's profile 0)
 			g.immediate(WeaponGlare.immediate_on(fm.vm, fm.f))
 		g.step(on, cam.origin, shadow, func(b: int) -> Transform3D: return sk.global_transform * sk.get_bone_global_pose(b))
-		g.draw(cam)
+		g.draw(cam, tan(deg_to_rad(camera.fov) * 0.5))
 
 
 ## A light table seen from the camera `cam` (its view matrix, eye, yaw and pitch, as the viewer gives them).
@@ -934,12 +935,13 @@ static func aim_lights(l: StageLights, cam: Transform3D) -> void:
 
 
 ## An arena's frame of lights alone (no fighter on its channels): seen from `cam`, its point on channel 0 at the origin, its
-## vertices lit with channel 0's block (`shade`).
-static func light_stage(l: StageLights, shade: StageShade, cam: Transform3D) -> void:
+## vertices lit with channel 0's block (`shade`), its env passes under its brightness and fog (`tex`).
+static func light_stage(l: StageLights, shade: StageShade, tex: StageTex, cam: Transform3D) -> void:
 	aim_lights(l, cam)
 	l.add_point(0, Vector3.ZERO)
 	l.step()
-	shade.update(l.block(0))
+	shade.update(l.block(0), l.stage_brightness())
+	tex.set_light(l.fog(), l.stage_brightness())
 
 
 ## The preview's 32 slot matrices: the fighter's current array (FighterMotion.write_arrays; the game's +0x54 = fighter + 0xb94).
@@ -983,13 +985,17 @@ func _light_frame(cam: Transform3D) -> void:
 			lights.mark_view(ch)
 	lights.add_point(0, Vector3.ZERO)
 	lights.step()
-	stage_shade.update(lights.block(0))
+	stage_shade.update(lights.block(0), lights.stage_brightness())
+	stage_tex.set_light(lights.fog(), lights.stage_brightness())
 	var sl: StageLights = stage.lights if stage.get("root") != null and stage.get("lights") != null else null
 	if sl:                                           # the previewed stage under its own light table
-		light_stage(sl, stage.shade, cam)
+		light_stage(sl, stage.shade, stage.tex, cam)
 	for d in sides:
 		var rig: FighterRig = d.rig
 		if rig and rig.light:
 			var ch: int = (d.preview as SelectPreview).side + 1
 			var pts := rig.light_points()               # the body's slot 1 and buki_1: the half vectors' points
-			rig.light.update(lights.block(ch), FighterLight.brightness(lights.ev, ch), pts[0], pts[-1])
+			var bright := FighterLight.brightness(lights.ev, ch)
+			rig.light.update(lights.block(ch), bright, pts[0], pts[-1])
+			if rig.env:
+				rig.env.set_light(GsFog.OFF, bright)

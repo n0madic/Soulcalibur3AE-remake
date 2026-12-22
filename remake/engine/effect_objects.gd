@@ -104,7 +104,8 @@ class Piece:
 	var thick := THICK                      # +0xe4
 	var left := LIFE                        # +0x2c
 	var total := LIFE                       # +0xe8
-	var down := false                       # class 0x4b6048: the cone down
+	var down := false                       # classes 0x4b6048 / 0x4b60c0: the cone down
+	var whole := false                      # classes 0x4b61b0 / 0x4b60c0 (command 6000's): the back vertices too take the alpha
 	var sprite := SPRITE_NORMAL
 	var pos := PackedVector3Array()         # the fan's vertices in the piece's frame
 	var uv := PackedVector2Array()
@@ -161,31 +162,38 @@ static func mesh_dir(dir: Vector3) -> Vector3:
 
 ## The shock wave at `point` with the rotation `basis` (wave_frame): FUN_002acd20's six pieces, each through its init.
 func wave(point: Vector3, basis: Basis, mild: bool) -> void:
-	var sprite := SPRITE_MILD if mild else SPRITE_NORMAL
-	var xf := Transform3D(basis, point)
-	var colour := Color(1, 1, 1, WAVE_ALPHA)
-	_piece(xf, colour, RADIUS, GROWTH, false, sprite)
-	_piece(xf, colour, RADIUS, GROWTH, true, sprite)
-	var tilted := Color(1, 1, 1, WAVE_ALPHA * TILT_ALPHA)
-	for t: Array in [[Vector3(TILT, 0, 0), false], [Vector3(-TILT, 0, 0), true], [Vector3(0, 0, TILT), false],
-			[Vector3(0, 0, -TILT), true]]:
-		var e: Vector3 = t[0]
-		var b := basis * StageAnim.euler(e.x, e.y, e.z)                             # FUN_00101110: the tilt first
-		_piece(Transform3D(b, point), tilted, StageAnim.chop(RADIUS * TILT_SCALE), StageAnim.chop(GROWTH * TILT_SCALE), t[1],
-				sprite)                                                         # mul.s toward zero: 0x3e199999
-
-
-func _piece(xf: Transform3D, colour: Color, radius: float, growth: float, down: bool, sprite: int) -> void:
 	var p := Piece.new()
-	p.xf = xf
-	p.colour = colour
-	p.radius = radius
-	p.growth = growth
-	p.down = down
-	p.sprite = sprite
-	p.thick = clampf(THICK, 0.0, THICK_MAX)
-	piece_init(p)
-	pieces.append(p)
+	p.xf = Transform3D(basis, point)
+	p.sprite = SPRITE_MILD if mild else SPRITE_NORMAL
+	pieces.append_array(wave_pieces(p))
+
+
+## FUN_002acd20 / FUN_002abcc0: the six pieces of a wave with `like`'s frame, colour, radius, growth, speed, thickness, life, sprite
+## and class (`whole`), each through its init: the cone up and down, then the same smaller, tilted about x and z.
+static func wave_pieces(like: Piece) -> Array[Piece]:
+	var out: Array[Piece] = []
+	for t: Array in [[Vector3.ZERO, false], [Vector3.ZERO, true], [Vector3(TILT, 0, 0), false], [Vector3(-TILT, 0, 0), true],
+			[Vector3(0, 0, TILT), false], [Vector3(0, 0, -TILT), true]]:
+		var e: Vector3 = t[0]
+		var p := Piece.new()
+		p.xf = like.xf
+		p.colour = like.colour
+		p.radius = like.radius
+		p.growth = like.growth
+		if e != Vector3.ZERO:
+			p.xf.basis = like.xf.basis * StageAnim.euler(e.x, e.y, e.z)        # FUN_00101110: the tilt first
+			p.colour.a *= TILT_ALPHA
+			p.radius = StageAnim.chop(like.radius * TILT_SCALE)              # mul.s toward zero: 0x3e199999
+			p.growth = StageAnim.chop(like.growth * TILT_SCALE)
+		p.speed = like.speed
+		p.thick = clampf(like.thick, 0.0, THICK_MAX)
+		p.total = like.total
+		p.down = t[1]
+		p.whole = like.whole
+		p.sprite = like.sprite
+		piece_init(p)
+		out.append(p)
+	return out
 
 
 ## FUN_002add58 / FUN_002adf58: the life, the vertices' st, position and colour, the UVs and the back vertices' alpha 0.
@@ -214,8 +222,9 @@ static func piece_init(p: Piece) -> void:
 			p.uv[4] = Vector2.ZERO
 			p.uv[6] = Vector2.ZERO
 			p.uv[5] = Vector2(0.0, 1.0)
-	for i in BACK_VERTS:                                  # FUN_002ae8f8 / FUN_002ae8d0
-		p.alpha[i] = 0.0
+	if not p.whole:
+		for i in BACK_VERTS:                                 # FUN_002ae8f8 / FUN_002ae8d0
+			p.alpha[i] = 0.0
 
 
 ## FUN_002ae2c8: one frame of a piece.
@@ -228,6 +237,9 @@ static func piece_step(p: Piece, dt := TICK) -> void:
 	p.radius = StageAnim.fpu_add(p.radius, p.growth)      # add.s toward zero: the capture's 2.349999, not 2.35
 	shape(p)
 	var a := p.colour.a * (1.0 - VuTrig.sin_t(p.left / p.total * 0.25 + 0.25))
+	if p.whole:                                           # FUN_002ae7c8 / FUN_002ae848
+		p.alpha.fill(a)
+		return
 	for i in FADE_VERTS:
 		p.alpha[i] = a
 
@@ -264,26 +276,34 @@ static func shape(p: Piece) -> void:
 
 ## FUN_002a5740 + FUN_002a5858: the spark mesh at `point` for the hit direction `dir` (unscaled).
 func mesh(point: Vector3, dir: Vector3) -> void:
-	var base := mesh_dir(dir)
+	sparks.append_array(mesh_sparks(rng, point, mesh_dir(dir), Color.WHITE, MESH_SIZE, MESH_SPEED, MESH_LIFE))
+
+
+## FUN_002a5858: the 15 pieces of a mesh with the base velocity `base`, and FUN_002a5f10: their inits, after the loop.
+static func mesh_sparks(rand: GameRng, point: Vector3, base: Vector3, colour: Color, size: float, speed: float,
+		life: float) -> Array[Spark]:
+	var out: Array[Spark] = []
 	var angle := 0.0
 	for i in MESH_PIECES:
-		var f := rng.libc_float() * 0.25 + 0.75
-		var ox := rng.libc_float() - 0.5
-		var oy := rng.libc_float() - 0.5
-		var oz := rng.libc_float() - 0.5
+		var f := rand.libc_float() * 0.25 + 0.75
+		var ox := rand.libc_float() - 0.5
+		var oy := rand.libc_float() - 0.5
+		var oz := rand.libc_float() - 0.5
 		var s := Spark.new()
 		s.pos = Vector3(ox * MESH_SPREAD, oy * MESH_SPREAD, oz * MESH_SPREAD) + point
 		var sc := VuTrig.sincos(angle)
 		angle += MESH_STEP
-		var v := Vector3(sc.x, rng.libc_float() * 3.0 - 1.0, sc.y)
-		s.vel = v.normalized() * (MESH_SPEED * f) + base
-		s.size = MESH_SIZE * f
-		s.rate = (rng.libc_float() * 0.5 + 0.5) * MESH_RATE
-		s.left = MESH_LIFE * (rng.libc_float() * 0.5 + 0.5)
-		s.cell = rng.rand() & 3
-		sparks.append(s)
-	for s in sparks.slice(sparks.size() - MESH_PIECES):   # FUN_002a5f10: the pieces' inits after the loop
-		s.turn = rng.libc_float()
+		var v := Vector3(sc.x, rand.libc_float() * 3.0 - 1.0, sc.y)
+		s.vel = v.normalized() * (speed * f) + base
+		s.size = size * f
+		s.colour = colour
+		s.rate = (rand.libc_float() * 0.5 + 0.5) * MESH_RATE
+		s.left = life * (rand.libc_float() * 0.5 + 0.5)
+		s.cell = rand.rand() & 3
+		out.append(s)
+	for s in out:
+		s.turn = rand.libc_float()
+	return out
 
 
 ## FUN_00212490's fighter-0x31 mesh on a bone of the set 0x43f2c0[contact]: no arcade fighter has that id.
@@ -293,6 +313,10 @@ func owner_mesh(contact: int) -> void:
 
 ## FUN_002a5f50: one frame of a spark; `ground` (x, z) -> Vector2 whose x is the floor's height (FUN_001c28b0).
 func spark_step(s: Spark, ground: Callable, dt := TICK) -> void:
+	step_spark(rng, s, ground, dt)
+
+
+static func step_spark(rand: GameRng, s: Spark, ground: Callable, dt := TICK) -> void:
 	if 0.0 < s.left:
 		s.left -= dt
 	else:
@@ -304,7 +328,7 @@ func spark_step(s: Spark, ground: Callable, dt := TICK) -> void:
 	var fl := s.size + h
 	if s.pos.y < fl and s.vel.y <= 0.0:
 		s.rate *= MESH_DAMP
-		s.vel.y = -s.vel.y * (rng.libc_float() * 0.875 + 0.25)
+		s.vel.y = -s.vel.y * (rand.libc_float() * 0.875 + 0.25)
 		s.pos.y = fl
 
 
@@ -331,22 +355,46 @@ func clear() -> void:
 	sparks.clear()
 
 
+## The triangles of a fan (GS PRIM 5: about vertex 0) whose vertices lie at `seen` in the camera's frame, `lim` GsDepth.reach (none: all).  A
+## vertex off the GS's coordinates takes the triangles that end on it and on the two after it (FUN_00113388's ADC).  The others of a fan
+## about a lost vertex 0 stay, about the point its 16 bits give (GsDepth.wrapped); about one behind the near plane, whose point the game does not
+## compute (FxDraw.strip), they are left out.
+static func fan_indices(seen: PackedVector3Array, lim: Vector2) -> PackedInt32Array:
+	var lost := PackedByteArray()
+	lost.resize(FAN)
+	for i in seen.size():
+		lost[i] = 0 if GsDepth.on_frame(seen[i], lim) else 1
+	var out := PackedInt32Array()
+	if not seen.is_empty() and -seen[0].z < GsDepth.NEAR:
+		return out
+	for t in range(1, FAN - 1):
+		if not (lost[t - 1] or lost[t] or lost[t + 1]):
+			out.append_array([0, t, t + 1])
+	return out
+
+
 ## The frame's fans (draw type 9) and billboards (draw type 5) under `parent` with the effect set's `sprites`.
 func draw(host: StageFx, parent: Node, sprites: Dictionary) -> void:
 	if host == null or parent == null:
 		return
 	var fans := {}
+	var camera := parent.get_viewport().get_camera_3d() if parent.is_inside_tree() else null
+	var view := camera.global_transform.affine_inverse() if camera else Transform3D.IDENTITY
+	var lim := GsDepth.reach(tan(deg_to_rad(camera.fov) * 0.5)) if camera else Vector2.ZERO
 	for p in pieces:
 		# A packed array read out of an Array is a copy: append to locals, then store them back.
 		var arr: Array = fans.get(p.sprite, [PackedVector3Array(), PackedVector2Array(), PackedColorArray()])
 		var verts: PackedVector3Array = arr[0]
 		var uvs: PackedVector2Array = arr[1]
 		var cols: PackedColorArray = arr[2]
-		for t in range(1, FAN - 1):                       # GS PRIM 5: the fan about vertex 0
-			for i in [0, t, t + 1]:
-				verts.append(p.xf * p.pos[i])
-				uvs.append(p.uv[i])
-				cols.append(Color(p.colour.r, p.colour.g, p.colour.b, p.alpha[i]))
+		var seen := view * p.xf * p.pos if camera else PackedVector3Array()
+		var at := p.xf * p.pos
+		if camera and not GsDepth.on_frame(seen[0], lim):
+			at[0] = camera.global_transform * GsDepth.wrapped(seen[0], lim)
+		for i in fan_indices(seen, lim):
+			verts.append(at[i])
+			uvs.append(p.uv[i])
+			cols.append(Color(p.colour.r, p.colour.g, p.colour.b, p.alpha[i]))
 		fans[p.sprite] = [verts, uvs, cols]
 	for id in _meshes.keys():
 		if not fans.has(id):

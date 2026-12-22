@@ -14,7 +14,6 @@ var failures := 0
 func _init() -> void:
 	_bright_colours()
 	_bright_alpha()
-	_unlit_vertex_colours()
 	_constants()
 	_programs()
 	_fog_less()
@@ -31,13 +30,10 @@ func _init() -> void:
 	_untextured()
 	_mips()
 	_uv_animation()
-	_unlit()
-	_unlit_alpha_test()
+	_flicker()
+	_plain_block()
 	_billboard()
-	_unlit_billboard()
 	_state_pictures()
-	_unlit_uv()
-	_unlit_mips()
 	_glb_filters()
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
@@ -183,7 +179,8 @@ func _kinds() -> void:
 		m.resource_name = "body_tex_2590%s_l1" % suffix
 		check(FighterLight.kind_of(m) == FighterLight.SUFFIXES[suffix], "the name's %s wins, a lighting copy `_l1` too" % suffix)
 	var want := {FighterLight.OPAQUE: [], FighterLight.MASK: ["discard"], FighterLight.BLEND: ["ALPHA = a;", "depth_draw_always"],
-			FighterLight.ADD: ["ALPHA = a;", "blend_add"], FighterLight.SUB: ["blend_sub"], FighterLight.MUL: ["blend_mul"]}
+			FighterLight.ADD: ["ALPHA = a;", "blend_add"], FighterLight.SUB: ["blend_sub"], FighterLight.MUL: ["blend_mul"],
+			FighterLight.OVER: ["blend_premul_alpha", "ALPHA = 1.0 - a;"]}
 	for kind in want:
 		var code := FighterLight.shader(kind).code
 		for frag in want[kind]:
@@ -287,6 +284,10 @@ func _shaded() -> void:
 			if shaded:
 				var late := FighterLight.shader(kind, cut, true).code
 				check("sdw_masked(SCREEN_UV" in late and not own in late, "kind %d late: the mask of the opaque scene behind" % kind)
+				# End closes the models' list and the ordering table goes out after it [C state].  Regression: section 2's layers
+				# were darkened as section 1's
+				var table := FighterLight.shader(kind, cut, true, FighterLight.DRAW, true)
+				check(not "sdw_" in table.code and table != FighterLight.shader(kind, cut, true), "kind %d of section 2: no shadow" % kind)
 	check(FighterLight.SHADED.has(FighterLight.BLEND) and FighterLight.SHADED.has(FighterLight.ADD)
 			and FighterLight.SHADED.has(FighterLight.SUB), "the blend, add and sub kinds shade themselves")
 	check("sdw_masked(SCREEN_UV" in ShadowPass.shader().code and glsl in ShadowPass.shader().code, "the pass tests the same mask")
@@ -486,7 +487,7 @@ func _bind() -> void:
 				blends += 1
 				check(sm.next_pass != null and (sm.next_pass as ShaderMaterial).shader == FighterLight.shader(FighterLight.BLEND, c, false, FighterLight.MARK),
 						"a section-0 blend marks its pixels")
-			elif sh == FighterLight.shader(FighterLight.BLEND, c, true):
+			elif sh == FighterLight.shader(FighterLight.BLEND, c, true, FighterLight.DRAW, int(lit.op.get("section", 0)) == 2):
 				blends += 1
 				late += 1
 		marks += int(lit.role == FighterLight.MARK)
@@ -509,10 +510,11 @@ func _bind() -> void:
 	# model.md 2.2 "Back-face culling": 0008's draws use the tables 0 / 2 alone (op 1 args 0x01 .. 0x03, 0x41 .. 0x43)
 	check(culled == 0, "none of 0008's materials is culled (%d of %d)" % [culled, fl.mats.size()])
 	var shaded := fl.mats.filter(func(m: Dictionary) -> bool:
-		return FighterLight.SHADED.has(int(m.kind)) or m.role == FighterLight.REDRAW)
+		return FighterLight.SHADED.has(int(m.kind)) and int(m.op.get("section", 0)) != 2 or m.role == FighterLight.REDRAW)
 	var masked := fl.mats.filter(func(m: Dictionary) -> bool: return _under_mask(m.sm))
 	check(shaded.size() > 0 and masked == shaded,
-			"the blended materials and the redraws shade themselves under the shadow mask, no other (%d of %d)" % [masked.size(), shaded.size()])
+			"the blended materials of sections 0 / 1 and the redraws shade themselves under the shadow mask, no other (%d of %d)" % [masked.size(), shaded.size()])
+	check(fl.mats.size() > shaded.size() and fl.mats.any(func(m: Dictionary) -> bool: return int(m.op.get("section", 0)) == 2), "0008 has a section-2 layer")
 	# the half vector's point (FUN_001041f8): the body at its slot 1, a weapon's rigid part at its own node
 	var at := {}
 	for lit in fl.mats:
@@ -527,7 +529,8 @@ func _bind() -> void:
 	fl.update(sl.block(1), 1.0, Vector3(0, 1, 0), Vector3(0.3, 1.2, 0))
 	for lit in fl.mats:
 		var want := Vector3(0.3, 1.2, 0) if lit.at == FighterLight.AT_WEAPON else Vector3(0, 1, 0)
-		check((lit.sm as ShaderMaterial).get_shader_parameter("spec_point") == want, "update gives each material its point")
+		check(not _reads_point(lit) or (lit.sm as ShaderMaterial).get_shader_parameter("spec_point") == want,
+				"update gives each material that reads it its point")
 	# regression: update computes the constants once per op (the draw and its mark / redraw passes share it); every material
 	# must still take its own op's, not another's
 	var sets := {}
@@ -540,7 +543,29 @@ func _bind() -> void:
 			check((lit.sm as ShaderMaterial).get_shader_parameter(p) == k[p], "update gives each material its own op's %s" % p)
 	check(sets.size() >= 2 and uses.values().max() >= 2, "the materials hold several ops, one shared (%d sets, %d uses at most)"
 			% [sets.size(), uses.values().max()])
+	# a frame writes the uniforms that changed alone: another block, brightness and points reach every material, and what a
+	# frame leaves as it was is not written again (a value put by hand stays)
+	var moved := sl.block(1).duplicate(true)
+	moved.dirs[1] = Vector3(0, 0, 1)
+	moved.ambient = Color(0.25, 0.5, 0.75)
+	fl.update(moved, 0.5, Vector3(0, 2, 0), Vector3(1, 1, 1))
+	for lit in fl.mats:
+		var sm: ShaderMaterial = lit.sm
+		var k := FighterLight.constants(lit.op, moved, 0.5)
+		for p in k:
+			check(sm.get_shader_parameter(p) == k[p], "a changed frame reaches each material (%s)" % p)
+		var want := Vector3(1, 1, 1) if lit.at == FighterLight.AT_WEAPON else Vector3(0, 2, 0)
+		check(not _reads_point(lit) or sm.get_shader_parameter("spec_point") == want, "... and its point")
+	var first: ShaderMaterial = fl.mats[0].sm
+	first.set_shader_parameter("ambient", Vector3(9, 9, 9))
+	fl.update(moved, 0.5, Vector3(0, 2, 0), Vector3(1, 1, 1))
+	check(first.get_shader_parameter("ambient") == Vector3(9, 9, 9), "an unchanged frame writes nothing")
 	f.free()
+
+
+## Program 2 alone takes the half vector, a rigid weapon part's at its own node.
+func _reads_point(lit: Dictionary) -> bool:
+	return FighterLight.lighting(int(lit.op.get("program", 1))) == 2 and lit.at != FighterLight.AT_NODE
 
 
 ## model.md 2.2 "Back-face culling": regression, the port culled every draw with op 1's arg bit 0x40 (tables 2 and 3) and none of
@@ -727,97 +752,59 @@ func _uv_animation() -> void:
 	mi.free()
 
 
-## The viewer's --light=off (Godot's shading, no lit shader): the glb materials take the lit shader's blend and depth on
-## per-instance copies: a GS blend its blend mode with plain alpha, a late blend plain alpha without z (a section-0 blend keeps the
-## importer's depth pre-pass), a wide texture its albedo alpha x 255 / 128 and a culled draw its back faces dropped; regression:
-## Night Terror's wings drew their flames (weapon_tex_690__add, culled) in the importer's blend (a depth pre-pass, MIX) at half
-## their alpha, both sides, behind the depth pre-pass of the section-1 sheet over them (weapon_tex_610).
-func _unlit() -> void:
-	var pre := BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS     # the importer's glTF BLEND
-	var surfaces := [["weapon_tex_690__add", pre], ["body_tex_30", BaseMaterial3D.TRANSPARENCY_DISABLED],
-			["weapon_tex_610__sub_l1", pre], ["body_tex_40", BaseMaterial3D.TRANSPARENCY_DISABLED], ["weapon_tex_610", pre],
-			["body_tex_50", pre], ["weapon_env_910_710", pre]]
-	var am := ArrayMesh.new()
-	for k in surfaces.size():
-		var arr := []
-		arr.resize(Mesh.ARRAY_MAX)
-		arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
-		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-		var mat := StandardMaterial3D.new()
-		mat.resource_name = surfaces[k][0]
-		mat.transparency = surfaces[k][1]
-		mat.cull_mode = BaseMaterial3D.CULL_DISABLED                # the exporter's double-sided materials
-		am.surface_set_material(k, mat)
-	var mi := MeshInstance3D.new()
-	mi.mesh = am
-	var ops := {"weapon_tex_690__add": {program = 1, section = 1, culled = true, alpha_scale = 255.0 / 128.0},
-			"body_tex_30": {program = 1, section = 0, culled = false}, "body_tex_40": {program = 1, section = 0, culled = true},
-			"weapon_tex_610": {program = 5, section = 1, culled = true}, "body_tex_50": {program = 2, section = 0}}
-	check(FighterLight.new().unlit(mi, ops) == 4, "the add, the sub, the culled opaque and the late blend surface get a copy")
-	var got := func(k: int) -> StandardMaterial3D: return mi.get_surface_override_material(k) as StandardMaterial3D
-	var add: StandardMaterial3D = got.call(0)
-	check(add != null and add.blend_mode == BaseMaterial3D.BLEND_MODE_ADD and add.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA
-			and add.depth_draw_mode == BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY, "Cs x As + Cd: Godot's ADD with plain alpha, no z")
-	check(add != null and is_equal_approx(add.albedo_color.a, 255.0 / 128.0), "a wide texture's alpha x 255 / 128 (As up to 1.99)")
-	check(add != null and add.cull_mode == BaseMaterial3D.CULL_BACK, "a culled draw drops its back faces as the lit shader's cull_back")
-	var sub: StandardMaterial3D = got.call(2)
-	check(sub != null and sub.blend_mode == BaseMaterial3D.BLEND_MODE_SUB and sub.albedo_color.a == 1.0
-			and sub.cull_mode == BaseMaterial3D.CULL_DISABLED, "a layer copy's suffix (_l1 after __sub) blends too, at its own alpha")
-	check(got.call(1) == null, "an opaque material without a scale or culling is left alone")
-	var body: StandardMaterial3D = got.call(3)
-	check(body != null and body.cull_mode == BaseMaterial3D.CULL_BACK and body.blend_mode == BaseMaterial3D.BLEND_MODE_MIX
-			and body.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED, "an opaque culled draw stays opaque, its back faces dropped")
-	var late: StandardMaterial3D = got.call(4)
-	check(late != null and late.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA and late.blend_mode == BaseMaterial3D.BLEND_MODE_MIX
-			and late.depth_draw_mode == BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY, "a section-1 blend writes no z (no depth pre-pass)")
-	check(got.call(5) == null, "a section-0 blend keeps the importer's depth pre-pass (no mark or redraw pass to pair its z with)")
-	check(got.call(6) == null, "a blend without an op (no lit material) keeps the importer's")
-	var own := am.surface_get_material(0) as StandardMaterial3D
-	check(own.blend_mode == BaseMaterial3D.BLEND_MODE_MIX and own.albedo_color.a == 1.0 and own.cull_mode == BaseMaterial3D.CULL_DISABLED
-			and own.transparency == pre, "the glb's shared material stays")
-	check(FighterLight.new().unlit(mi, ops) == 0 and is_equal_approx(add.albedo_color.a, 255.0 / 128.0),
-			"a second call changes nothing (the scale is not applied twice)")
-	check(not FighterLight.gs_blend(am.surface_get_material(1)), "gs_blend leaves a material without a GS blend")
-	mi.free()
-
-
-## The alpha test under --light=off (the op's `above`, TEST_1 0x5002d: As > 2): an alpha-tested material's is the glb's cutoff,
-## 3 / 128 (tools/sc3_gltf.py `gs_material_params`), Godot's own; a blend's, which neither glTF nor BaseMaterial3D holds, takes
-## StageMips.godot's copy with the test's line, a section-0 one in the importer's depth pre-pass, a late one's plain alpha, a
-## wide texture's on As / 128 (its alpha scale in the colour).  Regression: a blend's test was left out.
-func _unlit_alpha_test() -> void:
+## The flickering node weights (docs/formats/model.md 3.2 "Modifier programs", the program (3, k) on record 6: a5/0098 .., the
+## weapons 0573 and 0584 .. 0589): the vertex alphas x max(0, a sin(10 t) + 1 + b sin t) (sin of turns), the first frame at t = 0,
+## in the lit shader.  Regression: the weight stayed 1.
+func _flicker() -> void:
 	var pre := BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
-	var ops := {"body_tex_10": {program = 1, section = 0, above = 2.0}, "body_tex_20": {program = 1, section = 0, above = 2.0},
-			"body_tex_30": {program = 1, section = 1, above = 2.0, culled = true},
-			"weapon_tex_40__add": {program = 1, section = 2, above = 2.0, alpha_scale = 255.0 / 128.0},
-			"body_tex_50": {program = 1, section = 1}}
 	var am := ArrayMesh.new()
-	for n: String in ops:
+	for e in [["weapon_tex_490__add", pre], ["body_tex_2d90_l1", BaseMaterial3D.TRANSPARENCY_DISABLED], ["body_tex_10", pre]]:
 		var arr := []
 		arr.resize(Mesh.ARRAY_MAX)
 		arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
 		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 		var mat := StandardMaterial3D.new()
-		mat.resource_name = n
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR if n == "body_tex_10" else pre
-		mat.alpha_scissor_threshold = 3.0 / 128.0
-		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat.resource_name = e[0]
+		mat.transparency = e[1]
 		am.surface_set_material(am.get_surface_count() - 1, mat)
+	var ops := {"weapon_tex_490__add": {program = 1, section = 1, flicker = {a = 0.2, b = 0.0, t = 0.0}},
+			"body_tex_2d90_l1": {program = 2, section = 0, vertex_alpha_scale = 1.5, flicker = {a = 0.1, b = 0.1, t = 0.0}},
+			"body_tex_10": {program = 1, section = 1}}
+	var dt := 1.0 / 60.0
+	var want := func(a: float, b: float, f: int) -> float: return a * sin(TAU * 10.0 * f * dt) + 1.0 + b * sin(TAU * f * dt)
 	var mi := MeshInstance3D.new()
 	mi.mesh = am
-	check(FighterLight.new().unlit(mi, ops) == 4, "the three tested blends and the late blend get a copy")
-	var got := range(ops.size()).map(func(s: int) -> Material: return mi.get_surface_override_material(s))   # held past mi.free()
-	check(got[0] == null, "an alpha-tested draw keeps its glb material and cutoff")
-	check(got[4] is StandardMaterial3D, "a blend without a test: Godot's own copy")
-	var want := [[1, "depth_prepass_alpha", "cull_disabled", 1.0], [2, "blend_mix", "cull_back", 1.0], [3, "blend_add", "cull_disabled", 255.0 / 128.0]]
-	for w: Array in want:
-		var sm := got[w[0]] as ShaderMaterial
-		var modes := sm.shader.code.get_slice("\n", 2) if sm else ""
-		check(sm != null and sm.shader.code.contains(StageMips.ALPHA_TEST) and sm.get_shader_parameter("cutoff") == 3.0 / 128.0
-				and sm.get_shader_parameter("mip") == StageMips.NONE, "surface %d: drops As <= 2" % w[0])
-		check(w[1] in modes and w[2] in modes and ("depth_prepass_alpha" in modes) == (w[0] == 1), "surface %d: %s" % [w[0], modes])
-		check(sm != null and is_equal_approx((sm.get_shader_parameter("albedo") as Color).a, w[3]), "surface %d: its alpha scale" % w[0])
+	var fl := FighterLight.new()
+	fl.bind(mi, ops)
+	check(fl.flickers.size() == 2, "the two flickering materials (%d)" % fl.flickers.size())
+	for f in 8:
+		fl.step(dt)
+		var got := []
+		for k in 3:
+			got.append(float((mi.get_surface_override_material(k) as ShaderMaterial).get_shader_parameter("vertex_alpha_scale")))
+		check(absf(got[0] - want.call(0.2, 0.0, f)) < 1e-5 and absf(got[1] - 1.5 * want.call(0.1, 0.1, f)) < 1e-5 and got[2] == 1.0,
+				"frame %d: the alpha scales %s, want %f and 1.5 x %f, the third still" % [f, got, want.call(0.2, 0.0, f), want.call(0.1, 0.1, f)])
+	mi.mesh = null
 	mi.free()
+
+
+## The viewer's --light=off light (PLAIN_BLOCK): the glb materials' own programs on a white light along the Godot sun's direction
+## over a high ambient: a white draw of program 1 between the ambient and their sum, program 0's at the ambient; a specular entry
+## adds nothing.
+func _plain_block() -> void:
+	var b: Dictionary = FighterLight.PLAIN_BLOCK
+	var sun := Basis.from_euler(Vector3(deg_to_rad(-50.0), deg_to_rad(35.0), 0.0)) * Vector3(0, 0, 1)
+	check((b.dirs as Array).size() == 5 and (b.cols as Array).size() == 5 and (b.dirs[1] as Vector3).distance_to(sun) < 1e-4,
+			"the light comes from the sun's side (%s, %s)" % [b.dirs[1], sun])
+	for program in 3:
+		var op := {program = program, mode = 0, ambient = [0.0, 0.0, 0.0, 1.0], diffuse = [1.0, 1.0, 1.0, 1.0],
+				spec = [1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0]}
+		var k := FighterLight.constants(op, b, 1.0)
+		var facing := FighterLight.vertex_colour(k, sun, Vector3.ONE, sun * 9.0)
+		var away := FighterLight.vertex_colour(k, -sun, Vector3.ONE, sun * 9.0)
+		check(away.is_equal_approx(Vector3(0.76, 0.76, 0.79)), "program %d away from the light: the ambient (%s)" % [program, away])
+		check(facing.distance_to(away + (Vector3.ZERO if program == 0 else Vector3.ONE * 0.49)) < 1e-4,
+				"program %d facing it: %s" % [program, facing])
 
 
 ## The billboard nodes (modifier op 0xc0, docs/formats/model.md 3.2 "Modifier programs"; Abyss's aura, Inferno's flames, Night
@@ -901,62 +888,15 @@ static func _billboard_root() -> Node3D:
 	return root
 
 
-## The billboard nodes in Godot's own pipeline (the viewer's --light=off, `FighterLight.unlit`): the aura's surface takes
-## `unlit_billboard`'s material (the glb material's texture, decoded, and colour, the alpha times the op's scale, unshaded, its
-## GS blend and culling, the vertex turned by `billboard_vertex`), one per glb material, its instance the margin of its farthest
-## vertex; the body's opaque surface keeps its glb material.  Regression: under --light=off the aura's and the flames' vertices stood at their
-## node's origin, so none of them was seen.
-func _unlit_billboard() -> void:
-	var root := _billboard_root()
-	var mi := root.get_child(0) as MeshInstance3D
-	var aura := mi.mesh.surface_get_material(1) as BaseMaterial3D
-	aura.albedo_color = Color(0.5, 0.25, 1.0, 0.75)
-	var ops := {"body_tex_10": {program = 1, section = 0},
-			"body_tex_1a90__sub": {program = 5, section = 1, billboard = true, alpha_scale = 2.0}}
-	check(FighterLight.new().unlit(root, ops) == 1, "the aura's surface alone is given a material")
-	var sm := mi.get_surface_override_material(1) as ShaderMaterial
-	check(mi.get_surface_override_material(0) == null, "the body keeps its glb material")
-	check(sm != null and "VERTEX = billboard_vertex(VERTEX, CUSTOM0.xyz, MODEL_MATRIX, INV_VIEW_MATRIX);" in sm.shader.code
-			and FighterLight.BILLBOARD_TOKEN not in sm.shader.code, "the aura's material turns it to the camera")
-	var modes := sm.shader.code.get_slice("\n", 2) if sm else ""
-	check(modes.begins_with("render_mode") and "blend_sub" in modes and "cull_disabled" in modes and "unshaded" in modes,
-			"unshaded (program 5) in the aura's GS blend, both sides drawn: %s" % modes)
-	check("source_color" in sm.shader.code, "its texture decoded as Godot's materials' (no GammaFrame under --light=off)")
-	# read at the GS's level as the lit shader reads it (TEX1 0x61: the base level), its alpha times ALPHA's start (the
-	# instance's transparency) as Godot's materials; regression: Godot's level, trilinear
-	check("textureLod(tex, UV, gs_lod(-VERTEX.z, mip))" in sm.shader.code and StageMips.GLSL in sm.shader.code
-			and sm.get_shader_parameter("mip") == StageMips.NONE, "the texture at the GS's level: the base level")
-	check("ALPHA *= albedo.a * t.a;" in sm.shader.code, "its alpha times ALPHA's start")
-	check(sm != null and sm.get_shader_parameter("tex") == aura.albedo_texture
-			and (sm.get_shader_parameter("albedo") as Color).is_equal_approx(Color(0.5, 0.25, 1.0, 1.5)),
-			"the glb material's texture and colour, the alpha times its scale")
-	check(is_equal_approx(mi.extra_cull_margin, Vector3(0, 1.5, -0.5).length()),
-			"the instance reaches the aura's farthest vertex (%f)" % mi.extra_cull_margin)
-	check(FighterLight.new().unlit(root, ops) == 0 and mi.get_surface_override_material(1) == sm, "a second call changes nothing")
-	var culled := ops.duplicate(true)
-	culled["body_tex_1a90__sub"]["culled"] = true
-	var root2 := _billboard_root()
-	FighterLight.new().unlit(root2, culled)
-	var sm2 := (root2.get_child(0) as MeshInstance3D).get_surface_override_material(1) as ShaderMaterial
-	check(sm2 != null and "cull_back" in sm2.shader.code and "cull_disabled" not in sm2.shader.code,
-			"a culled draw's back faces are dropped")
-	var root3 := _billboard_root()
-	FighterLight.new().unlit(root3, ops)
-	check(((root3.get_child(0) as MeshInstance3D).get_surface_override_material(1) as ShaderMaterial).shader == sm.shader,
-			"one shader per kind and culling")
-	for r in [root, root2, root3]:
-		r.free()
-
-
 ## tests/render_state.gd's side and depth pictures (`_flat`, `_depth`) of `_billboard_root` split and bound as a state's
 ## fighter is: in the side picture the add / sub draws (`add_sub_of`: the aura's layer, a sub blend, a plain add layer, an env
-## pass bound to add: each changes the pixel behind it, the surface there owns the pixel) draw nothing, the body, a multiplying
+## pass bound to add or multiply: each changes the pixel behind it, the surface there owns the pixel) draw nothing, the body, a multiplying
 ## layer, opaque env passes and a glb layer without an op the side colour's StandardMaterial3D that drops the faces their own
 ## material drops (`_cull_of`: the lit shader's both sides, a culled op's and a culled env pass's back faces, the glb
 ## material's own mode; the body's two opaque surfaces, one culled, each their own, their lit materials kept and given back
 ## alike after a second side picture and a depth picture, and after a depth picture alone), an alpha-blended and an alpha-tested layer a copy of
 ## their lit shader in the side's colour (`_side_layer`: their uniforms and render priority, the alpha test's cutoff, the
-## blend's alpha 1 from As BLEND_CUT on and 0 below, a section-0 blend's z written as its lit draw's and none of its passes);
+## blend's alpha its As, the pixel's owner by the shares, `_owners`, a section-0 blend's z written as its lit draw's and none of its passes);
 ## in the depth picture the aura (section 1: the game
 ## writes no z for it, model.md 2.2 "Draw sections") draws nothing, the body and the section-0 layers their depth, each surface
 ## without the faces its own draw drops (`_depth_culls`), an alpha-tested one where its test passes (`_depth_mask`); the env passes of sections 1 / 2 write
@@ -979,7 +919,7 @@ func _state_pictures() -> void:
 	var mi := root.get_child(0) as MeshInstance3D
 	var am := mi.mesh as ArrayMesh
 	var tex := ImageTexture.create_from_image(Image.create(2, 2, false, Image.FORMAT_RGBA8))
-	for n in ["body_tex_20__add", "body_tex_30__mul", "body_tex_40", "body_env_a", "body_env_o", "body_tex_50", "body_tex_60",
+	for n in ["body_tex_20__add", "body_tex_30__mul", "body_tex_40", "body_env_a", "body_env_m", "body_env_o", "body_tex_50", "body_tex_60",
 			"body_tex_70", "body_env_oc", "body_tex_90", "body_tex_80", "body_tex_a0"]:
 		var arr := []
 		arr.resize(Mesh.ARRAY_MAX)
@@ -1014,11 +954,11 @@ func _state_pictures() -> void:
 	fl.bind(root, ops, 1)
 	var env_entry := {base = null, dest_alpha = false, base_env = false, scale = [1.0, 1.0]}
 	var env := FighterRig.env_passes(root, {sc3_light = {materials = ops}, sc3_env = [env_entry.merged({material = "body_env_a",
-			add = true}), env_entry.merged({material = "body_env_o"}), env_entry.merged({material = "body_env_oc", culled = true})]},
+			add = true}), env_entry.merged({material = "body_env_m", mul = true}), env_entry.merged({material = "body_env_o"}), env_entry.merged({material = "body_env_oc", culled = true})]},
 			1)
-	check(layers.size() == 12 and env != null and env.env.size() == 3 and int(env.env[0].blend) == StageTex.ENV_ADD
-			and int(env.env[1].blend) == StageTex.ENV_OPAQUE and int(env.env[2].blend) == StageTex.ENV_OPAQUE,
-			"twelve layers, an add and two opaque env passes (%s)" % [layers.keys()])
+	check(layers.size() == 13 and env != null and env.env.map(func(e: Dictionary) -> int: return int(e.blend))
+			== [StageTex.ENV_ADD, StageTex.ENV_MUL, StageTex.ENV_OPAQUE, StageTex.ENV_OPAQUE],
+			"thirteen layers, an add, a multiplying and two opaque env passes (%s)" % [layers.keys()])
 	var body_s := {}                                         # glb material name -> its surface of the body's instance
 	for s in mi.mesh.get_surface_count():
 		body_s[mi.mesh.surface_get_material(s).resource_name] = s
@@ -1028,8 +968,9 @@ func _state_pictures() -> void:
 			and "cull_disabled" in lit_both.shader.code and "cull_back" in lit_back.shader.code,
 			"the body's instance: an opaque surface drawn on both sides and a culled one (%s)" % [body_s.keys()])
 	var add_sub := RenderState.add_sub_of(root, env)
-	check(add_sub.size() == 3 and add_sub.has("body_tex_1a90__sub") and add_sub.has("body_tex_20__add")
-			and add_sub.has("body_env_a"), "the add / sub draws: the aura, the add layer, the add env pass (%s)" % [add_sub.keys()])
+	check(add_sub.size() == 4 and add_sub.has("body_tex_1a90__sub") and add_sub.has("body_tex_20__add")
+			and add_sub.has("body_env_a") and add_sub.has("body_env_m"),
+			"the draws that change the pixel behind them: the aura, the add layer, the blended env passes (%s)" % [add_sub.keys()])
 	var draws := RenderState.draws_of({sc3_light = {materials = ops},
 			sc3_env = [{material = "body_env_s1", section = 1}, {material = "body_env", section = 0}]})
 	check(draws.billboard.size() == 1 and draws.billboard.has("body_tex_1a90__sub") and draws.zless.size() == 4
@@ -1052,7 +993,7 @@ func _state_pictures() -> void:
 	_side_culls(mi, body_s, layers, [lit_both, lit_back], "")
 	RenderState._flat(rig, true)
 	_side_culls(mi, body_s, layers, [lit_both, lit_back], " (a second side picture)")
-	for n in ["body_tex_20__add", "body_env_a"]:
+	for n in ["body_tex_20__add", "body_env_a", "body_env_m"]:
 		check(layers[n].material_override is ShaderMaterial
 				and (layers[n].material_override as ShaderMaterial).shader.code == RenderState.NONE_SHADER,
 				"%s claims no pixel in the side picture, nor hides one" % n)
@@ -1071,18 +1012,24 @@ func _state_pictures() -> void:
 				"%s keeps its lit uniforms (texture, alpha scale, cutoff)" % n)
 	var blend_side := layers["body_tex_40"].material_override as ShaderMaterial
 	var mask_side := layers["body_tex_50"].material_override as ShaderMaterial
-	check(blend_side and "\n\tALPHA = a < %.4f ? 0.0 : 1.0;" % RenderState.BLEND_CUT in blend_side.shader.code
-			and "ALPHA = a;" not in blend_side.shader.code and "blend_mix" in blend_side.shader.code
+	check(blend_side and "\n\tALPHA = a;" in blend_side.shader.code and "blend_mix" in blend_side.shader.code
 			and blend_side.render_priority == lit_blend.render_priority and lit_blend.render_priority != 0
-			and is_equal_approx(blend_side.get_shader_parameter("alpha_scale"), 1.5) and RenderState.BLEND_CUT == 0.5,
-			"the alpha blend owns its pixel from As 64 / 128 on, in the lit draw's pass and order")
+			and is_equal_approx(blend_side.get_shader_parameter("alpha_scale"), 1.5),
+			"the alpha blend adds its share As of the pixel, in the lit draw's pass and order")
+	# the pixel goes whole to the side that makes half of it or more.  Regression: each fragment was cut at a half on its own,
+	# so two of As 0.4 over each other (0.64 of the pixel) took none
+	var shares := Image.create_from_data(4, 1, false, Image.FORMAT_RGBA8, PackedByteArray([163, 92, 0, 255, 100, 90, 0, 255,
+			255, 0, 0, 200, 0, 127, 128, 255]))
+	RenderState._owners(shares)
+	check(shares.get_data() == PackedByteArray([255, 0, 0, 255, 0, 0, 0, 255, 255, 0, 0, 200, 0, 0, 255, 255]),
+			"a pixel's owner makes half of it or more (%s)" % [shares.get_data()])
 	check(mask_side and "if (a < cutoff) {" in mask_side.shader.code and "ALPHA" not in mask_side.shader.code.get_slice(
 			"void fragment()", 1) and is_equal_approx(mask_side.get_shader_parameter("cutoff"), 3.0 / 128.0),
 			"the alpha test keeps its cutoff, opaque")
 	var early_side := layers["body_tex_60"].material_override as ShaderMaterial
 	check(lit_early != null and lit_early.next_pass != null and "depth_draw_always" in lit_early.shader.code
 			and early_side != null and early_side.next_pass == null and "depth_draw_always" in early_side.shader.code
-			and "\n\tALPHA = a < %.4f ? 0.0 : 1.0;" % RenderState.BLEND_CUT in early_side.shader.code
+			and "\n\tALPHA = a;" in early_side.shader.code
 			and early_side.render_priority == lit_early.render_priority,
 			"a section-0 blend's copy writes its z as its lit draw does, none of its lit passes along")
 	for when: String in ["after the side pictures", "on its own"]:   # the second round without a side picture before it
@@ -1220,102 +1167,10 @@ func _depth_cull(m: Material) -> String:
 	return ""
 
 
-## The op-8 UV animations in Godot's own shading (the viewer's --light=off, `FighterLight.unlit`, FighterRig.bind_unlit): an
-## animated material is copied, an opaque one too, and its copy moves as the lit shader's offset does (StandardMaterial3D's
-## `uv1_offset`), the billboard's material by its `uv_offset`; each glb material is animated once, the FighterLight holds no
-## lit material and the glb's shared materials stay at 0.  Regression: under --light=off every sheet (Abyss's aura, the
-## flames) stood on its first frame.
-func _unlit_uv() -> void:
-	var root := _billboard_root()
-	var mi := root.get_child(0) as MeshInstance3D
-	var speed := Vector2(0.5, 0.25)
-	var ops := {"body_tex_10": {program = FighterLight.UV_PROGRAM, section = 0,
-			uv = {mode = StageTex.UV_SCROLL, cols = 0, values = [0.0, 0.0, speed.x, speed.y], scale = [1.0, 1.0]}},
-			"body_tex_1a90__sub": {program = FighterLight.UV_PROGRAM, section = 1, billboard = true,
-			uv = {mode = StageTex.UV_SHEET, cols = 8, values = [0.0, 64.0, 16.0], scale = [0.125, 0.125]}}}
-	var fl := FighterLight.new()
-	check(fl.unlit(root, ops) == 2 and fl.anims.size() == 2 and fl.mats.is_empty(),
-			"both animated surfaces get a copy and an animation, nothing lit (%d)" % fl.anims.size())
-	var body := mi.get_surface_override_material(0) as StandardMaterial3D
-	var aura := mi.get_surface_override_material(1) as ShaderMaterial
-	check(body != null and body.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED
-			and body.blend_mode == BaseMaterial3D.BLEND_MODE_MIX, "the opaque animated draw stays opaque, on its own copy")
-	check(aura != null and "UV += uv_offset;" in aura.shader.code, "the billboard's shader adds the offset")
-	var dt := 1.0 / 60.0
-	for f in 35:
-		fl.step_uv(dt)                            # the offsets of frame 34: the floats stepped 34 times before it
-	var sheet: Variant = aura.get_shader_parameter("uv_offset") if aura else null
-	check(sheet is Vector2 and (sheet as Vector2).is_equal_approx(Vector2(0.125, 0.125)),
-			"the aura's sheet on cell 9 at frame 34, as the lit shader's (%s)" % sheet)
-	var scroll := Vector2(body.uv1_offset.x, body.uv1_offset.y) if body else Vector2.ZERO
-	check(scroll.distance_to(speed * 34.0 * dt) < 1e-5 and body.uv1_offset.z == 0.0,
-			"the body's scroll in its uv1_offset (%s)" % scroll)
-	check((mi.mesh.surface_get_material(0) as StandardMaterial3D).uv1_offset == Vector3.ZERO, "the glb's shared material stays")
-	check(fl.unlit(root, ops) == 0 and fl.anims.size() == 2, "a second call animates nothing again")
-	root.free()
-
-
-## The mip-mapped descriptors in Godot's own shading (the viewer's --light=off, `FighterLight.unlit`): their game levels come
-## with `unlit` itself (StageMips.apply_ops, as `bind`), and each draws StageMips.godot's copy of its material, or of its
-## blended / culled copy, read at the GS's level (the TEX1 fields K -1.5625, MXL 1); the other materials keep theirs.
-## Regression: under --light=off 0086's +0x2b10 read the level Godot picks, and without the env passes (--env=off) Godot's own
-## level 1, not the game's.
-func _unlit_mips() -> void:
-	var base := Image.create_empty(8, 8, false, Image.FORMAT_RGBA8)
-	base.fill(Color.RED)
-	var lv := Image.create_empty(4, 4, false, Image.FORMAT_RGBA8)
-	lv.fill(Color.GREEN)
-	var png := Marshalls.raw_to_base64(lv.save_png_to_buffer())
-	var root := Node3D.new()
-	var mats := {}
-	for name in ["body_tex_2b10", "body_tex_2b10_l1", "body_tex_2b20"]:
-		var mat := StandardMaterial3D.new()
-		mat.resource_name = name
-		mat.albedo_texture = ImageTexture.create_from_image(base)
-		mat.cull_mode = BaseMaterial3D.CULL_DISABLED         # the glb's: both sides
-		mats[name] = mat
-	mats["body_tex_2b10_l1"].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA   # a blend of section 1: late
-	for name in ["body_tex_2b10", "body_tex_2b10", "body_tex_2b10_l1", "body_tex_2b20"]:
-		var am := ArrayMesh.new()
-		var arr := []
-		arr.resize(Mesh.ARRAY_MAX)
-		arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
-		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-		am.surface_set_material(0, mats[name])
-		var mi := MeshInstance3D.new()
-		mi.mesh = am
-		root.add_child(mi)
-	var ops := {"body_tex_2b10": {program = 1, section = 0, mip = {k = -1.5625, lcm = 0, mmin = 4, l = 0, levels = [png]}},
-			"body_tex_2b10_l1": {program = 6, section = 1, culled = true, mip = "body_tex_2b10"},
-			"body_tex_2b20": {program = 1, section = 0}}
-	check(FighterLight.new().unlit(root, ops) == 3, "the levelled surfaces take a copy")
-	var sm: Array = root.get_children().map(func(m: MeshInstance3D) -> Material: return m.get_surface_override_material(0))
-	check(sm[0] is ShaderMaterial and sm[0] == sm[1], "one copy for the owner's two meshes")
-	var mip := Vector4(-1.5625, 1, 1, 1)
-	for i in [0, 2]:
-		var m := sm[i] as ShaderMaterial
-		check(m != null and "textureLod(tex, UV, gs_lod(-VERTEX.z, mip))" in m.shader.code and m.get_shader_parameter("mip") == mip,
-				"surface %d: read at the GS's level, the TEX1 fields" % i)
-	var tex := (sm[0] as ShaderMaterial).get_shader_parameter("tex") as Texture2D
-	var img := tex.get_image() if tex else null
-	var at := img.get_mipmap_offset(1) if img and img.has_mipmaps() else -1
-	check(at > 0 and img.get_data().slice(at, at + 4) == PackedByteArray([0, 255, 0, 255]), "level 1 is the game's (green)")
-	check(tex == mats["body_tex_2b10"].albedo_texture and tex == (sm[2] as ShaderMaterial).get_shader_parameter("tex"),
-			"the owner and its copy share the glb material's chain")
-	var modes0: String = (sm[0] as ShaderMaterial).shader.code.get_slice("\n", 2)
-	var modes2: String = (sm[2] as ShaderMaterial).shader.code.get_slice("\n", 2)
-	check("unshaded" not in modes0 and "cull_disabled" in modes0, "lit by Godot as its glb material, both sides: %s" % modes0)
-	check("cull_back" in modes2 and "blend_mix" in modes2 and "ALPHA *= albedo.a * t.a;" in (sm[2] as ShaderMaterial).shader.code,
-			"the late culled copy: a plain alpha blend, back faces dropped: %s" % modes2)
-	check(sm[3] == null, "a material without levels keeps its own")
-	check((root.get_child(0) as MeshInstance3D).mesh.surface_get_material(0) == mats["body_tex_2b10"], "the glb material stays")
-	root.free()
-
-
 ## The imported fighter's materials filter as the GS reads their texture (formats/model.md 2.2 "The mip levels": the glb sampler
 ## follows TEX1, tools/sc3_gltf.py `_materials`): LINEAR for TEX1 0x61, the base level, and Godot's levels for the one
 ## mip-mapped descriptor of a5/0086 (+0x2b10; the env passes' own textures: tools/test_sc3_gltf.py), and a weapon's all LINEAR
-## (no weapon descriptor has levels).  Godot's own materials (--light=off) read them so.  Regression: every fighter and weapon
+## (no weapon descriptor has levels).  Regression: every fighter and weapon
 ## sampler was LINEAR_MIPMAP_LINEAR, Godot's generated levels, trilinear.
 func _glb_filters() -> void:
 	var path := "res://assets/fighter_0086.glb"
@@ -1358,29 +1213,20 @@ func _textured(root: Node) -> Dictionary:
 
 
 ## The packet colours above 1 (128): the export divides a material's by its op's `colour_scale` (tools/sc3_gltf.py
-## `scale_bright_colours`), the lit shader, its extra passes and --light=off multiply it back.  Regression: Godot's import clips
+## `scale_bright_colours`), the lit shader and its extra passes multiply it back.  Regression: Godot's import clips
 ## COLOR_0 at 1, so 10,874 vertices of 21 fighters drew too dark.
 func _bright_colours() -> void:
 	var ops := {"body_tex_10": {"program": 1, "section": 0}, "body_tex_20": {"program": 1, "section": 0, "colour_scale": 1.5}}
-	for off in [false, true]:
-		var root := _coloured(ops.keys(), Color.WHITE, false)      # no vertex colour flag: the importer's first primitives
-		var light := FighterLight.new()
-		if off:
-			light.unlit(root, ops)
-		else:
-			light.bind(root, ops)
-		var plain := (root.get_child(0) as MeshInstance3D).get_surface_override_material(0) as ShaderMaterial
-		var bright := (root.get_child(1) as MeshInstance3D).get_surface_override_material(0) as ShaderMaterial
-		check(plain == null if off else plain.get_shader_parameter("colour_scale") == 1.0, "off %s: no colour_scale, x 1" % off)
-		check(bright != null and bright.get_shader_parameter("colour_scale") == 1.5
-				and bright.shader.code.contains("COLOR.rgb *= colour_scale;"), "off %s: the colours x their scale" % off)
-		if off:
-			check(bright != null and bright.get_shader_parameter("vertex_colour") == true
-					and bright.get_shader_parameter("srgb_colour") == true, "--light=off: the copy reads the colours, decoded")
-		elif bright:
-			check(bright.next_pass != null and (bright.next_pass as ShaderMaterial).get_shader_parameter("colour_scale") == 1.5,
-					"the set-0 redraw too")
-		root.free()
+	var root := _coloured(ops.keys(), Color.WHITE, false)
+	FighterLight.new().bind(root, ops)
+	var plain := (root.get_child(0) as MeshInstance3D).get_surface_override_material(0) as ShaderMaterial
+	var bright := (root.get_child(1) as MeshInstance3D).get_surface_override_material(0) as ShaderMaterial
+	check(plain != null and plain.get_shader_parameter("colour_scale") == 1.0, "no colour_scale, x 1")
+	check(bright != null and bright.get_shader_parameter("colour_scale") == 1.5
+			and bright.shader.code.contains("COLOR.rgb *= colour_scale;"), "the colours x their scale")
+	check(bright != null and bright.next_pass != null and (bright.next_pass as ShaderMaterial).get_shader_parameter("colour_scale") == 1.5,
+			"the set-0 redraw too")
+	root.free()
 	var path := "res://assets/fighter_0051.glb"
 	if not ResourceLoader.exists(path):
 		return
@@ -1399,36 +1245,28 @@ func _bright_colours() -> void:
 
 
 ## The packet alphas above 1 (Rock's fur, 153.6 = 1.2): the export divides a material's by its op's `vertex_alpha_scale`; the lit
-## shader, --light=off and StageGlow's marks multiply it back.  Regression: Godot's import clipped 90 vertices each of 0051, 0053
+## shader and StageGlow's marks multiply it back.  Regression: Godot's import clipped 90 vertices each of 0051, 0053
 ## and 0055 at 1.
 func _bright_alpha() -> void:
 	var ops := {"body_tex_10": {"program": 1, "section": 1}, "body_tex_20": {"program": 1, "section": 1, "vertex_alpha_scale": 1.25}}
-	for off in [false, true]:
-		var root := _coloured(ops.keys(), Color.WHITE, true)
-		var light := FighterLight.new()
-		if off:
-			light.unlit(root, ops)
-		else:
-			light.bind(root, ops)
-		var plain := (root.get_child(0) as MeshInstance3D).get_surface_override_material(0)
-		var bright := (root.get_child(1) as MeshInstance3D).get_surface_override_material(0)
-		if off:
-			check(is_equal_approx((plain as BaseMaterial3D).albedo_color.a, 1.0)
-					and is_equal_approx((bright as BaseMaterial3D).albedo_color.a, 1.25), "--light=off: the alpha x its scale")
-		else:
-			check(plain.get_shader_parameter("vertex_alpha_scale") == 1.0 and bright.get_shader_parameter("vertex_alpha_scale") == 1.25
-					and bright.shader.code.contains("va = COLOR.a * vertex_alpha_scale;"), "the lit shader: the vertex alpha x its scale")
-			var g := StageGlow.from_filters([{"type": 1, "cfg": [30, 40, 72, 2], "params": [0.0, 0.0, 1.0]}])
-			g.mark_model(root, light, 0)
-			var got := []
-			for mi in root.get_children():
-				for c in mi.get_children():
-					if c.has_meta(StageGlow.PASS_META):
-						var pass_mat := (c as MeshInstance3D).material_override as ShaderMaterial
-						got.append(pass_mat.get_shader_parameter("av_scale"))
-						check(pass_mat.shader.code.contains("COLOR.a * av_scale"), "the mark reads the scale")
-			check(got == [1.0, 1.0, 1.25, 1.25], "the glow's marks take the same alpha: %s" % [got])
-		root.free()
+	var root := _coloured(ops.keys(), Color.WHITE, true)
+	var light := FighterLight.new()
+	light.bind(root, ops)
+	var plain := (root.get_child(0) as MeshInstance3D).get_surface_override_material(0) as ShaderMaterial
+	var bright := (root.get_child(1) as MeshInstance3D).get_surface_override_material(0) as ShaderMaterial
+	check(plain.get_shader_parameter("vertex_alpha_scale") == 1.0 and bright.get_shader_parameter("vertex_alpha_scale") == 1.25
+			and bright.shader.code.contains("va = COLOR.a * vertex_alpha_scale;"), "the lit shader: the vertex alpha x its scale")
+	var g := StageGlow.from_filters([{"type": 1, "cfg": [30, 40, 72, 2], "params": [0.0, 0.0, 1.0]}])
+	g.mark_model(root, light, 0)
+	var got := []
+	for mi in root.get_children():
+		for c in mi.get_children():
+			if c.has_meta(StageGlow.PASS_META):
+				var pass_mat := (c as MeshInstance3D).material_override as ShaderMaterial
+				got.append(pass_mat.get_shader_parameter("av_scale"))
+				check(pass_mat.shader.code.contains("(av_in_rgb ? COLOR.r : COLOR.a) * av_scale"), "the mark reads the scale")
+	check(got == [1.0, 1.0, 1.25, 1.25], "the glow's marks take the same alpha: %s" % [got])
+	root.free()
 	for id in ["0051", "0053", "0055"]:
 		var path := "res://assets/fighter_%s.glb" % id
 		if not ResourceLoader.exists(path):
@@ -1447,24 +1285,6 @@ func _bright_alpha() -> void:
 					top = maxf(top, c.a * k)
 		check(above > 0 and absf(top - 1.2) < 0.005, "%s's fur reaches alpha 1.2 after the import: %.3f (re-export the fighter)" % [id, top])
 		scene.free()
-
-
-## --light=off: a surface draws its vertex colours, decoded from sRGB as the stage's (BoutViewer.apply_gs_blend), whatever flag
-## Godot's importer gave its material.  Regression: 164 surfaces of the fighters (Rock's skin) and 473 of the weapons drew
-## without them, and the others' were read as linear values.
-func _unlit_vertex_colours() -> void:
-	var ops := {"body_tex_10": {"program": 1, "section": 0}}
-	var root := _coloured(ops.keys(), Color(0.5, 0.5, 0.5), false)
-	FighterLight.new().unlit(root, ops)
-	var mi := root.get_child(0) as MeshInstance3D
-	var mat := mi.get_active_material(0) as BaseMaterial3D
-	check(mat.vertex_color_use_as_albedo and mat.vertex_color_is_srgb, "the vertex colours are drawn, decoded")
-	root.free()
-	var env := _coloured(["fighter_env_10_20"], Color(0.5, 0.5, 0.5), false)      # an env pass has no op and reads no colour
-	FighterLight.new().unlit(env, ops)
-	mat = (env.get_child(0) as MeshInstance3D).get_active_material(0) as BaseMaterial3D
-	check(not mat.vertex_color_use_as_albedo and not mat.vertex_color_is_srgb, "an env pass's material keeps its flags")
-	env.free()
 
 
 ## A node with one mesh node per material name, a triangle of the vertex colour `colour`; `blended`: an alpha blend.

@@ -375,6 +375,7 @@ func load_table(t: PackedByteArray, fighters := FIGHTER_MASK) -> void:
 	ev.encode_s16(0x8a, 1)
 	if t.size() < 0x50 or t[1] != 2:
 		return
+	_load_fog(t)
 	var amb := [false, false]
 	var spec := [false, false]
 	var r := 0
@@ -1914,4 +1915,42 @@ func block(ch: int) -> Dictionary:
 		cols.append(Color(c.x, c.y, c.z))
 	var a := gv(ev, b + 0xa0)
 	var k := gv(ev, b + 0xb0)
-	return {dirs = dirs, cols = cols, ambient = Color(a.x, a.y, a.z), constant = Color(k.x, k.y, k.z)}
+	return {dirs = dirs, cols = cols, ambient = Color(a.x, a.y, a.z), constant = Color(k.x, k.y, k.z), fog = fog()}
+
+
+
+## FUN_00115b08: the brightness the stage model's draw queues for its channel 0 (render-context entry 8, clamped 0 .. 1 there):
+## sin(+0x10c / 4) x +0x8c x +0xcc (sin in turns; the fighters' curve is FighterLight.brightness).  It scales the ambient of
+## every op 0xb and the constant colour of the env passes.  Regression: the port held it at 1, so an effect's dimming left the
+## layers without diffuse lights at full brightness (0372's tents and sky, 1.2 x the game's).
+func stage_brightness() -> float:
+	return clampf(sin(gf(ev, 0x10c) * 0.25 * TAU) * gf(ev, 0x8c) * gf(ev, 0xcc), 0.0, 1.0)
+
+
+## FUN_00252158: the table's fog (GsFog) into the evaluator: +0x540 its colour's HSV, +0x5c on, +0x60 near, +0x64 far, the colour's
+## shares at the far and near distance as 0 .. 255 (+0x68, +0x6c) and 0 .. 1 (+0x80, +0x84).
+func _load_fog(t: PackedByteArray) -> void:
+	for o in 0x10:
+		ev[0x540 + o] = t[4 + o]
+	var near := gf(t, 0x14)
+	var far := gf(t, 0x18)
+	var on: bool = t.decode_u16(2) != 0 and (near >= GsFog.TABLE_MIN or far >= GsFog.TABLE_MIN)
+	ev.encode_u32(0x5c, int(on))
+	if not on:
+		return
+	sf(ev, 0x60, clampf3(near, GsFog.NEAR_MIN, GsFog.FAR_MAX))
+	sf(ev, 0x64, clampf3(far, GsFog.NEAR_MIN, GsFog.FAR_MAX))
+	for i in 2:
+		var share := clampf3(gf(t, 0x1c + 4 * i), 0.0, 1.0)
+		sf(ev, 0x80 + 4 * i, share)
+		sf(ev, 0x68 + 4 * i, share * 255.0)
+
+
+## FUN_00147df0: the frame's fog (GsFog.OFF without): its colour x channel 0's factors +0x8c / +0xcc, as FOGCOL holds it (whole
+## 255ths, FUN_0010a940; render context entry type 5 caps it at 1), and `span` = near, far, F_near / 255, F_far / 255.
+func fog() -> Dictionary:
+	if ev.decode_u32(0x5c) == 0:
+		return GsFog.OFF
+	var c := hsv2rgb(gv(ev, 0x540)) * (gf(ev, 0x8c) * gf(ev, 0xcc))
+	return {colour = Vector3(floorf(minf(c.x, 1.0) * 255.0), floorf(minf(c.y, 1.0) * 255.0), floorf(minf(c.z, 1.0) * 255.0)) / 255.0,
+			span = Vector4(gf(ev, 0x60), gf(ev, 0x64), gf(ev, 0x6c) / 255.0, gf(ev, 0x68) / 255.0)}

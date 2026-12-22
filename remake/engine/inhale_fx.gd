@@ -14,12 +14,14 @@ extends RefCounted
 ##   (before the master's) the slot's origin is taken again, and each awake particle: age += dt, alpha = min(age x 0.1, 1),
 ##   k = max(PULL / r^2 x 0.1, 0), r -= (k + 0.01) dt, b += (k + 0.01) x 0.2 dt, its centre the slot's origin (the block's
 ##   follow 1), the sprite at centre + (r, 0, 0) turned about z by a, then about x by b (FUN_001013e8 / FUN_00101178 under
-##   FUN_00101110, the block's matrix the identity; Godot's Basis(axis, turns x TAU) on a column vector); at r <= 0 it
+##   FUN_00101110, then by the block's matrix `turn`; Godot's Basis(axis, turns x TAU) on a column vector); at r <= 0 it
 ##   sleeps.  The sprites: draw record ALPHA 0x48 (Cs As + Cd), texture index 7 of the effect set DAT_0041aacc (a2/0000:
 ##   FighterFx.fx_sprites[7]), UV entry 0 of 0x439f60 (the whole texture), float colour COLOUR with the alpha above (flags
 ##   +0x4a = 4), half size SIZE / 2, scale 1, depth scale 1.01 [L: the depth only].  Draw type 3 (task flags 0x303, FUN_00112028:
 ##   world points projected, a quad of the half size at 1 / w, none at w <= 0.08) while the fighter's object (+0x22d0) has
 ##   +0x69 set, else 0x300 (type 0: not drawn): `shown`.
+## Command 5019 (FxInhale) makes the same two tasks with a life and a block of its own: the fields below, which start at the
+## standing effect's.
 
 const SLOT := 3                           # the block's +0x04: the matrix slot (fighter +0xb94 + 0x40 slot, its row 3)
 const COUNT := 15                         # +0x74 -> the child's +0x13c
@@ -36,24 +38,39 @@ const TURN_RATE := 0.19999999
 const SPRITE := 7                         # the draw record's +0x68
 const TICK := 1.0
 
+var radius := RADIUS
+var spread := SPREAD
+var size := SIZE
+var pull := PULL
+var colour := COLOUR
+var follow := true                        # the block's +0x70 = 1: an awake particle's centre moves with the slot
+var turn := Basis.IDENTITY                # the block's +0x10
 var master := true                        # inhaleM alive (the child's +0x144)
 var clock := 0.0                          # inhaleM +0x2c
 var centre := Vector3.ZERO                # the child's +0x100: the slot's origin of its last update
-var parts: Array = []                     # COUNT x {awake, centre, r, a, b, age, alpha, pos}
+var parts: Array = []                     # {awake, centre, r, a, b, age, alpha, pos}
 var mesh: MultiMeshInstance3D
 var _rng: GameRng                         # libc rand: the wake's r, a, b (A10 FUN_002f9b20) [C]
 
 
-func _init(rng: GameRng) -> void:
+func _init(rng: GameRng, count := COUNT) -> void:
 	_rng = rng
-	for i in COUNT:
+	for i in count:
 		parts.append({awake = false, centre = Vector3.ZERO, r = 0.0, a = 0.0, b = 0.0, age = 0.0, alpha = 0.0,
 				pos = Vector3.ZERO})
 
 
-## One frame: the child's update FUN_002f91b0 (slot `origin` = matrix slot SLOT's origin this frame), then the master's
-## FUN_002f8d18.  False once the child has ended (no master, no particle awake).
+## One frame: the child's update (`swirl`), then the master's (`pulse`).  False once the child has ended.
 func step(origin: Vector3) -> bool:
+	if not swirl(origin):
+		return false
+	if master:
+		pulse()
+	return true
+
+
+## The child's update FUN_002f91b0 (`origin` = the slot's origin this frame); false once it has ended (no master, no particle awake).
+func swirl(origin: Vector3) -> bool:
 	centre = origin
 	var awake := false
 	for p: Dictionary in parts:
@@ -63,21 +80,23 @@ func step(origin: Vector3) -> bool:
 		p.age += TICK
 		p.alpha = minf(p.age * FADE, 1.0)
 		var r: float = p.r
-		var k := maxf(PULL * (1.0 / (r * r)) * FADE, 0.0)
+		var k := maxf(pull * (1.0 / (r * r)) * FADE, 0.0)
 		p.r = r - (k + DRIFT) * TICK
 		p.b += (k + DRIFT) * TURN_RATE * TICK
-		p.centre = centre
-		p.pos = position(p.centre, p.r, p.a, p.b)
+		if follow:
+			p.centre = centre
+		p.pos = p.centre + turn * position(Vector3.ZERO, p.r, p.a, p.b)
 		if p.r <= 0.0:
 			p.awake = false
-	if not master and not awake:
-		return false
-	if master:
-		clock += TICK
-		if clock >= PERIOD:
-			clock -= PERIOD
-			wake()
-	return true
+	return master or awake
+
+
+## The master's clock (FUN_002f8d18).
+func pulse() -> void:
+	clock += TICK
+	if clock >= PERIOD:
+		clock -= PERIOD
+		wake()
 
 
 ## FUN_002f9568: the first sleeping particle wakes at the child's centre; false when none sleeps.
@@ -88,8 +107,8 @@ func wake() -> bool:
 		p.awake = true
 		p.alpha = 0.0
 		p.centre = centre
-		p.r = RADIUS * (_rng.libc_float() * WAKE_RANGE + (1.0 - WAKE_RANGE))
-		p.a = SPREAD * _rng.libc_float()
+		p.r = radius * (_rng.libc_float() * WAKE_RANGE + (1.0 - WAKE_RANGE))
+		p.a = spread * _rng.libc_float()
 		p.b = _rng.libc_float()
 		p.age = 0.0
 		return true

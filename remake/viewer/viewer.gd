@@ -60,6 +60,7 @@ const OCC_TARGET_HEIGHT := 1.0          # m above the fighter's point: the occlu
 ## a Legend battle) or a stage / fighter switch, which reloads the scene (every system is built in _ready) with the choice and
 ## the camera.  BoutSetup.resolve merges it with the command line's.
 static var next_bout: BoutSetup = null
+static var parked := {}                  # what the last flow bout left the views' GameCamera (BoutCamera.park), `eye` the views' last; {}: none yet
 static var flow_result := {}             # the last flow bout's: won, time (s), life_scale, life (the human's), end (G_RESULT)
 static var _common_table := PackedByteArray()   # `common_table`'s bytes, read once
 const SELECT := "res://select/select.tscn"
@@ -112,8 +113,8 @@ var enbu_id := -1                   # resource fighter id of the EnbuWind sample
 var enbu_prev := {}
 var clip_pos := 0.0                 # animation position of the previous advance (loop detection)
 var env_off := false                # --env=off: no gloss pass on the fighters
-var light_off := false              # --light=off: the fighter lit by the Godot sun, the stage on its vertex colours alone (in
-									# linear values: no GammaFrame, the effects' colours not the game's)
+var light_off := false              # --light=off: the fighters under FighterLight.PLAIN_BLOCK, the stage on its vertex colours alone,
+									# no fog, no shadows
 var lights: StageLights             # the stage's light list and evaluator (extras.sc3_lights, root-a4.md 4.1)
 var effect_lights: EffectLights     # the effect lights on that list and the fighters' light dimming (1007 .. 1019, the sparks)
 var stage_shade: StageShade         # the stage's VU1 vertex lighting (extras.sc3_light, stage-geometry.md 4.2)
@@ -207,13 +208,13 @@ var grass_pool: GrassPool           # the particle pool "Grass" (FUN_002813a8: t
 var hit_burst: HitBurst             # FUN_002806c0's bursts (StagePush's wall hit)
 var sparks: HitSparks               # the hit sparks (FUN_001dc878 from the defender's 2ND task) on the shared effect group
 var effect_objects: EffectObjects   # their shock waves and spark meshes (the same group)
+var command_fx: CommandFx           # the motion scripts' effect commands 5000 .. 6015 (the same group)
+var warp_view: FrameWarpView        # command 5015's lens and rings over the 3D frame
 var vm_frames := 0                  # VM ticks (the frame counter DAT_00399590 of the blast gate)
 var last_blast := [-1000, -1000]    # per side: the frame of its last WindLBom blast (DAT_0053e7f0[side])
 const BLAST_GAP := 0x3c
 var wall_hit_at := false            # --wall-hit: one at the fighter, its wall behind it
-var twister := {}                   # the Twister of command 5007 (center, active, radius), pulls the grass blades (StageGrass)
 var twister_at := false             # --twister: one at the fighter's point
-const TWISTER_COMMAND := 5007
 var face_off := false               # --face=off: no expressions (FaceCtl's layers) or smoothing on the face bones
 var hands_off := false              # --hands=off: the fingers keep their rest pose (no HandPose)
 var stage_sound: StageSound         # the stage's looped sounds, slots and sound objects (type 68)
@@ -252,6 +253,8 @@ func _ready() -> void:
 	var handoff := next_bout
 	var s := BoutSetup.resolve(ViewerArgs.parse(command_line if not command_line.is_empty() else FrameBench.user_args(), self),
 			handoff)
+	if shot_path != "":
+		Pad.unplug(get_viewport())
 	if handoff == null:
 		ViewerArgs.default_files(s)
 	_apply_setup(s, handoff != null)
@@ -278,10 +281,10 @@ func _ready() -> void:
 	cameras.intro_track = Marshalls.base64_to_raw(str(stage_extras.get("sc3_intro_track", "")))
 	stage_anim.stage_id = _stage_id(stage_path)
 	stage_anim.bind(stage_root)
-	stage_tex = StageTex.new(stage_extras.get("sc3_stage_tex", {}), light_off)
+	stage_tex = StageTex.new(stage_extras.get("sc3_stage_tex", {}))
 	stage_tex.bind(stage_root)
 	stage_tex.link(stage_anim)
-	stage_shade = shade_stage(stage_root, stage_extras, light_off)   # after StageTex: env passes keep theirs
+	stage_shade = shade_stage(stage_root, stage_extras, stage_tex)   # after StageTex: env passes keep theirs
 	stage_fx = StageFx.new(stage_extras.get("sc3_stage_fx", {}), _stage_id(stage_path))
 	stage_fx_node = Node3D.new()
 	stage_fx_node.name = "stage_fx"
@@ -549,30 +552,28 @@ static func order_stage_nodes(stage_root: Node, anim: Dictionary) -> void:
 		mi.sorting_offset = i * DRAW_ORDER_STEP
 		var unit := DrawLayers.stage_unit(mi.sorting_offset, DRAW_ORDER_STEP)
 		mi.set_meta(DrawLayers.STEP_META, unit)
-		DrawLayers.split(mi, unit)
+		DrawLayers.split(mi, unit, nodes[i].get("late", []))
+		for layer in mi.get_children():
+			if layer.has_meta(DrawLayers.META):
+				var section := int(nodes[i].get("section", 0))
+				layer.set_meta(DrawLayers.SECTION_META, section)
+				if section == FighterLight.TABLE_SECTION:          # among the effects, by the depth of what it draws
+					(layer as MeshInstance3D).sorting_offset = 0.0
+					(layer as MeshInstance3D).sorting_use_aabb_center = true
 
 
 ## The stage's VU1 vertex lighting (StageShade, extras.sc3_light) on the stage under `stage_root`, after StageTex (its env
-## passes keep their own); under --light=off (`off`) no lighting, the mip-mapped materials in Godot's shading at the GS's level
-## (StageShade.bind_unlit).  Regression: --light=off left them on the level Godot picks.
-static func shade_stage(stage_root: Node, stage_extras: Dictionary, off: bool) -> StageShade:
-	var shade := StageShade.new({} if off else stage_extras.get("sc3_light", {}))
-	if stage_root == null:
-		return shade
-	if off:
-		shade.bind_unlit(stage_root)
-	else:
+## passes keep their own), and the pictures its layers that read the frame draw from (StageUnder).
+static func shade_stage(stage_root: Node, stage_extras: Dictionary, tex: StageTex = null) -> StageShade:
+	var shade := StageShade.new(stage_extras.get("sc3_light", {}))
+	if stage_root:
 		shade.bind(stage_root)
+		StageUnder.bind(stage_root, stage_extras.get("sc3_stage_under", []), shade, tex)
 	return shade
 
 
-## What the glb importer leaves off the materials of the stage under `node`: the GS blends glTF cannot express
-## (FighterLight.gs_blend, by the name's suffix, tools/sc3_gltf.py stage_material) and the vertex colours, which every surface
-## that has them draws.  The baked lighting (1 = 128) modulates the texels in their gamma values on the GS; decoding the colour
-## as sRGB makes Godot's linear product match it (exact for a power curve, close for sRGB's).  The lit shaders read the colours
-## whatever the flags say, so these show under --light=off.  Regression: Godot 4.7's importer sets vertex_color_use_as_albedo on
-## a primitive's material only when an earlier primitive of the same mesh has COLOR_0, so a material that is only ever a first
-## one drew without its colours there: 5,911 surfaces of the 65 stages, 4,566 of them with colours other than white.
+## The GS blends glTF cannot express on the materials of the stage under `node` (FighterLight.gs_blend, by the name's suffix,
+## tools/sc3_gltf.py stage_material).
 static func apply_gs_blend(node: Node) -> void:
 	var mi := node as MeshInstance3D
 	var mesh := mi.mesh as ArrayMesh if mi else null
@@ -583,9 +584,6 @@ static func apply_gs_blend(node: Node) -> void:
 				continue
 			if mat.resource_name == "stage_untextured_blend":      # a blended draw without a texture bind (0291's rings)
 				mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			if mesh.surface_get_format(i) & Mesh.ARRAY_FORMAT_COLOR:
-				mat.vertex_color_use_as_albedo = true
-				mat.vertex_color_is_srgb = true
 			FighterLight.gs_blend(mat)
 	for c in node.get_children():
 		apply_gs_blend(c)
@@ -641,7 +639,7 @@ func _setup_vm() -> void:
 	BattleLoad.map_common(bout.m, common_kh11)            # the battle load's VS set-up runs it
 	if game_mode >= 0:
 		bout.set_mode(game_mode, battle_kind)
-	var sid := _stage_of(stage_path)
+	var sid := FightStart.stage_of_path(stage_path)
 	if sid.x >= 0:                                        # FUN_001e9738: the stage id and layout (query 0x73, the music title)
 		bout.set_stage(sid.x, sid.y)
 	bout.set_settings(bout_settings(settings, audio.english))    # the boot's copy FUN_00203b18 (the voice flag query 0x5b reads)
@@ -683,6 +681,8 @@ func _setup_vm() -> void:
 			sparks.clear()
 		if effect_objects and fi == 0:
 			effect_objects.clear()
+		if command_fx:
+			command_fx.clear(bout.m.s8(fi + MotionVM.F_SLOT) if fi != 0 else -1)
 		var fx: FighterFx = _fx_of(fi)
 		if fx:
 			fx.clear_side()
@@ -783,6 +783,14 @@ func _setup_vm() -> void:
 	else:
 		effect_objects = EffectObjects.new()
 	effect_objects.rng = bout.vm.rng                    # the game's one libc state
+	if command_fx:
+		command_fx.clear_all()
+	else:
+		command_fx = CommandFx.new()
+		warp_view = FrameWarpView.new(command_fx.warp)
+		add_child(warp_view)
+	command_fx.rng = bout.vm.rng
+	command_fx.ground = _ground
 	sparks.eye = func() -> Vector3: return camera.global_position if camera else Vector3.ZERO
 	sparks.on_trail_hit = func(o: int, slot: int) -> void:
 		var tfx: FighterFx = _fx_of(o)
@@ -878,6 +886,9 @@ func _flow_return() -> void:
 		var img := get_viewport().get_texture().get_image()
 		if img and not img.is_empty():
 			flow_result.image = img
+	if cameras.bout_cam and camera:
+		parked = BoutCamera.park(bout.m, cameras.bout_cam.cam, GameFlow.TITLE_DIM, GameFlow.TITLE_FLOOR)
+		parked.eye = camera.global_position
 	var scene := flow_scene
 	flow_scene = ""
 	next_bout = null
@@ -1103,6 +1114,15 @@ func _spark_step() -> void:
 	if effect_objects and fxs[0] and not fx_off:
 		effect_objects.step(_ground)
 		effect_objects.draw(stage_fx, self, fxs[0].fx_sprites)
+	if command_fx and not fx_off:
+		if twister_at:                                    # --twister: command 5007 at the fighter
+			command_fx.start_twister(_fighter_point())
+			twister_at = false
+		command_fx.camera = camera.global_transform
+		command_fx.step(stage_fx.tint if stage_fx else Color(0, 0, 0, 0))
+		if fxs[0]:
+			command_fx.half_tan = tan(deg_to_rad(camera.fov) * 0.5)
+			command_fx.draw(self, fxs[0].fx_sprites, fxs[0].fx_palettes)
 
 
 ## FUN_002806c0's blast (kinds 1 / 5 / 7 / 8 and the wall hit's 0xf): a WindLBom at the root slot with the default strength,
@@ -1194,6 +1214,19 @@ func _breathe(s: int) -> void:
 	stage_fx.breath.breathe(s, StageBreath.COMMAND_TIME, fm.m.s32(fm.f + 0x2334) != 0, st[0], st[1])
 
 
+## The side `s` as the source of a script's effect command that ran with the sides `posed` (Bout.posed; the K.O. replay restores
+## both before its stream): each side's matrices as the command found them, this frame's or the frame before's.
+func _fx_source(s: int, posed: int) -> CommandFx.Source:
+	var o := 1 - s
+	var replayed := bout.round.replay.state() == KoReplay.PLAYING
+	var foe := Callable()
+	if o < rigs.size() and fxs[o]:
+		foe = rigs[o].slot_world if replayed or posed >> o & 1 else fxs[o].last_world.bind(rigs[o].slot_world)
+	var who := CommandFx.Source.new(fxs[s], rigs[s].slot_world, foe, s)
+	who.posed = replayed or posed >> s & 1
+	return who
+
+
 ## The effect commands the VM issued since its last step to FighterFx; command 49 makes the fighter breathe (StageBreath).
 func _forward_effects() -> void:
 	audio.commands()
@@ -1201,18 +1234,6 @@ func _forward_effects() -> void:
 	if voice_at.size() == 2 and audio.sound and bout.m.s32(rig.fm.f + 0x4388) >= 2:
 		audio.voice_line(voice_at[0], voice_at[1], side)
 		voice_at = []
-	# TODO: the second fighter's 5007 too (P1's alone here), as its command 47 (BoutCameras.throw_commands)
-	for e in rigs[0].fm.effects:
-		if int(e[1]) == TWISTER_COMMAND:                 # 5007: FUN_002f1db0 (x, y, z half) / FUN_002f1e90 (0 active, 1 radius)
-			var a: PackedInt32Array = e[2]
-			if a.size() == 4:
-				var c := Vector3(EeMem.half(a[1]), EeMem.half(a[2]), EeMem.half(a[3]))
-				twister = {center = c, active = twister.get("active", true), radius = twister.get("radius", 1.0)}
-			elif a.size() == 3 and not twister.is_empty():
-				if a[1] == 0:
-					twister.active = EeMem.s16v(a[2]) != 0
-				elif a[1] == 1:
-					twister.radius = EeMem.half(a[2])
 	if stage_fx and stage_fx.breath:
 		for s in rigs.size():
 			for e in rigs[s].fm.effects:
@@ -1221,7 +1242,8 @@ func _forward_effects() -> void:
 	for s in rigs.size():
 		if fxs[s] and not fx_off:
 			for e in rigs[s].fm.effects:
-				fxs[s].command(e[2], e[3])
+				if not fxs[s].command(e[2], e[3]) and command_fx:
+					command_fx.command(e[2], _fx_source(s, e[4]))
 	if effect_lights:
 		for s in rigs.size():
 			var fm := rigs[s].fm
@@ -1387,8 +1409,7 @@ func _setup_world() -> void:
 	camera.fov = 50
 	camera.near = 0.05
 	camera.far = 30000
-	if not light_off:                                   # the port's shaders write the frame buffer's values; --light=off's
-		GammaFrame.attach(camera)                       # Godot-lit materials write linear ones
+	GammaFrame.attach(camera)                           # the port's shaders write the frame buffer's values
 	add_child(camera)
 	ruler = _make_ruler()
 	add_child(ruler)
@@ -1532,7 +1553,7 @@ func _glare_frame() -> void:
 			var model := bout.m.s32(f + BattleLoad.F_LOADED) != 0   # a side without a model has no weapon to glare (Bout.absent)
 			g.step(model and WeaponGlare.switch_on(bout.vm, f, s), cam.origin, shadow,
 					func(b: int) -> Transform3D: return sk.global_transform * sk.get_bone_global_pose(b))
-		g.draw(cam)
+		g.draw(cam, tan(deg_to_rad(camera.fov) * 0.5))
 
 
 ## Moves the switches FUN_001e1c20 asked for during the last tick (MotionVM.glare_switch) to that tick's entry.
@@ -1558,21 +1579,28 @@ func _setup_fighter_env() -> void:
 	if env_off:
 		return
 	for r in rigs:
-		r.bind_env(light_off)
+		r.bind_env()
 	if stage_glow:                                   # their passes over the glow's AREF (StageGlow.mark_env)
 		for r in rigs:
 			stage_glow.mark_env(r.env)
 
 
 ## The stage's lights (StageLights.load_table) for the stage (channel 0) and the fighters' lit materials; a fighter is on
-## the channel of its side + 1 (P1 1, P2 2).
+## the channel of its side + 1 (P1 1, P2 2).  Under --light=off, or without a table, the stage draws its vertex colours alone and
+## the fighters take FighterLight.PLAIN_BLOCK (_light_frame).
 func _setup_lights(stage_extras: Dictionary) -> void:
 	var table: Dictionary = stage_extras.get("sc3_lights", {})
-	if light_off or table.is_empty():                # Godot's shading, the glb materials blending as the GS
-		if not light_off:
-			push_warning("no stage lights: the stage keeps its vertex colours, the fighter the Godot sun; re-export the stage glb")
+	for r in rigs:
+		if r.bind_light():
+			r.light.background = background          # under the section-0 blends (FighterLight's mark passes)
+		elif r == rig:
+			push_warning("no lit materials: the fighter keeps the Godot sun; re-export the fighter glb")
+	if stage_glow:                                   # the fighters' blends, with a low AREF every alpha write (StageGlow.mark_model)
 		for r in rigs:
-			r.bind_unlit()
+			stage_glow.mark_model(r.node, r.light, r.side)
+	if light_off or table.is_empty():
+		if not light_off:
+			push_warning("no stage lights: the stage keeps its vertex colours, the fighters a plain light; re-export the stage glb")
 		return
 	lights = StageLights.new()
 	lights.stage_model = not stage_fx.waiting           # a battle load (_start_battle, before): no STG_MDL, so no light's
@@ -1580,16 +1608,6 @@ func _setup_lights(stage_extras: Dictionary) -> void:
 	lights.load_table(stage_light_table)
 	lights.sun = Vector4(0, 0, 0, 1)                  # 0x39bb80: the origin in the captures
 	stage_fx.lights = lights
-	for r in rigs:
-		if r.bind_light():
-			r.light.background = background          # under the section-0 blends (FighterLight's mark passes)
-		else:
-			if r == rig:
-				push_warning("no lit materials: the fighter keeps the Godot sun; re-export the fighter glb")
-			FighterLight.new().unlit(r.node, {})        # no ops: no animation for it to hold
-	if stage_glow:                                   # a low AREF: every alpha write of the fighters (StageGlow.mark_model)
-		for r in rigs:
-			stage_glow.mark_model(r.node, r.light, r.side)
 	if not stage_fx.lightning.is_empty() and not stage_fx.waiting:   # FUN_00159dc8 creates LgtLight with the first lightning
 		lights.lgt_create()                                           # record (a bout's load: at its stage load, _stage_in)
 	if rig.fm and bout:
@@ -1627,7 +1645,10 @@ static func engine_view(cam: Transform3D) -> PackedFloat32Array:
 ## command line's fighter's channel always, the other's with lit materials), the update and evaluation, then the fighters'
 ## constants (`present`: the frame's last step; the constants are the shaders' uniforms, which only the drawn step's set shows).
 func _light_frame(present := true) -> void:
-	if lights == null:
+	if lights == null:                                  # --light=off
+		for r in rigs:
+			if r.light and present:                      # no specular light in it: the half vectors' points do not matter
+				r.light.update(FighterLight.PLAIN_BLOCK, 1.0, Vector3.ZERO, Vector3.ZERO)
 		return
 	var cam := camera.global_transform
 	var fwd := -cam.basis.z
@@ -1652,7 +1673,13 @@ func _light_frame(present := true) -> void:
 	if effect_lights:
 		effect_lights.step()                         # the effect light tasks and FUN_0020fff8's channel factors [L: before]
 	lights.step()
-	stage_shade.update(lights.block(0))
+	stage_shade.update(lights.block(0), lights.stage_brightness())
+	var fog := lights.fog()
+	if stage_tex:
+		stage_tex.set_light(fog, lights.stage_brightness())
+	for r in rigs:
+		if r.env:
+			r.env.set_light(GsFog.OFF, FighterLight.brightness(lights.ev, r.side + 1))
 	for i in lit.size():
 		var ch := lit[i].side + 1
 		if lit[i].light and present:
@@ -1698,13 +1725,15 @@ func _shadow_frame(present := true) -> void:
 		vols += shadows.step(s, rigs[s].slot_world, StageLights.gv(lights.ev, StageLights.SHADOW_DIR + 0x10 * ch),
 				_floor_height, StageLights.gf(lights.ev, StageLights.DOM + 0x1c + 0x20 * ch), depth,
 				m.s32(f + RoundFlow.F_SHOWN) != 0, m.s32(f + RoundFlow.F_WEAPON_SHOWN) != 0)
+	var fy := ShadowVolumes.focal_y(camera.fov)
 	if not present:
+		ShadowVolumes.gs_kept(shadows.owners(vols), view, fy)   # a dropped volume hides the one that goes with it next frame
 		return
 	if not shown[0] and not shown[1]:
 		shadow_pass.hide_volumes()                        # (show_volumes hides the pass itself when it draws nothing)
 		return
 	var col := func(ch: int) -> Vector4: return StageLights.gv(lights.ev, StageLights.SHADOW_COL + 0x10 * ch)
-	vols = ShadowVolumes.gs_kept(vols, view, ShadowVolumes.focal_y(camera.fov))
+	vols = ShadowVolumes.gs_kept(vols, view, fy)
 	shadow_pass.show_volumes(vols, ShadowVolumes.colour(col.call(1), col.call(2), 0 if shown[0] and shown[1] else
 			(2 if shown[0] else 3), low[0], low[1]))
 
@@ -1765,7 +1794,7 @@ func _clip_time() -> float:
 ## Round-1 start of a side on the loaded stage (FightStart, docs/06-combat-logic.md 2.3): {pos, yaw}; the stage id comes from
 ## the a4 slot in the file name (stage_NNNN.glb).  Other files: the origin.  y = the start floor (start_floor).
 func start_placement(s: int) -> Dictionary:
-	var id := _stage_of(stage_path)
+	var id := FightStart.stage_of_path(stage_path)
 	var row := FightStart.start_row(id.x, id.y)
 	var known := id.x >= 0                              # a stage of the DVD: without a record the default placement (FightStart.DEFAULT_START)
 	var pos := Vector3.ZERO
@@ -1790,15 +1819,9 @@ func _floor_height(x: float, z: float) -> float:
 	return floors.floor_at(x, z)[0]
 
 
-## The stage id and layout of a stage glb named stage_NNNN (its a4 slot, FightStart.stage_of_slot), (-1, -1) if unknown.
-static func _stage_of(path: String) -> Vector2i:
-	var m := RegEx.create_from_string("stage_(\\d+)").search(path.get_file())
-	return FightStart.stage_of_slot(m.get_string(1).to_int()) if m else Vector2i(-1, -1)
-
-
 ## The stage id of a stage glb named stage_NNNN (its a4 slot), -1 if unknown.
 func _stage_id(path: String) -> int:
-	return _stage_of(path).x
+	return FightStart.stage_of_path(path).x
 
 
 ## The springs' floor under the root p (sc3_collision_pass: FUN_001c28d8 mode 0 at matrix slot 1's x / z, _floor_height), and
@@ -1867,18 +1890,18 @@ func _attack_gust() -> void:
 func _light_ticks(steps: int) -> void:
 	for i in steps:
 		if not stage_anim_on:
-			_fighters_uv(FRAME)
+			_fighters_model(FRAME)
 		_light_frame(i == steps - 1)
 		if bench:
 			bench.lap("light, shown step" if i == steps - 1 else "light, step")
 
 
-## One drawn frame of the shown fighters' op-8 UV animations (FighterLight.step_uv): from `_stage_frame` (before
-## StageGlow.sync) or `_light_ticks`.
-func _fighters_uv(dt: float) -> void:
+## One drawn frame of the shown fighters' own animations (FighterRig.step_model): from `_stage_frame` (before StageGlow.sync) or
+## `_light_ticks`.
+func _fighters_model(dt: float) -> void:
 	for r in rigs:
-		if r.light and r.node.is_visible_in_tree():
-			r.light.step_uv(dt)
+		if r.node.is_visible_in_tree():
+			r.step_model(dt)
 
 
 ## One game frame of the stage with this frame's camera and the fighter as the occluder target: its programs, gimmicks,
@@ -1911,13 +1934,14 @@ func _stage_frame(dt: float, present := true) -> void:
 		wall_break = -1
 	if tasks:
 		stage_fx.lightning_step(camera.global_position, stage_anim)   # writes the weight words this frame's node programs read
+		stage_anim.wind = wind.far if wind else Vector3.ZERO
 		stage_anim.step(dt, camera.global_transform, camera.get_frustum(), [_fighter_point() + Vector3(0, OCC_TARGET_HEIGHT, 0)],
 				drawn)
 	if present and drawn:
 		stage_anim.apply()
 	if drawn:
 		stage_tex.step(dt, camera)
-	_fighters_uv(dt)                                 # before StageGlow.sync: the marks follow the offsets
+	_fighters_model(dt)                              # before StageGlow.sync: the marks follow the offsets
 	if present and drawn:
 		stage_shade.sync()
 		if stage_glow:
@@ -1952,11 +1976,8 @@ func _stage_frame(dt: float, present := true) -> void:
 	if not stage_fx.grass.is_empty() and not grass_off:  # type 65: the drifting grass blades (frame steps)
 		var vp := camera.get_viewport().get_visible_rect().size
 		var ty := tan(deg_to_rad(camera.fov) * 0.5)
-		if twister_at and stage_fx.grass.size() > 0:     # --twister: a Twister at the fighter (command 5007 with 4 arguments)
-			twister = {center = _fighter_point(), active = true, radius = 1.0}
-			twister_at = false
 		for gr in stage_fx.grass:
-			gr.twister = twister
+			gr.twister = command_fx.twister if command_fx else {}
 			if dt > 0.0:
 				gr.step(camera.global_transform, Vector2(ty * vp.x / vp.y, ty), _floor_height)
 			if present:

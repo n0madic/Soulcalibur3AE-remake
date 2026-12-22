@@ -130,7 +130,7 @@ func _mask() -> void:
 		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 		var m := StandardMaterial3D.new()
 		m.resource_name = n
-		m.render_priority = Material.RENDER_PRIORITY_MIN     # an opaque material's place under --light=off (StageShade.bind_unlit)
+		m.render_priority = Material.RENDER_PRIORITY_MIN     # an opaque material's place (StageShade.opaque_ranks)
 		am.surface_set_material(am.get_surface_count() - 1, m)
 	two.mesh = am
 	two.sorting_offset = 3.0e4                           # the stage's fourth node (BoutViewer.order_stage_nodes)
@@ -149,10 +149,17 @@ func _mask() -> void:
 	var p2: ShaderMaterial = pass_of.call(src_mi, 1)
 	check(c1 != null and p1 != null and shade.next_pass == before and before.next_pass == null and own.next_pass == null,
 			"the passes are no next passes (the drawn materials untouched)")
-	check(c1.shader.code.contains("blend_mul") and not c1.shader.code.contains("sdw_masked") and c1.shader.code.contains("ALPHA = 0.00097656")
-			and p1.shader.code.contains("blend_add") and p1.shader.code.contains("sdw_masked") and p1.shader.code.contains("sqrt(256.0 +")
+	check(c1.shader.code.contains("blend_mul") and not c1.shader.code.contains("sdw_masked") and c1.shader.code.contains("ALPHA = 0.0000610352")
+			and p1.shader.code.contains("blend_add") and p1.shader.code.contains("sdw_masked") and p1.shader.code.contains("sqrt(4096.0 + 16.0 * (sdw_masked")
 			and p1.shader.code.contains("? floor(sdw_alpha * 128.0 + 0.5) : as_"),
-			"the clear (x 1/1024) then the write (+ 256 + As, the End sprite's A in the shadows)")
+			"the clear (x 1/16384) then the write (+ 4096 + 16 As, the End sprite's A in the shadows)")
+	# an additive layer that writes no alpha in the game adds up to 1 to the mark in Godot: the fp16 alpha keeps the mark.
+	# Regression: MARK 256 + As, 0792's clouds (As 128) under its additive layers read 129, its AREF, and glowed
+	var fp16 := Image.create(256, 1, false, Image.FORMAT_RGBAH)
+	for as_ in 256:
+		fp16.set_pixel(as_, 0, Color(0, 0, 0, StageGlow.MARK + StageGlow.MARK_STEP * as_ + 1.0))
+	check(range(256).all(func(as_: int) -> bool:
+			return fp16.get_pixel(as_, 0).a == StageGlow.MARK + StageGlow.MARK_STEP * as_), "an additive layer leaves the mark")
 	check(p1.get_shader_parameter("own_alpha") != true and p1.shader.code.contains("(int(t.a * 255.0 + 0.5) + own_shift) >> own_shift"),
 			"the export's mask (R), not the drawn texture's alpha")
 	check(float(p1.get_shader_parameter("above")) == -1.0 and p1.get_shader_parameter("uv_scale") == Vector3(2, 1, 1)
@@ -188,7 +195,7 @@ func _mask() -> void:
 			and lp[1].render_priority == -1, "below priority 0: no stencil (FighterLight's marks stay)")
 	var after_end := g._alpha_pair(late, StageGlow.mask_texture(t), Vector4(0, 0, 1, 1), -1.0, false)
 	check(lp[1].shader.code.contains("sdw_masked(SCREEN_UV") and not after_end[1].shader.code.contains("sdw_")
-			and after_end[1].shader.code.contains("ALPHA = sqrt(256.0 + as_);") and after_end[0].shader == lp[0].shader,
+			and after_end[1].shader.code.contains("ALPHA = sqrt(4096.0 + 16.0 * as_);") and after_end[0].shader == lp[0].shader,
 			"a write after the shadows' End holds no mask (the mask's globals reach every shader that holds it); one clear")
 	check(t0.sorting_offset == 3.0e4 + 3.0 and t1.sorting_offset == 3.0e4 + 4.0 and t0.transparency == 0.25
 			and t0.sorting_use_aabb_center and t0.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
@@ -235,8 +242,8 @@ func _mask() -> void:
 
 ## StageGlow.mark_env: the env passes (StageTex `env`) whose texture reaches AREF (`glow`, tools/sc3_gltf.py env_glow) get the
 ## alpha passes on their surfaces (instances after the pass's mesh node), at its sphere-map UV (StageTex.ENV_UV_GLSL) with its
-## scale and culling; a pass of a later draw section (after the shadows' End) is no shadow client; nothing for a texture below
-## AREF or a glow that copies the whole frame.
+## scale and culling; a pass of sections 0 / 1 is drawn before the shadows' End, one of section 2 after it (no shadow client);
+## nothing for a texture below AREF or a glow that copies the whole frame.  Regression: section 1 was taken as after End.
 func _mask_env() -> void:
 	var hi := {"max": 250, "alpha": _grey_png(2, 2, [250, 93, 0x80, 0]), "levels": []}
 	var low := {"max": 200, "alpha": _grey_png(1, 1, [200]), "levels": []}
@@ -244,6 +251,7 @@ func _mask_env() -> void:
 		return {"material": name, "base": null, "dest_alpha": false, "scale": [0.5, 0.25], "add": true, "culled": culled,
 				"section": section, "glow": glow}
 	var ex := {"env": [entry.call("fighter_env_4110_3510", hi, true, 0), entry.call("weapon_env_3e10_2b90", hi, false, 1),
+			entry.call("fighter_env_3e10_2c90", hi, false, FighterLight.TABLE_SECTION),
 			entry.call("fighter_env_3e90_2d90", low, false, 0), entry.call("fighter_env_3f10_2f90", null, false, 0)]}
 	var root := Node3D.new()
 	for e in ex.env:
@@ -258,13 +266,13 @@ func _mask_env() -> void:
 	flat_tex.bind(flat_root)
 	var flat := StageGlow.from_filters([{"type": 1, "cfg": [30, 40, 72, 2], "params": [0.0, 0.0, 1.0]}])
 	var nf := flat.mark_env(flat_tex)
-	check(flat.marks_all() and nf == 4, "AREF 40: every env pass writes its alpha (%d)" % nf)
+	check(flat.marks_all() and nf == 5, "AREF 40: every env pass writes its alpha (%d)" % nf)
 	var own: Array = flat_tex.env.map(func(e: Dictionary) -> ShaderMaterial:
 			var c: Array = ((e.surfaces[0] as Array)[0] as MeshInstance3D).get_children()
 			return (c[1] as MeshInstance3D).material_override as ShaderMaterial if c.size() == 2 else null)
 	check(own.all(func(m: ShaderMaterial) -> bool: return m != null) and own[0].get_shader_parameter("own_alpha") != true
-			and bool(own[3].get_shader_parameter("own_alpha"))
-			and own[3].get_shader_parameter("mask") == (flat_tex.env[3].shader as ShaderMaterial).get_shader_parameter("env_tex"),
+			and bool(own[4].get_shader_parameter("own_alpha"))
+			and own[4].get_shader_parameter("mask") == (flat_tex.env[4].shader as ShaderMaterial).get_shader_parameter("env_tex"),
 			"a pass with a glow mask samples it, one without its own env texture's alpha")
 	check(not StageGlow.from_filters([{"type": 1, "cfg": [60, 0, 72, 2], "params": [0.0, 0.0, 1.0]}]).marks_all()
 			and StageGlow.from_filters([{"type": 1, "cfg": [60, 0, 72, 2], "params": [0.0, 0.0, 1.0]}]).mark_env(flat_tex) == 0,
@@ -272,7 +280,7 @@ func _mask_env() -> void:
 	flat_root.free()
 	var g := StageGlow.from_filters([{"type": 1, "cfg": [136, 222, 72, 2], "params": [0.0, 0.0, 1.0]}])
 	check(g.mark_env(null) == 0, "no env passes")
-	check(g.mark_env(tex) == 2 and g.copies(), "the two passes reaching AREF 222 marked (not 200's); the glow copies")
+	check(g.mark_env(tex) == 3 and g.copies(), "the three passes reaching AREF 222 marked (not 200's); the glow copies")
 	var s0 := tex.env[0].shader as ShaderMaterial
 	var pairs := []
 	for e in tex.env:
@@ -282,27 +290,31 @@ func _mask_env() -> void:
 	var k0: ShaderMaterial = pairs[0][0] if pairs[0].size() == 2 else null
 	var m0: ShaderMaterial = pairs[0][1] if pairs[0].size() == 2 else null
 	var m1: ShaderMaterial = pairs[1][1] if pairs[1].size() == 2 else null
-	check(m0 != null and m1 != null and pairs[2].is_empty() and pairs[3].is_empty() and s0.next_pass == null,
+	var m2: ShaderMaterial = pairs[2][1] if pairs[2].size() == 2 else null
+	check(m0 != null and m1 != null and m2 != null and pairs[3].is_empty() and pairs[4].is_empty() and s0.next_pass == null,
 			"on the surfaces of the passes above AREF alone, as instances of their own")
 	check(bool(k0.get_shader_parameter("env")) and k0.shader.code.contains("blend_mul"), "the clear at the env pass's UV too")
 	check(bool(m0.get_shader_parameter("env")) and m0.get_shader_parameter("env_scale") == Vector2(0.5, 0.25)
 			and bool(m0.get_shader_parameter("env_culled")) and not bool(m1.get_shader_parameter("env_culled"))
 			and m0.render_priority == s0.render_priority, "the pass's UV scale, culling and render priority")
-	check(m0.shader.code.contains("env_uv_of(NORMAL, UV2.x, MODEL_MATRIX, VIEW_MATRIX, env_scale)")
-			and s0.shader.code.contains("env_uv_of(NORMAL, UV2.x, MODEL_MATRIX, VIEW_MATRIX, scale)"),
+	var call := RegEx.create_from_string("env_uv_of\\(skin_normal\\(NORMAL, .*?own_rows\\(.*?MODEL_MATRIX\\),\\s*VIEW_MATRIX, (env_)?scale,")
+	check(call.search(m0.shader.code) != null and call.search(s0.shader.code) != null,
 			"the mask samples the env pass's own UV (one function for both)")
-	check(m0.shader.code.contains("sdw_masked(SCREEN_UV") and not m1.shader.code.contains("sdw_")
-			and m1.shader.code.contains("ALPHA = sqrt(256.0 + as_);"), "section 1 comes after the shadows' End: its own As, no mask")
+	check(m0.shader.code.contains("sdw_masked(SCREEN_UV") and m1.shader.code.contains("sdw_masked(SCREEN_UV"),
+			"sections 0 and 1 come before the shadows' End: under the shadow mask")
+	check(not m2.shader.code.contains("sdw_") and m2.shader.code.contains("ALPHA = sqrt(4096.0 + 16.0 * as_);"),
+			"section 2 goes out with the effects' ordering table, after End: its own As, no mask")
 	g.sync()                                          # the env masks have no source offset to follow
 	root.free()
 
 
 ## StageGlow.mark_model: with a low AREF (0764's 40) every lit surface of a fighter (FighterLight, after DrawLayers.split) gets
-## the alpha passes of its own texture (`own_alpha`), its alpha test (MASK: As > its op's `above`), in the render priority of
+## the alpha passes of its own texture (`own_alpha`), its alpha test (As > its op's `above`, a blend's too), in the render priority of
 ## its section and model (an opaque surface's at its section-0 blends', after the model's REDRAW), sorted by the node's origin
-## right after it, before its first layer; nothing above 0x80 (the fighters' textures stay at or below it but Night Terror's
-## wide flames, read as the GS's byte: `own_shift` 0; their env passes' glow masks mark there); an op-8 material's UV offset
-## follows into its passes (`sync`).  Regression: 0764's glow passed the fighters' pixels whose textures write alphas below 40.
+## right after it, before its first layer; above 0x80 its blended layers alone (the opaque surfaces hide the marks behind them
+## by their depth); Night Terror's wide flames are read as the GS's byte (`own_shift` 0); an op-8 material's UV offset
+## follows into its passes (`sync`).  Regressions: 0764's glow passed the fighters' pixels whose textures write alphas below 40;
+## 0428's floor glowed through Abyss's dark aura, whose As the game's frame holds there.
 func _mask_model() -> void:
 	var root := Node3D.new()
 	var mi := MeshInstance3D.new()
@@ -332,8 +344,13 @@ func _mask_model() -> void:
 	check(DrawLayers.split(root) == 2, "the alpha-tested and the blended surface are layers")
 	var light := FighterLight.new()
 	light.bind(root, ops, 1)
-	check(StageGlow.from_filters([{"type": 1, "cfg": [136, 222, 72, 2], "params": [0.0, 0.0, 1.0]}]).mark_model(root, light, 1) == 0,
-			"AREF above 0x80: no fighter passes")
+	var high := root.duplicate()
+	check(StageGlow.from_filters([{"type": 1, "cfg": [136, 222, 72, 2], "params": [0.0, 0.0, 1.0]}]).mark_model(high, light, 1) == 1,
+			"AREF above 0x80: the fighter's blend alone, whose As takes the marks under it")
+	check(high.find_children("*_glow_*", "", true, false).size() == 2, "its clear and its write")
+	high.free()
+	check(StageGlow.from_filters([{"type": 1, "cfg": [60, 0, 72, 2], "params": [0.0, 0.0, 1.0]}]).mark_model(root, light, 1) == 0,
+			"AREF 0: the whole frame passes, nothing to mark")
 	var g := StageGlow.from_filters([{"type": 1, "cfg": [30, 40, 72, 2], "params": [0.0, 0.0, 1.0]}])
 	check(g.mark_model(root, null, 1) == 0, "no lit materials")
 	check(g.mark_model(root, light, 1) == 3, "the three drawn materials")
@@ -350,7 +367,7 @@ func _mask_model() -> void:
 	check(bool(w0.get_shader_parameter("own_alpha")) and w0.get_shader_parameter("mask") == drawn.get_shader_parameter("tex"),
 			"the opaque surface's own texture")
 	check(float(w0.get_shader_parameter("above")) == -1.0 and float(w1.get_shader_parameter("above")) == 2.0
-			and float(w2.get_shader_parameter("above")) == -1.0, "MASK: As > 2 (0x5002d), the others every pixel (0x50000; a tested blend too, the TODO of mark_model)")
+			and float(w2.get_shader_parameter("above")) == 2.0, "As > 2 (0x5002d) for the alpha-tested draw and the tested blend, the other every pixel (0x50000)")
 	var prio := FighterLight.priority(0, true, 1)
 	check(w0.render_priority == prio and w1.render_priority == prio and w2.render_priority == prio
 			and not w0.shader.code.contains("stencil_mode"), "P2's body section 0: its blends' priority, no stencil")
@@ -359,6 +376,21 @@ func _mask_model() -> void:
 			and p0.sorting_offset < (layers[0] as MeshInstance3D).sorting_offset, "sorted by the origin, before the first layer")
 	check(w0.shader.code.contains("sdw_masked(SCREEN_UV") and w2.shader.code.contains("sdw_masked(SCREEN_UV"),
 			"section 0 comes before the shadows' End: under the shadow mask")
+	for section in [1, FighterLight.TABLE_SECTION]:
+		var other := StageGlow.from_filters([{"type": 1, "cfg": [30, 40, 72, 2], "params": [0.0, 0.0, 1.0]}])
+		var one := FighterLight.new()
+		var host := Node3D.new()
+		var quad := MeshInstance3D.new()
+		quad.mesh = am.duplicate()
+		host.add_child(quad)
+		one.bind(host, {"body_tex_10": ops.body_tex_10, "body_tex_20": ops.body_tex_20,
+				"body_tex_30": {"program": 1, "section": section}}, 1)
+		other.mark_model(host, one, 1)
+		var last: Array = kids.call(quad)
+		var code := ((last[-1] as MeshInstance3D).material_override as ShaderMaterial).shader.code if not last.is_empty() else ""
+		check(code != "" and code.contains("sdw_masked(SCREEN_UV") == (section == 1),
+				"a blend of section %d is drawn %s the shadows' End" % [section, "before" if section == 1 else "after"])
+		host.free()
 	check(int(w0.get_shader_parameter("own_shift")) == 1 and int(w2.get_shader_parameter("own_shift")) == 0,
 			"a wide texture's alpha is its glb byte (FighterLight alpha_scale), the others' (a + 1) >> 1")
 	light.step_uv(1.0 / 60.0)

@@ -63,6 +63,7 @@ const MASK_LEVELS := 16                   # the mask's levels: 248 + 16 n modulo
 const GS_CENTRE := 2048.0                 # the projection's x' = -fx x + 2048 z: the frame's centre in GS coordinates
 const GS_GUARD := 4096.0                  # FUN_001fabc0: a vertex whose ftoi4 x / y leaves 16 bits (0 .. 4095.9) drops it too
 const FTOI4 := 16.0
+const BOX_SLACK := 1e-3                    # `box_kept`: the share of each bound kept free for the rounding
 const FRAME_HALF_H := 224.0               # the frame's 448 lines about its centre: fy = this / tan(fov / 2)
 const PIXEL_ASPECT := GsDepth.CONTEXT_ASPECT.x / GsDepth.CONTEXT_ASPECT.y   # the x focal over the y focal (fx / fy)
 
@@ -94,6 +95,8 @@ class Sdw:
 	var row0 := Vector3.ZERO             # +0xa0: the eased long axis
 	var flipped := false                 # +0x6a
 	var drawn := false                   # +0x1e at the frame's end
+	var dropped := false                 # +0x2c < 0: FUN_001fabc0 dropped it when it was drawn last (`gs_kept`)
+	var owner: Sdw                       # +0x88: a subtracting volume's: the one made before it, with which it goes
 	var matrix := Transform3D()          # +0xf0 .. +0x12c
 
 
@@ -246,6 +249,18 @@ static func make(rec: Array, side: int, remap := false) -> Sdw:
 	return o
 
 
+## The volumes of a side's records in their order.  FUN_001fb3a8 links a subtracting one to the task made before it when that is
+## a volume too.
+static func volumes_of(recs: Array, side: int, remap := false) -> Array:
+	var out := []
+	for r in recs:
+		var o := make(r, side, remap)
+		if o.sign < 0 and not out.is_empty():
+			o.owner = out[-1]
+		out.append(o)
+	return out
+
+
 ## ShadowRS's build of a side (FUN_001fc9a0 -> FUN_001fc448): ChkLand's floors and every record's volume.  `remap`: the modes
 ## 10 / 0x10 or phase 0x17 (none of the arcade's).
 func build(side: int, char_id: int, res_id: int, k: int, remap := false) -> void:
@@ -257,8 +272,7 @@ func build(side: int, char_id: int, res_id: int, k: int, remap := false) -> void
 	res_ids[side] = res_id
 	if t.is_empty():
 		return
-	for r in records(t, char_id, res_id, k):
-		objs[side].append(make(r, side, remap))
+	objs[side] = volumes_of(records(t, char_id, res_id, k), side, remap)
 
 
 ## FUN_001fbbf0: the lower of two floors unless it is at or below -4 (then the other).
@@ -325,6 +339,9 @@ func _slot(side: int, slot: Callable, i: int) -> Transform3D:
 ## -> screen matrix whose product is the camera depth (render context +0x448's w).  Sets o.matrix and o.drawn.
 func volume(o: Sdw, slot: Callable, e_view: float, depth: Vector4, shown: bool) -> void:
 	o.drawn = shown
+	if o.owner and (not o.owner.drawn or o.owner.dropped):   # the owner's step ran before it this frame, its draw the frame before
+		o.drawn = false
+		return
 	var m := _slot(o.side, slot, o.slot)
 	if absf(m.basis.x.x) < EPS and absf(m.basis.x.y) < EPS and absf(m.basis.x.z) < EPS:
 		o.drawn = false                          # computed on, not drawn
@@ -462,7 +479,7 @@ static func _depth(p: Vector3, c: Vector4) -> float:
 
 
 ## One frame of a side: ChkLand, then every volume.  `body_on` / `weapon_on` the model's and the weapon model's draw flags
-## (+0x69).  Returns the drawn volumes [{matrix, kind, sign}].
+## (+0x69).  Returns the drawn volumes [{matrix, kind, sign, obj}].
 func step(side: int, slot: Callable, raw_dir: Vector4, floor: Callable, e_view: float, depth: Vector4, body_on := true,
 		weapon_on := true) -> Array:
 	chk_land(side, slot, raw_dir, floor)
@@ -470,7 +487,7 @@ func step(side: int, slot: Callable, raw_dir: Vector4, floor: Callable, e_view: 
 	for o: Sdw in objs[side]:
 		volume(o, slot, e_view, depth, weapon_on if o.weapon else body_on)
 		if o.drawn:
-			out.append({matrix = o.matrix, kind = o.kind, sign = o.sign})
+			out.append({matrix = o.matrix, kind = o.kind, sign = o.sign, obj = o})
 	return out
 
 
@@ -500,6 +517,8 @@ static func colour(c1: Vector4, c2: Vector4, copy := 0, low1 := false, low2 := f
 ## row vectors), `fy` the projection's y focal in pixels (fx = fy PIXEL_ASPECT).
 static func gs_dropped(m: Transform3D, kind: int, view: PackedFloat32Array, fy: float) -> bool:
 	var fx := fy * PIXEL_ASPECT
+	if box_kept(m, view, fx, fy):
+		return false
 	for q in outline(kind):
 		for y in 2:
 			var p := m * Vector3(q.x, y, q.y)
@@ -515,14 +534,56 @@ static func gs_dropped(m: Transform3D, kind: int, view: PackedFloat32Array, fy: 
 	return false
 
 
+## Whether the box around the volume (x, z in -1 .. 1, y in 0 .. 1) lies inside every bound of `gs_dropped`, by BOX_SLACK at
+## least: each bound is linear in the point once multiplied by w, so its least value over the box is the middle's less the three
+## half edges'.  Then no vertex can drop the volume, the common case; false says nothing.
+static func box_kept(m: Transform3D, view: PackedFloat32Array, fx: float, fy: float) -> bool:
+	var c := m * Vector3(0, 0.5, 0)
+	var x := m.basis.x
+	var y := m.basis.y * 0.5
+	var z := m.basis.z
+	var w := Vector3(view[2], view[6], view[10])
+	var cw := w.dot(c) + view[14]
+	if not cw - absf(w.dot(x)) - absf(w.dot(y)) - absf(w.dot(z)) > NEAR_W * (1.0 + BOX_SLACK):
+		return false
+	var band := (GS_GUARD - GS_CENTRE) * (1.0 - BOX_SLACK)
+	for k in 2:
+		var row := Vector3(view[k], view[4 + k], view[8 + k]) * (fy if k else fx)
+		var cr := row.dot(c) + view[12 + k] * (fy if k else fx)
+		for n: Vector4 in [Vector4(w.x * band - row.x, w.y * band - row.y, w.z * band - row.z, cw * band - cr),
+				Vector4(w.x * band + row.x, w.y * band + row.y, w.z * band + row.z, cw * band + cr)]:
+			var v := Vector3(n.x, n.y, n.z)
+			if not n.w - absf(v.dot(x)) - absf(v.dot(y)) - absf(v.dot(z)) > 0.0:
+				return false
+	return true
+
+
 ## The projection's y focal in pixels of a vertical field of view `fov_deg` (the Camera3D's fov, KEEP_HEIGHT).
 static func focal_y(fov_deg: float) -> float:
 	return FRAME_HALF_H / tan(deg_to_rad(fov_deg) * 0.5)
 
 
-## The volumes ([{matrix, kind, sign}], `step`) the GS draws under the camera (`gs_dropped`).
+## The volumes ([{matrix, kind, sign}], `step`) the GS draws under the camera (`gs_dropped`); the volume objects of `step`
+## (`obj`) keep whether they were dropped, for the ones that go with them on the next frame (`Sdw.owner`).
 static func gs_kept(vols: Array, view: PackedFloat32Array, fy: float) -> Array:
-	return vols.filter(func(v: Dictionary) -> bool: return not gs_dropped(v.matrix, int(v.kind), view, fy))
+	var out := []
+	for v: Dictionary in vols:
+		var d := gs_dropped(v.matrix, int(v.kind), view, fy)
+		if v.has("obj"):
+			(v.obj as Sdw).dropped = d
+		if not d:
+			out.append(v)
+	return out
+
+
+## Those of `vols` (`step`) that another volume goes with: the ones whose drop a tick without a picture has to know.
+func owners(vols: Array) -> Array:
+	var own := []
+	for side in objs:
+		for o: Sdw in side:
+			if o.owner:
+				own.append(o.owner)
+	return vols.filter(func(v: Dictionary) -> bool: return v.obj in own) if own else []
 
 
 ## The mask's level at the world point `p` under the kept volumes `vols` ([{matrix, kind, sign}], `gs_kept`) [C code: FUN_001fabc0,

@@ -15,6 +15,8 @@ extends RefCounted
 const STEP := 1.0e-3            # m of sorting offset between two layers: far below the distance between two models
 const LAYER := "_layer_%d"      # a layer's node name after its mesh node's
 const META := "draw_layer"      # a layer's node meta: not split again
+const SECTION_META := "draw_section"   # a stage layer's node meta: its draw node's section (StageTex `_depths`)
+const LATE_META := "draw_late"         # a material's meta: an opaque draw among the blended ones (`late_copy`)
 const SURFACE_META := "draw_surface"   # a layer's node meta: the index of the surface it took from its mesh node's mesh
 ## A stage node's and its layers' slot (m, `stage_unit`): StageGlow's alpha passes go that far apart after the instance they
 ## follow, and the layers leave room for them: the mesh's own surfaces' two each, then per layer the layer and its two.
@@ -23,17 +25,18 @@ const STAGE_ULPS := 64.0 / 8388608.0   # 64 ulps of a float32 of that magnitude:
 const PASSES := 2                      # StageGlow's passes of one surface (the clear and the write, `_instance`)
 
 
-## Split the meshes under `root` (a fighter with its weapon, or a stage node); returns the layers made.  The surface override
+## Split the meshes under `root` (a fighter with its weapon, or a stage node); returns the layers made.  The opaque surfaces
+## whose materials `late` names become layers too (`late_copy`).  The surface override
 ## materials move with their surfaces; the mesh keeps a copy of its other surfaces (the glb's own mesh is shared by every
 ## instance).  The layers and the mesh sort by the mesh node's origin: a fighter's body by its node (FighterRig: the fighter's
 ## point), a weapon's rigid part by its bone, a stage node by its own.  Without `unit` the layers lie STEP apart after the
 ## mesh; with one (a stage node's slot, `stage_unit`) the first one after the passes of the mesh's own surfaces
 ## (PASSES x their count slots) and each one PASSES + 1 slots after the one before, the slot their meta.
-static func split(root: Node, unit := 0.0) -> int:
+static func split(root: Node, unit := 0.0, late: Array = []) -> int:
 	var made := 0
 	for mi: MeshInstance3D in ([root] if root is MeshInstance3D else []) + root.find_children("*", "MeshInstance3D", true, false):
 		if not mi.has_meta(META):
-			made += _split(mi, unit)
+			made += _split(mi, unit, late)
 	return made
 
 
@@ -57,13 +60,27 @@ static func layered(mat: Material) -> bool:
 	return mat is BaseMaterial3D and FighterLight.kind_of(mat as BaseMaterial3D) != FighterLight.OPAQUE
 
 
-static func _split(mi: MeshInstance3D, unit: float) -> int:
+## The material of an opaque stage draw that the z of an earlier blend hides (tools/sc3_gltf.py `stage_late`): a copy that
+## draws in Godot's transparent pass, in its place among the layers, still replacing the frame and writing its z (StageShade
+## `opaque`).  Regression: drawn with the opaque scene, before every blend, it showed through that blend's edges.
+static func late_copy(mat: BaseMaterial3D) -> BaseMaterial3D:
+	var c := mat.duplicate() as BaseMaterial3D
+	if mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR:
+		c.set_meta(StageShade.CUTOFF, mat.alpha_scissor_threshold)
+	c.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	c.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_ALWAYS
+	c.set_meta(LATE_META, true)
+	return c
+
+
+static func _split(mi: MeshInstance3D, unit: float, late: Array) -> int:
 	var src := mi.mesh as ArrayMesh
 	if src == null:
 		return 0
 	var moved := []
 	for s in src.get_surface_count():
-		if layered(src.surface_get_material(s)):
+		var mat := src.surface_get_material(s)
+		if layered(mat) or mat != null and late.has(mat.resource_name):
 			moved.append(s)
 	if moved.is_empty():
 		return 0
@@ -76,7 +93,10 @@ static func _split(mi: MeshInstance3D, unit: float) -> int:
 	for k in moved.size():
 		var s: int = moved[k]
 		var m := ArrayMesh.new()
-		_copy_surface(src, s, m)
+		copy_surface(src, s, m)
+		var mat := src.surface_get_material(s)
+		if late.has(mat.resource_name):
+			m.surface_set_material(0, late_copy(mat))
 		var layer := MeshInstance3D.new()
 		layer.name = mi.name + LAYER % k
 		layer.set_meta(META, true)
@@ -104,7 +124,7 @@ static func _split(mi: MeshInstance3D, unit: float) -> int:
 	var own := ArrayMesh.new()
 	for s in src.get_surface_count():
 		if not moved.has(s):
-			_copy_surface(src, s, own)
+			copy_surface(src, s, own)
 	mi.mesh = own
 	var i := 0
 	for s in overrides.size():
@@ -116,7 +136,7 @@ static func _split(mi: MeshInstance3D, unit: float) -> int:
 
 ## Surface `s` of `src` appended to `dst` with its material and name, without the importer's LODs and shadow mesh (the game
 ## has neither; no view draws a LOD, project.godot's mesh_lod threshold).
-static func _copy_surface(src: ArrayMesh, s: int, dst: ArrayMesh) -> void:
+static func copy_surface(src: ArrayMesh, s: int, dst: ArrayMesh) -> void:
 	var i := dst.get_surface_count()
 	dst.add_surface_from_arrays(src.surface_get_primitive_type(s), src.surface_get_arrays(s), [], {}, copy_flags(src, s))
 	dst.surface_set_material(i, src.surface_get_material(s))

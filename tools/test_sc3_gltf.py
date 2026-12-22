@@ -194,6 +194,8 @@ class GeometryTests(unittest.TestCase):
         nrm = np.tile([0, 0, 1.0], (3, 1))
         np.testing.assert_array_equal(S.orient_triangles(pos, nrm, np.array([[0, 2, 1]])), [[0, 1, 2]])
         np.testing.assert_array_equal(S.orient_triangles(pos, nrm, np.array([[0, 1, 2]])), [[0, 1, 2]])
+        big = np.vstack([nrm[:2], [[0, 0, -a5.VU_BIG]]])                # one of no number (a5_parse.vu_numbers) does not turn it
+        np.testing.assert_array_equal(S.orient_triangles(pos, big, np.array([[0, 1, 2]])), [[0, 1, 2]])
 
     def test_culled_draws_keep_their_micro_programs_order(self):
         # model.md 2.2 "Back-face culling": a culled draw's triangles keep the program's order (its drawn side front), the
@@ -227,6 +229,16 @@ class GeometryTests(unittest.TestCase):
         for i in range(8):
             b.add(out[i], tri, np.tile([0, 0, 1.0], (3, 1)), np.zeros((3, 2)), [[0, 1, 2]])
         self.assertEqual([p['material'] for p in b.primitives(mats)], [0, 1, 2, 1, 3, 1])
+
+    def test_skin_channels_pack_the_influences(self):
+        J = np.array([[3, 7, 0, 0, 0, 0, 0, 0], [180, 0, 0, 0, 0, 0, 0, 0]])
+        W = np.array([[0.75, 0.25, 0, 0, 0, 0, 0, 0], [1.0, 0, 0, 0, 0, 0, 0, 0]])
+        ch = S.skin_channels(np.array([[0.0, 2.0, 0.0], [1.0, 0.0, 0.0]]), J, W)
+        self.assertEqual(sorted(ch), ['TEXCOORD_2', 'TEXCOORD_3', 'TEXCOORD_4', 'TEXCOORD_5'])     # at most 4 influences
+        np.testing.assert_array_equal(np.hstack([ch['TEXCOORD_2'], ch['TEXCOORD_3']]), [[0, 2, 0, 1], [1, 0, 0, 1]])
+        np.testing.assert_array_equal(np.hstack([ch['TEXCOORD_4'], ch['TEXCOORD_5']]), [[6.75, 14.25, 0, 0], [361, 0, 0, 0]])
+        W[1, 5] = 0.5
+        self.assertIn('TEXCOORD_7', S.skin_channels(np.zeros((2, 3)), J, W))
 
     def test_billboard_packets_carry_their_own_positions(self):
         # regression (Abyss's aura, model.md 3.2 "Modifier programs"): a node with op 0xc0 was baked onto its bone's frame, so the
@@ -315,11 +327,11 @@ class StageMaterialTests(unittest.TestCase):
         img = np.zeros((2, 2, 4), np.uint8)
         img[..., 3] = [[0, 64], [128, 255]]
         g = G.Gltf()
-        for mode, ref in (('opaque', None), ('opaque', 3 / 128), ('blend', None), ('add', None), ('mul', None)):
+        for mode, ref in (('opaque', None), ('opaque', 3 / 128), ('blend', None), ('add', None), ('mul', None), ('over', None)):
             S.stage_material(g, 15, dict(blend=(mode, ref), rgba=img))
         m = g.j['materials']
-        self.assertEqual([x['name'] for x in m], ['stage_tex_15'] * 3 + ['stage_tex_15__add', 'stage_tex_15__mul'])
-        self.assertEqual([x['alphaMode'] for x in m], ['OPAQUE', 'MASK', 'BLEND', 'BLEND', 'BLEND'])
+        self.assertEqual([x['name'] for x in m], ['stage_tex_15'] * 3 + ['stage_tex_15__add', 'stage_tex_15__mul', 'stage_tex_15__over'])
+        self.assertEqual([x['alphaMode'] for x in m], ['OPAQUE', 'MASK', 'BLEND', 'BLEND', 'BLEND', 'BLEND'])
         self.assertAlmostEqual(m[1]['alphaCutoff'], 3 / 128)
 
     def test_blend_alpha_tests_reach_the_runtime(self):
@@ -333,21 +345,58 @@ class StageMaterialTests(unittest.TestCase):
         g = G.Gltf()
         mats = {k: S.stage_material(g, k, d) for k, d in enumerate(descs)}
         uv = {(3, 0x100): (S.stage_material(g, 3, descs[3], None, '_uv0'),
-                           dict(mode=0, cols=0, values=[0.0] * 4, node='node_0000', sphere=None), (1.0, 1.0))}
-        tests = S.stage_tex_extras(g, {}, descs, mats, uv)['tests']
+                           dict(mode=0, cols=0, values=[0.0] * 4, node='node_0000', sphere=None, table=False), (1.0, 1.0))}
+        ex = S.stage_tex_extras(g, {}, descs, mats, uv)
+        tests = ex['tests']
         self.assertEqual(tests, [dict(materials=['stage_tex_00'], above=2),
                                  dict(materials=['stage_tex_03__add', 'stage_tex_03_uv0__add'], above=2)])
+        # the blended ones whose test writes no z (0x53001): the runtime takes the depth write of section 0 from them
+        self.assertEqual(ex['no_z'], ['stage_tex_04__add'])
         self.assertAlmostEqual(g.j['materials'][mats[2]]['alphaCutoff'], 3 / 128)
 
+    def test_stage_texel_alphas_above_1(self):
+        # regression (stage-geometry.md 4.1 "As above 1"): the stages' textures were scaled 0x80 -> 255 and clipped there, so the
+        # title's highlights (At 224) and the brightening Cd x As layers (0298's 24, At 203) drew at an As of 1
+        raw = np.array([[0x40, 0x80, 0xe0]], np.uint8)
+        img = np.full((1, 3, 4), 90, np.uint8)
+        img[..., 3] = [[128, 255, 255]]
+        d = dict(pos=0x20, rgba=img, raw_alpha=raw, alpha=0x48, test=None, blend=('add', None))
+        self.assertTrue(S.wide_alpha(d))
+        np.testing.assert_array_equal(S.stage_rgba(d)[..., 3], raw)
+        np.testing.assert_array_equal(S.stage_rgba(d)[..., :3], img[..., :3])
+        mul = dict(d, alpha=0x89, blend=('mul', None))                         # Cd x As holds its alpha in the RGB
+        self.assertEqual(A.blend_state(0x89, None)[0], 'mul')
+        np.testing.assert_array_equal(S.stage_rgba(mul)[..., 0], raw)
+        for same in (dict(d, raw_alpha=np.minimum(raw, 0x80)), dict(d, alpha=0x58), dict(d, alpha=0x0a, blend=('opaque', None))):
+            self.assertFalse(S.wide_alpha(same), 'full alphas at most, C = Ad, opaque')
+            np.testing.assert_array_equal(S.stage_rgba(same)[..., 3], img[..., 3])
+        dim = dict(d, raw_alpha=np.minimum(raw, 0x80), raw_frames=[np.minimum(raw, 0x80), raw])
+        self.assertTrue(S.wide_alpha(dim), "a flip-book is one material: any frame's alphas count")
+        with self.assertRaises(ValueError):                                     # a frame or level without its GS alphas
+            S.stage_rgba(d, img)
+
     def test_env_vectors(self):
-        # (n + p x k) x Rn: the rows of the node matrix normalised (scale 2 drops out, the mirror stays); length kept apart
+        # n + p x k in the node's frame; then x Rn: the rows of the node matrix normalised (scale 2 drops out, the mirror stays)
         mesh = dict(nrm=[[0.0, 1.0, 0.0]], pos=[[2.0, 0.0, 0.0]])
         M = np.diag([2.0, 2.0, -2.0, 1.0])
-        d, ln = S.env_vectors(mesh, (0.5, 0.5, 0.5), M)
+        v = S.env_vectors(mesh, (0.5, 0.5, 0.5))
+        np.testing.assert_allclose(v, [[1.0, 1.0, 0.0]], atol=1e-12)
+        d, ln = S.unit_vectors(v @ A.normal_rows(M))
         np.testing.assert_allclose(d * ln[:, None], [[1.0, 1.0, 0.0]], atol=1e-12)
-        d, ln = S.env_vectors(dict(nrm=[[0.0, 0.0, 1.0]], pos=[[0.0, 0.0, 0.0]]), (0.0, 0.0, 0.0), M)
+        d, ln = S.unit_vectors(S.env_vectors(dict(nrm=[[0.0, 0.0, 1.0]], pos=[[0.0, 0.0, 0.0]]), (0.0, 0.0, 0.0)) @ A.normal_rows(M))
         np.testing.assert_allclose(d, [[0.0, 0.0, -1.0]], atol=1e-12)
         self.assertAlmostEqual(float(ln[0]), 1.0)
+
+    def test_rest_channels(self):
+        # the baked vertex p x M and the runtime's instance matrix rest^-1 x W: the channels' rows x it give W's, whatever M shears
+        M = np.array([[1.0, 0.5, 0.0, 0.0], [0.0, 2.0, 0.0, 0.0], [0.0, 0.3, 1.0, 0.0], [5.0, 6.0, 7.0, 1.0]])
+        W = np.array([[0.0, 0.0, 3.0, 0.0], [1.0, 1.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [1.0, 2.0, 3.0, 1.0]])
+        c = S.rest_channels(M, 2)
+        self.assertEqual(c.shape, (2, 12))
+        rest = c[1].reshape(3, 4)
+        X = np.linalg.inv(M) @ W
+        np.testing.assert_allclose(A.normal_rows(rest[:, :3] @ X[:3, :3]), A.normal_rows(W), atol=1e-12)
+        np.testing.assert_allclose(np.append(rest[:, 3], 1.0) @ X, W[3], atol=1e-12)
 
     def test_light_states(self):
         # one index per distinct op 0xb state, 1-based in the order of the draws; the env passes and unknown blocks have none
@@ -372,6 +421,112 @@ class StageMaterialTests(unittest.TestCase):
         v = j['bufferViews'][j['images'][0]['bufferView']]
         png = Image.open(io.BytesIO(b[v.get('byteOffset', 0):v.get('byteOffset', 0) + v['byteLength']]))
         np.testing.assert_array_equal(np.asarray(png.convert('RGBA'))[0], [[10, 10, 10, 255], [255, 255, 255, 255]])
+
+
+def stage_draw(name, z, d, half=1.0, at=(0.0, 0.0), **kw):
+    """A draw of `stage_under` / `stage_late`'s order: a 2 x `half` m square facing z at (`at`, z) of the descriptor `d`."""
+    x, y = at
+    pos = np.array([(x - half, y - half, z), (x + half, y - half, z), (x + half, y + half, z), (x - half, y + half, z)], float)
+    return dict(dict(node=name, material='m_' + name, d=d, env=False, section=0, av=1.0, tri=pos[[[0, 1, 2], [0, 2, 3]]],
+                     sight=S.sight(pos), takes=0.0), **kw)
+
+
+def descriptor(alpha=0xa, test=0x50000, raw=0x80, rgb=255):
+    ra = np.full((4, 4), raw, np.uint8) if np.isscalar(raw) else np.asarray(raw, np.uint8)
+    rgba = np.dstack([np.full(ra.shape + (3,), rgb, np.uint8), np.minimum(ra.astype(int) * 2, 255).astype(np.uint8)])
+    return dict(alpha=alpha, test=test, blend=A.blend_state(alpha, test), raw_alpha=ra, rgba=rgba)
+
+
+class StageUnderTests(unittest.TestCase):
+    """The stage layers that read the frame under them (stage-geometry.md 4.1 "Layers that read the frame"): the C = Ad ones
+    (0291's floor, 0310's lava) and the strong Cd - Cs As ones (0792's node 230)."""
+    ONE_EYE = np.array([[0.0, 0.0, -10.0]])
+
+    def setUp(self):
+        self.eyes, S.UNDER_EYES = S.UNDER_EYES, self.ONE_EYE
+
+    def tearDown(self):
+        S.UNDER_EYES = self.eyes
+
+    def test_frame_fill(self):
+        table = bytearray(S.STAGE_FILL + 12)
+        struct.pack_into('<3f', table, S.STAGE_FILL, 2.0, 1.0, 0.5)                 # a third of the turn: green
+        self.assertEqual(S.stage_fill([b'', b'', bytes(table)]), (0.0, 0.5, 0.0))
+        self.assertEqual(S.stage_fill([b'', b'', bytes(table)[:-4]]), (0.0, 0.0, 0.0))
+        self.assertEqual(S.stage_fill([b'']), (0.0, 0.0, 0.0))
+
+    def test_written_alpha(self):
+        self.assertEqual(S.writes_alpha(None), 0x80)
+        self.assertEqual(S.writes_alpha(descriptor(raw=[[0x80, 0x20]])), 0x20)
+        self.assertIsNone(S.writes_alpha(descriptor(test=0x53001)))                 # RGB_ONLY
+        self.assertEqual([S.reads_alpha(descriptor(a)) for a in (0x44, 0x54, 0x58, 0xa)], [False, True, True, False])
+        self.assertFalse(S.reads_alpha(None))
+
+    def test_what_stands_behind_a_draw(self):
+        near, far = S.sight(stage_draw('a', 0.0, None)['tri'].reshape(-1, 3)), S.sight(stage_draw('b', 5.0, None)['tri'].reshape(-1, 3))
+        aside = S.sight(stage_draw('c', 5.0, None, at=(20.0, 0.0))['tri'].reshape(-1, 3))
+        self.assertEqual([bool(S.behind(x, y)[0]) for x, y in ((near, far), (far, near), (near, aside))], [True, False, False])
+        x = stage_draw('x', 0.0, None)
+        self.assertAlmostEqual(S.wall_behind(x, [stage_draw('w', 5.0, None, 50.0), stage_draw('v', 9.0, None, 50.0)])[0],
+                               15.0 * np.sqrt(1 + 0.05 ** 2 * (2 / 9)) + S.UNDER_REACH, delta=0.05)
+        self.assertEqual(S.wall_behind(x, [stage_draw('w', 5.0, None, 0.1)])[0], np.inf)    # a ray misses it
+        self.assertEqual(S.wall_behind(x, [])[0], np.inf)
+
+    def test_alpha_layers(self):
+        low, full, add = descriptor(raw=0x20), descriptor(), descriptor(0x58, 0x53001)
+        order = [stage_draw('wall', 9.0, full, 20.0), stage_draw('base', 5.0, low), stage_draw('top', 4.0, full),
+                 stage_draw('late', 3.0, descriptor(0x44, 0x53001), section=1), stage_draw('lava', 0.0, add, section=1)]
+        # from the first draw below the full alpha on, the opaque full ones out (the scene hides the draw there), those that
+        # write no alpha out
+        self.assertEqual(S.stage_under(order), [dict(node='lava', material='m_lava', reads='alpha', under=[['base', 'm_base']])])
+        self.assertEqual(S.stage_under([order[0], order[2], order[4]]), [], 'every draw under it writes the full alpha')
+        mirror = descriptor(0x54)
+        got = S.stage_under([order[1], stage_draw('floor', 0.0, mirror)])
+        self.assertEqual(got, [dict(node='floor', material='m_floor', reads='alpha', solid=True, under=[['base', 'm_base']])])
+        with self.assertRaises(ValueError):
+            S.stage_under([order[1], stage_draw('floor', 0.0, mirror)], (0.1, 0.0, 0.0))     # over a colour: not Cs x Ad
+        with self.assertRaises(ValueError):
+            S.stage_under([order[1], stage_draw('floor', 0.0, mirror, section=1)])
+        with self.assertRaises(ValueError):
+            S.stage_under([stage_draw('shine', 5.0, low, env=True), order[4]])
+        # the layers over opaque draws alone share one list (one picture for all of 0310's lava sheets)
+        got = S.stage_under([order[1], stage_draw('deep', 6.0, low), order[4], stage_draw('lava2', 5.5, add, section=1)])
+        self.assertEqual([e['under'] for e in got], [[['base', 'm_base'], ['deep', 'm_deep']]] * 2)
+
+    def test_subtracting_layers(self):
+        sub, glow, wall = descriptor(0x42, 0x53001), descriptor(0x48, 0x53001), descriptor()
+        self.assertAlmostEqual(S.sub_strength(descriptor(0x42, raw=0x40, rgb=128), np.array([[1.0, 0.5, 0.0, 1.0]])), 128 / 255 * 128 / 255)
+        order = [stage_draw('hidden', 9.0, glow), stage_draw('wall', 7.0, wall, 30.0), stage_draw('cover', 6.0, wall),
+                 stage_draw('glow', 5.0, glow), stage_draw('smoke', 0.0, sub, takes=1.0)]
+        # no farther than the opaque scene behind it; the opaque draw that can stand before the glow goes with it
+        self.assertEqual(S.stage_under(order), [dict(node='smoke', material='m_smoke', reads='colour',
+                                                     under=[['wall', 'm_wall'], ['cover', 'm_cover'], ['glow', 'm_glow']][-1:])])
+        self.assertEqual(S.stage_under(order[1:3] + order[4:]), [dict(node='smoke', material='m_smoke', reads='colour', under=[])])
+        self.assertEqual(S.stage_under(order[:4] + [stage_draw('smoke', 0.0, sub, takes=S.UNDER_LEAST / 2)]), [], 'too weak to clamp')
+        near = stage_draw('post', 2.0, wall, 0.2)
+        self.assertEqual(S.stage_under([near] + order)[0]['under'], [['post', 'm_post'], ['glow', 'm_glow']])
+
+    def test_opaque_draws_behind_a_blend_that_writes_z(self):
+        # regression: Godot draws every opaque surface before the blends, so 0344's forest showed through the half-transparent
+        # edges of the trees drawn before it, which the game's z of section 0 hides
+        edge = descriptor(0x44, 0x5002d, [[0x80, 0x20]])
+        self.assertTrue(S.shows_through(stage_draw('a', 0.0, edge)))
+        for x in (stage_draw('a', 0.0, descriptor(0x44, 0x5002d)), stage_draw('a', 0.0, edge, section=1), stage_draw('a', 0.0, None),
+                  stage_draw('a', 0.0, edge, env=True), stage_draw('a', 0.0, descriptor(0x44, 0x53001, [[0x80, 0x20]])),
+                  stage_draw('a', 0.0, descriptor(0x48, 0x5002d, [[0x80, 0x20]]))):
+            self.assertFalse(S.shows_through(x))
+        self.assertTrue(S.shows_through(stage_draw('a', 0.0, descriptor(0x44, 0x5002d), av=0.5)), 'a low vertex alpha')
+        wood, tree = stage_draw('wood', 5.0, descriptor(), 5.0), stage_draw('tree', 0.0, edge)
+        self.assertEqual(S.stage_late([tree, wood]), {'wood': ['m_wood']})
+        self.assertEqual(S.stage_late([wood, tree]), {}, 'drawn before the tree: the tree blends with it')
+        self.assertEqual(S.stage_late([tree, stage_draw('near', 2.0, descriptor(), 5.0), wood]), {'near': ['m_near']}, 'the nearest one')
+        shine = dict(stage_draw('wood', 5.0, descriptor(), 5.0), material='m_shine')
+        self.assertEqual(S.stage_late([tree, wood, shine]), {'wood': ['m_wood', 'm_shine']}, 'with the draws over it')
+        self.assertEqual(S.stage_late([wood]), {})
+
+    def test_spread(self):
+        self.assertEqual(S.spread(3, 24).tolist(), [0, 1, 2])
+        self.assertEqual(S.spread(100, 3).tolist(), [0, 49, 99])
 
 
 class GlowMaskTests(unittest.TestCase):
@@ -460,6 +615,7 @@ class EnvGlowTests(unittest.TestCase):
         out = []
         S.env_materials(g, mats, keys, 'fighter', out, tex)
         self.assertEqual([e['material'] for e in out], ['fighter_env_20_10', 'fighter_env_30_10_c_s1'])
+        self.assertNotIn('fog', out[0])                     # regression: the port fogged the fighters' passes
         self.assertEqual(out[0]['glow']['max'], 250)
         self.assertNotIn('glow', out[1])                    # 0x80: never above a mask stage's AREF
 
@@ -508,8 +664,8 @@ class EnvBlendTests(unittest.TestCase):
                self.texture(0x40, 0x09, hi)]
         g = G.Gltf()
         mats = S._materials(g, tex, 'body')
-        keys = {0: 0x10, 1: ('env', 0x20, 0x10, (1.0, 1.0), False, 0), 2: ('env', 0x30, 0x10, (1.0, 1.0), False, 0),
-                3: ('env', 0x40, 0x10, (1.0, 1.0), False, 0)}
+        keys = {0: 0x10, 1: ('env', 0x20, 0x10, (1.0, 1.0), False, 0, True),
+                2: ('env', 0x30, 0x10, (1.0, 1.0), False, 0, True), 3: ('env', 0x40, 0x10, (1.0, 1.0), False, 0, True)}
         out = []
         S.env_materials(g, mats, keys, 'fighter', out, tex)
         mul, add, mul_cs = out
@@ -648,7 +804,7 @@ class FighterMaterialTests(unittest.TestCase):
     def test_samplers_follow_tex1(self):
         # model.md 2.2 "Texture filter": the GS reads the base level of a TEX1 0x61 descriptor, so its sampler is LINEAR (Godot's
         # importer: `texture_filter` LINEAR); the mip-mapped ones and their env pass's own texture keep LINEAR_MIPMAP_LINEAR.
-        # Regression: every fighter and weapon sampler was mip-mapped, and Godot's own materials (--light=off) read its levels
+        # Regression: every fighter and weapon sampler was mip-mapped
         img = np.full((2, 2, 4), 200, np.uint8)
         raw = np.full((2, 2), 0x80, np.uint8)
         tex = [dict(pos=0x2b10, rgba=img, raw_alpha=raw, alpha=0x48, test=None, tex1=0xfe700000124, levels=[img[:1, :1]]),
@@ -665,7 +821,7 @@ class FighterMaterialTests(unittest.TestCase):
         mats = S._materials(g, tex, 'body', mips={})
         self.assertEqual([mat_filter(mats[p]) for p in (0x2b10, 0x2b20, 0x2b30, 0x2b40)],
                          [G.MIN_MIPMAP, G.MIN_LINEAR, G.MIN_LINEAR, G.MIN_LINEAR])
-        keys = {0: 0x2b30, 1: ('env', 0x2b10, 0x2b30, (1.0, 1.0), False, 0), 2: ('env', 0x2b20, 0x2b30, (1.0, 1.0), False, 0)}
+        keys = {0: 0x2b30, 1: ('env', 0x2b10, 0x2b30, (1.0, 1.0), False, 0, True), 2: ('env', 0x2b20, 0x2b30, (1.0, 1.0), False, 0, True)}
         S.env_materials(g, mats, keys, 'fighter', [], tex)
         own = {g.j['images'][t['source']]['name']: min_filter(i) for i, t in enumerate(g.j['textures'])
                if g.j['images'][t['source']]['name'].endswith('_env')}
@@ -678,6 +834,7 @@ class FighterMaterialTests(unittest.TestCase):
         S._materials(g, [dict(pos=0x10, rgba=img, alpha=0x89, test=0x50000)], 'weapon')
         np.testing.assert_array_equal(S.gs_rgba(img, 'mul')[0], [[10, 10, 10, 255], [255, 255, 255, 255]])
         np.testing.assert_array_equal(S.gs_rgba(img, 'blend'), img)
+        np.testing.assert_array_equal(S.gs_rgba(img, 'over'), img)             # Cs + Cd x As takes both
         self.assertEqual(g.j['materials'][0]['name'], 'weapon_tex_10__mul')
 
     def test_wide_alpha_levels_keep_the_gs_byte(self):
@@ -898,7 +1055,48 @@ class FighterTests(unittest.TestCase):
         self.assertLess(own[:, 2].max(), -0.5)
         self.assertGreater(own[:, 2].min(), -2.0)
         others = [p for m in j['meshes'] for p in m['primitives'] if p['material'] != mi]
-        self.assertTrue(all('TEXCOORD_2' not in p['attributes'] for p in others))
+        channels = [{'TEXCOORD_2', 'TEXCOORD_4'} & set(p['attributes']) for p in others]     # the lit draws' `skin_channels`
+        self.assertTrue(all(c in (set(), {'TEXCOORD_2', 'TEXCOORD_4'}) for c in channels))
+        self.assertNotIn('TEXCOORD_4', prim['attributes'])
+
+    def test_yoshimitsu_gears_turn_on_their_own_joints(self):
+        # regression (model.md 3.2 "Modifier programs"): the gears of a5/0086 are drawn by nodes with op 0x41 on the matrix
+        # channels 0 .. 3 of the model's own animation records (a rotation about y each); they were rigid on their bone
+        with open(os.path.join(os.environ['SC3_A5_DIR'], '0086.bin'), 'rb') as f:
+            j, b = G.read_glb(S.fighter_gltf(f.read())[0].glb())
+        ex = next(n['extras'] for n in j['nodes'] if 'sc3_swing' in n.get('extras', {}))
+        self.assertEqual([(e['bone'], round(e['speed'], 6), e['angle']) for e in ex['sc3_spin']],
+                         [('HAGURUMA2__ROT_te_r__X0_spin0', 0.35, 0.0), ('HAGURUMA1__PROT_X100_spin1', 0.3, 0.0),
+                          ('HAGURUMA1__PROT_X100_spin2', -0.3, 0.0), ('mune2_spin3', -0.4, 0.0)])
+        skin = j['skins'][0]
+        names = [j['nodes'][n]['name'] for n in skin['joints']]
+        ibm = G.accessor_array(j, b, skin['inverseBindMatrices']).reshape(-1, 4, 4)
+        used = collections.Counter()
+        for p in next(m for m in j['meshes'])['primitives']:
+            J, W = (np.hstack([G.accessor_array(j, b, p['attributes'][k + s]) for s in ('_0', '_1')]) for k in ('JOINTS', 'WEIGHTS'))
+            used.update(names[q] for q in J[W[:, 0] == 1.0, 0])
+        for e in ex['sc3_spin']:
+            bone = e['bone'].rsplit('_spin', 1)[0]
+            node = next(n for n in j['nodes'] if n['name'] == e['bone'])
+            self.assertFalse(set(node) & {'translation', 'rotation', 'matrix'}, 'the joint rests on its bone')
+            parent = next(n for n in j['nodes'] if j['nodes'].index(node) in n.get('children', []))
+            self.assertEqual(parent['name'], bone)
+            np.testing.assert_array_equal(ibm[names.index(e['bone'])], ibm[names.index(bone)])
+            self.assertGreater(used[e['bone']], 90)
+
+    def test_flickering_weights(self):
+        # regression (model.md 3.2): the nodes of a5/0098 and of the weapon 0584 whose weight min= a flicker channel; the weight
+        # scales their vertex alphas, and they were drawn at 1
+        def lit(slot, build, key):
+            with open(os.path.join(os.environ['SC3_A5_DIR'], slot + '.bin'), 'rb') as f:
+                j = build(f.read())[0].j
+            return next(n['extras'][key] for n in j['nodes'] if key in n.get('extras', {}))
+        ops = lit('0584', S.weapon_gltf, 'sc3_weapon')['light']
+        self.assertEqual({k: [round(x, 6) for x in op['flicker'].values()] for k, op in ops.items() if 'flicker' in op},
+                         {'weapon_tex_490__add': [0.2, 0.0, 0.0]})
+        ops = lit('0098', S.fighter_gltf, 'sc3_light')['materials']
+        self.assertEqual({k.split('__')[0][:13]: op['flicker']['a'] for k, op in ops.items() if 'flicker' in op}.keys(),
+                         {'body_tex_2d90', 'body_tex_2e10', 'body_tex_2710', 'body_tex_2790'})
 
     def test_wide_alpha_keeps_the_gs_byte(self):
         # regression (model.md 2.2 "As above 1"): Night Terror's additive wing flames (a5/0592 0x690) have texels up to 255, an
@@ -947,6 +1145,51 @@ class FighterTests(unittest.TestCase):
         for i in range(0, len(out), 1000):
             worst = max(worst, np.linalg.norm(out[i:i + 1000, None] - ref[None], axis=2).min(1).max())
         self.assertLess(worst, 5e-3)                 # bind residual of 0008 is 4 mm (model.md 5.4)
+
+    def test_skinned_normals_keep_the_length_of_the_game_formula(self):
+        # the micro-programs light with sum(R_b n_b) as it is (model.md 5.4): the lit primitives carry their own normals and
+        # influences (`skin_channels`), from which the runtime sums it.  Regression: the glb's skinning normalises the sum, so
+        # the bent joints and the scaled bones (Night Terror's wings) lost its length
+        g, _ = S.fighter_gltf(self.char)
+        j, b = G.read_glb(g.glb())
+        m = a5.Model(split(self.char)[0])
+        pack = split(self.kh11)[1]
+        pk = a5.parse_motion_pack(pack)
+        W = a5.pose_world(m.bones, a5.Clip(pack[pk['offsets'][0]:pk['ends'][0]]).channels(0))
+        sums = np.array([sum(W[d['palette'][s]][:3, :3] @ n for _, _, n, s in v['parts'])
+                         for d in m.draws for pk in d['skinned'] for v in pk['verts']])
+        self.assertLess(np.linalg.norm(sums, axis=1).min(), 0.9)                      # the clip's bent joints
+        rigid = m.rigid_mesh(W)
+        ref = np.hstack([np.vstack([m.posed_mesh(W)['pos'], rigid['pos']]), np.vstack([sums, rigid['nrm']])])
+        skin = j['skins'][0]
+        ibm = G.accessor_array(j, b, skin['inverseBindMatrices']).reshape(-1, 4, 4).transpose(0, 2, 1)
+        idx = {bn['name']: bn['i'] for bn in m.bones if bn['valid']}
+        Mj = np.array([W[idx[j['nodes'][n]['name']]] @ ibm[k] if j['nodes'][n]['name'] in idx else np.eye(4)
+                       for k, n in enumerate(skin['joints'])])
+        lit = next(n for n in j['nodes'] if n['name'] == 'fighter')['extras']['sc3_light']['materials']
+        node = next(n for n in j['nodes'] if 'skin' in n)
+        seen = 0
+        for p in j['meshes'][node['mesh']]['primitives']:
+            A = {k: G.accessor_array(j, b, v) for k, v in p['attributes'].items()}
+            op = lit.get(j['materials'][p['material']]['name'])
+            self.assertEqual('TEXCOORD_2' in A, op is None or op['program'] % 6 in (1, 2))      # None: an env pass
+            if 'TEXCOORD_2' not in A:
+                continue
+            own = np.hstack([A['TEXCOORD_2'], A['TEXCOORD_3']])
+            np.testing.assert_array_equal(own[:, 3], 1.0)
+            packed = np.hstack([A[k] for k in ('TEXCOORD_4', 'TEXCOORD_5', 'TEXCOORD_6', 'TEXCOORD_7') if k in A])
+            J, Wt = np.floor(packed / 2).astype(int), packed - 2 * np.floor(packed / 2)
+            JG = np.hstack([A['JOINTS_0'], A['JOINTS_1']])[:, :packed.shape[1]]
+            np.testing.assert_array_equal(J[Wt > 0], JG[Wt > 0])
+            np.testing.assert_allclose(Wt, np.hstack([A['WEIGHTS_0'], A['WEIGHTS_1']])[:, :packed.shape[1]], atol=5e-5)
+            P = np.hstack([A['POSITION'], np.ones((len(own), 1))])
+            v = sum(Wt[:, k:k + 1] * np.einsum('nij,nj->ni', Mj[J[:, k]], P)[:, :3] for k in range(packed.shape[1]))
+            n = sum(Wt[:, k:k + 1] * np.einsum('nij,nj->ni', Mj[J[:, k], :3, :3], own[:, :3]) for k in range(packed.shape[1]))
+            out = np.hstack([v, n])[Wt.sum(1) > 0]
+            worst = max(np.linalg.norm(out[i:i + 1000, None] - ref[None], axis=2).min(1).max() for i in range(0, len(out), 1000))
+            self.assertLess(worst, 2e-2)
+            seen += len(out)
+        self.assertGreater(seen, 5000)
 
     def test_face_poses_ride_on_the_root_node(self):
         # the expression poses (CHAR chunk 4, a5_parse.face_poses) next to the face records, for remake/engine/face_ctl.gd
@@ -1541,6 +1784,35 @@ class WeaponFileTests(unittest.TestCase):
         self.assertNotIn('skinned', wx)
         self.assertTrue(wx['sound'].startswith('se_') and wx['hit_shapes'])
 
+    def test_night_terrors_wings_are_skinned_in_their_own_pose(self):
+        # regression: the wings (0592) are skinned in a bent pose the bone table does not hold; exported in the table's they
+        # hung as crumpled sheets.  The nodes keep the table's rest, the skin binds hold the recovered pose
+        g, j, b, wx, info = self.weapon(592)
+        with open(os.path.join(os.environ['SC3_A5_DIR'], '0592.bin'), 'rb') as f:
+            w = a5.Model(split(f.read())[0])
+        rests = node_worlds(j)
+        table = a5.bind_world(w.bones)
+        for bn in w.bones:
+            np.testing.assert_allclose(rests[bn['name']], table[bn['i']], atol=1e-6)
+        local = {}
+        for k, nm in enumerate(('buki_3', 'buki_4', 'buki_6', 'buki_7')):
+            M = np.eye(4)
+            M[:3, :3] = a5.euler_turns([0.03 * k, -0.05, 0.1])
+            M[:3, 3] = next(n for n in j['nodes'] if n['name'] == nm)['translation']
+            local[nm] = M
+        worlds = node_worlds(j, local)
+        ref = w.posed_mesh([worlds[bn['name']] if bn['valid'] else None for bn in w.bones])['pos']
+        node = next(n for n in j['nodes'] if n['name'] == wx['skinned'])
+        out = skinned_vertices(j, b, node, worlds)
+        # the strips' weightless stitching vertices (p = 0, w a denormal) are in no triangle
+        used, base = [], 0
+        for p in j['meshes'][node['mesh']]['primitives']:
+            used += list(base + np.unique(G.accessor_array(j, b, p['indices'])))
+            base += j['accessors'][p['attributes']['POSITION']]['count']
+        weightless = sum(sum(x[1] for x in v['parts']) < 1e-6 for d in w.draws for pk in d['skinned'] for v in pk['verts'])
+        self.assertEqual((len(out), len(out) - len(used)), (len(ref), weightless))
+        self.assertLess(np.linalg.norm(out[used][:, None] - ref[None], axis=2).min(1).max(), 1e-5)
+
     def test_skinned_weapon_reproduces_the_game_formula(self):
         # regression: skinned weapon packets were dropped, so 42 fighters (Raphael among them) had no weapon at all.  The file's
         # bones are in the weapon's own bind pose; the runtime moves the kind-1 roots to the hand, the skin follows the bones
@@ -1662,6 +1934,23 @@ def top_over(j, b, x, z):
 
 
 @unittest.skipUnless(os.environ.get('SC3_A4_DIR'), 'set SC3_A4_DIR to validate the real files')
+class TestTexelAlphas(unittest.TestCase):
+    def test_the_real_layers(self):
+        # At x 0x80 above 1 under a blend that reads As: the title's env passes (0778), a Cd x As floor layer (0298), a flip-book
+        # (0054), an additive one with an env pass (0428)
+        want = {'0778': {2, 25, 26}, '0298': {24}, '0054': {20}, '0428': {32, 34, 38}}
+        for slot, ks in want.items():
+            with open(os.path.join(os.environ['SC3_A4_DIR'], slot + '.bin'), 'rb') as f:
+                g, _ = S.stage_gltf(f.read())
+            tex = next(n['extras']['sc3_stage_tex'] for n in g.j['nodes'] if 'sc3_stage_tex' in n.get('extras', {}))
+            got = {int(m.split('_')[2]): t['scale'] for t in tex['texel_scales'] for m in t['materials']}
+            self.assertEqual(got, {k: S.WIDE_ALPHA_SCALE for k in ks}, slot)
+            wide = {m for t in tex['texel_scales'] for m in t['materials']}
+            # the runtime reads a base's texel as the destination alpha without the scale (StageTex dest_alpha)
+            self.assertFalse(wide & {e['base'] for e in tex['env'] if e['dest_alpha']}, slot)
+
+
+@unittest.skipUnless(os.environ.get('SC3_A4_DIR'), 'set SC3_A4_DIR to validate the real files')
 class StageTests(unittest.TestCase):
     def test_stage_0102(self):
         with open(os.path.join(os.environ['SC3_A4_DIR'], '0102.bin'), 'rb') as f:
@@ -1685,7 +1974,7 @@ class StageTests(unittest.TestCase):
         # one glTF node per drawn draw node, named in the stage-animation extras with its rest matrix
         an = root['extras']['sc3_stage_anim']
         names = {j['nodes'][c]['name'] for c in root['children']}
-        self.assertEqual(len(an['nodes']), 149)                        # 134 rigid + 12 fire arrows (type 6) + 3 splash pieces (type 5)
+        self.assertEqual(len(an['nodes']), 159)                # 134 rigid + 12 fire arrows (type 6) + 3 splash pieces (type 5) + 10 sails (springs)
         self.assertTrue({n['name'] for n in an['nodes']} <= names)
         gate = next(n for n in an['nodes'] if abs(n['rest'][13] - 2.032) < 1e-3 and abs(n['rest'][14] + 7.990) < 1e-3)
         self.assertIsNotNone(gate['weight'])
@@ -1695,7 +1984,7 @@ class StageTests(unittest.TestCase):
         # texture animation (stage-geometry.md 4 / 5): each UV-animated block draws with its own material; the sea glints
         # carry their 32 frames and the counter of their draw tuple (0x14)
         tex = root['extras']['sc3_stage_tex']
-        self.assertEqual(len(tex['uv']), 66)
+        self.assertEqual(len(tex['uv']), 72)                  # 66 blocks and six skinned packets
         self.assertTrue({u['material'] for u in tex['uv']} <= {m['name'] for m in j['materials']})
         fire = next(u for u in tex['uv'] if u['material'].startswith('stage_tex_29_uv'))
         self.assertEqual((fire['mode'], fire['cols'], fire['values'], fire['scale']), (1, 8, [0.0, 32.0, 30.0], [0.125, 0.25]))
@@ -1709,7 +1998,7 @@ class StageTests(unittest.TestCase):
         # mode 4: colour 0 + the ambient, colour 1 x the diffuse lights) and the sea (0x81 mode 6: colour 1, no ambient) are there,
         # neither culled (table 0, a5_parse.CULLED_PROGRAMS)
         states = root['extras']['sc3_light']['states']
-        self.assertEqual(len(states), 8)
+        self.assertEqual(len(states), 11)                     # three of them the skinned packets' alone (the sails', two more)
         self.assertIn(dict(ambient=[0.0, 0.0, 0.0, 1.0], culled=False, diffuse=[1.0, 1.0, 1.0, 1.0], flags=0x83, mode=4, program=1,
                            spec=None, table=0), states)
         self.assertIn(dict(ambient=[1.0, 1.0, 1.0, 1.0], culled=False, diffuse=None, flags=0x81, mode=6, program=0, spec=None,
@@ -1839,6 +2128,30 @@ class StageTests(unittest.TestCase):
             j['materials'][p['material']]['name'], 1.0) for p in j['meshes'][node['mesh']]['primitives']])
         np.testing.assert_allclose(bright[bright[:, 0].argmax()], (1.3, 1.2, 1.1), atol=0.01)
 
+    def test_stage_0428_bright_alphas(self):
+        # vertex alphas above 1 go out divided by their material's `alpha_scales` entry (extras.sc3_stage_tex), 1 itself on a
+        # whole step of the import's 8 bits; regression: the export clipped them, 0428's additive light shafts (192 = 1.5) among them
+        with open(os.path.join(os.environ['SC3_A4_DIR'], '0428.bin'), 'rb') as f:
+            data = f.read()
+        j, b = G.read_glb(S.stage_gltf(data)[0].glb())
+        ex = next(n['extras']['sc3_stage_tex'] for n in j['nodes'] if 'sc3_stage_tex' in n.get('extras', {}))
+        scales = {e['material']: e['scale'] for e in ex['alpha_scales']}
+        shafts = {k for k in scales if k.startswith('stage_tex_32_uv')}          # its UV-animated blocks, a material each
+        self.assertEqual((set(scales), len(shafts)), (shafts, 12))
+        self.assertTrue(all(abs(scales[k] - 1.5) < 1e-6 for k in shafts))
+        above = 0
+        for m in j['meshes']:
+            for p in m['primitives']:
+                if 'COLOR_0' in p['attributes']:
+                    a = G.accessor_array(j, b, p['attributes']['COLOR_0'])[:, 3].astype(np.float64)
+                    self.assertLessEqual(a.max(), 1.0)
+                    name = j['materials'][p['material']]['name']
+                    if name in scales:
+                        np.testing.assert_allclose(a * 255, np.round(a * 255), atol=1e-4)
+                    if name in shafts:
+                        above += int((a * scales[name] > 1.4).sum())
+        self.assertEqual(above, 9936)
+
     def test_stage_0291_untextured_draws(self):
         # draws without a texture bind take their PRIM (0x4c: untextured, blended): 0291's floor-sized mask (node 0, alpha 0) and the
         # rings of gimmick type 9 get a BLEND material with vertex colours instead of the glTF default (opaque white)
@@ -1910,22 +2223,36 @@ class StageTests(unittest.TestCase):
         self.assertTrue(meteors)
         self.assertTrue(fx['model_tables']['mats'])
 
+    def check_influences_meet(self, m, skin, part, pose):
+        """The stored positions carry their weight: over it, every influence of a vertex is one point of the reference pose, the
+        vertex `skin_pose` gives.  Regression: the port and the export weighed them twice (0102's sails, 0000's eagles)."""
+        pos, _ = A.skin_pose(m, skin, part, pose)
+        first = struct.unpack_from('<I', m, skin['array'])[0]
+        M = np.array([A._matrix(m, first + 0x40 * s) if pose is None else pose[s] for s in skin['palette']])[part['slots']]
+        seen = part['weights'] > 1e-3
+        p = np.einsum('ni,nij->nj', part['pos'][seen] / part['weights'][seen, None], M[seen, :3, :3]) + M[seen, 3, :3]
+        np.testing.assert_allclose(p, pos[np.repeat(np.arange(len(part['counts'])), part['counts'])[seen]], atol=2e-3)
+
     def test_skinned_packets(self):
         """stage-geometry.md 2.1: every skinned packet of the 65 stages parses to its GIFtag's vertex count, the weights of the drawn
         vertices sum to 1 (the null vertices before a strip restart are dropped), and the export carries per primitive the
         influences of its vertices (0606: the two curtains of its clip players)."""
         files = A.load_dir(os.environ['SC3_A4_DIR'])
-        nodes = parts = verts = placed = 0
+        nodes = parts = verts = springs = 0
         for slot, raw in files.items():
             if not A.parse_container(raw):
                 continue
             m = split(raw)[A.CHUNK_MODEL]
             h = A.parse_header(m)
+            sprung = {s['array'] for s in A.spring_sets(m, h)}
+            placed = {g['array'] for g in A.gimmicks(m, h)} | sprung
+            poses = {s['array']: A.spring_rest(m, s) for s in A.spring_sets(m, h)}
             for n in A.node_streams(m, h)[2]:
                 if 'skin' not in n:
                     continue
                 nodes += 1
-                placed += A.skin_placed(m, h, n['skin'])
+                springs += n['skin']['array'] in sprung
+                self.assertIn(n['skin']['array'], placed, '%04d' % slot)       # a gimmick (3.1) or the springs (3.2) write it
                 for p in A.skin_parts(m, n['skin']):
                     parts += 1
                     verts += len(p['counts'])
@@ -1935,7 +2262,9 @@ class StageTests(unittest.TestCase):
                     np.add.at(w, np.repeat(np.arange(len(p['counts'])), p['counts']), p['weights'])
                     np.testing.assert_allclose(w, 1.0, atol=1e-5, err_msg='%04d 0x%x' % (slot, p['packet']))
                     self.assertTrue((p['slots'] < len(n['skin']['palette'])).all())
-        self.assertEqual((nodes, parts, verts, placed), (361, 2325, 92284, 286))
+                    if slot in (0, 102, 606):
+                        self.check_influences_meet(m, n['skin'], p, poses.get(n['skin']['array']))
+        self.assertEqual((nodes, parts, verts, springs), (361, 2332, 92488, 75))
         g, _ = S.stage_gltf(files[606])
         j, b = G.read_glb(g.glb())
         root = j['nodes'][j['scenes'][0]['nodes'][0]]
@@ -1947,6 +2276,68 @@ class StageTests(unittest.TestCase):
                 counts = np.frombuffer(base64.b64decode(sf['counts']), 'u1')
                 self.assertEqual(len(counts), len(G.accessor_array(j, b, pr['attributes']['POSITION'])))
                 self.assertEqual(len(base64.b64decode(sf['infl'])), 16 * counts.sum())
+                # the light state and the culling flag of its draws, and the normals per influence where one reads them
+                uv2 = np.frombuffer(base64.b64decode(sf['uv2']), '<f4').reshape(-1, 2)
+                self.assertEqual(len(uv2), len(counts))
+                np.testing.assert_array_equal(uv2, G.accessor_array(j, b, pr['attributes']['TEXCOORD_1']))
+                self.assertGreater(uv2[:, 0].min(), 0)                             # every one has an op 0xb
+                if 'nrm' in sf:
+                    self.assertEqual(len(base64.b64decode(sf['nrm'])), 12 * counts.sum())
+
+    def test_stage_springs(self):
+        """stage-geometry.md 3.2 "Springs": the nine stages whose transform stream runs the fighters' solver over a matrix array; the
+        export carries the set, the stream's (0xf) and (0xb) tuples, every buffer's file matrices and the nodes at the springs' rest
+        (0102: the four sails, ten chains of four springs under the ships' stored matrices)."""
+        files = A.load_dir(os.environ['SC3_A4_DIR'])
+        found = {}
+        for slot, raw in files.items():
+            if A.parse_container(raw):
+                m = split(raw)[A.CHUNK_MODEL]
+                for s in A.spring_sets(m, A.parse_header(m)):
+                    found[slot] = (len(s['model'].bones), len(a5.swing_records(s['model'])[0]), len(s['buffers']))
+        self.assertEqual(found, {102: (50, 40, 3), 130: (8, 6, 3), 137: (8, 6, 3), 202: (53, 39, 3), 250: (20, 16, 3),
+                                 257: (20, 16, 3), 564: (15, 12, 3), 578: (5, 4, 3), 674: (53, 39, 3)})
+        g, _ = S.stage_gltf(files[102])
+        j, b = G.read_glb(g.glb())
+        anim = j['nodes'][j['scenes'][0]['nodes'][0]]['extras']['sc3_stage_anim']
+        sp, = anim['springs']
+        self.assertEqual((sp['array'], sp['buffers'], sp['count']), (0x4880, [18576, 21776, 24976], 50))
+        self.assertEqual([t for t in anim['stream'] if t[0] in (11, 15)], [[15, 0], [11, 0]])
+        self.assertEqual(anim['stream'][-1], [11, 0])                       # after the stores of the springs' parents
+        self.assertEqual({t[2] for t in anim['stream'] if t[0] == 17}, set(range(40, 50)))
+        self.assertEqual([s['parent_bone'] for s in sp['springs'][:5]], [40, 0, 1, 2, 41])
+        for buf in sp['buffers']:
+            self.assertEqual(anim['mats'][str(buf)], [0.0] * 16)
+            self.assertEqual(anim['mats'][str(buf + 0x40 * 49)], anim['mats'][str(sp['buffers'][0] + 0x40 * 49)])
+        nodes = [n for n in anim['nodes'] if n.get('skin', {}).get('array') == sp['array']]
+        self.assertEqual(len(nodes), 10)
+        mesh = j['meshes'][next(n['mesh'] for n in j['nodes'] if n['name'] == nodes[0]['name'])]
+        pos = np.concatenate([G.accessor_array(j, b, pr['attributes']['POSITION']) for pr in mesh['primitives']])
+        self.assertGreater(np.ptp(pos[:, 1]), 5.0)                          # a sail stands: not a point at the origin
+
+    def test_layers_that_read_the_frame(self):
+        # extras.sc3_stage_under (stage-geometry.md 4.1) on the real stages: 0291's mirror floor over its reflected rings, 0310's
+        # lava sheets with one list, 0792's node 230 whose two strong Cd - Cs As draws are layers of their own; the late opaque
+        # draws of 0344 (behind the tree edges drawn before them), 0372's sea on the UV table
+        def extras(slot):
+            with open(os.path.join(os.environ['SC3_A4_DIR'], '%04d.bin' % slot), 'rb') as f:
+                g, _ = S.stage_gltf(f.read())
+            return next(n['extras'] for n in g.j['nodes'] if 'sc3_stage_anim' in n.get('extras', {}))
+        under = extras(291)['sc3_stage_under']
+        self.assertEqual([(e['node'], e['material'], e['reads'], e['solid']) for e in under],
+                         [('node_0023', 'stage_tex_%02d' % k, 'alpha', True) for k in range(4)])
+        under = extras(310)['sc3_stage_under']
+        self.assertEqual((len(under), {str(e['under']) for e in under}), (12, {str(under[0]['under'])}))
+        under = extras(792)['sc3_stage_under']
+        self.assertEqual([(e['node'], e['material'], e['reads']) for e in under],
+                         [('node_0230', 'stage_tex_02_uv%d__sub' % k, 'colour') for k in (4, 5)])
+        self.assertIn(['node_0230', 'stage_tex_02_uv4__sub'], under[1]['under'])
+        ex = extras(344)
+        late = {n['name']: n['late'] for n in ex['sc3_stage_anim']['nodes'] if 'late' in n}
+        self.assertEqual(sorted(late), ['node_0083', 'node_0084', 'node_0085', 'node_0087'])
+        ex = extras(372)
+        self.assertNotIn('sc3_stage_under', ex)
+        self.assertEqual({a['table'] for a in ex['sc3_stage_tex']['uv']}, {True})
 
 
 @unittest.skipUnless(os.environ.get('SC3_A5_DIR'), 'set SC3_A5_DIR to validate the real files')

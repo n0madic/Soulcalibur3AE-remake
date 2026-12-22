@@ -242,6 +242,21 @@ func _draw() -> void:
 	# (the headless server keeps no MultiMesh instance data, so only the pool is checked)
 	check(eo._billboards != null and eo._billboards.multimesh.instance_count == EffectObjects.MESH_LIMIT,
 			"the mesh's sparks: a pool of MESH_LIMIT billboards")
+	var seen := PackedVector3Array()
+	for i in EffectObjects.FAN:
+		seen.append(Vector3(0.1 * i, 0, -2))
+	var lim := GsDepth.reach(0.35)
+	var whole := EffectObjects.fan_indices(seen, lim)
+	check(whole.size() == (EffectObjects.FAN - 2) * 3 and whole == EffectObjects.fan_indices(PackedVector3Array(), lim), "a fan on the frame: whole")
+	seen[4] = Vector3(0, 100, -2)
+	var cut := EffectObjects.fan_indices(seen, lim)
+	check(cut.size() == whole.size() - 9 and cut.slice(0, 6) == PackedInt32Array([0, 1, 2, 0, 2, 3]) and cut[7] == 6,
+			"vertex 4 off the GS's coordinates: no triangle ends on 4, 5 and 6 (%s)" % cut)
+	seen[4] = seen[3]
+	seen[0] = Vector3(0, 6.6, -2)
+	check(EffectObjects.fan_indices(seen, lim) == whole.slice(3), "a fan about a point off the GS's coordinates: but for the first, about the wrapped one")
+	seen[0] = Vector3(0, 0, 1)
+	check(EffectObjects.fan_indices(seen, lim).is_empty(), "a fan about a point behind the eye")
 	eo.clear()
 	eo.draw(host, parent, sprites)
 	check(am != null and am.get_surface_count() == 0, "no pieces: the surface is cleared")

@@ -9,8 +9,9 @@ extends RefCounted
 ##   program 1 (27 / 138):   c = min(vcol x (A + sum_i<4 C_i max(0, n . L_i)), clamp)
 ##   program 2 (792):        c = min(vcol x (A + sum_i<3 C_i max(0, n . L_i)) + Cs x s, clamp),
 ##                           s = max(0, d + e3) e6 + min(max(0, d + e4) e7, e5), d = n . Ls
-## (op 1's arg bit 0x80, `a5_parse.light_op`'s + 6, always with op 0x0b mode bit 2: programs 6 / 7 / 8, instructions 387 / 86 /
-## 855, are 0 / 1 / 2 without the fog word, the same lighting: `lighting`), with (FUN_00109100) A = min(material ambient + block
+## (op 1's arg bit 0x80, `a5_parse.light_op`'s + 6: programs 6 / 7 / 8, instructions 387 / 86 / 855, are 0 / 1 / 2 without the
+## fog word, the same lighting: `lighting`; the loader sets it on every draw of a fighter and a weapon and clears their packets'
+## FGE, FUN_0014abc8 (B03), so the stage's fog (GsFog) never lies on them), with (FUN_00109100) A = min(material ambient + block
 ## +0xa0 (unless mode bit 1), 1) x brightness, C_i = block +0x60.. x material diffuse, Cs = block +0x50 x the specular entry's
 ## colour, Ls the half vector of block +0x00 and the eye at the model (`half_vector`, FUN_001041f8: the draw tuple (9, p) loads it,
 ## FUN_0010ae40 puts it and Cs in the fourth light column and colour; the body at its slot 1, a weapon's rigid part at its own
@@ -38,7 +39,17 @@ const CLAMP := 255.0 / 128.0              # vf16.x: the colour clamp of the lit 
 const NO_FOG := 6                         # VU1 set A's table: program k + 6 = program k without the fog word (op 1 arg bit 0x80)
 const DOUBLE := 1.99                      # 0x3fff0000: mode bit 0
 const UV_PROGRAM := 5                     # the unlit program of the draws after an op 8: program 0's colour, the UV offset kept
-enum { OPAQUE, MASK, BLEND, ADD, SUB, MUL }
+enum { OPAQUE, MASK, BLEND, ADD, SUB, MUL, OVER }
+## The viewer's --light=off: a light block (StageLights.block) of the port's own in place of the stage's, a white light from
+## above and the side over a high ambient, in the frame buffer's gamma values: what a Godot sun of energy 1.1 at (-50, 35, 0)
+## degrees with the ambient (0.55, 0.55, 0.6) gives a white surface, sRGB encoded (0.76, 0.76, 0.79 in the shadow, 1.25 facing
+## it).  The materials keep their constants, blends, passes and animations.  Regression: that mode drew the glb's materials in
+## Godot's own shading, whose blends work on linear values: Night Terror's flames and Abyss's aura all but vanished.
+const PLAIN_BLOCK := {
+	dirs = [Vector3.ZERO, Vector3(0.36869, 0.76604, 0.52654), Vector3.ZERO, Vector3.ZERO, Vector3.ZERO],
+	cols = [Color.BLACK, Color(0.49, 0.49, 0.49), Color.BLACK, Color.BLACK, Color.BLACK],
+	ambient = Color(0.76, 0.76, 0.79), constant = Color.WHITE,
+}
 ## The extra render modes of each kind (the base is `unshaded, cull_disabled, depth_draw_opaque`): BLEND (section 0) writes
 ## the depth of every fragment it draws, those below alpha 1 too (the game's section-0 draws: ZMSK 0, TEST_1 0x50000 without an
 ## alpha test; formats/model.md 2.2 "Draw sections"; Rock's draw 25 (0051, 0053, 0055) alone tests alpha > 2 / 128, so its
@@ -47,7 +58,8 @@ enum { OPAQUE, MASK, BLEND, ADD, SUB, MUL }
 ## background: sc3_frame's first draw fills the viewport's colour and z (StageBackground), and set 0 comes before the stage
 ## (model.md 2.2 "Draw sections"), whose surfaces behind the blend's z it hides.  Godot draws every opaque surface, the stage's
 ## too, before any blend, so the port draws set 0 once more where a section-0 blend draws (`SET0 redraw` below).
-const KIND_MODES := {OPAQUE: "", MASK: "", BLEND: ", blend_mix", ADD: ", blend_add", SUB: ", blend_sub", MUL: ", blend_mul"}
+const KIND_MODES := {OPAQUE: "", MASK: "", BLEND: ", blend_mix", ADD: ", blend_add", SUB: ", blend_sub", MUL: ", blend_mul",
+		OVER: ", blend_premul_alpha"}
 ## The depth mode of a section-0 blend (in place of the base's depth_draw_opaque).
 const SECTION0_DEPTH := "depth_draw_always"
 ## A section-0 blend's fragment wrote its z, so the game's mask at its pixel is its own point's (the late ones leave the opaque
@@ -63,9 +75,7 @@ const LATE_BLEND_MODES := ", blend_mix"
 ## section 1 goes to buffer set 1, drawn after the whole stage without writing z, the models in their draw order: P1's
 ## weapon, P2's weapon, P1's body, P2's body; section 2 (op-2 packet draws) is drawn on the EE, every triangle on its own in
 ## the effects' ordering table by its depth (FUN_0010b370 / FUN_0010db58), so its layers go out with the effects after set 1
-## (TABLE_PRIORITY, StageFx.EFFECT_PRIORITY), sorted with them by depth.
-## TODO: the game sorts each section-2 triangle by its mean depth (the slot min(0.12 z, 1) x the table's size, the last in a
-## slot drawn first); Godot sorts the layer's surface as a whole.
+## (TABLE_PRIORITY, StageFx.EFFECT_PRIORITY), sorted with them by depth, their triangles by TableSort.
 const SECTION0_PRIORITY := -1
 const SET0_MODELS := 4                    # the four models of buffer set 0 (`order`)
 ## SET0 redraw: set 0 drawn again where a section-0 blend draws, in the game's order.  Each section-0 blend's mark pass (MARK,
@@ -113,10 +123,12 @@ const LATE_ORDERS := 4                    # the four models of buffer set 1
 const TABLE_PRIORITY := LATE_PRIORITY + LATE_ORDERS   # the ordering table after set 1: the effects and the section-2 layers
 const TABLE_SECTION := 2
 ## The material-name suffixes tools/sc3_gltf.py gives the GS blends glTF cannot express (a copy `_l<n>` follows it).
-const SUFFIXES := {"__add": ADD, "__sub": SUB, "__mul": MUL}
-## Godot's blend modes of those GS blends (Cs*As+Cd, Cd-Cs*As, Cd*As) for the glb's own materials (`gs_blend`): Godot's ADD / SUB
-## weight the source by its alpha as the GS does.
-const BLEND_MODES := {ADD: BaseMaterial3D.BLEND_MODE_ADD, SUB: BaseMaterial3D.BLEND_MODE_SUB, MUL: BaseMaterial3D.BLEND_MODE_MUL}
+const SUFFIXES := {"__add": ADD, "__sub": SUB, "__mul": MUL, "__over": OVER}
+## Godot's blend modes of those GS blends (Cs*As+Cd, Cd-Cs*As, Cd*As, Cs+Cd*As) for the glb's own materials (`gs_blend`): Godot's
+## ADD / SUB weight the source by its alpha as the GS does, its premultiplied one is Cs+Cd*(1-ALPHA) (StageShade's shader gives
+## ALPHA = 1 - As).
+const BLEND_MODES := {ADD: BaseMaterial3D.BLEND_MODE_ADD, SUB: BaseMaterial3D.BLEND_MODE_SUB, MUL: BaseMaterial3D.BLEND_MODE_MUL,
+		OVER: BaseMaterial3D.BLEND_MODE_PREMULT_ALPHA}
 ## The texture filter: every texture descriptor of the 555 fighter and weapon models sets TEX1_1 0x61 (LCM 1, MXL 0, MMAG and
 ## MMIN linear: bilinear on the base level, no mip levels; docs/formats/model.md 2.2 "Texture filter"), so the sampler takes no
 ## mipmaps (Godot's generated ones blurred a distant fighter's texture detail): `mip` NONE samples the base level.  The two
@@ -129,8 +141,9 @@ const BLEND_MODES := {ADD: BaseMaterial3D.BLEND_MODE_ADD, SUB: BaseMaterial3D.BL
 ## wing flames (0592 .. 0597).  Their materials' ops carry `billboard`; tools/sc3_gltf.py `billboard_packet` puts each vertex at
 ## the node's origin (the skin or the bone attachment carries it to the bone's) and its own position in the node's frame in
 ## CUSTOM0.xyz, and `billboard_vertex` places it under the rows from the camera that draws it (every viewport its own, as each
-## frame of the game its camera): the lit shader's, StageGlow's alpha passes', in Godot's shading (--light=off)
-## `unlit_billboard`'s and, for one that writes z (none on the DVD), tests/render_state.gd's depth pictures' (`_turned`).  The normals keep the bone's rotation: every billboard draw of the DVD is unlit (program 5).
+## frame of the game its camera): the lit shader's, StageGlow's alpha passes' and, for one that writes z (none on the DVD),
+## tests/render_state.gd's depth pictures' (`_turned`).  The normals keep the bone's rotation: every billboard draw of the DVD
+## is unlit (program 5).
 ## Regression: the aura hung on the chest bone's own rotation, a bowl beside Abyss that swung with his chest.
 const BILLBOARD_TOKEN := "//BILLBOARD_GLSL"
 ## Its tokens: none of the alpha passes' (StageGlow `_alpha_shader` replaces its words in the code it is put into).
@@ -168,6 +181,7 @@ uniform float vertex_alpha_scale = 1.0;   // and the packet alphas
 varying vec3 lit;
 varying float va;                         // the vertex alpha (128 = 1): programs 0 / 1 / 2 send the packet's alpha x the node weight
 //BILLBOARD_GLSL
+//SKIN_NORMAL_GLSL
 
 void vertex() {
 	if (billboard) {
@@ -176,7 +190,10 @@ void vertex() {
 	UV += uv_offset;
 	COLOR.rgb *= colour_scale;
 	va = COLOR.a * vertex_alpha_scale;
-	vec3 n = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	vec3 n = (MODEL_MATRIX * vec4(skin_normal(NORMAL, CUSTOM0.xyz, CUSTOM1, CUSTOM2), 0.0)).xyz;
+	if (!skin_on) {
+		n = normalize(n);                 // a rigid part: the game normalises its node's rows (FUN_001023a8)
+	}
 	vec3 l = ambient;
 	if (program == 0) {
 		lit = COLOR.rgb * ambient;
@@ -215,14 +232,17 @@ void fragment() {
 ## game's End sprite darkens the frame buffer after them on the mask of the z buffer they leave as it is, (S - D) A + D of the
 ## blend's result, which a blend of the shaded colour over the shaded frame gives; an added or subtracted colour takes the
 ## shade's factor 1 - A alone.  MUL is left as it is (the frame under it is shaded, S A (1 - its factor) short).
-const SHADED := {BLEND: "c = sdw_shade(c);", ADD: "c *= 1.0 - sdw_alpha;", SUB: "c *= 1.0 - sdw_alpha;"}
+const SHADED := {BLEND: "c = sdw_shade(c);", ADD: "c *= 1.0 - sdw_alpha;", SUB: "c *= 1.0 - sdw_alpha;",
+		OVER: "c *= 1.0 - sdw_alpha;"}
 const MASK_SHADE := "\tif (sdw_masked(SCREEN_UV, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX)) {\n\t\t%s\n\t}"
 ## The alpha test on the fragment's a = As / 128 (`alpha_cutoff`).
 const ALPHA_TEST := "\tif (a < cutoff) {\n\t\tdiscard;\n\t}"
 const ALPHA_OUT := ALPHA_TEST + "\n\tALPHA = a;"
+const OVER_OUT := ALPHA_TEST + "\n\tALPHA = 1.0 - a;"        # Cs + Cd x As (no fighter's or weapon's ordinary draw has it)
 ## Cd x As takes no Cs: the multiplying kind's colour is the texel's alpha (tools/sc3_gltf.py `gs_rgba` put it in the RGB) x the
-## vertex alpha, unlit (Godot's blend_mul multiplies the destination by the colour and leaves the alpha out).
-const MUL_COLOUR := "\tc = min(t.rgb * va, vec3(1.0));"
+## vertex alpha, unlit (Godot's blend_mul multiplies the destination by the colour and leaves the alpha out).  No fighter's or
+## weapon's ordinary draw has it, only their env passes (StageTex ENV_MUL).
+const MUL_COLOUR := "\tc = t.rgb * alpha_scale * va;"
 
 ## The point a material's half vector is taken at (FUN_001041f8, from the draw context's model mode): the body model's
 ## instance matrix (slot 1, `update`'s `body`), a weapon's rigid part its own node (the bone it follows), the weapon's skinned
@@ -231,28 +251,36 @@ enum { AT_BODY, AT_NODE, AT_WEAPON }
 
 static var _shaders := {}                 # [kind, back faces culled, late, pass (DRAW, MARK, REDRAW)] -> Shader
 static var _white: ImageTexture
-var mats: Array = []                      # [{sm: ShaderMaterial, op: Dictionary, at: AT_BODY .. AT_WEAPON, kind: OPAQUE .. MUL,
+var mats: Array = []                      # [{sm: ShaderMaterial, op: Dictionary, at: AT_BODY .. AT_WEAPON, kind: OPAQUE .. OVER,
 										  #   role: DRAW, MARK (a section-0 blend's) or REDRAW (an opaque section-0 surface's)}]
+var _groups: Array = []                   # `update`'s: [{op, sms: its materials, held: {uniform: the value they hold}}]
+var _pointed: Array = [[], []]            # the materials that read spec_point: [the body's, the weapon's]
+var _points_held: Array = [Vector3.INF, Vector3.INF]   # and the points they hold
+var _marks: Array = []                    # the mark passes' materials
+var _grouped := 0                         # the count of `mats` these were made of
 var background: StageBackground           # the frame's background (the owner's stage), for the section-0 blends' mark passes
 var anims: Array = []                     # the op-8 UV animations: [{mode, cols, v: its floats, scale: Vector2, sms: [Material]}]
+var flickers: Array = []                  # the flickering node weights: [{a, b, t: record 6's, sms: [[Material, its alpha scale]]}]
 
 
-## The lit shader of a kind (OPAQUE .. MUL): the alpha test and the texel's alpha as the kind needs them, the kind's render modes;
+## The lit shader of a kind (OPAQUE .. OVER): the alpha test and the texel's alpha as the kind needs them, the kind's render modes;
 ## `back_culled`: the back faces are not drawn (`culled`); `late`: a draw of section 1 / 2, whose blend writes no depth
 ## (LATE_BLEND_MODES); `pass_kind`: DRAW, a section-0 blend's MARK pass or an opaque / alpha-tested section-0 surface's REDRAW
-## pass (SET0 redraw; another kind or a late draw has none: DRAW).
-static func shader(kind: int = OPAQUE, back_culled := false, late := false, pass_kind := DRAW) -> Shader:
+## pass (SET0 redraw; another kind or a late draw has none: DRAW); `table`: a late draw of section 2, which the ordering table
+## draws after the shadows' End, the last draw of the models' list [C state], so the shadows leave it alone.
+static func shader(kind: int = OPAQUE, back_culled := false, late := false, pass_kind := DRAW, table := false) -> Shader:
 	var early_blend := kind == BLEND and not late
 	if pass_kind == MARK and not early_blend or pass_kind == REDRAW and (late or not kind in [OPAQUE, MASK]):
 		pass_kind = DRAW
-	var key := [kind, back_culled, late, pass_kind]
+	var key := [kind, back_culled, late, pass_kind, table]
 	if not _shaders.has(key):
-		var code := SHADER.replace("//LOD_GLSL", StageMips.GLSL).replace(BILLBOARD_TOKEN, BILLBOARD_GLSL)
+		var code := SHADER.replace("//LOD_GLSL", StageMips.GLSL).replace(BILLBOARD_TOKEN, BILLBOARD_GLSL) \
+				.replace(SkinNormals.TOKEN, SkinNormals.GLSL)
 		if pass_kind == REDRAW:
 			code = code.replace("//ALPHA", (ALPHA_TEST if kind == MASK else "") + REDRAW_ALPHA)
 		elif kind != OPAQUE:
 			code = code.replace("//ALPHA", ALPHA_TEST if kind == MASK else
-					(ALPHA_TEST + MARK_ALPHA if pass_kind == MARK else ALPHA_OUT))
+					(ALPHA_TEST + MARK_ALPHA if pass_kind == MARK else OVER_OUT if kind == OVER else ALPHA_OUT))
 		if kind == MUL:
 			code = code.replace("//COLOUR", MUL_COLOUR)
 		if pass_kind == MARK:
@@ -262,7 +290,7 @@ static func shader(kind: int = OPAQUE, back_culled := false, late := false, pass
 			code = code.replace("//STENCIL", STENCIL_MARKED)
 		if back_culled:
 			code = code.replace("cull_disabled", "cull_back")
-		if SHADED.has(kind) or pass_kind == REDRAW:
+		if (SHADED.has(kind) or pass_kind == REDRAW) and not table:
 			code = code.replace("//MASK_GLSL", ShadowPass.mask_glsl()).replace("//MASK_SHADE",
 					(OWN_MASK_SHADE if early_blend or pass_kind == REDRAW else MASK_SHADE) % SHADED[BLEND if pass_kind == REDRAW else kind])
 		var modes: String = LATE_BLEND_MODES if late and kind == BLEND else KIND_MODES[kind]
@@ -336,7 +364,7 @@ static func kind_of(mat: BaseMaterial3D) -> int:
 	return BLEND
 
 
-## Give a glb material of a GS blend (`kind_of` ADD / SUB / MUL) Godot's blend mode (`BLEND_MODES`) and plain alpha: the glTF
+## Give a glb material of a GS blend (`kind_of` ADD / SUB / MUL / OVER) Godot's blend mode (`BLEND_MODES`) and plain alpha: the glTF
 ## importer uses ALPHA_DEPTH_PRE_PASS for BLEND, which draws texels with alpha 1 in the opaque pass (an additive texture, black
 ## RGB and full alpha, became a black box).  False, and the material untouched, for the other kinds.
 static func gs_blend(mat: BaseMaterial3D) -> bool:
@@ -346,137 +374,6 @@ static func gs_blend(mat: BaseMaterial3D) -> bool:
 	mat.blend_mode = BLEND_MODES[kind]
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	return true
-
-
-## The fighter and its weapon in Godot's own shading (the viewer's --light=off: no lit shader, `bind` not run): every surface under
-## `root` whose glb material is a GS blend (`gs_blend`), a late blend (`kind_of` BLEND, its op in `ops`, extras.sc3_light.materials,
-## of section 1 / 2), a wide texture's (the op's `alpha_scale`) or a culled draw's (`culled`) draws a copy of it in the lit
-## shader's blend and depth: the GS blend's mode, a late blend's plain alpha without z (LATE_BLEND_MODES; the importer's depth
-## pre-pass hid the layers behind it), the albedo alpha times the scale (the glb's byte gives As = a x 255 / 128 as the lit
-## shader's `alpha_scale` does; Godot's blend takes an alpha above 1) and the back faces dropped as the lit shader's `cull_back`;
-## the glb's own material, which every instance shares, stays but for its vertex colour flags (below).  A section-0 blend keeps the importer's depth pre-pass: the lit
-## shader's z write (SECTION0_DEPTH) needs its mark and redraw passes, without them its clear texels hid the fur behind Rock's.
-## Regression: Night Terror's wings (a5/0592 .. 0597) drew their flames (`__add`, culled) as opaque sheets in the importer's blend
-## at half their alpha, both sides, behind the depth pre-pass of the section-1 sheet over them.  Returns the surfaces given a copy.
-## A billboard draw (`billboard`) takes `unlit_billboard`'s material instead, its instance the margin of its reach
-## (`fit_billboard`).  Regression: in the glb's material its vertices stood at their node's origin, so Abyss's aura and the
-## flames of Inferno and Night Terror's wings were not seen.  A material with an op-8 UV animation (the op's `uv`) is copied
-## too and its copy moves with the animation in `anims` (`step_uv`), as the lit shader's: this FighterLight then holds the
-## animations alone (`mats` stays empty, nothing lit).  Regression: under --light=off the sheets (Abyss's aura, the flames)
-## stood on their first frame.  The mip-mapped descriptors (a5/0086 and 0266 +0x2b10) take their game levels as `bind` gives
-## them (StageMips.apply_ops) and draw StageMips.godot's copy of their material (or of its blended copy), read at the GS's level;
-## a billboard's material reads its level too (`unlit_billboard`).  Regression: under --light=off their texture was read at the
-## level Godot picks from the screen derivatives, and without the env passes (--env=off) on Godot's own levels.  The other
-## materials read their base level as the GS does (TEX1 0x61): the glb sampler follows TEX1 (tools/sc3_gltf.py `_materials`),
-## which Godot's importer gives them as `texture_filter` LINEAR.  The alpha test is the lit draws' (`alpha_cutoff`): an
-## alpha-tested material's is the glb's alphaCutoff, 3 / 128, Godot's own; a blend with one (its op's `above`) draws
-## StageMips.godot's copy, which drops its fragments, in the blend and depth above.  Regression: the glb's was 2 / 128, so the
-## texels at 2 were drawn, and a blend's test was left out.  A material with packet colours above 1 (its op's `colour_scale`; no
-## billboard's has one) draws StageMips.godot's copy too, which multiplies them back.  Every surface of `ops` with vertex colours draws
-## them, decoded from sRGB as the stage's (BoutViewer.apply_gs_blend; the flags go on the glb's own material, whose lit shader
-## reads the colours whatever they say; the env passes, without an op, read none).  Regression: Godot's importer leaves them off a material that is only ever a mesh's
-## first primitive (164 surfaces of the fighters, Rock's skin among them, and 473 of the weapons), and the others' were read as
-## linear values.
-func unlit(root: Node, ops: Dictionary) -> int:
-	StageMips.apply_ops(root, ops)
-	var made := {}
-	var uv := {}
-	var n := 0
-	for mi: MeshInstance3D in ([root] if root is MeshInstance3D else []) + root.find_children("*", "MeshInstance3D", true, false):
-		if mi.mesh == null:
-			continue
-		for s in mi.mesh.get_surface_count():
-			var mat := mi.mesh.surface_get_material(s) as BaseMaterial3D
-			if mat == null or mi.get_surface_override_material(s) != null:
-				continue
-			var op: Dictionary = ops.get(mat.resource_name, {})
-			var kind := kind_of(mat)
-			var late := kind == BLEND and int(op.get("section", 0)) != 0
-			if not op.is_empty() and mi.mesh is ArrayMesh and (mi.mesh as ArrayMesh).surface_get_format(s) & Mesh.ARRAY_FORMAT_COLOR:
-				mat.vertex_color_use_as_albedo = true
-				mat.vertex_color_is_srgb = true
-			var scale := float(op.get("alpha_scale", 1.0)) * float(op.get("vertex_alpha_scale", 1.0))
-			var bright := float(op.get("colour_scale", 1.0))
-			var fresh := not made.has(mat)
-			var levelled := StageMips.levelled(mat)
-			var test := alpha_cutoff(op) if kind != MASK else 0.0
-			if billboard(op):
-				if fresh:
-					made[mat] = unlit_billboard(mat, op)
-				fit_billboard(mi, s)
-			elif not BLEND_MODES.has(kind) and not late and scale == 1.0 and not culled(op) and not op.has("uv") \
-					and not levelled and test == 0.0 and bright == 1.0:
-				continue
-			elif fresh:
-				var copy := mat.duplicate() as BaseMaterial3D
-				gs_blend(copy)
-				if late:
-					copy.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-					copy.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY
-				copy.albedo_color.a *= scale
-				if culled(op):
-					copy.cull_mode = BaseMaterial3D.CULL_BACK
-				if bright != 1.0:
-					copy.set_meta(StageShade.COLOUR_SCALE, bright)
-				made[mat] = StageMips.godot(copy, StageMips.of(mat), test) if levelled or test > 0.0 or bright != 1.0 else copy
-			if fresh and op.has("uv"):
-				_animate(uv, mat.resource_name, op.uv, [made[mat]])
-			mi.set_surface_override_material(s, made[mat])
-			n += 1
-	return n
-
-
-## A billboard draw's material in Godot's own pipeline (`unlit`, the viewer's --light=off; a BaseMaterial3D runs no vertex code
-## of its own): the glb material's texture (the importer's repeat of every fighter texture, decoded from sRGB as Godot's
-## materials do: no GammaFrame under --light=off, viewer.gd `_setup_world`; read at the GS's level, StageMips' `gs_lod` as the
-## lit shader reads it: the base level of TEX1 0x61, Godot's level before) times its colour and the vertex colours,
-## unshaded as the game's program 5 of every billboard draw (the normals keep the bone's rotation while the vertices turn to
-## the camera, so Godot's lights would shade it by the chest's pose), in the blend and culling `unlit` gives its copies (the
-## GS blend's mode, KIND_MODES; `culled`'s back faces; the alpha times the op's `alpha_scale`), each vertex placed where
-## `billboard_vertex` puts it for the camera that draws it, as the lit shader does.  Every billboard draw of the DVD is a GS
-## blend (add or sub) of section 1 without culling (Abyss's aura subtracts, the flames add); another kind would draw as a
-## plain alpha blend.  One of the two port shaders of linear values with StageMips.GODOT_SHADER (tests/test_gamma_frame.gd).
-const UNLIT_BILLBOARD_SHADER := """
-shader_type spatial;
-render_mode unshaded, cull_disabled, depth_draw_opaque;
-uniform sampler2D tex : source_color, filter_linear_mipmap, repeat_enable;
-uniform vec4 albedo : source_color = vec4(1.0);
-uniform vec2 uv_offset = vec2(0.0);       // op 8's offset x the UV scale (`step_uv`), as the lit shader's
-uniform vec4 mip = vec4(0.0, 0.0, 1.0, 1.0);  // StageMips.params; NONE (TEX1 0x61): the base level
-//BILLBOARD_GLSL
-//LOD_GLSL
-
-void vertex() {
-	VERTEX = billboard_vertex(VERTEX, CUSTOM0.xyz, MODEL_MATRIX, INV_VIEW_MATRIX);
-	UV += uv_offset;
-}
-
-void fragment() {
-	vec4 t = textureLod(tex, UV, gs_lod(-VERTEX.z, mip)) * COLOR;
-	ALBEDO = albedo.rgb * t.rgb;
-	ALPHA *= albedo.a * t.a;              // ALPHA starts at 1 - the instance's transparency, as in Godot's materials
-}
-"""
-static var _unlit_billboards := {}         # [kind, back faces culled] -> Shader (UNLIT_BILLBOARD_SHADER)
-
-
-static func unlit_billboard(mat: BaseMaterial3D, op: Dictionary) -> ShaderMaterial:
-	var key := [kind_of(mat), culled(op)]
-	if not _unlit_billboards.has(key):
-		var sh := Shader.new()
-		sh.code = UNLIT_BILLBOARD_SHADER.replace(BILLBOARD_TOKEN, BILLBOARD_GLSL).replace("//LOD_GLSL", StageMips.GLSL) \
-				.replace("depth_draw_opaque;", "depth_draw_opaque" + KIND_MODES[key[0]] + ";")
-		if key[1]:
-			sh.code = sh.code.replace("cull_disabled", "cull_back")
-		_unlit_billboards[key] = sh
-	var sm := ShaderMaterial.new()
-	sm.shader = _unlit_billboards[key]
-	sm.set_shader_parameter("tex", mat.albedo_texture if mat.albedo_texture else white())
-	sm.set_shader_parameter("mip", StageMips.of(mat))
-	var c := mat.albedo_color
-	c.a *= float(op.get("alpha_scale", 1.0))
-	sm.set_shader_parameter("albedo", c)
-	return sm
 
 
 ## True for a material whose micro-program drops the triangles facing away from the camera (`culled` of extras.sc3_light, set by
@@ -511,19 +408,23 @@ func _bind(node: Node, ops: Dictionary, made: Dictionary, side: int, uv: Diction
 				var kind := kind_of(mat)
 				var op: Dictionary = ops[mat.resource_name]
 				var section := int(op.get("section", 0))
-				var sm := _material(mat, shader(kind, culled(op), section != 0), kind, at, op)
+				var sm := _material(mat, shader(kind, culled(op), section != 0, DRAW, section == TABLE_SECTION), kind, at, op)
 				if kind != OPAQUE and kind != MASK:
 					sm.render_priority = priority(section, at == AT_BODY, side)
 				made[key] = sm
+				SkinNormals.give(mi, s, sm)
 				mats.append({sm = sm, op = op, at = at, kind = kind, role = DRAW})
 				var pass_kind := DRAW if section != 0 else MARK if kind == BLEND else REDRAW if kind in [OPAQUE, MASK] else DRAW
 				if pass_kind != DRAW:
 					var extra := _material(mat, shader(kind, culled(op), false, pass_kind), kind, at, op)
 					extra.render_priority = MARK_PRIORITY if pass_kind == MARK else redraw_priority(at == AT_BODY, side)
 					sm.next_pass = extra
+					SkinNormals.give(mi, s, extra)
 					mats.append({sm = extra, op = op, at = at, kind = kind, role = pass_kind})
 				if op.has("uv"):
 					_animate(uv, mat.resource_name, op.uv, [sm] + ([sm.next_pass] if sm.next_pass else []))
+				if op.has("flicker"):
+					_flicker(op.flicker, [sm] + ([sm.next_pass] if sm.next_pass else []))
 			if billboard(ops[mat.resource_name]):
 				fit_billboard(mi, s)
 			mi.set_surface_override_material(s, made[key])
@@ -541,19 +442,38 @@ func _animate(by_name: Dictionary, name: String, a: Dictionary, sms: Array) -> v
 	by_name[name].sms.append_array(sms)
 
 
+## The flickering weight `r` (`extras.sc3_light` `flicker`: a, b, t of record 6) of a node scaling the vertex alphas of `sms`.
+func _flicker(r: Dictionary, sms: Array) -> void:
+	flickers.append({a = float(r.a), b = float(r.b), t = float(r.t), sms = sms.map(func(m: Material) -> Array:
+			return [m, float((m as ShaderMaterial).get_shader_parameter("vertex_alpha_scale"))])})
+
+
+## One drawn frame of the materials' own animations: the op-8 UV animations and the flickering weights.
+func step(dt: float) -> void:
+	step_uv(dt)
+	step_flicker(dt)
+
+
+## The flickering node weights (docs/formats/model.md 3.2 "Modifier programs": the program (3, k), weight = min(2, channel k), of
+## the model's animation record 6, StageAnim.flicker): the frame draws the record's value at its time, then the time steps.  The
+## weight scales the vertex alphas of the node's draws (0x70001be0).  Regression: they were drawn at 1.
+func step_flicker(dt: float) -> void:
+	for f in flickers:
+		var w := minf(StageAnim.PROG_WEIGHT_START, StageAnim.flicker(f.a, f.b, f.t))
+		f.t = StageAnim.flicker_time(f.t, dt)
+		for s in f.sms:
+			(s[0] as ShaderMaterial).set_shader_parameter("vertex_alpha_scale", s[1] * w)
+
+
 ## One drawn frame of the op-8 UV animations (FUN_00108bc8 as the draw list walks it: the draws take this frame's offset, then
-## the floats step by dt, StageTex.uv_step): each animated material's `uv_offset` = the offset x its UV scale; `unlit`'s
-## BaseMaterial3D copies take it as their `uv1_offset` (Godot's UV1 = UV x uv1_scale + uv1_offset, the scale 1).
+## the floats step by dt, StageTex.uv_step): each animated material's `uv_offset` = the offset x its UV scale.
 func step_uv(dt: float) -> void:
 	for a in anims:
 		var v: PackedFloat32Array = a.v
 		var off: Vector2 = StageTex.uv_step(a.mode, a.cols, v, dt) * a.scale
 		a.v = v
-		for m: Material in a.sms:
-			if m is ShaderMaterial:
-				(m as ShaderMaterial).set_shader_parameter("uv_offset", off)
-			else:
-				(m as BaseMaterial3D).uv1_offset = Vector3(off.x, off.y, 0.0)
+		for m: ShaderMaterial in a.sms:
+			m.set_shader_parameter("uv_offset", off)
 
 
 static func _material(mat: BaseMaterial3D, sh: Shader, kind: int, at: int, op: Dictionary) -> ShaderMaterial:
@@ -615,23 +535,51 @@ static func point_of(mi: MeshInstance3D) -> int:
 
 
 ## This frame's block (StageLights.block of the fighter's channel) and brightness into every bound material, with the body's
-## point (its slot 1, the body node) and the weapon's (buki_1) for the half vectors; the mark passes take `background`'s
-## colours (none: bg_on false).
+## point (its slot 1, the body node) and the weapon's (buki_1) for the half vectors (program 2's alone read it, a rigid part's
+## its own node); the mark passes take `background`'s colours (none: bg_on false).  The constants are computed once per op and a
+## material takes those that changed: a changed uniform makes the renderer write the material's whole buffer again.
 func update(block: Dictionary, bright: float, body: Vector3, weapon: Vector3) -> void:
-	var bg := background.uniforms() if background else {bg_on = false}
-	var memo := {}                                     # op -> its constants: the materials of one op (draw and passes) share them
-	for m in mats:
-		var k: Dictionary = memo.get(m.op, {})
-		if k.is_empty():
-			k = constants(m.op, block, bright)
-			memo[m.op] = k
-		var sm: ShaderMaterial = m.sm
-		for p in k:
-			sm.set_shader_parameter(p, k[p])
-		sm.set_shader_parameter("spec_point", weapon if m.at == AT_WEAPON else body)
-		if m.role == MARK:
+	if _grouped != mats.size():
+		_group()
+	for g: Dictionary in _groups:
+		var k := constants(g.op, block, bright)
+		var held: Dictionary = g.held
+		for p: String in k:
+			var v: Variant = k[p]
+			if held.get(p) != v:
+				held[p] = v
+				for sm: ShaderMaterial in g.sms:
+					sm.set_shader_parameter(p, v)
+	for at in 2:
+		var point := weapon if at == 1 else body
+		if point != _points_held[at]:
+			_points_held[at] = point
+			for sm: ShaderMaterial in _pointed[at]:
+				sm.set_shader_parameter("spec_point", point)
+	if not _marks.is_empty():
+		var bg := background.uniforms() if background else {bg_on = false}
+		for sm: ShaderMaterial in _marks:
 			for p in bg:
 				sm.set_shader_parameter(p, bg[p])
+
+
+## `mats` as `update` walks them.
+func _group() -> void:
+	_grouped = mats.size()
+	_groups = []
+	_pointed = [[], []]
+	_points_held = [Vector3.INF, Vector3.INF]
+	_marks = []
+	var of := {}
+	for m: Dictionary in mats:
+		if not of.has(m.op):
+			of[m.op] = {op = m.op, sms = [], held = {}}
+			_groups.append(of[m.op])
+		(of[m.op].sms as Array).append(m.sm)
+		if lighting(int(m.op.get("program", 1))) == 2 and m.at != AT_NODE:
+			(_pointed[1 if m.at == AT_WEAPON else 0] as Array).append(m.sm)
+		if m.role == MARK:
+			_marks.append(m.sm)
 
 
 static func _v3(a: Variant, fallback: Vector3) -> Vector3:

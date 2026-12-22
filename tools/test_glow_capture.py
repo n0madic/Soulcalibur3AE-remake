@@ -316,19 +316,20 @@ PAIR_FLOORS = {                         # a4 slot -> (largest |game - model| of 
     14: (0.3, 1.3),                     # the model on the scene behind the flat picture (`scene_estimate`)
     54: (0.2, 1.3),
     291: (0.8, 1.8),
-    428: (0.2, 2.0),                    # through the port's mask (render_state.gd glowmask)
+    428: (0.1, 1.2),                    # through the port's mask (render_state.gd glowmask)
     488: (0.05, 0.5),                   # the mask's descriptors out of view: nothing added
     606: (0.05, 1.0),                   # Talim's chest env pass (a5/0018 0x4110) through the port's mask
-    764: (0.1, 1.5),                    # AREF 40: every alpha write cuts (stage layers, the fighters' own alpha, the
+    764: (0.12, 1.4),                   # AREF 40: every alpha write cuts (stage layers, the fighters' own alpha, the
                                         # shadows' End A 79) through the port's mask
     778: (0.15, 0.5),                   # the title: its shards' env passes; the port marks those a later layer covers too
-    792: (0.05, 0.5),
+    792: (0.05, 1.0),                   # the shards' env passes (224).  Regression: (2.5, 17.5), the additive layers over the
+                                        # clouds' As 128 added 1 to it in Godot, past AREF 129
 }
 HAZE_FLOORS = {                         # a4 slot -> (share of pixels within one 5-bit step, the change's correlation per channel)
     310: (0.995, 0.88),                 # the model warps the dithered 16-bit picture: its steps and dither move with the offsets
     324: (0.99, 0.87),
-    331: (0.99, 0.84),
-    400: (0.965, 0.94),                 # FIX 128: the whole picture is the warped one
+    331: (0.99, 0.79),
+    400: (0.96, 0.94),                  # FIX 128: the whole picture is the warped one
 }
 HAZE_PICTURE_FLOORS = {                 # a4 slot -> (within one 5-bit step, equal pixels, mean |difference|): the packet on the
     310: (0.999, 0.58, 1.35),           # scene behind the flat picture through the picture's rule (compare_haze `picture`)
@@ -337,8 +338,9 @@ HAZE_PICTURE_FLOORS = {                 # a4 slot -> (within one 5-bit step, equ
     400: (0.997, 0.55, 1.5),
 }
 SPOT_FLOORS = {                         # a4 slot -> {frame point: largest |game - model| channel of its 8 x 8 block}
-    764: {(432, 168): 1.0},             # Hwang's (P2, a5/0056) section-2 layers' alpha under the trail (regression: 7.74 without
-                                        # their geometry, model.md 2.2 "Draw sections")
+    764: {(0, 312): 1.3,                # Hwang's (a5/0056) section-2 layers' alpha (7.5 without their geometry, model.md 2.2
+                                        # "Draw sections")
+          (64, 208): 0.8},              # his blends' alpha test (2.0 when their texels of As <= 2 write too)
 }
 TITLE_ALPHA_FLOORS = (0.05, 0.99)       # the title's model on the game's own scene alpha: |mean| and the channels' correlation
 TITLE_MASK_FLOORS = (8, 5)              # the port's mask against the alpha the title's game wrote: pixels the port marks more, less

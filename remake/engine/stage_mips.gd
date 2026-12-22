@@ -64,6 +64,11 @@ static func entry(ops: Dictionary, name: String) -> Dictionary:
 	return m if m is Dictionary else {}
 
 
+## The alpha test of a blended fragment, after its ALPHA (As / 128, a node's fade in it): the GS draws none of its pixels below
+## `cutoff`.  A discard, for Godot's ALPHA_SCISSOR_THRESHOLD draws the material with the opaque ones, unblended.
+const ALPHA_TEST := "\n\tif (ALPHA < cutoff) {\n\t\tdiscard;\n\t}"
+
+
 ## Give the materials under `root` whose extras.sc3_light op (`ops`: name -> op) carries `mip` their game levels and the meta,
 ## as `apply` does for a stage: FighterLight's lit shader and the env passes over them (FighterRig.env_passes) read both; the
 ## materials of one descriptor share one texture.  A material that has the meta already is left as it is (the imported
@@ -114,119 +119,6 @@ static func lod(w: float, m: Vector4) -> float:
 ## The material's `params` (NONE for a material without the game's levels).
 static func of(mat: Material) -> Vector4:
 	return mat.get_meta(META, NONE) if mat else NONE
-
-
-## True for a material with the game's levels (MXL > 0).
-static func levelled(mat: Material) -> bool:
-	return of(mat).y > 0.0
-
-
-## Godot's own material at the GS's level (the viewer's --light=off, Godot's shading): `mat` drawn as Godot's BaseMaterial3D
-## draws it (its shading mode, diffuse and specular models, blend, transparency, culling, depth, render priority, colour, UV
-## scale and offset, vertex colours, decoded from sRGB where it says so with Godot's curve, roughness, metallic and specular),
-## its texture read at `gs_lod` of `mip` (its `params`) where Godot picks the level from the screen derivatives.  The texture
-## and the colour decode from sRGB as Godot's materials do: --light=off has no GammaFrame (viewer.gd `_setup_world`;
-## tests/test_gamma_frame.gd exempts this shader alone with FighterLight's billboard one).  It draws the materials with the
-## game's levels (`levelled`) there: the stage's (StageShade.bind_unlit) and the fighters' two (FighterLight.unlit).
-## Regression: under --light=off they sampled the level Godot picks, trilinear between two, not the GS's.  It also draws the
-## blends with the GS's alpha test there, with levels or not (`test`: their cutoff, FighterLight.alpha_cutoff; ALPHA_TEST): a
-## BaseMaterial3D either blends or drops fragments.  They read the vertex colours whatever the material's flag says, for the
-## test is on As = the texel's x the vertex's alpha and Godot's importer leaves the flag off for a material that is only ever
-## its meshes' first primitive: BoutViewer.apply_gs_blend sets the stages', FighterLight.unlit the fighters'.
-const GODOT_SHADER := """
-shader_type spatial;
-render_mode %s;
-uniform sampler2D tex : source_color, filter_linear_mipmap, %s;
-uniform vec4 albedo : source_color = vec4(1.0);
-uniform vec2 uv_scale = vec2(1.0);
-uniform vec2 uv_offset = vec2(0.0);       // the material's uv1_offset: StageShade.sync, FighterLight.step_uv
-uniform vec4 mip = vec4(0.0, 0.0, 1.0, 1.0);
-uniform bool vertex_colour = false;       // vertex_color_use_as_albedo
-uniform bool srgb_colour = false;         // vertex_color_is_srgb
-uniform float colour_scale = 1.0;         // of the stored vertex colours, before their decode (StageShade.COLOUR_SCALE)
-uniform float cutoff = 0.5;
-uniform float roughness = 1.0;
-uniform float metallic = 0.0;
-uniform float specular = 0.5;
-//LOD_GLSL
-
-void vertex() {
-	COLOR.rgb *= colour_scale;
-	if (srgb_colour) {
-		COLOR.rgb = mix(pow((COLOR.rgb + vec3(0.055)) * (1.0 / (1.0 + 0.055)), vec3(2.4)), COLOR.rgb * (1.0 / 12.92),
-				lessThan(COLOR.rgb, vec3(0.04045)));
-	}
-	UV = UV * uv_scale + uv_offset;
-}
-
-void fragment() {
-	vec4 t = textureLod(tex, UV, gs_lod(-VERTEX.z, mip));
-	if (vertex_colour) {
-		t *= COLOR;
-	}
-	ALBEDO = albedo.rgb * t.rgb;
-	ROUGHNESS = roughness;
-	METALLIC = metallic;
-	SPECULAR = specular;
-%s
-}
-"""
-## BaseMaterial3D's transparency as `GODOT_SHADER` writes it (a hashed alpha as a plain one; the depth pre-pass in its modes),
-## times ALPHA's start, 1 - the instance's transparency (StageAnim's node fades), as BaseMaterial3D does.  Regression: written
-## over, it lost the fade of 0310's lava falls.
-const GODOT_ALPHA := {
-	BaseMaterial3D.TRANSPARENCY_ALPHA: "\tALPHA *= albedo.a * t.a;",
-	BaseMaterial3D.TRANSPARENCY_ALPHA_HASH: "\tALPHA *= albedo.a * t.a;",
-	BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS: "\tALPHA *= albedo.a * t.a;",
-	BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR: "\tALPHA *= albedo.a * t.a;\n\tALPHA_SCISSOR_THRESHOLD = cutoff;",
-}
-## The alpha test of a blended fragment, after its ALPHA (As / 128, a node's fade in it): the GS draws none of its pixels below
-## `cutoff`.  A discard, for Godot's ALPHA_SCISSOR_THRESHOLD draws the material with the opaque ones, unblended.
-const ALPHA_TEST := "\n\tif (ALPHA < cutoff) {\n\t\tdiscard;\n\t}"
-const GODOT_CULL := {BaseMaterial3D.CULL_BACK: "cull_back", BaseMaterial3D.CULL_FRONT: "cull_front",
-		BaseMaterial3D.CULL_DISABLED: "cull_disabled"}
-const GODOT_DIFFUSE := {BaseMaterial3D.DIFFUSE_BURLEY: "diffuse_burley", BaseMaterial3D.DIFFUSE_LAMBERT: "diffuse_lambert",
-		BaseMaterial3D.DIFFUSE_LAMBERT_WRAP: "diffuse_lambert_wrap", BaseMaterial3D.DIFFUSE_TOON: "diffuse_toon"}
-const GODOT_SPECULAR := {BaseMaterial3D.SPECULAR_SCHLICK_GGX: "specular_schlick_ggx",
-		BaseMaterial3D.SPECULAR_TOON: "specular_toon", BaseMaterial3D.SPECULAR_DISABLED: "specular_disabled"}
-static var _godot := {}                    # render modes + repeat + alpha lines -> Shader (GODOT_SHADER)
-
-
-static func godot(mat: BaseMaterial3D, mip: Vector4, test := 0.0) -> ShaderMaterial:
-	var modes: Array = [GODOT_CULL[mat.cull_mode], StageShade.BLEND.get(mat.blend_mode, "blend_mix"),
-			StageShade.DEPTH.get(mat.depth_draw_mode, "depth_draw_opaque"), GODOT_DIFFUSE[mat.diffuse_mode],
-			GODOT_SPECULAR[mat.specular_mode]]
-	if mat.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED:
-		modes.append("unshaded")
-	elif mat.shading_mode == BaseMaterial3D.SHADING_MODE_PER_VERTEX:
-		modes.append("vertex_lighting")
-	if mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS:
-		modes.append("depth_prepass_alpha")
-	if mat.no_depth_test:
-		modes.append("depth_test_disabled")
-	var repeat := "repeat_enable" if mat.texture_repeat else "repeat_disable"
-	var alpha: String = GODOT_ALPHA.get(mat.transparency, "") + (ALPHA_TEST if test > 0.0 else "")
-	var key := ", ".join(modes) + repeat + alpha
-	if not _godot.has(key):
-		var sh := Shader.new()
-		sh.code = (GODOT_SHADER % [", ".join(modes), repeat, alpha]).replace("//LOD_GLSL", GLSL)
-		_godot[key] = sh
-	var sm := ShaderMaterial.new()
-	sm.shader = _godot[key]
-	sm.render_priority = mat.render_priority
-	sm.set_shader_parameter("tex", mat.albedo_texture)
-	sm.set_shader_parameter("albedo", mat.albedo_color)
-	sm.set_shader_parameter("uv_scale", Vector2(mat.uv1_scale.x, mat.uv1_scale.y))
-	sm.set_shader_parameter("uv_offset", Vector2(mat.uv1_offset.x, mat.uv1_offset.y))
-	sm.set_shader_parameter("mip", mip)
-	sm.set_shader_parameter("vertex_colour", mat.vertex_color_use_as_albedo or test > 0.0)
-	sm.set_shader_parameter("srgb_colour", mat.vertex_color_is_srgb)
-	sm.set_shader_parameter("colour_scale", mat.get_meta(StageShade.COLOUR_SCALE, 1.0))
-	sm.set_shader_parameter("cutoff", test if test > 0.0 else mat.alpha_scissor_threshold)
-	sm.set_shader_parameter("roughness", mat.roughness)
-	sm.set_shader_parameter("metallic", mat.metallic)
-	sm.set_shader_parameter("specular", mat.metallic_specular)
-	return sm
 
 
 ## The image of the texture `tex` (the base level of `what`'s materials) for `chain`; null, with an error, when it is

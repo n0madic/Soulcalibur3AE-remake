@@ -156,10 +156,11 @@ func release() -> void:
 ## One game frame of the stage after the camera moved: the lightning (before the node programs read its weight words), the node
 ## animation, the wind and the effect objects, the haze's grid, the requests (sounds, smokes), the smokes' step and the loop
 ## voices' mix.  `target` = the camera's look-at point (its +0x20), which the positional mix hears from.
-func frame(anim: StageAnim, camera: Camera3D, target: Vector3) -> void:
+func frame(anim: StageAnim, camera: Camera3D, target: Vector3, drawn := true) -> void:
 	var cam := camera.global_transform
 	fx.lightning_step(cam.origin, anim)
-	anim.step(TICK, cam, camera.get_frustum(), [])
+	anim.wind = wind.sample(StageWind.FAR_POINT) if wind else Vector3.ZERO       # this frame's: `wind.step` below returns the same
+	anim.step(TICK, cam, camera.get_frustum(), [], drawn)
 	anim.apply()
 	if step_wind:
 		wind.step()

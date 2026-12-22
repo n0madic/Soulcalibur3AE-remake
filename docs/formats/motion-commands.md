@@ -23,8 +23,7 @@ Evidence tags: **C** confirmed (field writes and call targets read in the decomp
   packs call too and which so run in arcade bouts; all three are ported (`MotionCmd`): 4050, Lizardman's pack 0632, finds the weight
   tables of his weapon files empty and writes nothing, and 4023 writes its event word, which only the pose step of the battle phases
   0x16 / 0x17 reads (A10 FUN_001df448, the pose evaluator's flag; no reader in an arcade bout) [C code + data; 4023 ported 2026-11-22].
-  Not in the table [open]: the a3 scenes' command ids 61, 64, 66, 2026, 2028, 6021 and those of 5003 .. 5018 other than 5003 / 5005 / 5007 /
-  5008 / 5010 / 5012 / 5015 / 5017.  5003 runs, at argc 3 only (the id included), FUN_002e97b8(a, b) [B03], which moves the mode
+  Not in the table [open]: the a3 scenes' command ids 61, 64, 66, 2026, 2028, 5003, 5004, 5006, 5013, 5014, 5018 and 6021.  5003 runs, at argc 3 only (the id included), FUN_002e97b8(a, b) [B03], which moves the mode
   words +0x50 / +0x64 of the object DAT_00540964 [B03] when it exists (not ported, logged); the martial-arts demos call it as 5003 (2,
   1, 512), argc 4, so there it does nothing [C code, 2026-12-08].  Query 27 (0x1b, 18 calls in 10 scenes) is the language word, 0 in the arcade (section 4 "misc",
   2026-11-21).
@@ -214,22 +213,22 @@ Typical patterns (fighter Mitsurugi):
 | 1029 | `KO_BURSTS` | [a] | FUN_00213c80: 64 frames of sprite-system bursts at the slot origins of the command's frame, colour 8: class 0x37 (emitter FUN_00208650: 8 particles at slot 2, each 16 spikes of sprite 7 up to 0.64 .. 5.44 m long growing with channel 2) and class 0x38 (default emitter: 64 sparkles of sprite 27 at slot 14, rising 0.015 a frame); also FUN_00213b90 (a camera-context ramp of +0x410 to 0.2 over 60 frames after 160) and DAT_0043f7e4 = 1 (FUN_0020ffc0); Mitsurugi's 0x102a issues it once with a = 64 [corrected: not "set life to 0 with fade"]; the bursts ported (engine/fighter_sprites.gd), the ramp not | C | 27 (27) |
 | 1031 | `CLEAR_SIDE_FX` | - | FUN_00210690 [B03 FUN_002101a8] on the fighter: the 1010 point cleared (FUN_0020fcd0), the effect tasks of the side's groups 2 side + 4 / + 5 of the effect root 0x43f830 killed (the sprite system's groups, the inhale's master) and the stun aura's words 0x528b00 + 0x18 side (FUN_002109e0); also run by the round flow's clears (with side -1: the shared groups 2 / 3), the groups' effect lights included [corrected: not an overlay control]; ported (engine/fighter_fx.gd `clear_side`, engine/effect_lights.gd `kill_side`) | C | 54 (27) |
 | 1032 | `RESTART_STANDING_FX` | - | FUN_00211a70 [B03 FUN_00211588]: the standing effects' restart (the clears of 1031's 1010 point, 1014's effect light and the stun aura, then: the computer's Legend aura, class 0x32 streaks on set 0x67 held for good; the eyes' mode-3 ribbons of Yoshimitsu / Night Terror / Abyss; Abyss's inhale FUN_002e6d50); also run by every fighter reset FUN_001e3d88 and the round flow (motion-commands.md 5) [corrected: not an overlay control]; ported (engine/fighter_fx.gd `standing`, engine/inhale_fx.gd) but fighter 0x18 | C | 54 (27) |
-| 5000 | `EMIT_SPRITE` | bone-set, [colour, scale, kind] | spawn a sprite emitter at the bone-set position (0x2e0368) | H | 1007 (27) |
-| 5001 | `EMIT_SPRITE_B` | bone-set, ...5 args | sprite emitter variant (0x2e62e0) | H | 14 (2) |
-| 5007 | `TWISTER` | x, y, z (half) \| 0, active \| 1, radius factor(half) | the Twister (DAT_00540f70): 4 arguments create it at the point (FUN_002f1db0), 3 set its active byte or radius factor (FUN_002f1e90); it pulls the grass blades of effect type 65 (`stage-geometry.md` 3.3); event scripts only | C | - |
-| 5008 | `EMIT_SPRITE_C` | bone-set, ...3-4 args | sprite emitter variant (0x2e6930) | H | 6 (1) |
-| 5010 | `EMIT_SPRITE_D` | bone-set, [n] | emitter variant (0x2e6a10) | H | 567 (27) |
-| 5012 | `EMIT_SPRITE_E` | bone-set, ...7-8 args | emitter variant (0x2e6a60) | H | 9 (1) |
-| 5015 | `EMIT_SPRITE_F` | bone-set, [n] | emitter variant (0x2e6678) | H | 526 (27) |
-| 5017 | `EMIT_SPRITE_G` | bone-set, ...9 args | emitter variant (0x2e6bb0) | H | 176 (27) |
-| 5019 | `EMIT_SPRITE_H` | bone-set, ...6-10 args | emitter variant (0x2e6d50) | H | 112 (1) |
-| 5023 | `RING_FX` | [1\|2] | stage-ring effect (0x1c4d60) of the current player slot | H | 81 (27) |
-| 6000 | `PARTICLE_BURST` | bone-set, colour, kind, ...9 args | particle burst of `kind` (table 0x43a350) at the bone-set; spawns up to 0x58 bone instances (0x20d130/0x20d218 iterate the set) | L | 112 (27) |
-| 6001 | `PARTICLE_BURST_B` | bone-set, colour, kind, ...9 args | second particle-burst variant | L | 1 (1) |
-| 6002 | `PARTICLE_STREAM` | bone-set, colour | particle stream task (vtable 0x4c0378) | L | 1 (1) |
-| 6012 | `PARTICLE_BURST_LONG` | bone-set, colour, kind, ...11 args | particle burst with extended parameters | L | 164 (27) |
-| 6014 | `PARTICLE_PUFF` | [a, b(half), c(half)] | dust/puff effect with fixed colour 0xc0 | L | 16 (1) |
-| 6015 | `PARTICLE_BURST_C` | bone-set, colour, kind, ...6 args | particle burst variant | L | 164 (27) |
+| 5000 | `GLITTER` | bone-set, [frames=1, half size(half)=0.3, colour] | glitter from the set's first bone: a spark every 3rd frame, white and coloured, sized and turned anew each frame (B03 FUN_002dfdb0; section 5 "The effect commands 5000 .. 6015"; ported) | C | 1007 (27) |
+| 5001 | `LIGHT_DOME` | bone-set, life(half), size(half), [ring height(half)=1, colour, ALPHA index] | a dome of light on the floor under each bone, white-hot to blue, with a dark disc and eleven rings (B03 FUN_002e5d28; section 5 "The effect commands 5000 .. 6015"; ported) | C | 14 (2) |
+| 5007 | `TWISTER` | x, y, z (half) | the Twister (DAT_00540f70) at the point (FUN_002f1db0) and a whirl of arcs over it (`motion-commands.md` 5); it pulls the grass blades of effect type 65 (`stage-geometry.md` 3.3); event scripts only | C | - |
+| 5008 | `ABYSS_AURA` | bone-set, life(half), size(half) | six added and subtracted sprites held on each bone, fading in 10 frames after its life ('abyssb', B03 FUN_002e6378; section 5 "The effect commands 5000 .. 6015"; ported) | C | 6 (1) |
+| 5009 | `TWISTER_SET` | 0, active \| 1, radius factor(half) | the Twister's active byte or radius factor, every whirl's too (case 0x1391, FUN_002f1e90 [B03 FUN_002f18d8]); event scripts only | C | - |
+| 5010 | `EXPLOSION` | bone-set, [not read] | at each bone of the set three bursts of smoke, two lights, a point that trails puffs and three chips (B03 FUN_002e6458 -> FUN_002f3c20; section 5 "The effect commands 5000 .. 6015"; ported) [corrected: the second argument has no reader] | C | 567 (27) |
+| 5012 | `MIST` | bone-set, puff life(half), life(half), colour, [speed(half, /60)=9, size(half)=1, yaw(deg), pitch(deg)] | a puff every other frame along the bone's x turned by the two angles ('mistM', B03 FUN_002e64a8; the scripts pass the angles as halves, the case reads whole degrees: 22944 is 264 degrees; section 5 "The effect commands 5000 .. 6015"; ported) | C | 9 (1) |
+| 5015 | `FRAME_WARP` | bone-set | with exactly two arguments, the id included: at each bone of the set a lens and two spreading rings that bend the picture behind them (B03 FUN_002e60c0; section 5 "The lens and the rings of 5015"; ported) [corrected: not an emitter variant] | C | 526 (27) |
+| 5017 | `BEAM` | bone-set, yaw(half, deg), pitch(half, deg), time(half), speed(half, /60), half width(half), [flags 1 follow / 2 turn, colour, ALPHA index] | a band of light that runs out of each bone, turned to the camera, and narrows after its time (B03 FUN_002e65f8 -> FUN_002f7b10; section 5 "The effect commands 5000 .. 6015"; ported) | C | 176 (27) |
+| 5019 | `INHALE` | bone-set, life(half), radius(half), pull(half), spread(deg), size(half), [flags=4, 2 turns(deg), colour, ALPHA index] | Abyss's inhale: 20 specks drawn into each bone, about the axis to the opponent ('inhaleM', B03 FUN_002e6798; section 5 "The effect commands 5000 .. 6015"; ported for the six arguments the scripts pass) | C | 112 (1) |
+| 6000 | `SHOCK_WAVE` | bone-set, [colour, ALPHA index, thickness(half)=0.5, radius(half)=1.5, growth(half)=0, speed(half)=1/16, life(half)=20, sheet] | the hits' shock wave of six cones on the matrix of each bone, at half the alpha and whole behind ('SHEfShWa', B03 FUN_002abcc0; section 5 "The effect commands 5000 .. 6015"; ported) | C | 112 (27) |
+| 6001 | `SHOCK_WAVE_B` | as 6000 | the same with the hits' own cones, clear behind (B03 FUN_002acd20; section 5 "The effect commands 5000 .. 6015"; ported) | C | 1 (1) |
+| 6002 | `SWEAT` | bone-set, [colour, speed(half)=0.05, life(half)=15] | five drops, each a line, thrown off each bone with 0.075 of its movement ('SHEfSwea', B03 FUN_002aa860; section 5 "The effect commands 5000 .. 6015"; ported) | C | 1 (1) |
+| 6012 | `PILLAR` | bone-set, [colour, ALPHA index, height(half)=2, rate(half), far radius(half)=1.25, rate(half), base radius(half)=0, rate(half), life(half)=60, sheet] | a ring of 13 columns on the floor under each bone, fading upwards ('SHEfPiGr', B03 FUN_002a6bb0; section 5 "The effect commands 5000 .. 6015"; ported) | C | 164 (27) |
+| 6014 | `ROCKS` | bone-set, [size(half)=0.25, speed(half)=0.1, life(half)=60] | at each bone's floor six rocks that bounce and split ('SHEfRoBr'), twelve specks of dust ('SHEfRoSp') and a disc of the pillar (B03 FUN_002af0f0, FUN_002a6310, FUN_002a6bb0; section 5 "The effect commands 5000 .. 6015"; ported) | C | 16 (1) |
+| 6015 | `SPARK_MESH` | bone-set, [colour, ALPHA index, size(half)=0.025, speed(half)=0.1, life(half)=40] | the hits' spark mesh, 15 sparks, at each bone ('SHEfClDs', B03 FUN_002a5740; section 5 "The effect commands 5000 .. 6015"; ported) | C | 164 (27) |
 | 6016 | `BONE_DUST` | bone-set, [scale(half)=0.1, smoke life(half, frames)=60, duration(half, frames)=1, sound] | floor dust under each bone of the set (task vtable 0x4b59b8, FUN_002a30d8): a smoke of the floor surface class (FUN_0029f158, 12 classes `SmokSto`..`SmokSand`, stage textures types 32..43) on the first frame, then along the bone path while the duration lasts; optional sound id (<0x10e, 0x27b4b0) [corrected: not a generic bone effect] | C | 44710 (50) |
 | 6017 | `BONE_FX_B` | bone-set, ...4-5 args | variant of 6016 | L | 109 (28) |
 | 6018 | `DUST_RING` | bone-set, [size(half)=0.3, speed(half)=0.5, smoke life(half, frames)=60, smokes=6, sound] | a ring of floor smokes at each bone of the set (two one-frame tasks, vtable 0x4b5930, FUN_002a3a18: n / 2 at half speed and n), surface class from the floor as in 6016 [corrected: not a trail] | C | 4294 (35) |
@@ -286,7 +285,7 @@ Typical patterns (fighter Mitsurugi):
 | 4047 | `PICTURE_END` | - | FUN_0014ea90: ends the overlay task; no script uses it | C | - |
 | 4048 | `PICTURE_COLOUR` | r, g, b (halves) | FUN_0014eaa8: the overlay's colour (DAT_0039bed8 ..), redrawn when it changes; no script uses it | C | - |
 | 4049 | `SET_ACTOR_MOTION_WORD` | slot, v | actor `slot` (0 / 1 the human / computer side DAT_00419d16 / DAT_00419d15 outside battle phase 0x17, else the index itself; below 4): the actor's +0x233c = v (the third draw flag of 4008); no script uses it | C | - |
-| 4050 | `SET_WEAPON_WEIGHT` | index, flag | the list of 4040 in the running fighter's weapon object (+0x22d4, its file at +0x50, version above 9004): the entry's float = 1.0 for flag 1, else 0 (the bound check lets index equal the count, one past the list) [corrected 2026-11-21: not a scene object list]; no a3 scene uses it: 8 calls in Lizardman's pack 0632 (indices 1 .. 4, flags 0 / 1), which run in his arcade bouts and write nothing: his WEAP files 464 .. 471 (version 9014) have empty tables (count 0; of the WEAP groups only Night Terror's 592 .. 597 hold one word, entry 1 = 1.0 at file +0x100, not a draw node's weight word) [corrected 2026-11-21: no weight word switches]; the other code that touches a model's +0x44 table works on the stage model (the lightning's LgtCtrl FUN_00158328, the type-9 rings) or relocates it at load (FUN_00149650 / FUN_001496c8), so Night Terror's word keeps its file value in every bout [C code, 2026-11-22]; ported (MotionCmd.weapon_weight) | C | 8 (1) |
+| 4050 | `SET_WEAPON_WEIGHT` | index, flag | the list of 4040 in the running fighter's weapon object (+0x22d4, its file at +0x50, version above 9004): the entry's float = 1.0 for flag 1, else 0 (the bound check lets index equal the count, one past the list) [corrected 2026-11-21: not a scene object list]; no a3 scene uses it: 8 calls in Lizardman's pack 0632 (indices 1 .. 4, flags 0 / 1), which run in his arcade bouts and write nothing: his WEAP files 464 .. 471 (version 9014) have empty tables (count 0; of the WEAP groups only Night Terror's 592 .. 597 hold one word, entry 1 = 1.0 at file +0x100, the weight of his wings' draw nodes, `model.md` 3.2 "Modifier programs" [corrected 2026-12-22: "not a draw node's weight word"]) [corrected 2026-11-21: no weight word switches]; the other code that touches a model's +0x44 table works on the stage model (the lightning's LgtCtrl FUN_00158328, the type-9 rings) or relocates it at load (FUN_00149650 / FUN_001496c8), so Night Terror's word keeps its file value in every bout [C code, 2026-11-22]; ported (MotionCmd.weapon_weight) | C | 8 (1) |
 | 4051 | `BGM_SWITCH` | id | FUN_0027d150(id): FUN_00276680(id) and the current id DAT_00464e58 = id [L: a BGM change without 4042's restart and volume]; a3: 44 calls in 23 scenes | L | - (a3: 44 in 23 scenes) |
 | 4052 | `BGM_VOLUME_ZERO` | frames | FUN_0027dba0(0, -1, frames / dt): the BGM volume word set to 0 with the target kept at it, so it is silent at once [L: the volume words]; no script uses it | C | - |
 | 4053 | `BGM_FADE_OUT` | frames | FUN_0027dba0(-1, 0, frames / dt): the BGM volume ramps from its current value to 0 [L]; a3: 4 calls in 3 scenes | C | - (a3: 4 in 3 scenes) |
@@ -303,6 +302,7 @@ Typical patterns (fighter Mitsurugi):
 | 3 | `MARKER` | any s16 (0xdead, 0x1111, ...) | no effect; authoring tag left in the scripts | C | 921 (27) |
 | 49 | `BREATH` | [duration(frames)] | the fighter exhales vapour on stages with the type-24 Breath effect: 0.4 s in a fighter script, duration x dt in an event script, unless out or in a no-breath state (`stage-geometry.md` 3.3 "Breath") | C | 216 (27) |
 | 3001 | `SET_WEAPON_DRAWN` | flag | fighter+0x2338 = (flag != 0): the weapon drawn (FUN_001e1c20's weapon word; the weapon's model task WPNMDL FUN_001e1878 draws it while set); called by bands of bank-1 motions, each pack its own (0x1002 .. 0x1045, 0x1138 .. 0x1150), which no captured bout reaches (in 293,920 fighter-frames of 31 captures the weapon word is 0 under a drawn body only for Olcadan, FUN_001e1c20's rule) [corrected: not a control lock, docs/README.md register 2026-12-08]; ported (the viewer draws the weapon's meshes by it, `FighterRig.show_drawn`) | C | 513 (27) |
+| 5023 | `RESET_BONE_SIZES` | [1\|2] | not an effect: puts the bone sizes +0x3c0 / +0x3c4 and the rest translations of the computer side's skeleton back to 1 (B03 FUN_001c4d38, undoing FUN_0025b820); only the motions 0x10e4 .. 0x10e6 of a3 scene 0x46 run it, which the arcade never plays; not ported [corrected: not a ring effect] | C | 81 (27) |
 | 5024 | `STAT_MOVE_BIT` | - | the battle statistics' move bit of this frame, +0x46e0 \|= 0x4000 (B03 0x2e5a68): event bit 0x4000 of FUN_002fb6d0 (docs/06 section 12) | C | 324 (27) |
 
 ## 4. Query ids (`QUERY`, native 0/1; native 37 = id 8) (generated: `tools/mscript_commands.py --refresh` from its `QUERIES`; edit the text there)
@@ -500,11 +500,12 @@ Typical patterns (fighter Mitsurugi):
 ## 5. Notes on the effect families
 
 * **5000 / 6000 series** share one template: `a1` = **bone set** (`0x20d130` builds an iterator over a bit set of up to 0x58 bones from the table at `0x43f098`, `0x20d218` yields the
-  next bone, `0x20d2c0` the count), `a2` = colour/appearance index resolved by `0x2076b8` (`0xfe` = default; values 0..0xff index the table `PTR_DAT_0043a498`, negative = fixed colours at `0x439630`),
-  `a3` = sprite/particle kind (table at `0x43a350 + a3*4 + 0x80`), further arguments are half-float sizes and speeds. Each selected bone spawns one scheduler task
-  (`0x128bb0`) whose vtable identifies the effect class (`0x4b59b8` bone effect, `0x4bbde8` sprite emitter, `0x4c0350/0x4c0378/0x4c0458` particle classes). The exact particle parameters are
-  the only part of the command layer that is **not** specified; a remake can substitute its own particle systems keyed by (id, a3).
-* **6016 `BONE_DUST`** [C code; L for the timing of the first update]: one task per bone of the set (vtable 0x4b59b8, update
+  next bone, `0x20d2c0` the count), then a colour code resolved by `0x2076b8` (`0xfe` = default; values 0..0xff index the table `PTR_DAT_0043a498`, negative = fixed colours at `0x439630`),
+  an index of the ALPHA table B03 `0x439e50`, half-float sizes and speeds, and for some a sheet (FUN_0029d258). Each selected bone spawns one or more scheduler tasks
+  (`0x128bb0`) whose vtable identifies the effect class. Every command of the two families that a motion pack of the arcade calls is
+  specified below ("The effect commands 5000 .. 6015", 6016 / 6018 / 6019 / 6022 here) but 6017 and 6025 .. 6027 [corrected: "the
+  exact particle parameters are not specified"; `a3` is the ALPHA index, not a particle kind].
+* **6016 `BONE_DUST`** [C code; the first update runs in the pass that makes the task, `sc3_task_run`, "The effect commands 5000 .. 6015"]: one task per bone of the set (vtable 0x4b59b8, update
   FUN_002a30d8; arguments scale `s` = 0.1, smoke life `L` = 60 frames, duration `D` = 1 frame by default). The bone set's numbers are
   **matrix-array slots** (fighter +0xb94 / +0xb98 = this / last frame's world matrices; slot b + 2 = body bone b, so 17 / 21 are the
   ankles `ashi_r` / `ashi_l`, set 96 = both; sets 0x58..0x72 come from the table 0x43f098, `remake/engine/fighter_fx.gd` SET_TABLE;
@@ -598,7 +599,8 @@ Typical patterns (fighter Mitsurugi):
     `tools/pad_scenarios.json` `lizard_slot9`: B, then B+K held, over and over) caught it: 9 slot-9 samplers of resource 14,
     their slots 137 / 90 and vectors the port's, 222 records and a first run equal through the two-matrix recorder FUN_0020a7b8,
     beside 6744 records of the other slots [C capture, 2026-11-27; corrected: earlier "L for slot 9's records, its recorder seen
-    only on Ivy's slots"].
+    only on Ivy's slots"].  `trail_attract4.json` (480 s, four bouts, 2026-12-22) gives 3943 records, 54
+    of Lizardman's slot 9 among them, and 38 first runs, all equal (the tasks; the frame's edge rule is in the drawing, "The frame's edge" below).
     **Resource 0x4b (Aurelia) is not reachable in the arcade** [C data + code, 2026-11-27]: the trail resource `+0x2324` is the
     fighter id but for FUN_001d5fa8's three remaps (0x28 -> 0x54, 0x29 -> 0x46, 0x2a -> 0x17: none gives 0x4b), and the id 0x4b,
     a console "Chronicles" fighter (`04` 2.2), is in none of the arcade's sources: the select's grid, Olcadan's random pick (ids
@@ -618,7 +620,7 @@ Typical patterns (fighter Mitsurugi):
     tips `[h, h, h+1 .. h+n-1, h+n-1]` plus the last control point (FUN_00219020 / FUN_00215cc0); centre B = the same of
     `lerp(tip, base, 1 - (k / (n + 1))^3)` (FUN_002190e0), so the band covers the blade at the head and narrows onto the tip path at
     the tail. Flags bit 0 (1024): natural cubic splines through the n points (FUN_00215e68 tridiagonal solve, FUN_002160f0, 7 points
-    a segment and the last). FUN_00218558 writes a triangle strip of pairs (B, UV (0.5, 0.5), colour c1 -> c3) and (A, UV
+    a segment and the last) [C code; C state: a frozen trail of 10 points in `s0250_300`, both edges within 0.7e-6 m]. FUN_00218558 writes a triangle strip of pairs (B, UV (0.5, 0.5), colour c1 -> c3) and (A, UV
     `((sin 2 pi s + 1) / 2, (1 - cos 2 pi s) / 2)`, colour c0 -> c2), s = A's arc length 0..1 (FUN_00216d70): the circular
     sprites, whose notch is at the top, wrap around the trail. c0..c3 (head rim, head centre, tail rim, tail centre) = HSV
     (FUN_0011b098: hue in sextants, saturation toward white, value) of the kind's table (FUN_00217380 at 0x528e40: kind 0
@@ -1248,8 +1250,89 @@ their ten vertices and alphas on 18, the spark mesh's pieces (clock, position, v
   sets' textures through the other camera buffer (`fx_camera`: every visible sprite keeps that camera's w, written by its
   draw), the picture's frame from the game's own packets (below), and tests them against the port's fighters' depth in the GS's Z (`stage-geometry.md` 3.3 "The effects' depth": the
   records' depth scales and w biases), so the pixels where the game drew an effect in front of a fighter are left out.
-  **Results** (`tools/test_state_capture.py`, `SC3_STATE_RENDER`; fit = the placed fighter's mean difference with each side's mean colour taken off, the share = the
-  median of (game - without) / (port - without) on R over the reddened pixels outside the overlays):
+  **Results** (`tools/test_state_capture.py`, `SC3_STATE_RENDER` with `SC3_A4_DIR`; 2026-12-22: 58 states, 46 of 24 stages, one or two an
+  attract bout forced to the stage, at the bout's frames 300 and 900, and 4 more of 0750, `work/captures/states_stages`, and 8 states at strong hits,
+  `states_strong`; each cell the mean difference on a side's pixels after its placement and mean colour are taken off / the
+  largest of the three channels' median differences, in 8-bit levels; "-" a fighter off the screen or under the overlays; the share
+  = the median of (game - without) / (port - without) on R over the pixels the strong hit's light reddens) [C picture]:
+
+  | stage | frame 300: P1, P2, stage | frame 900: P1, P2, stage |
+  |---|---|---|
+  | 0014 | 2.8 / 2, 4.5 / 3, 2.4 / 2 | 2.2 / 2, 3.0 / 2, 3.0 / 2 |
+  | 0021 | 2.8 / 2, 3.1 / 2, 2.6 / 2 | 5.0 / 2, 4.8 / 3, 2.7 / 2 |
+  | 0028 | 2.8 / 2, 2.6 / 2, 2.9 / 2 | 3.1 / 3, 2.5 / 2, 3.2 / 2 |
+  | 0074 | 2.8 / 2, 3.9 / 3, 3.0 / 2 | 3.2 / 2 (345 px), -, 2.7 / 2 |
+  | 0102 | 3.0 / 2, 4.8 / 2, 2.3 / 2 | 3.0 / 2, 3.2 / 2, 2.8 / 2 |
+  | 0130 | 3.0 / 2, 4.4 / 4 (199 px), 2.5 / 2 | 2.8 / 3 (118 px), 3.3 / 2, 2.7 / 2 |
+  | 0202 | 3.0 / 2, 4.2 / 3, 2.6 / 2 | -, 3.4 / 2, 2.5 / 2 |
+  | 0216 | 2.9 / 2, 3.3 / 2, 3.4 / 2 | 2.7 / 2, 5.5 / 3, 3.4 / 2 |
+  | 0250 | 4.0 / 2, 3.5 / 2, 2.4 / 2 | 2.5 / 2, 3.7 / 2, 2.5 / 2 |
+  | 0291 | 2.9 / 2, 3.2 / 3, 2.3 / 1 | 2.6 / 2, 2.3 / 2, 2.3 / 1 |
+  | 0298 | 2.5 / 2, 2.6 / 2, 2.6 / 2 | 2.7 / 3, 2.7 / 2, 3.1 / 2 |
+  | 0310 | 4.5 / 3, 2.7 / 2, 2.7 / 2 | 2.8 / 2, 2.7 / 3, 2.4 / 2 |
+  | 0324 | 2.4 / 2, 5.2 / 2, 2.4 / 2 | not saved |
+  | 0372 | 3.0 / 2, 2.7 / 2, 2.6 / 2 | 2.8 / 2, 2.4 / 2, 2.8 / 2 |
+  | 0400 | 2.9 / 2, 2.4 / 2, 3.0 / 2 | 2.7 / 2, 2.4 / 2, 2.9 / 2 |
+  | 0428 | 2.8 / 2, 2.5 / 2, 5.5 / 3 | not saved |
+  | 0442 | 3.3 / 2, -, 2.4 / 2 | -, -, 2.4 / 2 |
+  | 0449 | 4.2 / 3, 2.7 / 2, 2.5 / 1 | -, -, 2.8 / 2 |
+  | 0564 | 5.7 / 3 (324 px), 3.2 / 2, 2.2 / 2 | -, -, 2.9 / 2 |
+  | 0578 | 3.2 / 2, 4.0 / 3, 2.6 / 2 | 2.7 / 2, 4.4 / 3, 2.5 / 2 |
+  | 0660 | 2.4 / 2, 2.9 / 2, 2.5 / 2 | 5.4 / 3 (185 px), 3.6 / 2, 2.9 / 2 |
+  | 0674 | 3.2 / 2, 3.2 / 2, 2.8 / 2 | 2.8 / 2, 2.7 / 2, 2.5 / 2 |
+  | 0750 | 3.4 / 2, 3.7 / 2, 2.3 / 0 | 2.4 / 2, 3.4 / 2, 2.4 / 0 |
+  | 0792 | 5.4 / 3, 2.9 / 2, 2.9 / 2 | -, 3.3 / 2, 2.0 / 3 |
+
+  | strong hit | P1 | P2 | stage | reddened pixels / share |
+  |---|---|---|---|---|
+  | 000305_d2 | 2.9 / 3 | 3.1 / 2 | 2.6 / 2 | - |
+  | 000416_d6 | 4.6 / 3 | 3.8 / 2 | 2.8 / 2 | P1 352 / 1.01 |
+  | 000485_d2 | 3.3 / 2 | 2.3 / 2 (240 px) | 4.0 / 3 | P1 244 / 1.00, P2 226 / 1.00 |
+  | 000969_d6 | 3.6 / 2 | 4.6 / 3 | 2.5 / 2 | P1 257 / 1.00, P2 187 / 1.00 |
+  | 001014_d10 | 3.5 / 3 (336 px) | 3.0 / 2 | 4.0 / 2 | P1 314 / 1.00, P2 499 / 1.00 |
+  | 001056_d6 | 1.1 / 3 (3 px) | 2.6 / 2 | 3.4 / 2 | - |
+  | 001072_d10 | 5.5 / 2 | 2.6 / 2 | 3.0 / 2 | P1 2068 / 1.00, P2 5079 / 1.00 |
+  | 001388_d2 | 2.7 / 2 | 2.3 / 2 | 2.8 / 2 | P1 457 / 1.00, P2 12361 / 1.00 |
+
+  Four more states of 0750, at frame 192 with its clouds in view (`s0750_192`): 6.0 / 3, 2.6 / 2, 2.5 / 1; at 600, 960 and 1200
+  (`s0750b_*`): 2.6 / 2, 5.5 / 3, 2.4 / 0; 3.2 / 2, 2.7 / 2 (243 px), 2.4 / 0; 3.1 / 2, 5.0 / 2, 2.3 / 0.
+  Every fighter fits best on its previous array.  The picture itself has 5 bits a channel, so 2 .. 3 of a median are its own step: every
+  fighter's and every stage's median is 3 at most, but 4 on the 199 pixels of 0130's P2 at 300 and on the 118 of 0137's P2 at 900
+  (62 states with 0137's and 0257's, all measured again on 2026-12-22 after the last changes of the renderer).  **A camera neither buffer holds any
+  more** (0750 at 900: both were written over before the save): `light_packets.picture_viewproj` takes it from the packets, whose
+  model-view-projections on the previous arrays give it [corrected 2026-12-22: "`camera_lost`", its medians 4 on both fighters, now 2; no
+  state of the 58 has lost it].  0298 at 900, whose P1 behind Night Terror's wing had been
+  8 / 5 / 3 levels (R / G / B) darker than the game's, was the length of the skinned normals (`model.md` 5.4 "The lit normal")
+  [corrected 2026-12-22: "**Not explained** [open]", its medians 8, and "but for the three haze stages (0310, 0324, 0400)", up to 11].  The strong hit's red is 1.00 .. 1.02 of the
+  port's.  What the measure had to learn for it (all [C state], 2026-12-22):
+  * **The state's camera pointers can be late**: in `strong_000305_d2`, `strong_001388_d2` and `s0324_300` the save fell between
+    the frame's last packets and the turn of the context's pointers (+0x448 / +0x44c / +0x454), which still name the newest
+    frame's buffer; the picture's camera is the other buffer.  The packets say which (`light_packets.pointers_late`: the fighters'
+    model-view-projections on the previous arrays), and the extract swaps the two.  Read as before, 305 fitted at 14.6 with medians
+    of 33.
+  * **The haze bends the picture** (0310, 0324, 0400): `state_capture.haze_packet` keeps the grid's packet of the picture's frame, the
+    one before the task's newest, and `composite` draws it over the port's stage and fighters as the GS does (`glow_capture.haze`): 0310 at
+    300 P2 9.9 / 11 -> 2.7 / 2, 0400's fighters 7.3 .. 9.7 / 5 .. 6 -> 2.4 .. 2.9 / 2.
+  * **The stage has the picture's frame's light too**: `light_packets.picture_stage_light` recovers channel 0's block from the lit packets
+    of the stage's nodes as `picture_blocks` does the fighters', and the brightness from the materials of full ambient (their
+    packets hold it alone).  A strong hit's dimming moves the stage's brightness by up to 5 % a frame: `strong_000416_d6` 0.9199 in the picture, 0.8799 a frame on, its
+    stage 4.1 / 4 -> 2.8 / 2.  A fighter whose packets do not tell its brightness keeps the newest (`kept`).
+  * **The soft glow lies over the fighters too**, and it blurs the game's effects with the scene: `glowed` runs the glow's packet
+    model on the port's scene with the effects' added colours, and `with_glow` adds what it changes to the fighters.
+  * **Vertices written over since the picture**: where a packet of the picture's frame lost some (`lost`, below), nobody knows what it
+    drew, so the newest frame's records join the mask (`effects`): 0310 at 900 P2's 5,554 pixels, half of them under a trail,
+    13.3 / 11 -> 2,108 at 8.7 / 8 (the haze modelled: 2.7 / 3).
+  * **The reset table's stale packets**: the packet buffers also hold older frames' packets that still point into the same
+    table.  For the newest frame only the packets on its linked slots' chains count (`_chain`); of the picture's table nothing is
+    linked any more, so its mask may hold a few older effects: it covers more, never less.
+  * **A sprite's float colour is clamped to 0 .. 255 before the near fade** (0324's embers with alpha -0.05 go out with 0), and
+    a sprite of draw types 3 and 5 with a corner outside the GS's coordinates 0 .. 4095 has no packet at all (0291's and 0298's
+    fireflies and one of 0310's embers beside the eye).
+  * **Some draws take the frame buffer as their texture** (the lens and the rings of 5015, below).
+
+  The older measurements, on states that are gone (`states`, `states3`, `states_nt1`), follow as they were written; their numbers
+  hold the port of their dates.  The first twelve, six and three states (2026-11-27 .. 12-06):
+  (fit = the placed fighter's mean difference with each side's mean colour taken off, the share as above):
 
   | state | P1 fit | P1 red pixels / share | P2 fit | P2 red pixels / share |
   |---|---|---|---|---|
@@ -1417,7 +1500,11 @@ their ten vertices and alphas on 18, the spark mesh's pieces (clock, position, v
   so the check joins a draw's chunks by their two repeated vertices (`_draws`) and places the live particles' strips among
   the dead ones in their order (`_placements`).  **A frozen trail** (flags 8) whose time had run out when the step
   began keeps its band while its sampler goes on (0102 / 759: the sampler 5 slots on), so its records are not the rings'
-  band; the rebuild check leaves it out (`trail_kept`), the rewind takes the band as it is.
+  band; the rebuild check leaves it out (`trail_kept`), the rewind takes the band as it is.  **A held trail** (flags 0x10, the eye
+  ribbons: 14 points, no time taken off) and **a natural one** (flags 1) rewind as the others do [C state, 2026-12-22; corrected: both were
+  left out]: the 41 eye ribbons of the 58 states a frame back, at their full count, are the picture's packets.  **A sprite started anew after
+  the frame's draws** (a stage's drops, a hit's sparks) has a record of no packet: the draw writes each record's w into its offset's w
+  (`+0x1c`), and that one's place has another (`draw_records.sprite_moved`; 10 of the 58 states' records against 949 with their packet).
   The draw records: a default emitter's record k is particle k of its array's chain (the array's `+0x2c` names the emitter
   task; position = ring[head], half `+0x180`, scales = channels 1 / 2, turn = channel 4, cell = the variant's first + (int)
   (cells x channel 5), alpha = channel 6 x the colour's), and the array's update moves the head down one slot a frame (head
@@ -1453,7 +1540,13 @@ their ten vertices and alphas on 18, the spark mesh's pieces (clock, position, v
   **The sprites' near fade and the biased loop** [C disassembly + packets, 2026-11-28; corrected: "Not ported: ... the
   renderers' near fade"]: FUN_00110d30's unbiased loop multiplies a float colour's alpha, after its clamp to 255 (`vmini`
   by 0x391f80), by w below w = 1 (B03 0x110f60 `vmulx.w vf1,vf1,vf2`, vf2.x = w; FUN_001167e0's at 0x116a34; FUN_00112028,
-  draw type 3, has none): 798's sprite at w 0.938 has alpha 56 where its record gives 59.7.  Its loop with +0x1f set (the
+  draw type 3, has none): 798's sprite at w 0.938 has alpha 56 where its record gives 59.7.  **Draw type 3's packet** [C code + state,
+  2026-12-22]: FUN_00112028's records are type 5's, but a sprite is not turned (axis-aligned on the screen) and goes out as one
+  GS sprite of two corners: 7 qwords, REGS 0x42421e = A+D (ALPHA_2), RGBAQ, ST, XYZF top left, ST, XYZF bottom right, one Z.
+  On `s0428_300` the hit's sparks (task 0x797d80, fx sprite 7, 15 records, 10 shown) equal their packets within 1/16 pixel and
+  one Z step, but for one record at alpha 0 that was shown again after the frame's draws (its w word is older than its place).
+  `tools/draw_records.py` draws the type since then (`WORLD_SPRITES`, `picture_strips`); before, the sparks counted as fighter
+  or stage pixels in the comparison with the pictures.  Its loop with +0x1f set (the
   weapon glare's flash) leaves the context's aspect factors +0x388 / +0x38c (1.1, 1.0267) out of the corners (0x111508 ..
   0x111510 against 0x111104 / 0x111108): 476's flash packet is 1 / 1.1 x 1 / 1.0267 of the quad with them.  Both are
   ported (`StageFx.billboards`' `near_fade` for the sprite system, the floor dust and the spark mesh, not the inhale's draw
@@ -1519,10 +1612,208 @@ only; "no capture reaches a level"].
 `+0x3a74` = (`+0x3bb6` > 1), `+0x3a80` = (not `+0x3a74` and `+0x3bb8` > 1); v 6: 1, 5, 1.1, 0, 0; else 0, 1, 0, 1.0
 (`+0x3a74`, `+0x3a78`, `+0x3a7c`, `+0x3a88`; `+0x3a80` 0).  Ported: `MotionVM.attack_setup` (phase 6.13c).
 
+**The lens and the rings of 5015** [C code + state, 2026-12-22; corrected: "emitter variant", H] (B03 addresses): with two
+arguments (the id included) FUN_002e60c0 runs for each bone of the set and makes two tasks of the shared effect group 2, both
+draw type 9 with ALPHA 0x44 (Cs As + Cd (1 - As)), a w bias of -0.001 (`+0x78`), and the **frame buffer itself** as their texture
+(`+0x64` = the word +0xc of the picture's context, one of the sets 0x39f290 / 0x39f640 / 0x39fa50 by the frame's size):
+* **The lens** (FUN_002e4d80, class 0x4bbab8) at the bone's place on the matrices the command's case reads, the frame before's
+  [C code + capture]: a fan (record `+0x5b` 0x0d) of 24 vertices, the centre
+  and 22 steps of 1/22 turn on (0.6 cos, 0.5 sin, 0), turned to the camera each frame (FUN_00100fa8 on the view); white, alpha 1
+  at the centre and 0 on the rim.  Each frame the centre's alpha a falls by 0.0125 (80 frames), and each vertex's UV is the
+  frame's pixel under the point (1 - a / 2) x the vertex: the picture behind magnified up to twice, back to 1 as it fades.
+* **The rings** (FUN_002e5298, class 0x4bba88): a countdown task (FUN_002e4bc8, class 0x4bbae8, 2 frames, following the bone)
+  makes two, the first at once with the thickness t = 1/4, the second after 4 frames with 1/8.  A ring is 72 vertices in two
+  bands of 18 pairs (record `+0x5b` 8) on (cos, 0.5 sin, 0) of 1/17 turn a pair: the even ones on the ring with alpha a, the odd ones
+  with alpha 0 at (1 + t) x the ring in the first band and (1 - t / 2) x in the second; a random turn (libc `rand`), a radius
+  from 0 growing by a speed of 0.45 less 0.04 a frame, never below 0.02; a falls by 0.025 a frame (40 frames).  The even UVs
+  are the frame's pixel under the vertex, the odd ones under (1 - 0.175 a) x it in the first band and (1 + 0.175 a) x it in the
+  second.  The colour takes the frame's own tint back out: (1 / (1 + the context's +0xd0 .. +0xd8)) x (1 - its +0xdc).
+On the state `s0310_900` (three lenses, six rings) every vertex's UV follows from its place by these rules within 0.001 pixel
+of the 1024 x 512 frame.
+* **Its clocks** [C code]: the countdown stands before the lens in the group; it makes the rings in its third pass, and they run
+  their first update in that pass, so a lens of n updates has rings of n - 2 and n - 6 (the state's three sets).
+* **What they read** [C state]: the texture is the displayed buffer, the **previous picture with its HUD**; the UV is a pixel of
+  the GS's 640 x 448, as the fraction (x / 639, y / 447) of that picture.
+* **Where they draw** [C code + state]: sort mode 2, the bucket 0x1fea, after every effect and the glow or haze (0x1fe9) and before
+  the HUD (from 0x1ff2 on), the last task first; the -0.001 at `+0x78` is a Z scale, not a w bias [corrected above], and being
+  negative it puts them before everything.  The outer band is the ellipse's point + t (cos, sin), the inner one - t / 2 (cos, sin).
+* **The tint** is the lens flare's: the context's `+0xd0 .. +0xdc` that `stage-geometry.md` 3.1 found no reader for.
+Ported: `remake/engine/frame_warp.gd` (`FrameWarp`), drawn over the 3D frame by `remake/viewer/frame_warp_view.gd`;
+`tests/test_command_fx.gd` holds every vertex, alpha and pixel read of the state's nine shapes (`SC3_DRAW_STATES`).
+
+**The effect commands 5000 .. 6015** [C code, 2026-12-22] (B03 addresses; the calls and packs in section 3's table).
+
+*Checked against the game* [C capture].  The attract's bouts call almost none of them (seven minutes gave hit waves alone), so
+`tools/sprite_capture.py commands --force` has `tools/force_commands.py` rewrite the constant arguments of both fighters' motion scripts in
+RAM to every call of the packs in turn, every eighth site (with every site rewritten the game hangs), and keeps the tasks'
+memory, the data they point to and both fighters' matrices (`commands_forced3.json` .. `commands_forced5.json`, 1739 frames of attract
+bouts; `commands_forced6.json`, 230 frames with 6001 alone, `--ids 6001`).  `remake/tests/test_command_capture.gd` (`SC3_COMMAND_CAPTURE`) starts the port's task from one read and steps it to the
+next: place, speed, turn, size, colour and alpha of every task of 5000, 5001, 5008, 5010, 5012, 5015, 5017, 5019, 6000, 6001, 6002, 6012, 6014 and
+6015, and the vertices of the cones and pillars, equal the game's on every step compared (what a libc `rand` draws in a step apart: a
+bounce's direction, a smoke's jump; pairs of reads with a bounce among several updates, and four with a record read inside its own
+update, left out); the fields a command sets for good equal the port's for one of the forced calls; and the
+places of 5000, 5008, 5010, 5012, 5015, 6000, 6001 and 6002 lie on the matrices given below (a wave taken back along its axis to its birth:
+1012 cones of 6000 and 6 of 6001 on the bone the frame's own array has).  6001's wave is the hits' own class; its life of 180 frames
+tells it from theirs (10).  With `SC3_B03_IMAGE` too the port draws the captured task's own state, and its sheets, texture coordinates,
+colours, ALPHA, Z scales and vertices equal the task's draw header and records on every read compared (the beam's shape needs the camera, which
+the captures have not).
+
+What reaches the screen is checked on 15 save states taken while the forced commands ran (`work/captures/states_commands`, extracted by
+`tools/state_capture.py`; `SC3_COMMAND_STATES` on the same test) [C state]: the port draws each live task through the state's camera, and
+
+* the shells and discs of 5001's domes (21) and its rings (95), 5017's beam (3) and every draw of types 9 and 20 stand in the ordering-table slot of the
+  game's packet, with its place, texture coordinates, colour and Z scale; each state holds as many packets of draw type 20 (40 in all)
+  as the port draws, the triangles cut at the frame's edge included;
+* 5000's sprites (332) are sprite packets of the frame within 0.1 pixels, and 6002's lines (634, every line of the 15 frames) have the
+  packets' ends, colours, alphas and slots.
+
+5007 and 5009 (the Twister), which no motion pack calls, are checked on calls put into the scripts' place by hand
+(`tools/sprite_capture.py commands --calls`, `work/captures/commands_twister1.json`: attract bouts, the first on stage 0522, 243 whirls) [C capture]:
+73,183 pairs of an arc a frame or more apart equal in shape, frame, size, turn, alpha and drawn records, a whirl's place, size and switch in every
+pair, its five new arcs from the state of `rand` in the 56 frames whose arcs were read whole, and 0522's grass under the pull.
+
+*The task runner* (`sc3_task_run` 0x128500).  A task's init (vtable `+0xc`) and, unless the init ended it, its first update
+(`+0x14`) run in the same pass; a task appended to a list during its pass runs in that pass too; a task that ends in its update is
+not drawn that frame.  A task made by another task (`sc3_task_create` with the current task) stands right behind it, and **a parent's
+end ends its children** (FUN_00129028).  The effect root's groups run in order: the shared group 2 before the sides' groups
+2 side + 4, so what a side's task puts in the shared group first runs a frame later; FUN_002101a8 (every reset of a side, 1031) ends
+a side's groups and leaves the shared one.
+
+*The matrices.*  A case reads its fighter's current array `+0xb94`, a task's init and update this frame's.  A fighter's step (P1's
+script and pose, then P2's) runs its scripts before its pose, so what a case reads of a bone itself is **last frame's** matrix (5000's and
+5010's place, 5015's lens [C code + capture]; 5017's frame, 5019's direction [C code]), and P2's 5019 finds P1's bone of **this** frame
+[C code].  A hit reaction starts its motions (channel 0's is the stand 0 or the crouch 1) and ends the old ones after both poses
+(`HitReact.task_2nd`) [C code]: a command that runs after the pose reads **this frame's** matrices [C capture: `commands_forced3.json` frame
+382, 5010's three smokes on the pose of the frame that made them; that a reaction ran it is L: P1's channel 0 is at 0 then and
+turns to 157 the frame after].  So does the K.O. replay's stream, after the frame's matrices are restored.
+
+*The draws.*  Sprites (draw types 3 and 5, 5 with the near fade), strips and fans (types 9, FUN_00113388, and 20, FUN_00113f40: the domes'
+shells and discs and the beam) and 6002's lines, all in the ordering table (sort mode 1), through the effect set a2/0000's sheets.  The colours are
+floats, 1 = 0x80, clamped at 255 / 128; a line's (FUN_00121d50) are colour x 255 and alpha x 128.
+
+*A strip's bucket* [C code + C state].  Slot int(min(0.12 key, 1) x 8168); FUN_0010d868 drops a key outside 0 .. 12.5.  The key is one over a mean depth,
+but both the count and the sum of the depths start at -1 (`vsubw.xyzw vf20,vf0,vf0`: vf0's 0 less its w of 1), so
+for n vertices of the depths w and the Z scale z (header +0x28)
+
+    type 20:  key = (n - 1) / (sum w - 1)
+    type 9:   key = (n - 1) / (sum w - 1 + (n - 1) z)
+
+and header +0x2c keeps 1 / key (-1: not drawn).  Only the vertices in front of w 0.08 and inside the GS's coordinates 0 .. 4096 count.  A line's key is
+the mean of its ends' 1 / w.
+
+*The frame's edge* [C code + C state].  A vertex behind w 0.08 or outside 0 .. 4096 pixels (the frame's middle is 2048) is **lost**: it and the two
+vertices after it draw no triangle, in a strip and in a fan alike.  Type 9 leaves it at that.  Type 20 then draws, for every lost vertex, the
+triangles of three neighbouring records around it, **as a strip's even when the records are a fan**, cut by FUN_00108390 at w 0.0808 and at
+2040 pixels from the middle, each a packet of its own (PRIM 0x25d, a fan) in the slot of the mean 1 / w of its corners.
+A fan about a lost **first** vertex goes on from its third triangle [C code; none of the 57 type-9 fans of the save states has one].  Off the
+coordinates but in front of w 0.08 the vertex is written whole (0x1137b8 after the `ppach` test: its s, t, 1 / w and colour) and the
+packet takes 16 bits of its X and Y, so the triangles lie about the point 4096 pixels round (`GsDepth.wrapped`, in the port and in
+`tools/draw_records.py`).  Behind w 0.08 (0x113754) its place is not computed: the packet gets what VU0's vf5 holds, with a world matrix the first
+row of the matrix FUN_00101098 has just multiplied (0x10109c; the allocator FUN_001131e8 between them and all it calls do not touch VU0), the low 16
+bits of two floats, another pixel every frame; its colour is then the low bytes of four floats too (the branch jumps over the
+`vftoi0`) and its Q 1.  No value of the scene stands behind that corner, and it is rare: none of the 206 fans that the memory of the
+saved states holds has a lost first vertex [C state, 2026-12-22].  The port leaves those triangles out by choice, in draw type 20 all
+but the cut ones (`tests/test_command_fx.gd`, `test_effect_objects.gd`).  A sprite (types 3, 5 and 22: FUN_00112028, FUN_00110d30,
+FUN_001167e0, the same `ppach` test) with one corner off the coordinates has **no packet at all**: 20 of the 352 glitter sprites of
+the 15 states.  The rule holds for every effect that goes through these functions, so the port has it in their shaders (`GsDepth.SPAN`,
+`gs_lost`: the billboards, the trails, streaks, petals, rain and lightning, the glare, the select's smoke) and on the CPU (`FxDraw`, the shock
+wave's fans, the glare's flash); `tests/render_frame_edge.gd` with a display.
+"Sheet p12" is the sheet with its CLUT base moved by 12 (FUN_00119240).  The ALPHA table B03 0x439e50 by index: 0x48 (add), 0x42
+(subtract), 0x89, 9, 0x49, 0x44 (mix), 1, 0x54, 0x2a; the packs pass 0 and 1.  Floor = FUN_001c28b0 under the point; r = a libc `rand` in 0 .. 1.
+
+* **5000 glitter** (FUN_002dfdb0, FUN_002dfe48, FUN_002e00c8): on the set's **first** bone alone, for `frames` frames, min((min(frames + 2, 62)) / 3, 30)
+  slots.  Every third frame a free slot takes the velocity 0.8 (r - 0.5) on each axis and a life of 0.5 + r / 2 **seconds**.  Each
+  frame: life -= dt / 60, the point += (vx / 10, vy / 100, vz / 10), vy += 0.1, vx, vz x 0.9, a new turn, a new mix of the colour with white, a
+  new size.  Two added sprites a spark: sheet 6 white, half size = size x r x life, and sheet 7 coloured, size x life; Z scale 1.25.
+* **5001 dome** (FUN_002e5d28; argc 4 .. 7): two domes with the centre on the floor, k = 0.85.  The outer grows from size / 2 to
+  size, its colour from the command's x (1, 0.6, 0.3) with alpha 2 to its blue x (0, 0, 1) with alpha 0; the inner from size / 4 to
+  size / 2, (1, 0.6, 0.3, 1.5) to (0, 0, 1, 0).  With t = age / life the radius is the sizes' mix by 1 - (1 - t)^3 over 2 k, the colour's
+  by t^2.  Each draws a **shell** (sheet 0x27, a quarter of a disc: a fan of a square of the diagonal 2 radius folded on the floor point: the near
+  half lies toward the eye, the far half stands square to it; Z scale 1.2 + (2 k radius - 1) / 4; two more records at the back vertex' mirror
+  are flagged off (+0xc) but count in the shell's bucket, and since they are records like the others, type 20 draws them where it cuts the shell, with texture coordinates
+  nobody writes: the set-up FUN_002e2490 fills the first six records of a block of the pool (FUN_0020b140, which clears nothing) and
+  the updates write no texture coordinates: all eight records' colours (FUN_002e2628), the places of 1, 5, 6 and 7 (FUN_002e2708), so the two hold what the block held before [C code].  The 16 living shells
+  of the save states have 6 different pairs in the first and 14 in the second (`SC3_COMMAND_STATES` prints them), (0.5, 0.5) the commonest in the first, 9 of 16 [C state,
+  2026-12-22].  There is no right value to port: the port gives both the sheet's middle); the outer also a **dark disc** (sheet 0x10 p12,
+  subtracted, alpha x 0.5, 2 k radius wide) and the **rings**: a strip of 7 pairs over a quarter turn (outer edge raised by
+  height / 4 (1 / (2 i + 1)), eleven times: once level and ten times at random turns and heights on the sphere, (0.8, 0.8, 1), alpha
+  x 0.25 + 0.5 of the dome's, clear at both ends, turning by -0.05 a frame, 0.85 x 1.2 radius wide and 0.85 x 0.8 high.  When the dome is over they
+  fade by 0.02 a frame while they spread by a quarter of alpha^2 and turn by 0.04 (1 - alpha)^2 more.
+* **5008 aura** (FUN_002e6378, FUN_002f10f8; argc 4 only): six sprites of the shared group held on the bone by a task of the side's
+  group, by the rows of 0x4d87b8: sheets 0x1e / 7 / 0x1e / 7 / 0x1e / 6, subtracted but the two of sheet 7, each with the keys (a, b, period, kind)
+  of its turn, half size (x the command's) and alpha.  FUN_002f16b0's kinds bend the phase x = t / period mod 1: 0 a; 1 x; 2 there
+  and back; 3 1 - (1 - x)^2; 4 the two together; 5 a cosine there and back; 6 r.  They have no size until the holder's first update (a frame
+  later) and go out over 10 frames after its last.  Z scale 1.05.
+* **5010 explosion** (FUN_002f3c20; the second argument has no reader): nine tasks at the bone's place, Z scale 1.01.  Three bursts
+  (FUN_002f4df8: speed, size, delay, step, life, count, sheet): (0.07, 1, 5, 0.125, 13, 10, smoke 0x28 mixed), (0.03, 1, 0, 0, 13, 5,
+  flash 0x29 added), (0.1, 0.75, 8, 0.125, 13, 12, smoke), a life r x 5 longer; a bit starts 5 steps along a random direction and grows to
+  half its size by 1 - (1 - t)^3, alpha 1 - t^3.  Two lights (sheet 6, sizes 1.5 white and 1 (2, 1, 0), growing by 1.5 over 10 + 5 r
+  frames).  A point (speed 0.15, life 20 (1 + r), gravity 0.002) that lays a puff every other frame, and three chips (sheet 0x2f, speed 0.2, life 60,
+  gravity 0.003); both bounce at half their fall, from the height **floor - y** where they went under it [C code: the sign is the game's].
+  Its flame variant FUN_002f4088 is not reached: the case passes variant 0.
+* **5012 mist** (FUN_002e64a8, FUN_002f6608, FUN_002f6318; argc 5 .. 9): an emitter in the side's group for `life` frames; every other frame one
+  puff of int(puff life / 2) slots leaves the bone along its x axis turned by rotY(yaw) rotZ(pitch), +- 0.25 on each axis (not
+  normalised).  A puff's speed and half size grow linearly from 0 to `speed` / 60 and size / 2 over its life and its alpha falls from 1; sheet 0x28,
+  the first cell of 4 x 2, mixed, Z scale 1.02.  The case reads the angles as whole degrees; the one pack that
+  calls it (0633) passes halves (22944, 18688), which make 264 and -32 degrees [C code + data].
+* **5017 beam** (FUN_002e65f8, FUN_002f7b10, FUN_002f7da8, FUN_002f7e80; argc 7 .. 10): rotY(yaw) rotZ(pitch) (speed / 60, 0, 0) a frame in the bone's
+  frame, which with flag 1 follows its place and with 2 its turn.  A strip of 8 (sheet 7, alpha doubled, Z scale 1.05) between the start and
+  the end, flat in the camera's view: `half width` past both ends, its middle cut at the sheet's half.  The start's w (+0xcc) is never set and stays
+  0, so the view matrix only **turns** both ends (the vertices are moved in the world by the turned offsets): the band's direction and its middle's texture
+  coordinate are those of the line seen from the world's origin, not from the camera, and the band seldom runs along the beam it
+  stands for [C code + C state: three beams, their eight vertices equal].  When the far end lies inside the
+  near one (0.725 of the widths over their depths) a disc, and then the beam's time stands still.  After its time the half width
+  falls by 0.05 a frame.
+* **5019 inhale** (FUN_002e6798, FUN_002f8b60; argc 7 .. 12): the standing inhale (above, FUN_00211588) with 20 specks, a life,
+  the radius, pull, spread (degrees / 720 turns) and size of the command, in the side's group 2 side + 4; its specks keep the centre they woke at (follow
+  only with the flags 1), and with 4, the default, their axis x points from the bone to the opponent's slot 3.  The packs pass six
+  arguments; the angles, colour and ALPHA behind them are not ported.
+* **6000 / 6001 shock wave** (FUN_002abcc0, FUN_002acd20): the hits' six cones ("The shock wave" above) on the bone's matrix with
+  the command's numbers.  6000 takes half the colour's alpha and has its own two classes (0x4b61b0, 0x4b60c0), whose back
+  vertices share the alpha of the front.  6001, in one script, is a flame of sheet 0x2b that flies 0.46 m a frame for 180 frames.
+* **6002 sweat** (FUN_002aa860, FUN_002aadc0, FUN_002aaf28; argc 2 .. 5): five drops, direction random, speed and life x (1 + r) / 2,
+  plus 0.075 of the bone's movement in the frame; gravity 0.0025.  Each is an untextured line of the GS (one pixel, ALPHA 0x44) from the
+  drop, white with alpha sin(half a turn x what is left), to three steps behind it, the colour with alpha 0.
+* **6012 pillar** (FUN_002a6bb0, FUN_002a7330, FUN_002a7450; argc 2 .. 12): 13 columns about the upright axis at the floor under the
+  bone, a pair of vertices each: the low one on the base radius with the colour's alpha x sin(quarter turn x what is left), the high one
+  on the far radius, alpha 0, its height off by up to 1/16 anew each frame; height and radii grow by their rates; it turns by
+  (r - 0.5) / 16 a frame.
+* **6014 rocks** (FUN_002af0f0, FUN_002af7b0; FUN_002a6310, FUN_002a6890; argc 2 .. 5; one script, set 0x8017): three tasks at the
+  floor, all mixed and white.  *Rocks* (sheet 0x2e): six a sixth of a turn apart, size x (0.6875 or 0.375 + 0.3125 r), thrown up at
+  0.8 speed (1.375 - that), gravity 0.00275; one that comes down leaves again in a random upward direction at 3/8 of its speed, and
+  one faster than 0.2, or than 0.01 one time in three, halves its drawn size and throws off another of half its size at half its speed.
+  *Dust* (sheet 0x24, 8 x 4 cells in the order of its life): twelve specks of 0.75 size, + 0.005 a frame, spreading over the floor with a drag of
+  0.95; each is drawn at its place **plus its speed**, a step ahead of its record (FUN_002a69d0, FUN_00110d30) [C code + capture].  *A disc*: 6012's pillar with the polar sheet 0x26 (class 0x4b5f20), life / 2.
+* **5007 / 5009 the Twister** (B03 FUN_002f17f8, FUN_002f18d8; argc exactly 4 and 3; only a scene the arcade never starts): one manager
+  'TwisterM' (DAT_00540970: the last call's point `+0x50`, active `+0x60`, radius factor `+0x64`, the frame of the last 5009 `+0x68`), which
+  pulls the grass (`stage-geometry.md` 3.3), and **a whirl a call** (vtable 0x4bbf68, FUN_002f19e8, FUN_002f1a10): size `+0x60` 1, switch
+  `+0x6c` 1, both taken from the manager in the frame of a 5009 alone (a whirl made later starts afresh), and it never ends by itself: the
+  shared effects' clear ends manager and whirls.  Each frame a whirl with a size and its switch on draws a radius `R = size x (r + 0.5)`, turns
+  the two spirals all whirls share (DAT_004803b4, DAT_004803b8, + 0.01 turn a whirl) and throws five **arcs** at a height `h = 10 r`:
+  at the point + `(sin(h / 4 + t1), 0, sin(h / 4 + t2)) x h / 10` and h up, r of a size `R / 2 + y x size / 2`, on the leaning rows (1, 1, 0),
+  (1, -0.2 cos1, 0), (0, -0.2 cos2, 1).  An arc ('DOMEWAV', FUN_002e3db0, FUN_002e3f20, FUN_002e4150, which nothing else makes) is a jagged quarter ring
+  of 5001's shape with its axis along the frame's **x** (x and y of the ring's vertices swapped), turned about it, 0.25 high, sheet 0x10, colour (0.8, 0.8, 1), ALPHA 0x48, w bias 1.05: a frame its alpha (from 0.5) x 0.87, its
+  size + 0.02, its turn - 0.05; it ends under 0.05, after 16 drawn frames [C code + capture].
+* **6015 spark mesh** (FUN_002a5740 with no base velocity): the hits' ("The spark mesh" above) with the command's colour, ALPHA, size, speed and life.
+
+**Ported**: `remake/engine/command_fx.gd` (`CommandFx`: one host for both fighters, its three groups, the dispatch) with a task class per
+effect (`fx_star.gd`, `fx_dome.gd`, `fx_swarm.gd`, `fx_blast.gd`, `fx_beam.gd`, `fx_inhale.gd`, `fx_shapes.gd`, `fx_rocks.gd`,
+`fx_sweat.gd` on `fx_task.gd`), drawn in the table's order by `fx_draw.gd`; `tests/test_command_fx.gd`.  The K.O. replay runs the mirrored commands
+again (06 2 "The replay's event stream") after it wrote the frame's matrices (FUN_001b2540), so there a case reads its own frame's
+(`Source.seen`).  5007 and 5009, the scenes' Twister, run in the same host (`fx_twister.gd`, `CommandFx.twister`, which `StageGrass` reads).  **Left out**, each because no
+motion pack of the arcade reaches it: 5002, 5011, 5016, 5020 .. 5022, 6003 .. 6011 and 6013 have no call in the KH11 packs or the a3
+scenes; 5003 .. 5006, 5013, 5014 and 5018 are called by a3 scenes only, none of which the arcade or the port plays but 5003
+in the two exhibitions, with a count its case ignores; 5023 is called by the packs but is no effect: FUN_001c4d38 puts the
+bone sizes of the computer side's skeleton (`+0x3c0`, `+0x3c4`) and its rest translations back to 1, which FUN_0025b820 set for the
+fighter, and its three motions 0x10e4 .. 0x10e6 are played only by script 0x1047, which 0x103f calls when the event scene (query
+4004) is 0x46, a scene the arcade never starts.
+
 ## 6. Open points
 
 * Names of the `vfx`/`screen`/`sound` commands tagged H and of the queries tagged H are descriptive; their parameter lists are documented only as far as the executor reads them.
-* Particle parameters of the 5000/6000 series (section 5) are not specified, except 6016 / 6018 / 6019 / 6022 (ported, `remake/engine/fighter_fx.gd`).
+* 6017 (109 calls, 28 packs), 6025 (257, 27), 6026 (29, 2) and 6027 (54, 27) are not decoded; the rest of the 5000 / 6000 series that the
+  packs call is ported (section 5) and equal to forced captures of the game task by task, 5007 / 5009 of the scenes too; what the tasks draw equals the
+  captures' draw records, and for 5000 / 5001 / 5015 / 5017 / 6002 the frame's packets and ordering-table slots on save states too.
 * The sprite system FUN_0020c588 is ported for its default emitter (1020 / 1025 kinds 0..13 and 17, trail modes >= 8), its
   streaks (FUN_00207da0: 1006), its ribbons (FUN_00208c50: 1018 on the 1010 point, 1020 kinds 14..16), 1018's mirrored flash
   (FUN_0020c140, class 23, draw type 22), its quads (FUN_0020f648, classes 0x18 / 0x1d) and bursts (FUN_00208650: 1029); the

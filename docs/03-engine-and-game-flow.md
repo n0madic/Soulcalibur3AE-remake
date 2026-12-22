@@ -532,6 +532,11 @@ jingle or the stream 0x17c at counter 0, the stage's track at the end (`Bgm`, `0
 `Bgm.busy`), and the VS set-up with the lift (below); the attract's bouts load too and go on to phase 1, whose frame 0 gives
 the demo its infinite life (2026-11-24; corrected: earlier "the port's attract bouts skip the load": they started in the fight and
 never had it).  Not ported: the sound resets.
+The stage's load task (B03 0x1e9850 -> FUN_00223da0 -> FUN_00223e18) also loads the bout's intro camera track, the a4 file after the
+stage's, in scene 8 when `DAT_00419702` is 0, 2 or 3, without asking whether the slot holds one, and `sc3_olk_read` (0x151518) never
+returns from a file of size 0.  Seven of the 65 stage files have no track after them (0449, 0456, 0463, 0495, 0660, 0674, 0688): a bout
+forced onto one of them stays on the load screen [C code; C state for 0449 and 0660: loaded with a neighbour's track lent to their
+slot, both stages play], so the arcade never picks them for such a bout [L].
 **The screen** [C code, 2026-11-23; corrected: earlier "the loading screen's sprite 0x2a" and "the BGM start `FUN_001ebb38`"]: the
 task's creation `FUN_001eb210` calls `FUN_001ebb38(-1)`, which loads a **VS picture** (a2 slot 0x35 = a2/0053, a 640 x 448 T8
 texture: the VS emblem on a pillar between two arches; in mode 1 battle 9 (`DAT_00419d20`) 0x47 = a2/0071 and battle 8 0x48 = a2/0072,
@@ -794,12 +799,13 @@ engine's gate `FUN_00277b38` (silent in the scenes 6 / 0xd / 0xa / 0x24 without 
 writer `FUN_0019d340` sets 0 and `DAT_004219f0[0]` is 0, so the lines are 0x6c / 0x6d (NAMCO) and 0x6e / 0x6f (the title).
 The **title** (`sc3_scene06_update_title`) loads at its frame 5 stage 50 (`FUN_001e9318(0x32, ..)`: a4/0778, whose models are the
 SOULCALIBUR III ARCADE EDITION logo, its lightning and the sky; its camera files 0779 / 0781 are not used here) and waits for it
-(`FUN_001ea0e8`); the frame it is in (its `+0x2c` = 0) the camera director is reset (`FUN_0021fab8`), sub-camera 6 becomes a
+(`FUN_001ea0e8`) and for the goto's dim, which runs in the scene it starts (`FUN_001a60c8`, 30 frames); its first own frame (its `+0x2c` = 0)
+the camera director is reset (`FUN_0021fab8`), sub-camera 6 becomes a
 FreeCamera (camera type 2, `FUN_00227240` -> `FUN_00226d48`'s case 2) and the only weighted one (`FUN_00226b80`, which restarts it:
 `FUN_001349a8`), then its target is set to (0, 1, 0) (vtable +0x8c, `FUN_00133a58`: +0x50), its eye to (0, 1, 5) (+0x6c,
 `FUN_00133b58`: +0x10) and its angles to 0; the VS picture 0x35 is preloaded (`FUN_001eb650(0x35)`), the stage object's `+0x6a |=
 0x20`, and the title fades in from the colour the dim left in 60 frames.  At `+0x2c` >= 60 `FUN_0019d310` streams the narrator's
-line; at frame 660 the attract bout starts.  Every frame from the stage's arrival the update draws: the text reset with the grey
+line; when the scene's counter `DAT_0041a714`, the dim's frames included, is past 660 the attract bout starts.  Every frame from the first on the update draws: the text reset with the grey
 0xffe0e0e0 (`FUN_00190990`), after 72 frames a `|` at (534, 130) (`FUN_00190a00`; 491.97 in 16:9), the system font's ™ sign,
 the namco logo `FUN_001f0ed0(319, 394, 1, 1, 0.0852, 0, 0x393550)` (format 0x4c7200: the fonts 5 / 4, palette 9, the colour
 0x393550 = white, `FUN_00126f10`) and the copyright at the scale min(560 / its width, 1) centred at (320, 368) (`FUN_00191328`,
@@ -810,8 +816,38 @@ of every store through `DAT_0041a724` and through the current-task pointer finds
 the staff roll's own) [C code; L: a store through another pointer; corrected 2026-11-27: earlier "open"].  The port: `GameFlow.picture` (the logos'
 pictures of `screens.glb`, drawn by game/arcade.gd), `GameFlow.title_time` / `_title_frame` / `_namco_frame` (the texts as the
 flow's `scene_draws` on the letters' text state, the narrator's lines), `game/title_view.gd` (`TitleView`: stage 0778 with its
-animation, textures, lights and sky under the fixed camera); the port's stage is in the frame after the title asks for it [L].  The stage's glow (cfg (136, 222, 0x48, 2): AREF 222) lights only the logo's shards, whose env passes write an alpha of 224 [C picture: `glow_capture.py pair --title`, `stage-geometry.md` 3.1 "The masks"].
-**The mode select** (scene 7) [C code, B03, 2026-11-24; not compared with a capture].  Its init `FUN_00292c28` sets the pads'
+animation, textures, lights and sky under the fixed camera).  **The stage is older than the title** [C state, six states of two runs,
+2026-12-22]: it comes in 11 frames after it is asked for, while the picture still darkens, and STG_MDL's update count is the title's
+`+0x2c` + 15 (27 / 86 / 105 / 133 / 134 / 142 at 12 / 71 / 90 / 118 / 119 / 127), the scene's counter `+0x2c` + 30.  Its node animation runs over those frames.
+**The camera of the dark frames** [C capture, four titles frame by frame (`work/captures/title_dark1.json` .. `3`), and the state
+`glow/title_dark.p2s`, 2026-12-22]:
+the reset `FUN_0021fab8` of the scene's start leaves the GameCamera (sub-camera 0) alone at weight 1, and until the title's sub-camera 6
+takes over (the frame after its time 0) it goes on framing the fighters' blocks as the last bout left them (eye (-2.9965, 1.2241, 0)
+toward (0, 1.08, 0) on the zeroed blocks since the boot; which fighter it takes as the left one hangs on the views' eye at the
+first frame after the ranking screen, whose panorama plays its track's next frame, 901 or 2101, then in the world: the stage and
+its motion are gone (`stage-geometry.md` 7) [C capture: five titles; corrected: the panorama's eye at the end of the port's fade]).
+The inits of the scenes RANKING, NAMCO and TITLE run the match reset `sc3_match_state_reset`.  Of the words the camera reads it clears both
+fighters' 0x56 status flags (`FUN_001d6800`: `+0x2370`), the index of their matrix arrays (`sc3_fighter_init_round`: `+0xb90`), the pause, the
+battle phase and the slots of the battle rules, and leaves the others [C code + capture: the blocks at two bouts' ends and at the titles
+after them; every state of a ranking and a title holds zero flags]: a throw's or a ring-out's turn (flag 0x32, `+0x23a2`) does not go on in
+the title [corrected 2026-12-22: "the left-over turn of a throw's camera" L; the port would have swung the camera round after a ring-out].
+**The ring-edge level** under the fighters (B03 0x425798, a word a side) is among the words that no scene clears; it lifts the camera
+only while a stage's collision table is loaded (the byte 0x425559, cleared as a scene drops its stage), so from the counter 17 on, when the
+title's own stage is in: the eye rises then from 1.22 to 1.41 m by the counter 30 at level 3 [C code + capture: levels 0 .. 3 written in the logos
+before five titles, `title_ring2.json`].  The blocks out of its view step no op 8, so the clouds' UVs at the title's `+0x2c` = t are t + 14 or t - 1 steps on, as that camera
+happens to look: node 231's alone t + 14 since the boot (104 / 132 / 133 at 90 / 118 / 119, node 232's 89 / 117 / 118), both or neither after a
+bout (11 / 70 / 126 at 12 / 71 / 127) [corrected: "the camera of the dark frames showing no block" L, for node 231 too].  Every way to the title is
+compared [C capture, `work/captures/title_all1.json` and `title_ring2.json`, `tools/title_capture.py`, `test_bout_camera.gd` with `SC3_TITLE_CAPTURE`: the eye and the
+direction of 281 dark frames of ten titles within 0.000006 m, six of them read a frame apart from the counter]: a title comes only from a ranking screen through the logos, and that from an attract bout or from a
+played game's end; captured are a lost Standard run (mode select, character select, bout, continue, game over, ranking) and an attract bout.  A select's previews never reach it: a
+bout, whose load sets the blocks anew, always lies between.  A title after a demonstration exists in no game (mode 10 is dead code in the arcade, the console has its own
+title), only in the port's `--console-attract`: with the blocks that the port's exhibition 0xa1 and its demonstrations of Zasalamel and Tira leave written into the
+game's memory during the logos, the game's own camera takes the port's path, easing in from the bodies to the followed points (`+0x4450` to `+0x3d70`) included.  The
+render context shows the views a frame late (the eye at the scene's counter c is the camera's step c).  The port runs the stage 15 frames ahead (`GameFlow.TITLE_LEAD`,
+`TitleView.lead`) under that camera (`BoutCamera.park` at a bout's return, `TitleView.dark_cameras`) and counts the dim's 31 in the title's 660 (`TITLE_DIM`); its clouds then lie where the game's do, frame 71 and 127
+of both within the 16-bit picture's steps but for the texts and the shards' edges [corrected: "the port's stage is in the frame after the title asks for it" L, which had
+the logo 15 frames late, the clouds out of step with it and the bout 25 frames late].  The stage's glow (cfg (136, 222, 0x48, 2): AREF 222) lights only the logo's shards, whose env passes write an alpha of 224 [C picture: `glow_capture.py pair --title`, `stage-geometry.md` 3.1 "The masks"].
+**The mode select** (scene 7) [C code, B03, 2026-11-24; its pulse and its stage's age C state, 2026-12-22].  Its init `FUN_00292c28` sets the pads'
 repeat to 20 / 12 frames (`FUN_0012fc00(20, 12)`; its end `FUN_00292e98` puts back the default 0 = 18 / 2.5, as the select's set-up
 0x265028 / end `FUN_00265b80` do): the pad word `[3]` (`FUN_001307a0`, `DAT_0039849c`) holds the pressed bits, or the held ones each
 time the count (the first delay, then the period) runs out.  The set-up `FUN_00292fa8` loads stage 0x31 (a4/0764) under the
@@ -838,7 +874,11 @@ the Legend table's champion while its window stands (state 3, `FUN_002928c0`): `
 alpha 0.6 x the face's, depth 30 (`FUN_00292448`).  The port: `game/mode_select_view.gd` (`ModeSelectView`), the windows of
 `engine/game_window.gd` (styles 1 / 6, `05` 4.2), the repeat word and the sub-bank 0 entry in `GameFlow._menu`
 (`REPEAT_MENU` / `REPEAT_DEFAULT`).  Taken: the windows step after the update [L]; the texts are drawn after the sprites [L];
-sprites of one depth draw the later-made first (the OT bucket's LIFO) [L]; the set-up is the scene's frame 0 (no load time) [L].
+sprites of one depth draw the later-made first (the OT bucket's LIFO) [L]; the set-up is the scene's frame 0: the game's comes
+27 frames into the scene, the title's dim and the loads (the scene's counter is the task's update count `+0xf0` + 27) [C state].  **Its stage is
+a step older than the screen** [C state, 2026-12-22: four save states of one run, 13 / 63 / 173 / 373 updates of the task]: STG_MDL's update
+count is `+0xf0` + 2 and the stage's op 8 floats and flip-books have run as many steps, its blocks in view from the first one
+(the title's are not, above); the port had `+0xf0` + 1 (`ModeSelectView.LEAD`).  The glow's pulse equals the four states'.
 **The results** (scene 0x36, `FUN_0030a2a8`): the manager `ResuMana` (class 0x4b6c80) of kind 0 Standard (`RankStan`; the clear time
 `DAT_0041a6a1/a2[battle]` is added to the play-time total `0x455980 + 0x1a0`), 1 training (`RankTrai`), 2 Legend (`RankKarm`,
 `FUN_003013b0`, `FUN_00301b40`), with the human fighter's parchment illustration (a2 0348 .. 0374, `FUN_002bbe48`, 1.1); scene 0x10 once the
@@ -879,8 +919,9 @@ the rates stay unset (the port takes 0 [L]).  Legend's entry `FUN_001a25a8` (Ran
 record (`FUN_002b9b78`) and arms the name entry with mask 1 for a LEGEND MODE place (`FUN_002ba500`, mode 0x1b -> `FUN_002ba6d0`) | 2
 for a VS place and the better of the two places.
 **The ranking screen** [C code, B03, 2026-11-24].  Scene 0x0a's init `FUN_0019b9e8` takes the background stage from `DAT_00419688`
-(A10 `DAT_00419c88`, the data shifted by 0x600: the stage word of the last bout's load; stage 1 when its low byte is above 0x19) and loads it with
-`FUN_001e9318(stage, 0x28a, 0, 0)`.  The page set-up `FUN_00285ac8` sets the top row index (`DAT_0053e830` / `DAT_0053e828`: 0x1a
+(A10 `DAT_00419c88`, the data shifted by 0x600: the stage word of the last bout's load, `stage | layout << 8`, FUN_001e9250; stage 1 when its low byte is above 0x19) and loads it with
+`FUN_001e9318(stage, 0x28a, 0, 0)`: the ranking keeps the bout's layout too [C code; C live, 2026-12-22: a bout forced to stage 48 gave stage 1; the port dropped the
+layout].  The page set-up `FUN_00285ac8` sets the top row index (`DAT_0053e830` / `DAT_0053e828`: 0x1a
 for the pages 0, 3, 4, else 9), the length (`DAT_0053e834`: 2100 / 900 frames) and a countdown of 4 frames (`+0x78`) before it loads
 a2/0118 (0x76).  `FUN_00285be8` waits for the dim (`FUN_001a60c8`), the load flag `DAT_0053e810` and the stage (`FUN_001ea0e8`).  Its
 first frame after them (`+0x74` = 0) makes the title frame 0x3d at (0, 0) and the logo 0x3c at (406, 10) (`FUN_00284980`, depths
@@ -922,7 +963,14 @@ and the sprites one pixel larger than their size (as the other screens) at the d
 `FUN_00199dc0(0x1e)` at the page's end is not decoded (the music's fade, H).]  In the remake [2026-11-24]:
 `remake/game/ranking_view.gd` (`RankingView`) over a `TitleView` of `GameFlow.ranking_stage` with `play_panorama`
 (`ThrowCamera.setup_track` on the stage glb's `extras.sc3_panorama_track`, `tools/sc3_gltf.py`), made by the arcade at
-`GameFlow.ranking_time` 0 (the countdown and the load taken as 5 frames, L); `remake/tests/test_ranking_view.gd`.
+`GameFlow.ranking_time` 0, the scene's first frame after the goto's dim: the sheet, asked for on the scene's 5th frame, and the
+stage come in while the picture still darkens [C capture, `track_ranking1.json`: in four rankings the panorama starts at the scene's
+counter 31 or 32; corrected 2026-12-22: "the countdown and the load taken as 5 frames" L, five black frames too many];
+`remake/tests/test_ranking_view.gd`.  **The stage is older than the page**: at the panorama's frame f its tasks have run f + 7 times on 0040 (three
+rankings; f + 9 on 0250, which loads faster) and its model has been drawn f + 2 times, as at a fight's first frame; within a frame the
+stage steps before the camera [C capture + live].  The port leads it by `GameFlow.RANKING_LEAD` / `RANKING_SHOWN`; before, it started
+with the page, the camera a frame behind its track.  The panorama over 0291 equals
+the game's at the page's frames 60, 200 and 400 (medians 0, the displayed picture being the frame two before the state's) [C picture, 2026-12-22].
 **The ranking name entry** (`FUN_001a2750`, an overlay at the fighter's text position `+0x2350` / `+0x2354`, while `+0x2344` > 0):
 an intro of 130 frames (`+0x5220` 0 .. 0x81) that shows, while frame & 0x10, ENTER YOUR NAME and the list it ranks in by the slot
 (frame & 0x60) >> 5 (`DAT_00421d20[mask x 4 + slot]`: mask 1 ENTER / STANDARD RANK IN or LEGEND RANK IN by the mode, mask 2 ENTER /

@@ -718,7 +718,7 @@ func _render() -> void:
 		_art.queue_redraw()
 	var art := LoadScreen.pictures().has(pic) or flow.scene == GameFlow.TITLE and _title != null and _title.ok \
 			or flow.scene == GameFlow.MODE_SELECT and _modes != null and _modes.ok \
-			or flow.scene == GameFlow.RANKING and (flow.ranking_time() < 0 or _rank != null and _rank.ok) \
+			or flow.scene == GameFlow.RANKING and _rank != null and _rank.ok \
 			or flow.scene == GameFlow.STAFF and StaffView.available()
 	_screen.text = screen_text(flow) if on_screen and not art else ""
 	var img: Image = flow.last_result.get("image") if over_bout else null
@@ -750,13 +750,13 @@ func _viewer_left() -> void:
 		_bg.visible = true
 
 
-## The title's stage (TitleView) from the title's start, stepped once a game frame from the frame it is in (GameFlow.title_time);
-## the mode select's stage 49 and its ModeSelectView from its set-up (the scene's first frame: the port's loads take none),
-## stepped once a game frame after it; the ranking screen's stage (GameFlow.ranking_stage) under the panorama and its
-## RankingView from its set-up (GameFlow.ranking_time 0: FUN_00285be8's first frame), stepped once a game frame after it; each
+## The title's stage (TitleView) from the title's start, led by TITLE_LEAD frames, then stepped once a game frame (GameFlow.title_time);
+## the mode select's stage 49, led by ModeSelectView.LEAD, and its ModeSelectView from its set-up (the scene's first frame: the
+## port's loads take none), stepped once a game frame after it; the ranking screen's stage (GameFlow.ranking_stage) under the panorama and its
+## RankingView from its set-up (GameFlow.ranking_time 0: FUN_00285be8's first frame; the stage led by RANKING_LEAD), stepped once a game frame after it; each
 ## dropped with its scene.
 func _title_frame() -> void:
-	var ranking := flow.scene == GameFlow.RANKING and flow.ranking_time() >= 0
+	var ranking := flow.scene == GameFlow.RANKING
 	var id := GameFlow.TITLE_STAGE if flow.scene == GameFlow.TITLE else ModeSelectView.STAGE if flow.scene == GameFlow.MODE_SELECT \
 			else flow.ranking_stage() if ranking else -1
 	if _title and (_title.stage_id != id or _title.panorama != ranking):
@@ -775,6 +775,7 @@ func _title_frame() -> void:
 			_title = TitleView.new("", id)
 			add_child(_title)
 			move_child(_title, _bg.get_index() + 1)
+			_title.lead(GameFlow.RANKING_LEAD, [], GameFlow.RANKING_SHOWN)
 			_title.play_panorama()
 		if _rank == null:
 			_rank = RankingView.new(flow.page, flow.rankings)
@@ -783,6 +784,8 @@ func _title_frame() -> void:
 		elif flow.ranking_time() > 0:
 			_title.tick()
 			_rank.tick()
+			if flow.ranking_time() == flow.ranking_frames() + 1 and _title.ok and not BoutViewer.parked.is_empty():
+				BoutViewer.parked.eye = _title.track_eye()   # the views' at the next scene's start: which side the GameCamera takes
 		_title.visible = _title.ok
 		_rank.visible = _rank.ok
 		return
@@ -790,6 +793,10 @@ func _title_frame() -> void:
 		_title = TitleView.new("", id)
 		add_child(_title)
 		move_child(_title, _bg.get_index() + 1)
+		if flow.scene == GameFlow.TITLE:
+			_title.lead(GameFlow.TITLE_LEAD, TitleView.dark_cameras(BoutViewer.parked))
+		else:
+			_title.lead(ModeSelectView.LEAD)
 	if flow.scene == GameFlow.MODE_SELECT:
 		if _modes == null:
 			_modes = ModeSelectView.new(flow.menu, champion(flow), flow.training_time)
@@ -801,10 +808,9 @@ func _title_frame() -> void:
 		_title.tick()
 		_title.visible = _title.ok
 		return
-	var t := flow.title_time()
-	if t >= 0:
+	if flow.title_time() > 0:                      # its updates run so far (0: the scene's start, before its first)
 		_title.tick()
-	_title.visible = _title.ok and t >= 0
+	_title.visible = _title.ok and flow.title_time() > 0
 
 
 ## The results' view (ResultsView) while scene 0x36 runs, over the parchment, redrawn each game frame; dropped with the scene.

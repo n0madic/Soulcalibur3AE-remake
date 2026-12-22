@@ -11,7 +11,10 @@ extends SceneTree
 ## the page's last three rows resting on slots 0 .. 2, the LIFO order.  With SC3_B03_IMAGE: the slot tables 0x4d5cd0 / 0x4d5bd8,
 ## the formats, the suffixes, the name scale 0x4d5cb8 and the usage page's fallback ids 0x4d5d18.  With the assets
 ## (make import): the sheet's 65 sprites have the sizes of `sprite_size`, the HUD's trophies 32 x 64, the texts draw, and a
-## stage's panorama drives the title view's camera from its track's keys.
+## stage's panorama drives the title view's camera from its track's keys, on a moving stage as the game's.
+
+const MOVING := 2                                    # the stage code of 0040
+const MOVING_EYES := {1: Vector3(-0.0139856, 1.5, -3.8530784), 55: Vector3(0.2964773, 1.500826, -3.8182619), 898: Vector3(3.3889115, 2.784936, 0.1686966)}
 
 var failures := 0
 
@@ -242,9 +245,52 @@ func _panorama() -> void:
 			v.tick()
 		var base := 0x48 + 0x20 + 24 * 10                 # the 11th key's eye (one key a frame, the set-up's step the first)
 		var eye := Vector3(raw.decode_float(base), maxf(raw.decode_float(base + 4), 0.0), raw.decode_float(base + 8))
-		check(v.camera.transform.origin.distance_to(eye) < 0.05, "the camera follows the track's eye (%s vs %s)" % [v.camera.transform.origin, eye])
+		# regression (2026-12-22): the first tick played the set-up's frame count again, the whole panorama a frame late
+		check(v.camera.transform.origin.distance_to(eye) < 1e-5, "the camera follows the track's eye (%s vs %s)" % [v.camera.transform.origin, eye])
 	root.remove_child(v)
 	v.free()
+
+
+## The panorama on a stage with an instance motion (0040): the track's keys through the scene's M^-1 of the same frame, the stage's
+## tasks RANKING_LEAD frames and its model RANKING_SHOWN frames ahead of the track's frame 0 [C capture track_ranking1.json, the
+## MotionCamera's eye with frames 1, 55 and 898 of the track played].  At the page's end the next GameCamera takes its side from the
+## plain key of the track's next frame, the stage gone with the scene [C capture, five titles].
+## Regression: the track stood in the world, the stage started with the page and the side came from the views' eye after the dim.
+func _moving_stage(arc: Node, f: GameFlow) -> void:
+	if TitleView.stage_path(MOVING) == "":
+		print("moving stage check skipped (no stage_0040.glb: make import)")
+		return
+	var word := f.stage_word
+	f.page = 1                                          # LEGEND MODE: the short page
+	f.stage_word = MOVING
+	f.scene = GameFlow.RANKING
+	f.frame = 0
+	var before := BoutViewer.parked
+	BoutViewer.parked = {eye = Vector3.ZERO}
+	var off := 0.0
+	var steps := []
+	while f.frame <= f.ranking_frames() + 1:
+		arc._title_frame()
+		var v: TitleView = arc._title
+		if f.frame == 0:
+			steps = [(v.stage.anim as StageAnim).flock_frame, v.shown_steps]
+		if MOVING_EYES.has(f.frame):
+			off = maxf(off, v.camera.position.distance_to(MOVING_EYES[f.frame]))
+		f.frame += 1
+	check(steps == [GameFlow.RANKING_LEAD, GameFlow.RANKING_SHOWN], "the stage's tasks and model lead the page (%s)" % [steps])
+	check(off < 2e-5, "the panorama turns with the stage (off by %.6f)" % off)
+	var raw := Marshalls.base64_to_raw(str(((arc._title as TitleView).stage.ex as Dictionary).get("sc3_panorama_track", "")))
+	var at := 0x48 + 0x20 + 24 * (f.ranking_frames() + 1)
+	var key := Vector3(raw.decode_float(at), raw.decode_float(at + 4), raw.decode_float(at + 8))
+	for _i in 30:                                       # the goto's dim: the panorama goes on
+		arc._title_frame()
+		f.frame += 1
+	check(BoutViewer.parked.eye.distance_to(key) < 1e-5, "the next camera's side from the plain key %s (%s)" % [key, BoutViewer.parked.eye])
+	f.scene = GameFlow.NAMCO
+	arc._title_frame()
+	check(BoutViewer.parked.eye.distance_to(key) < 1e-5, "and the drop leaves it")
+	BoutViewer.parked = before
+	f.stage_word = word
 
 
 ## The arcade (game/arcade.gd _title_frame) makes the stage under the panorama and the page at the set-up (ranking_time 0), steps
@@ -256,10 +302,7 @@ func _arcade() -> void:
 	var f: GameFlow = arc.flow
 	f.scene = GameFlow.RANKING
 	f.page = 2
-	f.frame = GameFlow.RANKING_LOAD - 1
-	arc._title_frame()
-	check(arc._rank == null and arc._title == null, "nothing while the page loads")
-	f.frame += 1
+	f.frame = 0
 	arc._title_frame()
 	var view: RankingView = arc._rank
 	var stage: TitleView = arc._title
@@ -273,7 +316,7 @@ func _arcade() -> void:
 	check(arc._rank == null and arc._title == null, "both dropped with the scene")
 	# regression: a view whose panorama cannot play (no stage glb, or an export without the track) was made anew every frame
 	f.scene = GameFlow.RANKING
-	f.frame = GameFlow.RANKING_LOAD
+	f.frame = 0
 	var bare := TitleView.new("res://no_assets.glb", f.ranking_stage())
 	check(not bare.play_panorama(), "no stage, no panorama")
 	arc.add_child(bare)
@@ -282,6 +325,7 @@ func _arcade() -> void:
 	check(arc._title == bare, "the view without a panorama stays")
 	f.scene = GameFlow.NAMCO
 	arc._title_frame()
+	_moving_stage(arc, f)
 	f.rankings = Rankings.new()                         # the defaults, not a saved table
 	var bad := []
 	for p in GameFlow.PAGES.size():

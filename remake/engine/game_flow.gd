@@ -65,7 +65,7 @@ const SETUP_FRAMES := 180                  # scene 2's wait for the IOP / JVS / 
 const ADX_FRAMES := 181                    # sc3_scene1d_update_adx_logo: the goto once its frame is past 0xb4
 const PSOUL_FRAMES := 180
 const NAMCO_FRAMES := 240
-const TITLE_FRAMES := 660                  # sc3_scene06_update_title: DAT_0041a714 > 660 starts the attract bout
+const TITLE_FRAMES := 660                  # sc3_scene06_update_title: DAT_0041a714 > 660 starts the attract bout, TITLE_DIM included
 const PASSWORD_TRACKS := [0x14e, 0x14f]    # FUN_0029d128: scene 0x10's music after a game over, after a cleared run (DAT_00419d0e 5)
 const PASSWORD_TIMES := [0x13b, 600]       # FUN_001ae588 [B03 0x1ae5c8]: the scene's time DAT_005231d0 [B03 0x522bd0] by the same
 const PASSWORD_SETUP := 3                  # sc3_scene10_update_password [B03 0x19c158]: its frame 3 runs FUN_001ae588
@@ -87,10 +87,13 @@ const TRAIN_ENTRY := 1                     # ... whose state 1 arms the VS name 
 const STAFF_OUT := 60                      # FUN_00200338: Start fades the picture and the music out in DAT_0039955f (60) frames
 const RANKING_SHORT := 900                 # FUN_00285ac8: DAT_0053e834, the pages of 10 rows
 const RANKING_LONG := 2100                 # 27 rows (LEGEND CHARACTERS, CHARACTER USAGE)
-## FUN_00285be8's set-up frame: its init's countdown (+0x78 = 4) asks for the sheet a2/0118 on the 5th frame, which the port has
-## at once [L: the load's own frames]; from there the page task's counter (`ranking_time`) runs, the page ending when it is past
-## the page's length (sc3_scene_goto(0xd, 0x1e)).
-const RANKING_LOAD := 5
+## FUN_00285be8's set-up waits for the goto's dim, the sheet a2/0118 (asked for on the scene's 5th frame) and the stage; both come in
+## during the dim, so the set-up is the scene's first frame after it, the port's frame 0 [C capture track_ranking1.json: the panorama
+## starts at DAT_0041a714 = 31 or 32 in four rankings].  From there the page task's counter (`ranking_time`) runs, the page ending when
+## it is past the page's length (sc3_scene_goto(0xd, 0x1e)).  The stage's tasks have run RANKING_LEAD times then and its model has been
+## drawn RANKING_SHOWN times, that frame's included (as at a fight's first frame); a stage that loads faster is ahead by more (0250 by 9).
+const RANKING_LEAD := 7
+const RANKING_SHOWN := 2
 const RANKING_STAGE_MAX := 0x19            # FUN_0019b9e8: a last stage word whose id is above this shows stage 1
 const FADE := 30                           # the scene changes' fade (sc3_scene_goto(id, 0x1e))
 const ADX_FADE := 0x3c                     # the ADX logo's goto (sc3_scene_goto(0x24, 0x3c))
@@ -114,20 +117,25 @@ const NAMCO_VOICE := 0x1e                  # its frame 0x1e: FUN_0019d2e0, the n
 ## streamed by FUN_00276d60 [B03] from voice.afs 24800 + the line; DAT_0041a768 is only ever 0 and DAT_004219f0[0] 0).  [C code]
 const VOICE_NAMCO := 0x6c
 const VOICE_TITLE := 0x6e
-## The title (sc3_scene06_update_title [B03 0x19bb28]): at its frame TITLE_LOAD it loads stage TITLE_STAGE (FUN_001e9318(0x32, ..):
-## a4/0778, whose models are the logo, the lightning and the sky) and waits for it (FUN_001ea0e8); the frame it is in (`title_time`
-## 0) puts the FreeCamera (camera type 2) alone on sub-camera 6 (FUN_00227240 / FUN_00226b80, which restarts it: FUN_001349a8) at
-## the eye TITLE_EYE looking at TITLE_TARGET with its angles 0, preloads the VS picture 0x35 (FUN_001eb650) and fades in from the
+## The title (sc3_scene06_update_title [B03 0x19bb28]).  A goto's dim runs in the scene it starts, so the scene's counter
+## DAT_0041a714 is TITLE_DIM at the title's own first frame (`title_time` 0, its +0x2c); at 5 it has loaded stage TITLE_STAGE
+## (FUN_001e9318(0x32, ..): a4/0778, whose models are the logo, the lightning and the sky), which is in 11 frames later and runs
+## TITLE_LEAD frames in the dark before the title does (TitleView.lead, under the last bout's GameCamera) [C state: both counts in six states of two runs].  The port's
+## goto dims before the scene starts, so its scene's frame is the title's time.  Time 0 puts the FreeCamera
+## (camera type 2) alone on sub-camera 6 (FUN_00227240 / FUN_00226b80, which restarts it: FUN_001349a8) at the eye TITLE_EYE looking at TITLE_TARGET with its angles 0, preloads the VS picture 0x35 (FUN_001eb650) and fades in from the
 ## colour the dim left in 60 frames; TITLE_VOICE frames later the narrator's line VOICE_TITLE.  Every frame from it on the update
 ## draws its texts: the reset with the grey TITLE_GREY (FUN_00190990), after TITLE_BAR_AFTER frames a `|` at TITLE_BAR
 ## (FUN_00190a00; 491.97 in 16:9), the namco logo of the fonts 5 / 4 (FUN_001f0ed0) and COPYRIGHT at most COPYRIGHT_WIDTH wide.
-## [C code; the stage's load time: the port's is one frame, L]
+## [C code; corrected 2026-12-22: the port loaded the stage at the scene's frame 5 after the dim and started both together, the
+## stage 15 frames late, the bout 25]
 ## The update's state 1 would fast-forward the stage's animation 120 frames (stage object +0x58 = 120, then 1) when the scene
 ## task's +0x50 is 1: a dead branch, the task's +0x50 being zeroed at its creation (FUN_00128b68) and no store reaching it (the
 ## update writes only 3 / 0 after reading 1; the stores through DAT_0041a724 or the current-task pointer write other tasks')
 ## [C code; L: a store through another pointer].
 const TITLE_STAGE := 50
-const TITLE_LOAD := 5                      # DAT_0041a714 == 5
+const TITLE_DIM := 31                      # DAT_0041a714 at title_time 0: the goto's dim of FADE frames
+const TITLE_LEAD := 15                     # STG_MDL's updates before title_time 0
+const TITLE_FLOOR := TITLE_DIM - TITLE_LEAD   # DAT_0041a714 when the title's stage and its collision table are in
 const TITLE_EYE := Vector3(0, 1, 5)        # the FreeCamera's vtable +0x6c (FUN_00133b58: +0x10)
 const TITLE_TARGET := Vector3(0, 1, 0)     # vtable +0x8c (FUN_00133a58: +0x50)
 const TITLE_VOICE := 60                    # state 1: +0x2c >= 60.0
@@ -287,7 +295,7 @@ var rotation := 0                          # DAT_0041a1b8
 var laps := 0                              # DAT_0041a1bc
 var boss := BOSS_FIRST                     # DAT_0041a1c0
 var page := 0                              # DAT_0041a08c
-var stage_word := 1                        # DAT_00419688: the stage the last bout loaded (the ranking screen's background)
+var stage_word := 1                        # DAT_00419688: the stage the last bout loaded, layout in bits 8 .. 11 (the ranking's background)
 var launch := {}                           # what the view must start now: {"kind": "select" | "bout" | "legend", ..}
 var pressed := PackedInt32Array([0, 0])    # this frame's new pad bits
 var repeated := PackedInt32Array([0, 0])   # this frame's repeat word (FUN_001307a0)
@@ -676,7 +684,7 @@ func _fade_in(id: int) -> void:
 			screen.start(0.0, 0.0, 0.0, ScreenFade.FROM_COLOR, FADE_IN_LONG)   # its init sets to 0 and nothing else writes)
 		STAFF:                                     # 0x1ffd18: from the colour the dim left (the title's once its stage is in)
 			screen.start(k, k, k, ScreenFade.FROM_COLOR, FADE_IN_LONG)
-		PASSWORD, RESULTS:                         # 0x19c158, 0x30a3f8 (DAT_00398f5f >> 1); the ranking's at its set-up
+		PASSWORD, RESULTS, RANKING:                # 0x19c158, 0x30a3f8 (DAT_00398f5f >> 1), 0x285be8 (its set-up)
 			screen.start(0.0, 0.0, 0.0, ScreenFade.FROM_COLOR, FADE_IN)
 		MODE_SELECT, LOAD:                         # FUN_00292fa8 (k, k, k), sc3_charselect_main 0x261900 (k, 1, 1)
 			screen.start(k, k, k, ScreenFade.FROM_COLOR, FADE_IN)
@@ -704,13 +712,10 @@ func _update() -> void:
 				goto(ADX)
 		TITLE:
 			_title_frame()
-			if frame > TITLE_FRAMES:
+			if frame + TITLE_DIM > TITLE_FRAMES:
 				attract_bout()
 		RANKING:
-			var t := ranking_time()
-			if t == 0:                                 # the set-up: FUN_001a5d38(0, 0, 0, 2, 0x1e)
-				screen.start(0.0, 0.0, 0.0, ScreenFade.FROM_COLOR, FADE_IN)
-			if t > ranking_frames():
+			if ranking_time() > ranking_frames():
 				page = (page + 1) % PAGES.size()          # FUN_002864e8: the exit steps the page
 				goto(NAMCO)
 		MODE_SELECT:
@@ -873,10 +878,9 @@ func picture() -> int:
 	return LOGOS.get(scene, -1)
 
 
-## The title's frames since its stage is in (its +0x2c), -1 before it or outside the title.  The port's loader has the stage the
-## frame after it is asked for [L: the DVD's takes longer].
+## The title's own time (its +0x2c; the scene's frames after the goto's dim), -1 outside the title.
 func title_time() -> int:
-	return frame - TITLE_LOAD - 1 if scene == TITLE and frame > TITLE_LOAD else -1
+	return frame if scene == TITLE else -1
 
 
 ## The NAMCO logo's update after its dim (sc3_scene0d_update_namco_logo): the narrator's line at frame NAMCO_VOICE, its lines.
@@ -942,13 +946,13 @@ func ranking_frames() -> int:
 	return RANKING_LONG if PAGES[page] in [Page.LEGEND_CHARACTERS, Page.USAGE] else RANKING_SHORT
 
 
-## The ranking page task's counter (DAT_004659cc +0x28) at this frame's update: 0 on the set-up frame, below 0 before it and
-## outside the scene.
+## The ranking page task's counter (DAT_004659cc +0x28) at this frame's update: 0 on the set-up frame, -1 outside the scene.
 func ranking_time() -> int:
-	return frame - RANKING_LOAD if scene == RANKING else -1 - RANKING_LOAD
+	return frame if scene == RANKING else -1
 
 
-## FUN_0019b9e8: the ranking screen's stage, the last bout's (`stage_word`) or stage 1 for an id past RANKING_STAGE_MAX.
+## FUN_0019b9e8: the ranking screen's stage code (Roster.stage_of_code), the last bout's with its layout (`stage_word`) or stage 1
+## for an id past RANKING_STAGE_MAX.
 func ranking_stage() -> int:
 	return 1 if stage_word & 0xff > RANKING_STAGE_MAX else stage_word
 
@@ -1107,9 +1111,9 @@ func take_launch() -> Dictionary:
 	var l := launch
 	launch = {}
 	var picked: BoutSetup = l.get("picked")        # a bout's files (the select's, a Legend battle's)
-	var st: Variant = l.get("stage", picked.stage_id if picked and picked.stage_id >= 0 else null)
-	if st is int:                                  # sc3_stage_load_task: the bout's stage word DAT_00419688
-		stage_word = st
+	var at := FightStart.stage_of_path(picked.stage) if picked else Roster.stage_of_code(l.get("stage", stage_word))
+	if at.x >= 0:                                  # FUN_001e9250: the bout's stage word DAT_00419688
+		stage_word = Roster.stage_code(at)
 	return l
 
 

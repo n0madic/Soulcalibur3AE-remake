@@ -14,7 +14,8 @@ extends SceneTree
 ## parts built from the records against the game's tasks (order, task index, segments, length, mode, rate, speed, alpha, loop),
 ## then every pair of polls one frame apart (a running part's counter +1, the others +0 or +1, all task reads clean): the port's parts take the first
 ## poll's state (the words, the vertex blocks, the bone matrix, the flashes), step once on the second poll's eye, shadow and
-## bone matrices, and must give the second poll's words, tip and vertex blocks.  SC3_GLARE_VERBOSE=N prints N differences.
+## bone matrices, and must give the second poll's words, tip, vertex blocks and flash.  Each preview's glare on its own; polls taken
+## inside a frame's update and vertex blocks the heap moved in it are left out and counted.  SC3_GLARE_VERBOSE=N prints N differences.
 
 var failures := 0
 
@@ -205,9 +206,12 @@ func _strip() -> void:
 	var eye := Vector3(1, 0, 4)
 	var shadow := Vector3(0, 0, -1)            # c = (0, 0, 1)
 	var built := false
+	var made := 0
 	for i in 8:
 		g.step(true, eye, shadow, func(_b): return Transform3D.IDENTITY)
 		built = built or p.recompute
+		if p.flash != null and made == 0:
+			made = p.counter
 	check(built and p.f4 > 0.99 and not p.flip, "facing the light: brightness near 1, no flip (%f)" % p.f4)
 	var base := p.block(p.ring)
 	var mids := []
@@ -220,6 +224,9 @@ func _strip() -> void:
 	check(mids[0].x > mids[p.segs - 1].x and _near(mids[(p.segs - 1) / 2].x, p.ec, 1e-4),
 			"pair 0 the far end, the centre pair at the glint (%s, %f)" % [mids, p.ec])
 	check(p.flash != null and g.flashes.size() == 1 and p.cooldown == WeaponGlare.FLASH_COOLDOWN, "f > 0.995 starts the flash, cooldown 300")
+	# Regression: a new flash first ran a frame late (life 60 at the end of the frame that made it, the game 59, glare_select3)
+	check(p.flash != null and p.flash.life == WeaponGlare.FLASH_LIFE - (p.counter - made + 1), "the flash runs in the frame that makes it (life %d after %d frames)" % [
+			p.flash.life if p.flash != null else -1, p.counter - made + 1])
 	var tri := g.strips()
 	check((tri.vertices as PackedVector3Array).size() % 6 == 0 and not (tri.vertices as PackedVector3Array).is_empty()
 			and is_equal_approx(tri.colours[0].r, 0.5), "triangles with the record's colour")
@@ -318,6 +325,14 @@ func _set_test() -> void:
 	g.step(false, Vector3(0, 0, 4), Vector3(0, 0, -1), func(_b): return Transform3D.IDENTITY)
 	check(not a.strip_on and not b.strip_on and not s.strip_on, "and off while the weapon is not drawn (FUN_00295528)")
 	check(_near(g._target(s, 2.0 * 0.9), fmod(1.8, s.spline.total)), "the set's target: x mod length")
+	# A set's flash: placed at the active part by the set's own update, so it lives through the frame that makes it
+	s.axis = Vector3(0, 0, 1)
+	for _i in 7:
+		g.step(true, Vector3(0, 0, 4), Vector3(0, 0, -1), func(_b): return Transform3D.IDENTITY)
+		if s.flash != null:
+			break
+	check(s.flash != null and g.flashes == [s.flash] and s.flash.life == WeaponGlare.FLASH_LIFE - 1 and s.flash.pos != Vector3.ZERO,
+			"a set's flash runs in its own frame too, at the active part (%s)" % (s.flash.pos if s.flash else "none"))
 
 
 func _flash() -> void:
@@ -429,6 +444,7 @@ const G_COUNTER := 0x28
 const G_SHOWN := 0x6e
 const G_ON := 0x8c
 const G_SIDE := 0x80
+const G_VERTS := 0x94
 const G_BONE := 0x84
 const G_FADE_MODE := 0x88
 const G_SEGS := 0x8e
@@ -463,6 +479,7 @@ const FL_ELEMENT := 0x70                    # the sprite element (+0x5c = task +
 const KINDS := {strip = WeaponGlare.STRIP, follow = WeaponGlare.FOLLOW, set = WeaponGlare.SET, set_part = WeaponGlare.SET_PART}
 const WORD_TOL := 2e-5                      # the floats in 0 .. ~2 (the EE's single precision against the port's mix)
 const POS_TOL := 1e-4                       # metres
+const FADE_TOL := 4e-5                      # a set part's fade is the square of a distance over 0.3: up to 6.7 x the glint's error
 
 
 class GlareFrame:
@@ -474,6 +491,8 @@ class GlareFrame:
 	var fighter := {}
 	var clean := true
 	var time := 0.0
+	var clock := 0                          # the preview's frame counter
+	var moved := {}                         # part index -> true: the heap moved its vertex block in this frame
 
 
 func _capture() -> void:
@@ -485,11 +504,95 @@ func _capture() -> void:
 	check(cap is Dictionary and cap.has("frames"), "SC3_GLARE_CAPTURE: %s holds a glare capture" % path)
 	if not cap is Dictionary:
 		return
-	var frames: Array = []
-	for fr in cap.frames:
-		frames.append(_glare_frame(fr))
-	var stats := {pairs = 0, words = 0, off = {}, worst = {}, built = 0, sets = {}}
+	var stats := {pairs = 0, words = 0, off = {}, worst = {}, built = 0, sets = {}, inside = 0, moved = 0, flash = 0, made = []}
 	var shown := [0]
+	for side in 2:                              # each preview's own GlareMan and parts
+		var frames: Array = []
+		for fr in cap.frames:
+			frames.append(_glare_frame(fr, side))
+		_moved_blocks(frames)
+		_capture_side(_whole(frames, stats), stats, shown, verbose)
+	print("glare capture: %d pairs (%s), %d words compared, %d flashes (made in the pair: %s), %d polls inside an update and %d moved vertex blocks left out, off %s, worst %s" % [
+			stats.pairs, stats.sets, stats.words, stats.flash, stats.made, stats.inside, stats.moved, stats.off, stats.worst])
+	check(stats.pairs > 0, "the glare capture holds pairs of polls one frame apart")
+	check(stats.off.is_empty(), "every compared word, tip and vertex equals the game's (off %s)" % stats.off)
+
+
+## The heap closes its gaps while the select loads the next preview: a block's pointer +0x94 steps down and its contents follow
+## through the frame, over what the part wrote meanwhile (glare_select3: the off parts' cleared alphas come back). Such a frame says
+## nothing about the part's vertices.
+func _moved_blocks(frames: Array) -> void:
+	var held := {}                              # part index -> the pointer on the last poll of the frame before
+	var now := {}
+	var clock := -1
+	for f: GlareFrame in frames:
+		if f.clock != clock:
+			held = now.duplicate()
+			clock = f.clock
+		for i in f.parts.size():
+			var at: int = f.parts[i].b.decode_u32(G_VERTS)
+			if held.get(i, at) != at:
+				f.moved[i] = true
+			now[i] = at
+
+
+## The polls without those the game stood in the middle of its glare tasks at: some parts a frame on, others not until a later poll.
+func _whole(frames: Array, stats: Dictionary) -> Array:
+	var out: Array = []
+	for k in frames.size():
+		if _inside(_other(frames, k, -1), frames[k], _other(frames, k, 1)) or _switched(frames, k):
+			stats.inside += 1
+		elif frames[k].clean:                   # a torn poll between two whole ones hides no frame: the counters tell
+			out.append(frames[k])
+	return out
+
+
+## The weapon model's task, the frame's last word on the parts' +0x8c, comes only after poll k: a later poll of the frame has one on.
+static func _switched(frames: Array, k: int) -> bool:
+	var a: GlareFrame = frames[k]
+	for i in range(k + 1, frames.size()):
+		var b: GlareFrame = frames[i]
+		if a.parts.size() != b.parts.size():
+			return false
+		for j in a.parts.size():
+			if a.parts[j].addr != b.parts[j].addr or a.parts[j].b.decode_u32(G_COUNTER) != b.parts[j].b.decode_u32(G_COUNTER):
+				return false
+		for j in a.parts.size():
+			if a.parts[j].b.decode_u8(G_ON) == 0 and b.parts[j].b.decode_u8(G_ON) != 0:
+				return true
+	return false
+
+
+## The nearest poll before or after k whose parts' counters differ; null at a change of the parts or the capture's end.
+func _other(frames: Array, k: int, way: int) -> GlareFrame:
+	var i := k + way
+	while i >= 0 and i < frames.size() and frames[i].parts.size() == frames[k].parts.size():
+		for j in frames[k].parts.size():
+			if frames[i].parts[j].addr != frames[k].parts[j].addr:
+				return null
+			if frames[i].parts[j].b.decode_u32(G_COUNTER) != frames[k].parts[j].b.decode_u32(G_COUNTER):
+				return frames[i]
+		i += way
+	return null
+
+
+static func _inside(a: GlareFrame, b: GlareFrame, c: GlareFrame) -> bool:
+	if a == null or c == null:
+		return false
+	var early := false
+	var late := false
+	for i in b.parts.size():
+		var n: int = b.parts[i].b.decode_u32(G_COUNTER)
+		var d0 := n - int(a.parts[i].b.decode_u32(G_COUNTER))
+		var d1 := int(c.parts[i].b.decode_u32(G_COUNTER)) - n
+		if d0 > 0 and d1 > 0:                  # a part that ran in both: two whole frames
+			return false
+		early = early or d0 > 0
+		late = late or d1 > 0
+	return early and late
+
+
+func _capture_side(frames: Array, stats: Dictionary, shown: Array, verbose: int) -> void:
 	var g: WeaponGlare = null
 	var key := ""
 	for k in frames.size() - 1:
@@ -511,23 +614,47 @@ func _capture() -> void:
 			g = _glare_of(a, stats)
 		if g == null:
 			continue
+		for i in a.parts.size():
+			if a.parts[i].b.decode_u32(G_VERTS) != b.parts[i].b.decode_u32(G_VERTS):
+				b.moved[i] = true
 		stats.pairs += 1
 		stats.sets[fk] = int(stats.sets.get(fk, 0)) + 1
-		_load(g, a)
 		var bones := {}                            # this frame's matrices: a part that stood still keeps an old array's pointer
 		for i in b.parts.size():
 			var q: Dictionary = b.parts[i]
 			if q.matrix != null and q.b.decode_u32(G_COUNTER) != a.parts[i].b.decode_u32(G_COUNTER):
 				bones[q.b.decode_s32(G_BONE)] = q.matrix
 		var on := int(b.fighter.get("model", 0)) != 0 and (b.wpnmdl.is_empty() or b.wpnmdl.decode_u8(W_VIEW) != 0)
-		g.step(on, _vec(b.parts[0].b, G_EYE), b.shadow, func(bone): return bones.get(bone, Transform3D.IDENTITY))
-		_compare(g, b, stats, shown, verbose)
-	print("glare capture: %d pairs (%s), %d words compared, off %s, worst %s" % [stats.pairs, stats.sets, stats.words, stats.off, stats.worst])
-	check(stats.pairs > 0, "the glare capture holds pairs of polls one frame apart")
-	check(stats.off.is_empty(), "every compared word, tip and vertex equals the game's (off %s)" % stats.off)
+		# the light's direction is no part of the tasks: the poll may hold the next frame's, or the glare may have run on the later poll's
+		var lights := [b.shadow]
+		for f: GlareFrame in [a, frames[mini(k + 2, frames.size() - 1)]]:
+			if not lights.has(f.shadow):
+				lights.append(f.shadow)
+		var best: Dictionary = {}
+		for light: Vector3 in lights:
+			var tried := {words = 0, moved = 0, flash = 0, made = [], off = {}, worst = {}, lines = []}
+			_load(g, a)
+			var before := g.flashes.duplicate()
+			g.step(on, _vec(b.parts[0].b, G_EYE), light, func(bone): return bones.get(bone, Transform3D.IDENTITY))
+			_compare(g, b, tried, before)
+			if best.is_empty() or tried.off.is_empty():
+				best = tried
+			if best.off.is_empty():
+				break
+		stats.words += best.words
+		stats.moved += best.moved
+		stats.flash += best.flash
+		stats.made.append_array(best.made)
+		for what in best.off:
+			stats.off[what] = int(stats.off.get(what, 0)) + int(best.off[what])
+			stats.worst[what] = maxf(float(stats.worst.get(what, 0.0)), best.worst[what])
+		for line in best.lines:
+			if shown[0] < verbose:
+				shown[0] += 1
+				print("  off: ", line)
 
 
-func _glare_frame(fr: Dictionary) -> GlareFrame:
+func _glare_frame(fr: Dictionary, of_side: int) -> GlareFrame:
 	var f := GlareFrame.new()
 	f.time = float(fr.time)
 	var sh := Marshalls.base64_to_raw(fr.shadow)
@@ -535,6 +662,8 @@ func _glare_frame(fr: Dictionary) -> GlareFrame:
 	var parts := []
 	for t in fr.tasks:
 		var b := Marshalls.base64_to_raw(t.bytes)
+		if String(t.kind) != "flash" and b.decode_s32(M_SIDE if String(t.kind) == "man" else G_SIDE) != of_side:
+			continue
 		f.clean = f.clean and bool(t.clean)
 		match String(t.kind):
 			"man":
@@ -552,6 +681,7 @@ func _glare_frame(fr: Dictionary) -> GlareFrame:
 		var side := f.man.decode_s32(M_SIDE)
 		if side >= 0 and side < fr.fighters.size() and fr.fighters[side] is Dictionary:
 			f.fighter = fr.fighters[side]
+			f.clock = int(f.fighter.get("counter", 0))
 	return f
 
 
@@ -648,7 +778,10 @@ func _load(g: WeaponGlare, f: GlareFrame) -> void:
 		p.flash = null
 		if b.decode_u32(G_HAS_FLASH) != 0:
 			var fb: PackedByteArray = f.flashes.get(b.decode_u32(G_FLASH), PackedByteArray())
-			if not fb.is_empty():
+			if fb.is_empty():                       # its task came to the poll's list later than its part's words
+				p.flash = WeaponGlare.Flash.new()
+				p.flash.pos = Vector3.ONE
+			else:
 				var fl := WeaponGlare.Flash.new()
 				fl.pos = _vec(fb, FL_ELEMENT)
 				fl.alpha = fb.decode_float(FL_ELEMENT + 0x2c)
@@ -660,15 +793,13 @@ func _load(g: WeaponGlare, f: GlareFrame) -> void:
 				g.flashes.append(fl)
 
 
-func _off(stats: Dictionary, shown: Array, verbose: int, what: String, err: float, detail: String) -> void:
+func _off(stats: Dictionary, what: String, err: float, detail: String) -> void:
 	stats.off[what] = int(stats.off.get(what, 0)) + 1
 	stats.worst[what] = maxf(float(stats.worst.get(what, 0.0)), err)
-	if shown[0] < verbose:
-		shown[0] += 1
-		print("  off: ", detail)
+	stats.lines.append(detail)
 
 
-func _compare(g: WeaponGlare, f: GlareFrame, stats: Dictionary, shown: Array, verbose: int) -> void:
+func _compare(g: WeaponGlare, f: GlareFrame, stats: Dictionary, before: Array) -> void:
 	for i in g.parts.size():
 		var p: WeaponGlare.Part = g.parts[i]
 		var b: PackedByteArray = f.parts[i].b
@@ -684,7 +815,7 @@ func _compare(g: WeaponGlare, f: GlareFrame, stats: Dictionary, shown: Array, ve
 		for name in ints:
 			stats.words += 1
 			if ints[name][0] != ints[name][1]:
-				_off(stats, shown, verbose, name, 1.0, "%s %s: port %d game %d" % [at, name, ints[name][0], ints[name][1]])
+				_off(stats, name, 1.0, "%s %s: port %d game %d" % [at, name, ints[name][0], ints[name][1]])
 		var floats := {}
 		for name in G_FLOATS:
 			floats[name] = [float(p.get(name)), b.decode_float(G_FLOATS[name])]
@@ -697,13 +828,30 @@ func _compare(g: WeaponGlare, f: GlareFrame, stats: Dictionary, shown: Array, ve
 		for name in floats:
 			stats.words += 1
 			var e := absf(floats[name][0] - floats[name][1])
-			if not e <= WORD_TOL:
-				_off(stats, shown, verbose, name, e, "%s %s: port %.7f game %.7f" % [at, name, floats[name][0], floats[name][1]])
+			if not e <= (FADE_TOL if name == "fade" else WORD_TOL):
+				_off(stats, name, e, "%s %s: port %.7f game %.7f" % [at, name, floats[name][0], floats[name][1]])
+		var fb: PackedByteArray = f.flashes.get(b.decode_u32(G_FLASH), PackedByteArray()) if b.decode_u32(G_HAS_FLASH) != 0 else PackedByteArray()
+		if p.flash != null and g.flashes.has(p.flash) and not fb.is_empty():
+			var fl: WeaponGlare.Flash = p.flash
+			var e := absf(fl.life - fb.decode_s16(FL_LIFE)) + absf(fl.alpha - fb.decode_float(FL_ELEMENT + 0x2c)) \
+					+ absf(fl.half - fb.decode_float(FL_ELEMENT + 0x30)) + absf(fl.turn - fb.decode_float(FL_ELEMENT + 0x3c)) \
+					+ fl.pos.distance_to(_vec(fb, FL_ELEMENT))
+			stats.words += 5
+			stats.flash += 1
+			if not before.has(fl):
+				stats.made.append("kind %d" % p.kind)
+			if not e <= POS_TOL:
+				_off(stats, "the flash", e, "%s flash: port life %d alpha %.5f half %.5f turn %.5f at %s, game %d %.5f %.5f %.5f at %s" % [at, fl.life,
+						fl.alpha, fl.half, fl.turn, fl.pos, fb.decode_s16(FL_LIFE), fb.decode_float(FL_ELEMENT + 0x2c),
+						fb.decode_float(FL_ELEMENT + 0x30), fb.decode_float(FL_ELEMENT + 0x3c), _vec(fb, FL_ELEMENT)])
 		var tip := _vec(b, G_TIP)
 		stats.words += 1
 		if not p.tip.distance_to(tip) <= POS_TOL:
-			_off(stats, shown, verbose, "tip", p.tip.distance_to(tip), "%s tip: port %s game %s" % [at, p.tip, tip])
+			_off(stats, "tip", p.tip.distance_to(tip), "%s tip: port %s game %s" % [at, p.tip, tip])
 		if p.kind == WeaponGlare.SET:
+			continue
+		if f.moved.has(i):
+			stats.moved += 1
 			continue
 		var vb: PackedByteArray = f.parts[i].verts
 		var worst_pos := 0.0
@@ -719,6 +867,6 @@ func _compare(g: WeaponGlare, f: GlareFrame, stats: Dictionary, shown: Array, ve
 			worst_alpha = maxf(worst_alpha, ea)
 		stats.words += 2
 		if not worst_pos <= POS_TOL:
-			_off(stats, shown, verbose, "vertices", worst_pos, "%s %s" % [at, first])
+			_off(stats, "vertices", worst_pos, "%s %s" % [at, first])
 		if not worst_alpha <= WORD_TOL:
-			_off(stats, shown, verbose, "alphas", worst_alpha, "%s %s" % [at, first])
+			_off(stats, "alphas", worst_alpha, "%s %s" % [at, first])

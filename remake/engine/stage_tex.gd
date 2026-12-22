@@ -43,14 +43,14 @@ const AD_BASE_ENV := 2                  # C = Ad over an env pass: that pass's e
 const ENV_OPAQUE := 0                   # an env pass's blend (`blend` of an entry, bind): Cs
 const ENV_ADD := 1                      # Cs x C + Cd (C: `dest_alpha`)
 const ENV_MUL := 2                      # Cd x As, + Cs with `plus_cs`
-## The env pass's UV (program 3's sphere map): `n` x `k` in the node's frame with its rows normalised, into the view, mapped to
-## -s x (0.5 + 0.5 e.xy) in the engine's view axes.  Shared by ENV_SHADER and StageGlow's mask pass over the same draw.
+## The env pass's UV (program 3's sphere map): `n` x `k` by the node's normalised rows `rows` (NodeNormals), into the view, mapped to
+## -s x (0.5 + 0.5 e.xy) in the engine's view axes, on a map of `size` texels held within the GS's texel coordinates (+-2047: a
+## normal of no number, tools/a5_parse.py `vu_numbers`, maps to their end [L]).  Shared by ENV_SHADER and StageGlow's mask pass over the same draw.
 const ENV_UV_GLSL := """
-vec2 env_uv_of(vec3 n, float k, mat4 model, mat4 view, vec2 s) {
-	vec3 e = n * k;
-	mat3 r = mat3(normalize(model[0].xyz), normalize(model[1].xyz), normalize(model[2].xyz));
-	vec3 v = mat3(view) * (r * e);
-	return -s * (0.5 + 0.5 * vec2(-v.x, v.y));
+vec2 env_uv_of(vec3 n, float k, mat3 rows, mat4 view, vec2 s, ivec2 size) {
+	vec3 v = mat3(view) * (rows * (n * k));
+	vec2 top = 2047.0 / vec2(size);
+	return clamp(-s * (0.5 + 0.5 * vec2(-v.x, v.y)), -top, top);
 }
 """
 const ENV_SHADER := """
@@ -62,78 +62,78 @@ uniform vec4 env_mip = vec4(0.0, 0.0, 1.0, 1.0);                   // the GS's l
 uniform vec4 base_mip = vec4(0.0, 0.0, 1.0, 1.0);
 uniform vec2 scale = vec2(1.0);
 uniform int dest_alpha = 0;
+uniform float vertex_alpha_scale = 1.0;                            // the base's vertex alphas x it (StageShade.ALPHA_SCALE)
 uniform float alpha_scale = 1.0;                                   // the env texture's alpha -> As (its GS byte: 255 / 128)
 uniform bool plus_cs = false;                                      // Cd x As + Cs (ENV_MUL)
+uniform float bright = 1.0;                                        // the model's brightness (context entry 8: vf21; `set_light`)
+uniform vec4 fog_span = vec4(0.0, 1.0, 1.0, 1.0);                  // the stage's fog (GsFog; `set_light`)
+uniform vec3 fog_colour;
+varying vec2 fog_fw;
 varying vec2 env_uv;
 //MASK_GLSL
 //LOD_GLSL
+//FOG_GLSL
 //ENV_UV_GLSL
 //COPLANAR_GLSL
+//SKIN_NORMAL_GLSL
+//NODE_NORMAL_GLSL
 void vertex() {
-	env_uv = env_uv_of(NORMAL, UV2.x, MODEL_MATRIX, VIEW_MATRIX, scale);
+	env_uv = env_uv_of(skin_normal(NORMAL, CUSTOM0.xyz, CUSTOM1, CUSTOM2), UV2.x, own_rows(CUSTOM0.xyz, CUSTOM1.xyz, CUSTOM2.xyz, MODEL_MATRIX),
+			VIEW_MATRIX, scale, textureSize(env_tex, 0));
 	POSITION = coplanar_position(PROJECTION_MATRIX, MODELVIEW_MATRIX, VERTEX);   // over its base: the GS's equal Z
+	fog_fw = fog_vary(-(MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).z, fog_span);
 }
 void fragment() {
 	vec4 t = textureLod(env_tex, env_uv, gs_lod(-VERTEX.z, env_mip));
-	ALBEDO = t.rgb;
+	ALBEDO = fog_mix(t.rgb * bright, fog_colour, fog_fw);
 //MASK_SHADE
 	%s
 }
 """
+## A pass's blend as `ALBEDO + (1 - ALPHA) x` what is under it, for the picture of the frame under a layer (StageUnder; ENV_MUL's
+## is one already).
+const COLLECT_ADD := "\n\tALBEDO *= ALPHA;\n\tALPHA = 0.0;"
 ## Under the shadow mask an additive pass adds 1 - A of its gamma colour (FighterLight SHADED's ADD): the game's End darkens the
-## frame after it (the fighters' env passes are drawn in section 0, the stage's in buffer set 0, both before End).  A Cd x As
+## frame after it (the fighters' env passes are drawn in section 0, the stage's in buffer set 0, both before End; those of
+## section 2 after it, unshaded).  A Cd x As
 ## pass scales a frame the mask already darkened, so only its Cs takes the shade.
 const ADD_SHADE := "ALBEDO *= 1.0 - sdw_alpha;"
 ## Cd x As (+ Cs) in Godot's premultiplied blend `ALBEDO + Cd x (1 - ALPHA)`: ALPHA = 1 - As, below 0 where As goes above 1.
 const MUL_ALPHA := "ALBEDO *= float(plus_cs);\n\tALPHA = 1.0 - t.a * alpha_scale;"
-## A pass over a frame of linear values (`linear`: the viewer's --light=off, whose camera has no GammaFrame and whose materials
-## write linear ones): the GS blends its stored values, r = Cs x C + Cd or Cd x As + Cs, so the pass takes Cd from the frame
-## after the opaque draws (the screen texture: its base, an opaque draw of section 0 but for the few on a blended base, which
-## it takes for what lies behind them), computes r in the GS's values and gives Godot's blend what makes it the decoded r.  An
-## opaque pass decodes its texel alone (a screen texture would make it a transparent draw).  Regression: under --light=off the
-## passes added their stored values to the linear frame, a sheen several times too bright (Rock's skin grey blue).
-const LINEAR_GLSL := """
-vec3 to_linear(vec3 g) {
-	return mix(pow((g + vec3(0.055)) / 1.055, vec3(2.4)), g / 12.92, lessThan(g, vec3(0.04045)));
-}
-
-vec3 to_stored(vec3 l) {
-	return mix(1.055 * pow(l, vec3(1.0 / 2.4)) - vec3(0.055), l * 12.92, lessThan(l, vec3(0.0031308)));
-}
-"""
-const LINEAR_SCREEN := "uniform sampler2D frame : hint_screen_texture, filter_nearest, repeat_disable;\n"
-const LINEAR_OUT := {
-	ENV_OPAQUE: "\n\tALBEDO = to_linear(ALBEDO);",
-	ENV_ADD: "\n\tvec3 cd = max(textureLod(frame, SCREEN_UV, 0.0).rgb, vec3(0.0));" +
-			"\n\tALBEDO = (to_linear(to_stored(cd) + ALBEDO * ALPHA) - cd) / max(ALPHA, 1e-3);",
-	ENV_MUL: "\n\tvec3 cd = max(textureLod(frame, SCREEN_UV, 0.0).rgb, vec3(0.0));" +
-			"\n\tALBEDO = to_linear(to_stored(cd) * (1.0 - ALPHA) + ALBEDO) - cd * (1.0 - ALPHA);",
-}
 
 var uv: Array = []                      # [{mats: [BaseMaterial3D], material, mode, cols, v: PackedFloat32Array, scale: Vector2,
-										#   node: glb node name, sphere: Vector4 (x, y, z, r) or null, index: StageAnim node or -1}]
+										#   node: glb node name, sphere: Vector4 (x, y, z, r) or null, index: StageAnim node or -1,
+										#   table: stepped by the stage's UV table (op 9)}]
 var anim: StageAnim = null              # the stage's nodes (link): their worlds and weights decide which blocks step
 var books: Array = []                   # [{mats, materials, frames: [Texture2D], count, rate, frame}]
 var env: Array = []                     # [{material, base, dest_alpha (AD_*), scale: Vector2, shader: ShaderMaterial, add, mul,
-										#   plus_cs, alpha_scale, culled, section, blend: ENV_* (bind), glow: its glow mask or null
-										#   (StageGlow.mark_env), surfaces: [[MeshInstance3D, surface]] the pass draws on (bind)}]
-var linear := false                     # the frame holds linear values (--light=off: a camera without GammaFrame): LINEAR_OUT
+										#   plus_cs, alpha_scale, culled, section, fog: takes the fog, blend: ENV_* (bind), glow: its glow mask or null
+										#   (StageGlow.mark_env), surfaces: [[MeshInstance3D, surface]] the pass draws on (bind),
+										#   copy: its material in the picture of the frame under a layer or null (collect_material)}]
 var mips: StageMips
 var tests: Array = []                   # [{materials: [String], above}] the blended descriptors' alpha tests (StageShade.CUTOFF)
+var no_z: Array = []                    # [String] the blended materials whose draws write no z in any section (TEST_1 0x53001)
 var colour_scales: Array = []           # [{material, scale}] the materials with vertex colours above 1 (StageShade.COLOUR_SCALE)
-var _shaders := {}                      # blend x 2 + culled -> Shader
+var texel_scales: Array = []            # [{materials: [String], scale}] whose texture's alpha is the GS's byte (StageShade.TEXEL_SCALE)
+var alpha_scales: Array = []            # and those with vertex alphas above 1, the env passes' too (StageShade.ALPHA_SCALE)
+var _shaders := {}                      # `_env_shader`'s or `_collect_shader`'s key -> Shader
+var _fog: Dictionary = GsFog.OFF                   # the fog and brightness the env passes hold (set_light)
+var _bright := 1.0
 
 
-func _init(extras: Dictionary, linear_frame := false) -> void:
-	linear = linear_frame
+func _init(extras: Dictionary) -> void:
 	mips = StageMips.new(extras.get("mips", []))
 	tests = extras.get("tests", [])
+	no_z = extras.get("no_z", [])
 	colour_scales = extras.get("colour_scales", [])
+	alpha_scales = extras.get("alpha_scales", [])
+	texel_scales = extras.get("texel_scales", [])
 	for e in extras.get("uv", []):
 		var sph: Variant = e.get("sphere")
 		uv.append({material = e.material, mats = [], mode = int(e.mode), cols = int(e.cols),
 				v = PackedFloat32Array(e.values), scale = Vector2(e.scale[0], e.scale[1]), node = str(e.get("node", "")),
-				sphere = null if sph == null else Vector4(sph[0], sph[1], sph[2], sph[3]), index = -1})
+				sphere = null if sph == null else Vector4(sph[0], sph[1], sph[2], sph[3]), index = -1,
+				table = bool(e.get("table", false))})
 	for e in extras.get("flipbooks", []):
 		var atlas := Image.new()
 		if atlas.load_png_from_buffer(Marshalls.base64_to_raw(e.atlas)) != OK:
@@ -154,11 +154,13 @@ func _init(extras: Dictionary, linear_frame := false) -> void:
 				scale = Vector2(e.scale[0], e.scale[1]), shader = null, add = bool(e.get("add", false)),
 				mul = bool(e.get("mul", false)), plus_cs = bool(e.get("plus_cs", false)),
 				alpha_scale = float(e.get("alpha_scale", 1.0)), culled = bool(e.get("culled", false)),
-				section = int(e.get("section", 0)), blend = ENV_OPAQUE, glow = e.get("glow"), surfaces = []})
+				section = int(e.get("section", 0)), blend = ENV_OPAQUE, glow = e.get("glow"), surfaces = [], copy = null,
+				fog = bool(e.get("fog", false))})
 
 
 ## Find the materials by name under the stage root (the importer shares one material per glTF material).
 func bind(stage_root: Node) -> void:
+	_depths(stage_root)
 	var by_name := {}
 	_collect(stage_root, by_name)
 	mips.apply(by_name)
@@ -166,9 +168,14 @@ func bind(stage_root: Node) -> void:
 		for n: String in t.materials:
 			for mat: BaseMaterial3D in by_name.get(n, []):
 				mat.set_meta(StageShade.CUTOFF, FighterLight.alpha_cutoff(t))
-	for c: Dictionary in colour_scales:
-		for mat: BaseMaterial3D in by_name.get(c.material, []):
-			mat.set_meta(StageShade.COLOUR_SCALE, float(c.scale))
+	for t: Dictionary in texel_scales:
+		for n: String in t.materials:
+			for mat: BaseMaterial3D in by_name.get(n, []):
+				mat.set_meta(StageShade.TEXEL_SCALE, float(t.scale))
+	for e: Array in [[colour_scales, StageShade.COLOUR_SCALE], [alpha_scales, StageShade.ALPHA_SCALE]]:
+		for c: Dictionary in e[0]:
+			for mat: BaseMaterial3D in by_name.get(c.material, []):
+				mat.set_meta(e[1], float(c.scale))
 	for e in uv:
 		e.mats = by_name.get(e.material, [])
 	for b in books:
@@ -186,45 +193,94 @@ func bind(stage_root: Node) -> void:
 		var sm := ShaderMaterial.new()
 		e.blend = ENV_MUL if e.mul else ENV_ADD if e.add or mat.blend_mode == BaseMaterial3D.BLEND_MODE_ADD else ENV_OPAQUE
 		var base: Array = by_name.get(e.base, [])
-		sm.shader = _env_shader(e.blend, e.culled)
+		var tested: bool = not base.is_empty() and (base[0] as BaseMaterial3D).transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		sm.shader = _env_shader(e.blend, e.culled, e.section == 0 and tested, e.section == FighterLight.TABLE_SECTION)
 		sm.set_shader_parameter("env_tex", mat.albedo_texture)
 		sm.set_shader_parameter("env_mip", StageMips.of(mat))
 		sm.set_shader_parameter("scale", e.scale)
 		sm.set_shader_parameter("dest_alpha", e.dest_alpha)
-		sm.set_shader_parameter("alpha_scale", e.alpha_scale)
+		sm.set_shader_parameter("alpha_scale", e.alpha_scale * mat.get_meta(StageShade.TEXEL_SCALE, 1.0))
+		sm.set_shader_parameter("vertex_alpha_scale", mat.get_meta(StageShade.ALPHA_SCALE, 1.0))
 		sm.set_shader_parameter("plus_cs", e.plus_cs)
 		if not base.is_empty():
 			sm.set_shader_parameter("base_tex", (base[0] as BaseMaterial3D).albedo_texture)
 			sm.set_shader_parameter("base_mip", StageMips.of(base[0] as BaseMaterial3D))
 		e.shader = sm
+		e.copy = null
 		e.surfaces = surfaces.get(mat, [])
 		for s in e.surfaces:
 			(s[0] as MeshInstance3D).set_surface_override_material(s[1], sm)
+			SkinNormals.give(s[0], s[1], sm)
+			NodeNormals.give(s[0], s[1], sm)
+
+
+## This frame's light on the env passes: their model's brightness (StageLights.stage_brightness, FighterLight.brightness: the
+## constant vertex colour vf21) and the stage's fog (StageLights.fog) on those that take it (`fog` of extras' env entry).
+func set_light(f: Dictionary, bright: float) -> void:
+	if f == _fog and bright == _bright:
+		return
+	_fog = f
+	_bright = bright
+	for e in env:
+		if e.shader == null:
+			continue
+		for sm: ShaderMaterial in ([e.shader, e.copy] if e.copy else [e.shader]):
+			sm.set_shader_parameter("bright", clampf(bright, 0.0, 1.0))
+			if e.fog:
+				sm.set_shader_parameter("fog_span", f.span)
+				sm.set_shader_parameter("fog_colour", f.colour)
+
+
+## The material that adds the env pass drawn with `sm` to a picture of blends (StageUnder: StageShade.USE_COLLECT), kept on it
+## by `set_light`; null for another material and for an opaque pass.
+func collect_material(sm: Material) -> ShaderMaterial:
+	for e in env:
+		if e.shader == null or e.shader != sm or e.blend == ENV_OPAQUE:
+			continue
+		if e.copy == null:
+			e.copy = (e.shader as ShaderMaterial).duplicate()
+			e.copy.shader = _collect_shader(e.blend, e.culled)
+		return e.copy
+	return null
+
+
+func _collect_shader(blend: int, culled: bool) -> Shader:
+	var key := "collect %d %s" % [blend, culled]
+	if not _shaders.has(key):
+		var sh := Shader.new()
+		sh.code = _env_shader(blend, culled).code.replace("blend_add", "blend_premul_alpha").replace(ShadowPass.mask_glsl(), "") \
+				.replace(FighterLight.MASK_SHADE % ADD_SHADE, "")
+		if blend == ENV_ADD:
+			sh.code = sh.code.insert(sh.code.rfind("}"), COLLECT_ADD + "\n")
+		_shaders[key] = sh
+	return _shaders[key]
 
 
 ## The env pass's shader by its blend (ENV_*); `culled`: its micro-program is the back-face culled one (FighterLight.culled).
-## Each texture is sampled at the GS's level (StageMips: the base level of a descriptor without mip levels).
-func _env_shader(blend: int, culled := false) -> Shader:
-	var key := blend * 2 + int(culled)
+## Each texture is sampled at the GS's level (StageMips: the base level of a descriptor without mip levels).  `writes_z`: a
+## blended pass of section 0 (ZMSK 0, TEST_1 0x50000: the z of every fragment) over a base whose alpha test drops texels
+## (a5/0158, 0160, 0162); over any other base of the files it finds its own z there [C: every other section-0 pass of the
+## stages, fighters and weapons lies on the triangles of a section-0 draw without an alpha test].  `table`: a pass of section 2,
+## drawn after End (FighterLight.shader).
+func _env_shader(blend: int, culled := false, writes_z := false, table := false) -> Shader:
+	var key := "%d %s %s %s" % [blend, culled, writes_z, table]
 	if not _shaders.has(key):
 		var sh := Shader.new()
 		var lod := "gs_lod(-VERTEX.z, base_mip)"
-		var alpha := "ALPHA = dest_alpha == %d ? textureLod(base_tex, UV, %s).a * COLOR.a : dest_alpha == %d ? textureLod(base_tex, env_uv, %s).a : t.a * alpha_scale;" % [AD_BASE, lod, AD_BASE_ENV, lod]
-		# TODO: the game's section-0 env pass writes its z (TEST_1 0x50000, no alpha test); a blended one writes none here, so over
-		# the texels its base's alpha test drops (a5/0158, 0160, 0162) the depth behind them stays
+		var alpha := "ALPHA = dest_alpha == %d ? textureLod(base_tex, UV, %s).a * COLOR.a * vertex_alpha_scale : dest_alpha == %d ? textureLod(base_tex, env_uv, %s).a : t.a * alpha_scale;" % [AD_BASE, lod, AD_BASE_ENV, lod]
 		var modes := {ENV_OPAQUE: ["depth_draw_opaque", ""], ENV_ADD: ["blend_add, depth_draw_never", alpha],
 				ENV_MUL: ["blend_premul_alpha, depth_draw_never", MUL_ALPHA]}
 		sh.code = (ENV_SHADER % modes[blend]) \
-				.replace("//LOD_GLSL", StageMips.GLSL).replace("//ENV_UV_GLSL", ENV_UV_GLSL) \
-				.replace(GsDepth.COPLANAR_TOKEN, GsDepth.COPLANAR_GLSL)
-		if blend != ENV_OPAQUE:
+				.replace("//LOD_GLSL", StageMips.GLSL).replace("//ENV_UV_GLSL", ENV_UV_GLSL).replace("//FOG_GLSL", GsFog.GLSL) \
+				.replace(GsDepth.COPLANAR_TOKEN, GsDepth.COPLANAR_GLSL).replace(SkinNormals.TOKEN, SkinNormals.GLSL) \
+				.replace(NodeNormals.TOKEN, NodeNormals.GLSL)
+		if blend != ENV_OPAQUE and not table:
 			sh.code = sh.code.replace("//MASK_GLSL", ShadowPass.mask_glsl()) \
 					.replace("//MASK_SHADE", FighterLight.MASK_SHADE % ADD_SHADE)
-		if linear:
-			sh.code = sh.code.replace("varying vec2 env_uv;\n", (LINEAR_SCREEN if blend != ENV_OPAQUE else "") + LINEAR_GLSL + "varying vec2 env_uv;\n")
-			sh.code = sh.code.insert(sh.code.rfind("}"), LINEAR_OUT[blend] + "\n")
 		if culled:
 			sh.code = sh.code.replace("cull_disabled", "cull_back")
+		if writes_z:
+			sh.code = sh.code.replace("depth_draw_never", "depth_draw_always")
 		_shaders[key] = sh
 	return _shaders[key]
 
@@ -238,6 +294,37 @@ func _surfaces(node: Node, out: Dictionary) -> void:
 				(out.get_or_add(mat, []) as Array).append([mi, s])
 	for c in node.get_children():
 		_surfaces(c, out)
+
+
+## The depth writes of the stage's blended layers (BoutViewer.order_stage_nodes marks each with its draw node's section): the
+## game draws section 0 with ZMSK 0, so a blend there writes the z of every fragment its alpha test passes, whatever its As
+## (but for TEST_1 0x53001's, `no_z`), and hides what later draws put behind it; section 1 with ZMSK 1, no z at all
+## (docs/formats/stage-geometry.md 3.2 "Draw sections").  A material of both sections' draws gets a copy for section 0, which
+## keeps the pre-pass of its opaque texels too when they cover what is behind them (MIX): the shadow pass reads the z before the
+## blended layers draw (0014's floor); one that adds or subtracts has none, it needs the opaque scene behind it (0750's clouds).
+## Regression: glTF's BLEND comes in as ALPHA_DEPTH_PRE_PASS, the z of the opaque texels alone, in both sections: the sky's
+## additive sheets shone through the edges of the holes in 0028's floor.
+func _depths(stage_root: Node) -> void:
+	var writers := {}
+	for mi: MeshInstance3D in stage_root.find_children("*", "MeshInstance3D", true, false):
+		if not mi.has_meta(DrawLayers.SECTION_META) or not mi.mesh is ArrayMesh:
+			continue
+		var writes := int(mi.get_meta(DrawLayers.SECTION_META)) == 0
+		for s in mi.mesh.get_surface_count():
+			var mat := mi.mesh.surface_get_material(s) as BaseMaterial3D
+			if mat == null or StageShade.opaque(mat):
+				continue
+			if writes and not no_z.has(mat.resource_name):
+				if not writers.has(mat):
+					var copy := mat.duplicate() as BaseMaterial3D
+					copy.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_ALWAYS
+					copy.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS if mat.blend_mode == BaseMaterial3D.BLEND_MODE_MIX \
+							else BaseMaterial3D.TRANSPARENCY_ALPHA
+					writers[mat] = copy
+				(mi.mesh as ArrayMesh).surface_set_material(s, writers[mat])
+			else:
+				mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+				mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 
 
 func _collect(node: Node, by_name: Dictionary) -> void:
@@ -265,7 +352,8 @@ func link(stage_anim: StageAnim) -> void:
 
 ## One frame: the flip-book counters step first (transform stream), then each op 8 shows its offset and steps (draw stream).
 ## With a camera and `link`, a block whose node is not walked or whose sphere is out of the camera's view keeps its offset and
-## floats (FUN_00104960 / FUN_001088e0); after StageAnim.step, whose node worlds and weights it reads.
+## floats (FUN_00104960 / FUN_001088e0) unless the stage's UV table steps it (`table`: the draw stream's first tuple runs it
+## every frame, stage-geometry.md 4 "UV offset"); after StageAnim.step, whose node worlds and weights it reads.
 func step(dt: float, camera: Camera3D = null) -> void:
 	for b in books:
 		b.frame = StageAnim.f32(b.frame + StageAnim.f32(b.rate * dt))
@@ -281,7 +369,7 @@ func step(dt: float, camera: Camera3D = null) -> void:
 		tan_half.y = tan(deg_to_rad(camera.fov) * 0.5)
 		tan_half.x = tan_half.y * size.x / size.y
 	for e in uv:
-		if cull and e.index >= 0 and (not anim.node_drawn(e.index)
+		if cull and not e.table and e.index >= 0 and (not anim.node_drawn(e.index)
 				or e.sphere != null and not sphere_in_view(e.sphere, anim.node_world(e.index), view, tan_half)):
 			continue
 		var v: PackedFloat32Array = e.v

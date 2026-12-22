@@ -162,6 +162,11 @@ static func stage_of_code(code: int) -> Vector2i:
 	return Vector2i(code & 0xff, (code >> STAGE_LAYOUT_SHIFT) & STAGE_LAYOUT_MASK)
 
 
+## The stage code of a stage id and layout (`stage_of_code`'s inverse, as the stage setters write DAT_00419688).
+static func stage_code(at: Vector2i) -> int:
+	return at.x | at.y << STAGE_LAYOUT_SHIFT
+
+
 ## The cell the pad direction `dir` (DIR_*) leads to from `cell`: the neighbour table's entry.
 static func grid_step(cell: int, dir: int) -> int:
 	return GRID_NEIGHBOURS[cell][dir]

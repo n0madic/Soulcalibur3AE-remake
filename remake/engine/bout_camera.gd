@@ -12,7 +12,8 @@ const P1 := 0x3dd380                    # B03 fighter objects (A10 0x3dd980 / 0x
 const P2 := 0x3fb500
 const STEP := 0x399570                  # DAT_00399570: the frames counted since the last update (1, 2 when it lags)
 const PAUSE := 0x419d74                 # the pause controller 0x419d54 +0x20 (FUN_001997d0)
-const MOVING := 0x3995a0                # (char) 0: the follow rates rise only while something moves
+const COUNT_16 := 0x3995a0              # u32: every 16th VSync counted (Bout.tick_counters); while its low byte is 0 (16 frames of 4096) the
+                                        # follow rates rise as if something moved
 const PAL := 0x399562                   # (char) the 50 Hz flag: other smoothing rates
 const ORDER_MODE := 0x419d28
 const RING_READY := 0x425b59            # FUN_001bca48: the stage collision is loaded
@@ -134,6 +135,43 @@ func reset() -> void:
 	m.w32(cam + 0x22c, 1)
 
 
+## The camera between the bouts: every scene's start resets the director (FUN_0021fab8), and until the scene sets a camera of
+## its own the GameCamera, alone at weight 1, goes on framing the blocks the last bout left [C capture: four titles' dark frames,
+## docs/03 2.4 "The logos and the title"].  -> {points: the fighters' bodies, poses: its first `frames` frames with P1 / P2 as
+## the left one (`left_first` tells which)}.  It ends the bout's use of `mem`; `at`: 0x300 bytes for the camera; `floor_from`: the
+## frame from which the new scene's collision table is loaded: only then the fighters' ring-edge levels, which no scene clears,
+## pitch the camera up [C capture title_ring2.json].
+static func park(mem: EeMem, at: int, frames: int, floor_from: int) -> Dictionary:
+	var out := {points = [], poses = [[], []]}
+	for f: int in [P1, P2]:
+		out.points.append(Vector3(mem.f32(f + F_BODY), mem.f32(f + F_BODY + 4), mem.f32(f + F_BODY + 8)))
+		# the inits of the scenes RANKING, NAMCO and TITLE run the match reset FUN_0019a4d8: of what the camera reads it clears
+		# the status flags (FUN_001d6800), the matrix array's index (sc3_fighter_init_round), the pause, the battle phase
+		# (which takes the order back) and the battle rules' slots
+		for i in MotionVM.FLAGS:
+			mem.w8(f + MotionVM.F_FLAGS + i, 0)
+		if mem.has(f + 0xb90, 4):
+			mem.w32(f + 0xb90, 0)
+	for a10: int in [PAUSE, ORDER_MODE, BattleRules.SLOT_MASKS]:
+		if mem.has(g(a10), 4):
+			mem.w32(g(a10), 0)
+	for left in 2:
+		var c := BoutCamera.new(mem, at)
+		c.reset()
+		mem.w32(at + 0x230, 1 if left else -1)
+		for i in frames:
+			if mem.has(g(RING_READY), 1):
+				mem.w8(g(RING_READY), 1 if i >= floor_from else 0)
+			c.update()
+			out.poses[left].append(c.transform())
+	return out
+
+
+## FUN_00229090's test: P1 (at `a`, P2 at `b`) is the left one seen from `eye`.
+static func left_first(a: Vector3, b: Vector3, eye: Vector3) -> bool:
+	return not ((a.x - b.x) * (eye.z - b.z) - (a.z - b.z) * (eye.x - b.x) > 0.0)
+
+
 ## FUN_00229090: which fighter is +0x2e8 (the left one seen from the camera root's eye).
 func _order() -> void:
 	if m.s32(cam + 0x298) != 0:
@@ -144,11 +182,8 @@ func _order() -> void:
 		var root := m.u32(g(VIEWS_ROOT)) if m.has(g(VIEWS_ROOT), 4) else 0
 		var ex := m.f32(root + 0x10) if root != 0 and m.has(root + 0x10, 12) else r(0x10)
 		var ez := m.f32(root + 0x18) if root != 0 and m.has(root + 0x18, 4) else r(0x18)
-		var a := P1
-		var b := P2
-		var cross := (_ff(a, F_BODY) - _ff(b, F_BODY)) * (ez - _ff(b, F_BODY + 8)) \
-				- (_ff(a, F_BODY + 8) - _ff(b, F_BODY + 8)) * (ex - _ff(b, F_BODY))
-		left = not (cross > 0.0)
+		left = left_first(Vector3(_ff(P1, F_BODY), 0, _ff(P1, F_BODY + 8)), Vector3(_ff(P2, F_BODY), 0, _ff(P2, F_BODY + 8)),
+				Vector3(ex, 0, ez))
 	if left:
 		m.w32(cam + 0x2e8, P1)
 		m.w32(cam + 0x2ec, P2)
@@ -184,7 +219,7 @@ func update() -> void:
 	if not snap:
 		f1 = m.u32(cam + 0x2e8)
 		f2 = m.u32(cam + 0x2ec)
-		var moving := _gb(MOVING) == 0
+		var moving := _gb(COUNT_16) == 0
 		for f in [f1, f2]:
 			if _ff(f, 0x4390) > 0.0001 or _ff(f, 0x4394) > 0.0001:
 				moving = true

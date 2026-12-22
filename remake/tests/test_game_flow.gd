@@ -156,7 +156,9 @@ func _attract() -> void:
 	var f := _flow()
 	_until(f, GameFlow.TITLE)
 	var n := _until(f, GameFlow.BATTLE)
-	check(absi(n - (GameFlow.TITLE_FRAMES + 2 + GameFlow.FADE)) <= 1, "title: 660 frames and the fade before the attract bout, got %d" % n)
+	# regression: the port counted the 660 frames from after the goto's dim, which the game's counter includes
+	check(absi(n - (GameFlow.TITLE_FRAMES - GameFlow.TITLE_DIM + 2 + GameFlow.FADE)) <= 1,
+			"title: 660 frames with the dim before it, then the fade before the attract bout, got %d" % n)
 	check(f.mode == GameFlow.MODE_ATTRACT, "the attract bout's mode is 9")
 	var b := f.take_launch()
 	check(b.get("kind") == "bout" and b.battle_kind == GameFlow.KIND_ROTATION, "the first attract bout is the rotation's (kind 1)")
@@ -169,12 +171,10 @@ func _attract() -> void:
 	n = _until(f, GameFlow.RANKING)
 	check(n >= 0 and f.mode == GameFlow.MODE_NONE, "the attract bout's end -> the ranking screen")
 	check(f.ranking_frames() == GameFlow.RANKING_LONG, "the first page (LEGEND CHARACTERS) runs 2100 frames")
-	check(f.ranking_time() == -GameFlow.RANKING_LOAD and f.screen.mode == 0, "the page waits for its sheet, no fade yet")
-	for i in GameFlow.RANKING_LOAD + 1:
-		f.step(PackedInt32Array(IDLE))
-	check(f.ranking_time() == 1 and f.screen.mode == ScreenFade.FROM_COLOR, "the set-up frame starts the fade from black")
+	# regression (2026-12-22): the page waited 5 black frames more for its sheet, which the game loads during the goto's dim
+	check(f.ranking_time() == 0 and f.screen.mode == ScreenFade.FROM_COLOR, "the page is set up and fades in from the dim's end")
 	n = _until(f, GameFlow.NAMCO)
-	check(absi(n + GameFlow.RANKING_LOAD + 1 - (GameFlow.RANKING_LOAD + GameFlow.RANKING_LONG + 1) - GameFlow.FADE - 2) <= 1,
+	check(absi(n - (GameFlow.RANKING_LONG + 1) - GameFlow.FADE - 1) <= 1,
 			"the page ends past its length (counted from the set-up) and its goto's fade, got %d" % n)
 	check(f.page == 1 and f.ranking_frames() == GameFlow.RANKING_SHORT, "the exit steps the page; LEGEND MODE runs 900 frames")
 	n = _until(f, GameFlow.ADX)
@@ -184,6 +184,15 @@ func _attract() -> void:
 	check(b.battle_kind == GameFlow.KIND_BOSS and b.boss == 3 and b.stage == GameFlow.BOSS_STAGE, "the second bout: the rank-3 boss on Chaos")
 	f.stage_word = 0x32
 	check(f.ranking_stage() == 1, "a stage id past 0x19 (the title's) shows stage 1 (FUN_0019b9e8)")
+	# regression: the ranking screen lost the stage's layout (after a versus on 0291, the Labyrinth's dark layout 1, it showed 0284)
+	# and, with the select's files, the stage itself
+	f.launch = {"kind": "bout", "picked": BoutSetup.files("res://assets/stage_0291.glb", "f", "m")}
+	f.take_launch()
+	check(f.stage_word == 0x110 and f.ranking_stage() == 0x110 and Roster.stage_of_code(f.ranking_stage()) == Vector2i(16, 1)
+			and TitleView.stage_path(0x110) in ["", "res://assets/stage_0291.glb"], "a picked bout's stage and layout, word %x" % f.stage_word)
+	f.launch = {"kind": "bout", "picked": BoutSetup.files("s", "f", "m")}
+	f.take_launch()
+	check(f.stage_word == 0x110, "a file of no stage leaves the word")
 	f.stage_word = GameFlow.BOSS_STAGE
 	var bosses := []
 	for _i in 4:
@@ -271,7 +280,7 @@ func _logos_title() -> void:
 	check(f.frame == 1 and f.bgm.file == Bgm.JINGLE_FILE and f.bgm.memory and is_equal_approx(f.bgm.volume, 1.0),
 			"Project Soul's frame 0 plays the jingle from memory at the level 1.0")
 	_until(f, GameFlow.TITLE)
-	check(f.picture() == -1 and f.title_time() == -1, "the title has no picture; its stage is not in at its frame 0")
+	check(f.picture() == -1 and f.title_time() == 0, "the title has no picture; its time runs from the end of the dim")
 	var sounds := []
 	var bar_at := -1
 	while f.title_time() < GameFlow.TITLE_VOICE + 20:
@@ -282,7 +291,6 @@ func _logos_title() -> void:
 			check(not f.scene_draws.is_empty(), "the title draws its texts from the frame its stage is in")
 		if bar_at < 0 and _glyphs(f.scene_draws).any(func(r: Rect2) -> bool: return r.position.is_equal_approx(GameFlow.TITLE_BAR)):
 			bar_at = t
-	check(f.frame == GameFlow.TITLE_LOAD + 1 + GameFlow.TITLE_VOICE + 20, "the title's stage is in at frame %d" % (GameFlow.TITLE_LOAD + 1))
 	var line := GameFlow.VOICE_TITLE + (1 if f.settings.english() else 0)
 	check(sounds.count(Vector3i(BattleText.SOUND_NARRATOR, line, 0)) == 1, "the title's narrator line 0x%x once: %s" % [line, sounds])
 	if fonts:
@@ -326,6 +334,32 @@ static func _glyphs(draws: Array) -> Array:
 	return out
 
 
+static func _dark(eye: Vector3, dir: Vector3) -> Array:
+	var out := []
+	out.resize(GameFlow.TITLE_DIM)
+	out.fill(Transform3D(Basis.looking_at(dir, Vector3.UP), eye))
+	return out
+
+
+## The title's clouds after the dark frames' `cameras`: node 231's / 232's UV steps are the title's frames + `n231` / `n232`.
+func _clouds(cameras: Array, n231: int, n232: int) -> void:
+	var v := TitleView.new()
+	root.add_child(v)
+	v.lead(GameFlow.TITLE_LEAD, cameras)
+	var seen := 0
+	for want in [12, 71]:
+		while v.frames < want:
+			v.tick()
+		for e in (v.stage.tex as StageTex).uv:
+			var name := str((v.stage.anim as StageAnim).nodes[e.index].name) if e.index >= 0 else ""
+			if name in ["node_0231", "node_0232"]:
+				seen += 1
+				var steps: float = e.v[0] / (0.03 if name == "node_0231" else 0.02) * 59.94
+				check(absf(steps - (want + (n231 if name == "node_0231" else n232))) < 0.01, "%s after %d frames: %f steps" % [name, want, steps])
+	check(seen == 6, "the clouds' UV animations are there (%d)" % seen)
+	v.queue_free()
+
+
 ## The title's stage (game/title_view.gd) on the converted stage 50: its view loads, looks from TITLE_EYE at TITLE_TARGET, and
 ## its node animation steps.
 func _title_view() -> void:
@@ -338,9 +372,23 @@ func _title_view() -> void:
 	var cam := v.camera.transform
 	check(cam.origin.is_equal_approx(GameFlow.TITLE_EYE) and (-cam.basis.z).is_equal_approx((GameFlow.TITLE_TARGET - GameFlow.TITLE_EYE).normalized()),
 			"the FreeCamera looks from (0, 1, 5) at (0, 1, 0)")
-	for _i in 3:
-		v.tick()
-	check(v.frames == 3, "the stage steps once a tick")
+	# regression (2026-12-22): the clouds' UVs (node 231 at 0.03 a second, 232 at 0.02) ran 15 frames ahead of the logo's
+	# animation, then never: the frames before the title show the last bout's GameCamera, and the clouds in its view step.  The
+	# game's floats: 231 alone since the boot (states at 90 / 118 / 119: 104 / 132 / 133 steps, 232's 89 / 117 / 118), both or
+	# none after a bout (captures: 14 or 0 at time 0; states at 12 / 71 / 127: 11 / 70 / 126)
+	for t: Array in [[TitleView.dark_cameras({}), 14, -1],
+			[_dark(Vector3(-0.375, 1.336, 5.06), Vector3(0.015, -0.048, -0.999)), 14, 14],
+			[_dark(Vector3(0.012, 1.271, -3.879), Vector3(0.07, -0.048, 0.996)), -1, -1]]:
+		_clouds(t[0], t[1], t[2])
+	v.lead(GameFlow.TITLE_LEAD, TitleView.dark_cameras({}))
+	check(v.frames == 0, "the stage's frames before the title are not the title's")
+	check(v.camera.transform.is_equal_approx(cam), "the dark frames leave the title's camera")
+	for want in [12, 71, 127]:
+		while v.frames < want:
+			v.tick()
+		check(is_equal_approx((v.stage.anim as StageAnim).node_weight(231), {12: 0.028736, 71: 0.279355, 127: 0.636609}[want]),
+				"the clouds' weight as the state's: %f" % (v.stage.anim as StageAnim).node_weight(231))
+	check(v.frames == 127, "the stage steps once a tick")
 	# regression (2026-11-28): StageAnim queues its animals' cries and smokes for the host, which the title (and the ranking's
 	# panorama) never cleared: the queues grew for as long as the view lived; now its StageRun takes them (without the
 	# arcade's flow the cry is dropped: no gate, no buses)

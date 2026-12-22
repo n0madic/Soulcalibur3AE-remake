@@ -90,12 +90,14 @@ varying vec2 local_uv;
 varying vec2 cell0;
 varying flat int flips;
 varying flat int blend;
+GS_DEPTH_FUNCS
 void vertex() {
 	vec3 c = (MODELVIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 	float a = INSTANCE_CUSTOM.z * TAU;
 	vec2 q = VERTEX.xy * 2.0 * INSTANCE_CUSTOM.xy;
 	q = vec2(q.x * cos(a) - q.y * sin(a), q.x * sin(a) + q.y * cos(a));
-	POSITION = PROJECTION_MATRIX * vec4(c + vec3(q, 0.0), 1.0);
+	vec2 h = mat2(vec2(abs(cos(a)), abs(sin(a))), vec2(abs(sin(a)), abs(cos(a)))) * abs(INSTANCE_CUSTOM.xy);
+	POSITION = gs_lost(PROJECTION_MATRIX, c, h) ? GS_NOWHERE : PROJECTION_MATRIX * vec4(c + vec3(q, 0.0), 1.0);
 	int code = int(INSTANCE_CUSTOM.w + 0.5);
 	int cell = code % 256;
 	local_uv = UV;
@@ -784,7 +786,7 @@ func bind(parent: Node, moya: Texture2D) -> void:
 	mm.mesh = QuadMesh.new()
 	var mat := ShaderMaterial.new()
 	var sh := Shader.new()
-	sh.code = SHADER
+	sh.code = GsDepth.with_funcs(SHADER)
 	mat.shader = sh
 	mat.set_shader_parameter("tex", moya)
 	mat.set_shader_parameter("grid", GRID)

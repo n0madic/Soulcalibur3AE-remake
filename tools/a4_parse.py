@@ -24,6 +24,7 @@ import os
 import pathlib
 import struct
 import sys
+import types
 from typing import Any
 
 import numpy as np
@@ -34,6 +35,7 @@ import a2_gstx  # noqa: E402
 import mmp_vag  # noqa: E402
 import a3_parse  # noqa: E402
 import a5_parse  # noqa: E402
+from a5_parse import ANIM_HEADER, ANIM_RECORD, DRAW_STREAM, VU_BIG, XF_STREAM, XF_TUPLE, vu_numbers  # noqa: E402,F401
 
 CHUNK_MODEL, CHUNK_COLL, CHUNK_LIGHT, CHUNK_MMP = 0, 1, 2, 10
 BPE = {0: 4, 4: 8, 8: 12, 12: 16}          # VIF UNPACK element sizes: S-32, V2-32, V3-32, V4-32
@@ -170,12 +172,14 @@ def scan_commands(m, h, packets):
 
 
 # =============================================================================== node streams
-XF_STREAM, DRAW_STREAM = 11, 12         # header words: transform stream (+0x2c), draw stream (+0x30)
-XF_TUPLE = {4: 4, 0xb: 12, 0xf: 12}     # transform tuple sizes (FUN_00149320), others 8
 DRAW_TUPLE = {2: 12, 0x14: 12, 5: 4, 0xc: 4, 0xd: 4, 0xe: 4, 0x13: 4, 7: 0x24, 0x10: 0x28}    # draw tuples (FUN_00149858), others 8
 OP_BLOCK, OP_BLOCK_SIZE = 4, 8          # draw-list block start {4, 8, u16, u32 next block}
 DRAW_SECTION = 0xd                      # draw tuple (0xd, section, b): negative weights draw only in section 0
 DRAW_SKIN = 0x10                        # draw tuple (0x10, n, palette[0x20], pp): skinned packets over a matrix array
+DRAW_MODE = 5                           # draw tuple (5, mode): the functions of the lists' ops 1 and 2 after it (FUN_00108800)
+# mode bits 1 / 2 choose op 1's: neither = a VU1 program by its arg, 2 = the skinning programs, both = the EE's own programs
+# (section 2: every triangle into the effects' ordering table), bit 1 alone = the null program 0xc290019, whatever the arg
+MODE_PROGRAM, MODE_NULL = 6, 2
 
 
 def _matrix(m, a):
@@ -212,7 +216,9 @@ def node_streams(m, h):
     evaluated: every node keeps its rest pose.  Returns {block offset: 4x4 row-vector matrix (translation in row 3)},
     {draw command offset: block offset}, [draw node dict(world, weight, blocks, section)]: `section` = byte 1 of the last
     `(0xd)` tuple before the node's `(4, w)` (0 opaque, 1 the blended layers, 2 the tail); a node with a `(0x10)` tuple also has
-    `skin` = dict(palette, array, lists): the draw lists of its `(0xb)` tuples hold skinned packets (`skin_parts`)."""
+    `skin` = dict(palette, array, lists): the draw lists of its `(0xb)` tuples hold skinned packets (`skin_parts`).  A list under
+    a `(5, mode)` of the null program (MODE_NULL: 0442's nodes 371 / 372, 0564's 76) draws nothing and is left out; its node
+    keeps its number."""
     u32 = lambda a: struct.unpack_from('<I', m, a)[0]  # noqa: E731
     eye = np.eye(4)
     cur, world, stored = eye, {}, {}
@@ -227,7 +233,7 @@ def node_streams(m, h):
             world[v] = cur
     blocks, nodes = {}, []
     node = eye
-    section = 0
+    section = mode = 0
     p = h['words'][DRAW_STREAM]
     while m[p]:
         t = m[p]
@@ -236,6 +242,8 @@ def node_streams(m, h):
             nodes.append(dict(world=None, weight=None, blocks=[], section=section))
         if t == DRAW_SECTION:
             section = m[p + 1]
+        elif t == DRAW_MODE:
+            mode = m[p + 1]
         elif t == DRAW_SKIN:            # FUN_00104960: palette of n slots over the matrix array *pp for the next lists
             nodes[-1]['skin'] = dict(palette=list(m[p + 4:p + 4 + m[p + 1]]), array=u32(p + 0x24), lists=[])
         elif t == 4:                    # FUN_00104960 skips a negative weight outside section 0
@@ -245,7 +253,7 @@ def node_streams(m, h):
             v = u32(p + 4)
             node = world[v] if v in world else _matrix(m, v)
             nodes[-1]['world'] = v
-        elif t == 0xb:
+        elif t == 0xb and mode & MODE_PROGRAM != MODE_NULL:
             x = u32(p + 4)
             if 'skin' in nodes[-1]:
                 nodes[-1]['skin']['lists'].append(x)
@@ -264,25 +272,27 @@ def node_streams(m, h):
 
 
 # Skinned packets (stage-geometry.md 2.1): the draw lists after a (0x10) tuple bind a texture (op 3), select the skinning VU1
-# program (op 1) and call a DMA chain (op 5, FUN_0010a378) of `ref` packets: NOP NOP STCYCL(1,1) UNPACK V4-32 (TOPS), a GIFtag
-# (NLOOP vertices, ST RGBAQ XYZ2) and per vertex its influences, 2 qw each {f32 x, y, z (bone space), weight; f32 nx, ny, nz
+# program (op 1) and call a DMA chain (op 5, FUN_0010a378) of `ref` packets, or in section 2, whose packets the EE skins and
+# draws itself (FUN_00109820), one op 2 per packet {2, 0x18, u16 qwc; f32 x, y, z, r (all 0); u32 packet}: NOP NOP STCYCL(1,1) UNPACK V4-32 (TOPS), a GIFtag
+# (NLOOP vertices, ST RGBAQ XYZ2) and per vertex its influences, 2 qw each {f32 x, y, z (bone space, x weight), weight; f32 nx, ny, nz
 # (bone space, x weight), u32 4 x palette entry | 0x8000 on the last}, then {f32 s, t, q, u32 1 = no kick (strip start)} and
 # {f32 r, g, b, a (128 = 1)}.  The palette's matrices (array `current` + 0x40 x slot) sit at VU addresses 4 k: a vertex is
-# `sum w_i (p_i x A[palette[k_i]])` in world space.
+# `sum (p_i, w_i) x A[palette[k_i]]` in world space, the weight in p_i already (as the fighters', model.md 3.1).
 SKIN_LAST, SKIN_INDEX, SKIN_NO_KICK = 0x8000, 0x7FFF, 1
 DMA_REF, DMA_CNT, DMA_RET = 3, 1, 6
 VIF_UNPACK_V4_32 = 0x6C
 
 
 def _skin_packet(m, a, qwc) -> dict[str, Any]:
-    """One skinned packet -> dict(counts, slots, weights, pos, nrm, st, adc, col) (influence arrays flattened)."""
+    """One skinned packet -> dict(counts, slots, weights, pos, nrm, st, adc, col, flip) (influence arrays flattened; `flip` as
+    `packet_mesh`'s: the word vf14.w of the culled programs)."""
     p, end = a, a + 16 * qwc
     while p < end and m[p + 3] != VIF_UNPACK_V4_32:
         p += 4
     if p >= end:
         raise ValueError('skinned packet at 0x%x: no UNPACK' % a)
     q = p + 4
-    nloop = struct.unpack_from('<I', m, q)[0] & 0x7FFF
+    nloop, flip = struct.unpack_from('<I', m, q)[0] & 0x7FFF, struct.unpack_from('<I', m, q + 12)[0] & 1
     k = q + 16
     counts, slots, w, pos, nrm, st, adc, col = [], [], [], [], [], [], [], []
     for _ in range(nloop):
@@ -308,27 +318,41 @@ def _skin_packet(m, a, qwc) -> dict[str, Any]:
     if k > end:
         raise ValueError('skinned packet at 0x%x overruns its %d quad words' % (a, qwc))
     return dict(counts=np.array(counts), slots=np.array(slots), weights=np.array(w), pos=np.array(pos).reshape(-1, 3),
-                nrm=np.array(nrm).reshape(-1, 3), st=np.array(st).reshape(-1, 2), adc=np.array(adc), col=np.array(col).reshape(-1, 4))
+                nrm=vu_numbers(np.array(nrm).reshape(-1, 3)), st=np.array(st).reshape(-1, 2), adc=np.array(adc), col=np.array(col).reshape(-1, 4), flip=flip)
 
 
 def skin_parts(m, skin):
-    """The skinned packets of a draw node's `skin` (node_streams): [dict(desc, uvscale, packet, + _skin_packet)] in draw order,
-    with the texture bound by the list's last op 3 before the chain."""
+    """The skinned packets of a draw node's `skin` (node_streams): [dict(desc, uvscale, packet, off (its op 5 or op 2), uv_anim, +
+    its `draw_state` + _skin_packet)] in draw order, with the texture bound by the list's last op 3 before the chain and the op 8 of
+    the list, which steps every time it is walked (the lists hold no op 6) [C data: the 65 stages' op 8 / 9]."""
     u32 = lambda a: struct.unpack_from('<I', m, a)[0]  # noqa: E731
+    tables = a5_parse.shading_tables(m)
     parts, desc, uvscale = [], None, None
     for p in skin['lists']:
+        w8, lop, uv = None, None, None
         while m[p]:
             op = m[p]
             if op == 3:
                 desc = u32(p + 4)
                 uvscale = struct.unpack_from('<2f', m, p + 12)
-            elif op == 5:
+            elif op == OP_PROGRAM:
+                w8 = u32(p)
+            elif op == OP_LIGHTS:
+                lop = p
+            elif op == a5_parse.LIST_UV_ANIM:
+                uv = _uv_anim(m, p)
+            elif op in (2, 5):
+                state = dict(draw_state(m, w8, lop, tables), off=p, uv_anim=dict(uv, sphere=None, table=False) if uv else None)
+                def packet(addr, qwc, state=state):
+                    parts.append(dict(_skin_packet(m, addr, qwc), **state, desc=desc, uvscale=uvscale, packet=addr))
+                if op == 2:
+                    packet(u32(p + 0x14), struct.unpack_from('<H', m, p + 2)[0])
                 c = u32(p + 4)
-                while True:
+                while op == 5:
                     tag, addr = struct.unpack_from('<II', m, c)
                     kind = tag >> 28 & 7
                     if kind == DMA_REF:
-                        parts.append(dict(_skin_packet(m, addr, tag & 0xFFFF), desc=desc, uvscale=uvscale, packet=addr))
+                        packet(addr, tag & 0xFFFF)
                         c += 16
                     elif kind == DMA_CNT:
                         c += 16 + 16 * (tag & 0xFFFF)
@@ -340,38 +364,71 @@ def skin_parts(m, skin):
     return parts
 
 
-SKIN_RESET_TYPES = (1, 2, 3, 4, 8)            # gimmick types whose arrays hold their reset pose = the file pose (3.1)
+BONE_TABLE = 8                                 # header word: the model's own bone table (0x40-byte records, model.md 5.1)
 
 
-def skin_placed(m, h, skin):
-    """True when the array of a skinned node is written by a system the runtime has (stage-geometry.md 3.1): a clip player (its
-    variants 2 / 3 ride a kind-3 mover) or a gimmick type that keeps its reset pose.  The others (arrays without a
-    gimmick) hold an authoring pose at the origin or zeros."""
-    for g in gimmicks(m, h):
-        if g['array'] == skin['array']:
-            return g['type'] in SKIN_RESET_TYPES or g['type'] in (GIMMICK_PLAYER, GIMMICK_LAUNCHER, GIMMICK_BAT, GIMMICK_WAVE,
-                                                                  GIMMICK_FLOCK, GIMMICK_SWITCHED, GIMMICK_LIGHTED)
-    return False
+def spring_sets(m, h) -> list[dict[str, Any]]:
+    """The stage's springs (stage-geometry.md 3.2 "Springs"): per transform tuple (0xb; pp, state), which runs the fighters' spring
+    solver (FUN_001d0958) over the matrix array *pp, a dict(array=pp, buffers = the array's buffers, the table of the (0xf; pp,
+    table) tuple that steps through them, model = the model's bone table as `a5_parse.swing_records` reads it: bone i = element i,
+    its kind-11 bones the springs, the others filled by the (0x11) stores).  A set no draw reads (0592's four bones, whose array
+    holds zeros and is stored nowhere) is left out."""
+    tuples = list(_xf_tuples(m, h))
+    read = {n['skin']['array'] for n in node_streams(m, h)[2] if 'skin' in n}
+    tables = {struct.unpack_from('<I', m, p + 4)[0]: (m[p + 1], struct.unpack_from('<I', m, p + 8)[0])
+              for p, t, _ in tuples if t == 0xf}
+    count, start = h['words'][2] >> 16, h['words'][BONE_TABLE]
+    sets = []
+    for p, t, _ in tuples:
+        pp = struct.unpack_from('<I', m, p + 4)[0] if t == 0xb else None
+        if pp not in read:
+            continue
+        n, table = tables[pp]
+        bones = a5_parse.parse_bones(m, dict(vtx_end=start, pack=start + 0x40 * count))
+        sets.append(dict(array=pp, buffers=list(struct.unpack_from('<%dI' % n, m, table)),
+                         model=types.SimpleNamespace(blob=m, h=dict(vtx_end=start), bones=bones)))
+    return sets
 
 
-def skin_pose(m, skin, part):
-    """World positions and normals of a skinned part at the array's file pose (`current` of the file): sum w_i (p_i x A_k)."""
+def array_range(m, springs, pp) -> tuple[int, int]:
+    """The file range of the matrix array *pp from the element before its first one to the end of its last buffer: two buffers for a
+    gimmick object's (3.1: `current` alternates between base and end), those of its set for the springs' (`springs`: `spring_sets`)."""
+    for s in springs:
+        if s['array'] == pp:
+            size = 0x40 * len(s['model'].bones)
+            return min(s['buffers']) - 0x40, max(s['buffers']) + size
+    first, base, end = struct.unpack_from('<3I', m, pp)
+    return min(first, base) - 0x40, end + (end - base)
+
+
+def spring_rest(m, spring_set) -> list[np.ndarray]:
+    """The array of a `spring_sets` entry after the pass of the stage's load (FUN_00149320): the stored elements as the file holds
+    them, every spring at its rest under its parent.  4x4 row-vector matrices, element i = bone i."""
+    out = [_matrix(m, spring_set['buffers'][0] + 0x40 * i) for i in range(len(spring_set['model'].bones))]
+    for s in a5_parse.swing_records(spring_set['model'])[0]:
+        rest = np.eye(4)
+        rest[:3, :3] = np.asarray(s['rest']).T
+        rest[3, :3] = s['t']
+        out[s['bone']] = rest if s['parent'] is None else rest @ out[s['parent']]
+    return out
+
+
+def skin_pose(m, skin, part, pose=None):
+    """World positions and normals of a skinned part: sum (p_i, w_i) x A_k, A = the array's file pose (`current` of the file) or
+    `pose`, its elements (`spring_rest`)."""
     first = struct.unpack_from('<I', m, skin['array'])[0]
-    mats = np.array([struct.unpack_from('<16f', m, first + 0x40 * s) for s in skin['palette']]).reshape(-1, 4, 4)
+    mats = np.array([_matrix(m, first + 0x40 * s) if pose is None else pose[s] for s in skin['palette']]).reshape(-1, 4, 4)
     M = mats[part['slots']]
-    p = np.einsum('ni,nij->nj', part['pos'], M[:, :3, :3]) + M[:, 3, :3]
+    p = np.einsum('ni,nij->nj', part['pos'], M[:, :3, :3]) + M[:, 3, :3] * part['weights'][:, None]
     n = np.einsum('ni,nij->nj', part['nrm'], M[:, :3, :3])
     vert = np.repeat(np.arange(len(part['counts'])), part['counts'])
     pos, nrm = np.zeros((len(part['counts']), 3)), np.zeros((len(part['counts']), 3))
-    np.add.at(pos, vert, p * part['weights'][:, None])
+    np.add.at(pos, vert, p)
     np.add.at(nrm, vert, n)
     return pos, nrm
 
 
-# Stage animation records (FUN_00105ae0; sizes by the relocation FUN_00149fc0): op -> bytes; op 8 is 0x10 + 0x40 n (n = byte 4)
-ANIM_RECORD = {1: 0x10, 2: 0x20, 3: 0x20, 4: 0x10, 5: 0x10, 6: 0x20, 7: 0x50, 9: 0x50, 10: 0x40, 0xb: 0x30, 0xc: 0x20, 0xd: 0x10,
-               0xe: 0x10, 0xf: 0x10, 0x10: 0x10, 0x11: 0x20, 0x12: 0x30}
-ANIM_ZONE, ANIM_ZONE_BASE, ANIM_HEADER = 8, 0x10, 0x10
+ANIM_ZONE, ANIM_ZONE_BASE = 8, 0x10            # record 8 is 0x10 + 0x40 n bytes (n = byte 4), the others ANIM_RECORD's
 OCC_QUAD, OCC_VERSION = 0x50, 9000             # occluder quad size for model versions > 9000 (FUN_00107120: b0 * 1000 + b1)
 
 
@@ -803,7 +860,8 @@ def stage_anim(m, h) -> dict[str, Any]:
                3 / 0x10), [12, pp, k] load element k (-1 allowed) of the matrix array whose current-element pointer is at pp
                (0xc), [17, pp, k] store into it (0x11), [6, addr] world matrix, [10, addr] weight word, [18, i] run anim i,
                [19, a, i] modifier program i (a = the tuple's byte 1), [2, i] occluders i, [13, addr] the matrix pair {M, M^-1}
-               of the animation records 2 / 3 / 8 and the occluders after it (0xd); lighting / collision / UV tuples dropped
+               of the animation records 2 / 3 / 8 and the occluders after it (0xd), [15, i] the next buffer of spring set i (0xf),
+               [11, i] its solver pass (0xb); lighting / UV tuples dropped
       mats     {addr: 16 floats} file contents of every load address
       programs a5_parse.modifier_program lists;  anims [dict(channels=[floats, vec4s, matrices], records=bytes)]
       consts   {addr: floats} file contents of the float / vec4 pointer operands (matrix operands are in mats)
@@ -813,6 +871,7 @@ def stage_anim(m, h) -> dict[str, Any]:
       occluders [dict(n, quads=bytes)] (0x50-byte quads);  nodes [dict(world, weight, section)] draw nodes in draw-stream order
       round_weights {address: value} the gimmick objects' weight words at a round start (file values elsewhere)
       players  gimmick_players: the clip players that animate matrix arrays (gimmick type 0)
+      springs  spring_sets, their buffers in mats
       movers   movers: the kind-3 movers whose target matrices node programs and clip players read (target matrices in mats)
     The (0xd, m) tuple of 13 stages points at the instance-motion pair: FUN_00105ae0 then takes record 2's point x M^-1,
     record 3's direction x M^-1 and record 8's camera x M, FUN_00107120 the quads with byte +0x41 as M x Q (Q x M^-1 in the
@@ -834,11 +893,20 @@ def stage_anim(m, h) -> dict[str, Any]:
             programs.append(a5_parse.modifier_program(m, v, refs))
         return prog_index[v]
 
+    springs = spring_sets(m, h)
+    set_of = {s['array']: i for i, s in enumerate(springs)}
+    for s in springs:                   # every buffer: the stored elements' reference matrices, zeros under the springs
+        for b in s['buffers']:
+            for a in range(b, b + 0x40 * len(s['model'].bones), 0x40):
+                mats[a] = [float(x) for x in struct.unpack_from('<16f', m, a)]
     for p, t, v in _xf_tuples(m, h):
         if t == 1:
             stream.append([1])
         elif t == 4:
             stream.append([4])
+        elif t in (0xb, 0xf):
+            if v in set_of:
+                stream.append([t, set_of[v]])
         elif t in (0xc, 0x11):          # element k of the matrix array *pp: the array's current pointer is live memory
             pp = struct.unpack_from('<I', m, p + 4)[0]
             k = struct.unpack_from('<h', m, p + 2)[0] if t == 0xc else m[p + 1]
@@ -912,12 +980,47 @@ def stage_anim(m, h) -> dict[str, Any]:
         mats[mv['target']] = [float(x) for x in struct.unpack_from('<16f', m, mv['target'])]
     return dict(stream=stream, mats=mats, consts=consts, arrays=arrays, programs=programs, anims=anims, occluders=occluders,
                 motions=motions, nodes=nodes, round_weights=round_weights(m, h), players=players, movers=mvs, launchers=launchers, bats=bats,
-                waves=waves, flock=flock, marks=gimmick_marks(m, h), breakables=breakables, walls=walls)
+                waves=waves, flock=flock, marks=gimmick_marks(m, h), breakables=breakables, walls=walls, springs=springs)
+
+
+# The modifier program's ops that change the rows of a node's matrix: M x current, current x M, the billboard (FUN_00106af8)
+PROGRAM_TURNS = {0x41, 0x42, 0xC0}
+
+
+def turned_worlds(anim) -> set[int]:
+    """The world matrices (`(6, p)`) of a stage's transform stream whose rows can leave the file's: loaded from a live matrix array,
+    a mover's target or an instance motion's pair, or changed by a modifier program."""
+    live = {mv['target'] for mv in anim['movers']} | {a for mo in anim['motions'] for a in (mo['pair'], mo['pair'] + 0x40)}
+    turns = [any(int(op[0]) in PROGRAM_TURNS for op in prog) for prog in anim['programs']]
+    out, on = set(), False
+    for e in anim['stream']:
+        if e[0] == 3:
+            on = e[1] in live
+        elif e[0] == 4:
+            on = False
+        elif e[0] == 0xC:
+            on = True
+        elif e[0] == 0x13:
+            on = on or turns[e[2]]
+        elif e[0] == 6 and on:
+            out.add(e[1])
+    return out
+
+
+def normal_rows(M) -> np.ndarray:
+    """What the game turns a rigid packet's normals by (FUN_001023a8, for the lighting matrix of the transform tuple 7 and the env
+    matrix of 9 / 0xe): the rows of the node's matrix, each normalised (a zero row stays zero).  `n x Rn` is neither the inverse
+    transpose nor normalised again: under a matrix that shears or scales by axis it leans and changes its length."""
+    R = np.asarray(M, float)[:3, :3]
+    ln = np.linalg.norm(R, axis=1, keepdims=True)
+    return np.where(ln > 0, R / np.where(ln > 0, ln, 1.0), 0.0)
 
 
 def draw_mesh(dr, packets):
     """packet_mesh of a draw command placed by its node (`dr['matrix']` from parse_stage): positions `p x M`, normals by the
-    inverse transpose (643 node matrices scale non-uniformly, 521 mirror).  packets = {start offset: packet}."""
+    inverse transpose, the surface's own, by which the exporter winds the triangles (643 node matrices scale non-uniformly, 521
+    mirror).  The game's lights and env passes turn the packet's normal otherwise (`normal_rows`).  packets = {start offset:
+    packet}."""
     mesh = packet_mesh(packets[dr['packet']])
     M = dr.get('matrix')
     if mesh is None or M is None or np.array_equal(M, np.eye(4)):
@@ -941,13 +1044,14 @@ def texcoord_scale(uvscale, desc):
 # =============================================================================== textures
 # GS ALPHA_1 (A, B, D) -> blend mode of the draw; Cv = (A - B) * C + D with A/B/D: 0 Cs, 1 Cd, 2 zero and C: 0 As, 1 Ad, 2 FIX.
 # Counts over the 6,020 a4+a2 stage descriptors: Cs 3,416; (Cs-Cd)*As+Cd 1,595; Cs*As+Cd 806; Cs*Ad+Cd 119; Cd*As 72;
-# Cd-Cs*As 7; (Cs-Cd)*Ad+Cd 4; Cs+Cd*As 1.  The destination-alpha variants (C = Ad) are mapped like C = As [L], and
-# Cs+Cd*As (a4/0102 idx 112, a near-black texture) like Cd*As.
-GS_BLEND = {(2, 2, 0): 'opaque', (0, 1, 1): 'blend', (0, 2, 1): 'add', (2, 0, 1): 'sub', (1, 2, 2): 'mul', (1, 2, 0): 'mul'}
+# Cd-Cs*As 7; (Cs-Cd)*Ad+Cd 4; Cs+Cd*As 1.  The destination-alpha variants (C = Ad) keep the kind of their C = As ones (which
+# alpha scales them: sc3_gltf.reads_alpha, the env passes and `stage_under`).
+# Cs+Cd*As ('over': a4/0102's shadow under the ship's gate, texels up to 31) was drawn like Cd*As until 2026-12-22.
+GS_BLEND = {(2, 2, 0): 'opaque', (0, 1, 1): 'blend', (0, 2, 1): 'add', (2, 0, 1): 'sub', (1, 2, 2): 'mul', (1, 2, 0): 'over'}
 
 
 def blend_state(alpha, test):
-    """ALPHA_1 / TEST_1 register values of a descriptor -> (mode, alpha_ref).  mode: 'opaque' | 'blend' | 'add' | 'sub' | 'mul';
+    """ALPHA_1 / TEST_1 register values of a descriptor -> (mode, alpha_ref).  mode: 'opaque' | 'blend' | 'add' | 'sub' | 'mul' | 'over';
     alpha_ref: the lowest As / 128 (1.0 = GS alpha 0x80) TEST_1's alpha test draws, As a whole number: (AREF + 1) / 128 for
     GREATER, AREF / 128 for GEQUAL; None without a test that drops pixels (`alpha_write`)."""
     mode = 'opaque' if alpha is None else GS_BLEND.get((alpha & 3, (alpha >> 2) & 3, (alpha >> 6) & 3), 'blend')
@@ -1007,7 +1111,7 @@ def decode_textures(m, h):
     """-> (descs, info): descs sorted by pack position, each with 'set' = (group, segment) the descriptor is drawn from
     (header bytes +0x09 and +0x0b >> 4, as the engine selects them; a2_gstx.slot_vram), 'anim' (index of the flip-book
     track whose frame 0 holds the texture, groups / segments / tracks numbered in pack order, or None), 'rgba' and, for an
-    animated descriptor, 'frames' (rgba of every frame of its track; frame 0 is 'rgba').  info['tracks'] = the frame program
+    animated descriptor, 'frames' (rgba of every frame of its track; frame 0 is 'rgba') and 'raw_frames' (their GS alphas).  info['tracks'] = the frame program
     lists of the tracks in that numbering (the tables the draw tuples (0x14) upload from, `texture_flipbooks`); 'raw_alpha' is
     the texture's GS alpha before the 0x80 -> 255 scaling, 'raw_levels' its mip levels' ('levels')."""
     pk = m[h['pack_start']:h['footer']]
@@ -1033,14 +1137,14 @@ def decode_textures(m, h):
         if d['rgba'] is not None and a2_gstx.samples_mips(d['tex1']) and d['miptbp1'] is not None:
             d['levels'], d['raw_levels'] = a2_gstx.mip_both(vram(*key), t, d['tex1'], d['miptbp1'], d['w'], d['h'])
         if d['anim'] is not None and d['rgba'] is not None:
-            d['frames'] = flipbook_frames(pk, vram(*key), tracks[d['anim']], d)
+            d['frames'], d['raw_frames'] = flipbook_frames(pk, vram(*key), tracks[d['anim']], d)
     sets = [[len(r['uploads']) + sum(len(f) for f in r['frame0']) for r in segs] for segs in info['segments']]
     return descs, dict(uploads=sum(map(sum, sets)), sets=sets, nA=info['nA'], nB=info['nB'], stamp=a2_gstx.stamp(*info['D']),
                        tracks=tracks)
 
 
 def flipbook_frames(pk, base, frames, d):
-    """rgba of descriptor d for every frame program of its flip-book track: each frame uploads texture + CLUT into the same
+    """(rgba, GS alphas) of descriptor d for every frame program of its flip-book track: each frame uploads texture + CLUT into the same
     hole of the segment's VRAM (stage-geometry.md 5), so the frames are applied in turn over one copy of the segment."""
     g = a2_gstx.GSMem()
     g.w = base.w.copy()
@@ -1049,8 +1153,8 @@ def flipbook_frames(pk, base, frames, d):
         for u in a2_gstx.scan_uploads(pk, a2_gstx.walk_chain(pk, fr)):
             if not u['stripped']:
                 a2_gstx.apply_upload(g, pk, u)
-        out.append(a2_gstx.decode_texture(g, d['tex0'], d['w'], d['h']))
-    return out
+        out.append(a2_gstx.decode_both(g, d['tex0'], d['w'], d['h']))
+    return [f[0] for f in out], [f[1] for f in out]
 
 
 # Texture flip-books (stage-geometry.md 5): the draw tuple (0x14, a, frames, pf) uploads frame `(int) *pf` of a track every frame
@@ -1061,11 +1165,16 @@ DRAW_FLIPBOOK = XF_FLIPBOOK = 0x14
 FLIPBOOK_FRAME = 0xc
 
 
+def flipbook_counters(m, h) -> list[tuple[int, int, int]]:
+    """[(frame count, offset of the rate, offset of the frame: f32 each)] of the transform stream's flip-book counters."""
+    return [(m[v + 1], v + 4, v + FLIPBOOK_FRAME) for _, t, v in _xf_tuples(m, h) if t == XF_FLIPBOOK]
+
+
 def texture_flipbooks(m, h, tracks):
     """-> {track index: dict(count, rate, frame)} for the tracks a draw tuple (0x14) uploads (tracks = decode_textures
     info['tracks']; a table is matched to its track by its frame programs)."""
     u32 = lambda a: struct.unpack_from('<I', m, a)[0]  # noqa: E731
-    counters = {v + FLIPBOOK_FRAME for _, t, v in _xf_tuples(m, h) if t == XF_FLIPBOOK}
+    counters = {frame for _, _, frame in flipbook_counters(m, h)}
     index = {tuple(t): i for i, t in enumerate(tracks)}
     out = {}
     p = h['words'][DRAW_STREAM]
@@ -1097,6 +1206,9 @@ OP_SPHERE = 6                           # {u8 6, u8, u16, f32 x, y, z, r}: the b
 # (versions > 9005, entries {f32, kx, ky, kz}).  Every drawn block of the 65 stages holds one op 1 and one op 0xb, both before its
 # draws.
 OP_PROGRAM, OP_LIGHTS = 1, 0xb
+OP_UV_LOAD = 9                          # {u8 9, u8 8, u16, u32 pair}: the UV offset an op 8 of the UV table stored (`uv_table`)
+UV_STORE = 7                            # an op 8's byte: store the offset behind its floats instead of using it
+DRAW_LIST = 0xb                         # draw tuple (0xb, list): run a command list (FUN_001088e0)
 LIGHT_ENV = 8
 # the colour path of a program index (stage-geometry.md 4.2): 0 = vc x vf19 (indices 0 / 5, set A entries 329 / 683, 387 / 742
 # with 0x80), 1 = the four diffuse lights (index 1: 27 / 86), 2 = three lights and a highlight (index 2, the fighters' 792 [L])
@@ -1109,38 +1221,73 @@ def env_table(m, h):
     return [tuple(e[1:]) for e in t['env']] if t else []
 
 
+def draw_state(m, w8, lop, tables) -> dict[str, Any]:
+    """The state of the draws after an op 1 (`w8` = its word, None without one) and the op 0xb at `lop` (None without one):
+    dict(program = op-1 arg byte 2, env = (kx, ky, kz) of the op 0xb or None, light = its constants as a5_parse.light_op gives
+    them, `program` = the colour path LIGHT_PATH (None for the env map and without op 0xb), fog = whether the draws take the GS
+    fog (`a5_parse.fogged`)); `tables` = a5_parse.shading_tables(m)."""
+    st: dict[str, Any] = dict(program=None if w8 is None else w8 >> 16 & 0xFF, env=None, light=None, fog=False)
+    if lop is None:
+        return st
+    w0 = struct.unpack_from('<I', m, lop)[0]
+    st['fog'] = a5_parse.fogged(w0)
+    if m[lop + 2] & LIGHT_ENV:
+        i = struct.unpack_from('<H', m, lop + 4 + 2 * bin(m[lop + 2] & 7).count('1'))[0]
+        st['env'] = tuple(tables['env'][i][1:])
+    if w8 is not None and st['program'] & a5_parse.PROGRAM_INDEX in LIGHT_PATH:
+        st['light'] = dict(a5_parse.light_op(m, dict(w0=w0, w8=w8, pos=lop), tables),
+                           program=LIGHT_PATH[st['program'] & a5_parse.PROGRAM_INDEX])
+    return st
+
+
 def block_states(m, h, blocks):
-    """-> {block offset: dict(program = op-1 arg byte 2 (None without op 1), env = (kx, ky, kz) of its op 0xb or None,
-    light = the op 0xb constants as a5_parse.light_op gives them, `program` = the colour path LIGHT_PATH (None for the env
-    map and without op 0xb))}."""
+    """-> {block offset: the `draw_state` of its op 1 and op 0xb}."""
     tables = a5_parse.shading_tables(m)
-    table = [tuple(e[1:]) for e in tables['env']] if tables else []
-    u32 = lambda a: struct.unpack_from('<I', m, a)[0]  # noqa: E731
     out = {}
     for b in blocks:
         o = b + OP_BLOCK_SIZE
-        st: dict[str, Any] = dict(program=None, env=None, light=None)
-        w8, lop = 0, None
+        w8, lop = None, None
         while o < h['draw_start'] and m[o] and not (m[o] == OP_BLOCK and m[o + 1] == OP_BLOCK_SIZE):
             if m[o] == OP_PROGRAM:
-                st['program'], w8 = m[o + 2], u32(o)
+                w8 = struct.unpack_from('<I', m, o)[0]
             elif m[o] == OP_LIGHTS:
                 lop = o
-                if m[o + 2] & LIGHT_ENV:
-                    i = struct.unpack_from('<H', m, o + 4 + 2 * bin(m[o + 2] & 7).count('1'))[0]
-                    st['env'] = table[i]
             o += a5_parse.LIST_SIZES.get(m[o], m[o + 1]) or 4
-        if lop is not None and st['program'] is not None and st['program'] & a5_parse.PROGRAM_INDEX in LIGHT_PATH:
-            op = a5_parse.light_op(m, dict(w0=u32(lop), w8=w8, pos=lop), tables)
-            st['light'] = dict(op, program=LIGHT_PATH[st['program'] & a5_parse.PROGRAM_INDEX])
-        out[b] = st
+        out[b] = draw_state(m, w8, lop, tables)
+    return out
+
+
+def _uv_anim(m, o) -> dict[str, Any] | None:
+    """The op 8 at `o`: dict(mode, cols, values, at (their offset)), None for one that never moves (all zero)."""
+    if m[o + 2] not in a5_parse.UV_ANIM_FLOATS:
+        return None
+    values = list(struct.unpack_from('<%df' % a5_parse.UV_ANIM_FLOATS[m[o + 2]], m, o + 8))
+    return dict(mode=m[o + 2], cols=m[o + 3], values=values, at=o + 8) if any(values) else None
+
+
+def uv_table(m, h) -> dict[int, int]:
+    """{offset of the pair it stores: op-8 command} of the draw stream's UV table (stage-geometry.md 4 "UV offset"): on 22 stages
+    its first tuple `(0xb, list)`, before any draw node, runs a list of op-8 commands whose byte 7 is set: each writes its offset
+    behind its floats (FUN_00108bc8) for the op 9 of a block to load (FUN_00108db0)."""
+    out = {}
+    p = h['words'][DRAW_STREAM]
+    while m[p]:
+        if m[p] == DRAW_LIST:
+            o = struct.unpack_from('<I', m, p + 4)[0]
+            while m[o] == a5_parse.LIST_UV_ANIM:
+                if m[o + UV_STORE]:
+                    out[o + 8 + 4 * a5_parse.UV_ANIM_FLOATS[m[o + 2]]] = o
+                o += m[o + 1]
+        p += DRAW_TUPLE.get(m[p], 8)
     return out
 
 
 def uv_anims(m, h, blocks):
-    """-> {block offset: dict(mode, cols, values, sphere)} of the op-8 commands that move (op 9 loads a constant pair, (0, 0) in
-    all 65 stages, and needs nothing); `sphere` = (x, y, z, r) of the block's op 6 before the op 8 (None without one): the walker
-    (FUN_001088e0 case 6) jumps past a block whose sphere is out of view, so its op 8 steps only while the block is drawn."""
+    """-> {block offset: dict(mode, cols, values, at (their offset), sphere, table)} of the blocks whose UV offset moves: by their
+    own op 8, `sphere` = (x, y, z, r) of the op 6 before it (None without one): the walker (FUN_001088e0 case 6) jumps past a block
+    whose sphere is out of view, so its op 8 steps only while the block is drawn; or, `table` set, by the command of the UV table
+    (`uv_table`) their op 9 reads, which steps every frame."""
+    table = uv_table(m, h)
     out = {}
     for b in blocks:
         o = b + OP_BLOCK_SIZE
@@ -1148,10 +1295,14 @@ def uv_anims(m, h, blocks):
         while o < h['draw_start'] and m[o] and not (m[o] == OP_BLOCK and m[o + 1] == OP_BLOCK_SIZE):
             if m[o] == OP_SPHERE:
                 sphere = struct.unpack_from('<4f', m, o + 4)
-            elif m[o] == a5_parse.LIST_UV_ANIM and m[o + 2] in a5_parse.UV_ANIM_FLOATS:
-                values = list(struct.unpack_from('<%df' % a5_parse.UV_ANIM_FLOATS[m[o + 2]], m, o + 8))
-                if any(values):
-                    out[b] = dict(mode=m[o + 2], cols=m[o + 3], values=values, sphere=sphere)
+            elif m[o] == a5_parse.LIST_UV_ANIM:
+                a = _uv_anim(m, o)
+                if a:
+                    out[b] = dict(a, sphere=sphere, table=False)
+            elif m[o] == OP_UV_LOAD:
+                a = _uv_anim(m, table[struct.unpack_from('<I', m, o + 4)[0]])
+                if a:
+                    out[b] = dict(a, sphere=None, table=True)
             o += a5_parse.LIST_SIZES.get(m[o], m[o + 1]) or 4
     return out
 
@@ -1279,12 +1430,13 @@ def parse_stage(b, deep=True) -> dict[str, Any]:
             block_node = {b: i for i, n in enumerate(dnodes) for b in n['blocks']}
             uv = uv_anims(m, h, blocks)
             vu = block_states(m, h, blocks)
+            res['draws'] = [dr for dr in res['draws'] if dr['off'] in draw_block]       # the others no node draws (node_streams)
             for dr in res['draws']:
                 dr['block'] = draw_block.get(dr['off'])
                 dr['matrix'] = blocks.get(dr['block'], np.eye(4))
                 dr['node'] = block_node.get(dr['block'])
                 dr['uv_anim'] = uv.get(dr['block'])
-                dr.update(vu.get(dr['block'], dict(program=None, env=None, light=None)))
+                dr.update(vu.get(dr['block'], dict(program=None, env=None, light=None, fog=False)))
         res['anim'] = guard('anim', lambda: stage_anim(m, h))
         res['wind'] = guard('wind', lambda: stage_wind(m, h))
         res['objects'] = guard('objects', lambda: stage_objects(m, h))

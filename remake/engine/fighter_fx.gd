@@ -99,7 +99,7 @@ const SET_TABLE := {
 }
 const SET_MIDPOINT := 0x8000
 const TRACKED := [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29,
-	30, 31]                               # placement, root, body, weapon bones 21..29
+	30, 31, 78]                           # placement, root, body, weapon bones 21..29; 78: the body's centre (CommandFx)
 const WEAPON_FIRST := 23                  # matrix-array slots of the weapon bones 21..29
 const WEAPON_LAST := 31
 ## Table 0x43fd38 (per resource id, FUN_0020d368): the slot each weapon bone 23..31 of a 0x8000 set reads, where it is not itself.
@@ -274,6 +274,15 @@ static func fx_pack(scene: Node) -> Dictionary:
 		if ex.has("sc3_fx_pack"):
 			return ex.sc3_fx_pack
 	return {}
+
+
+## Slot `slot` of the last pass (before this frame's: the matrices a script's command sees), `now`'s for a slot not kept.
+func last_world(slot: int, now: Callable) -> Transform3D:
+	return _prev[slot] if _prev.has(slot) else now.call(slot)
+
+
+func is_shown() -> bool:
+	return shown
 
 
 ## The slots of bone set `k` (FUN_0020d130 / FUN_0020d218): a slot below 0x58, else the table's; bit 0x8000 one bone through

@@ -51,7 +51,7 @@ func _initialize() -> void:
 	_touch_reads()
 	_uv_with_the_stage_at_rest()
 	_uv_under_light_off()
-	_stage_under_light_off()
+	_shade_stage()
 	_cli_motions()
 	if not FileAccess.file_exists("res://assets/fighter_0008.glb"):
 		BoutHarness.dispose_all()
@@ -258,9 +258,9 @@ func _uv_with_the_stage_at_rest() -> void:
 	w.free()
 
 
-## Regression (no assets): under --light=off (Godot's materials, `_setup_lights` without the stage's lights) the fighters' op-8
-## UV animations did not run: no FighterLight stepped them.  The rig's light holds them now (FighterRig.bind_unlit), and the
-## viewer's frames step them as the lit ones.
+## The viewer's --light=off (no assets, `_setup_lights` without the stage's lights): the fighters keep their lit shaders under
+## FighterLight.PLAIN_BLOCK (`_light_frame`) and their op-8 UV animations run.  Regression: that mode drew Godot's own materials,
+## whose blends are not the GS's, and no FighterLight stepped the animations.
 func _uv_under_light_off() -> void:
 	var w: BoutViewer = load("res://viewer/viewer.gd").new()
 	var mat := StandardMaterial3D.new()
@@ -282,50 +282,43 @@ func _uv_under_light_off() -> void:
 	w.rigs.assign([r])
 	w.light_off = true
 	w._setup_lights({})
-	check(r.light != null and r.light.anims.size() == 1 and r.light.mats.is_empty(),
-			"--light=off: the rig's light holds the animation alone")
+	check(w.lights == null and r.light != null and r.light.anims.size() == 1 and r.light.mats.size() == 1,
+			"--light=off: the rig's light holds the material and its animation, no stage light runs")
 	w.stage_anim_on = false
 	w._light_ticks(2)                              # two ticks: the second draws the offset the first stepped to
-	var copy := mi.get_surface_override_material(0) as StandardMaterial3D
-	check(copy != null and copy != mat and is_equal_approx(copy.uv1_offset.x, speed * BoutViewer.FRAME),
-			"--light=off: the fighter's scroll runs on its copy (%s)" % (copy.uv1_offset if copy else null))
+	var sm := mi.get_surface_override_material(0) as ShaderMaterial
+	var off: Variant = sm.get_shader_parameter("uv_offset") if sm else null
+	check(off is Vector2 and is_equal_approx((off as Vector2).x, speed * BoutViewer.FRAME), "the fighter's scroll runs (%s)" % off)
+	check(sm != null and (sm.get_shader_parameter("ambient") as Vector3).is_equal_approx(Vector3(0.76, 0.76, 0.79)),
+			"--light=off: the plain light's ambient")
 	mi.free()
 	w.free()
 
 
-## The stage's shading (no assets, BoutViewer.shade_stage): lit, every surface takes StageShade's material; under --light=off a
-## levelled material (StageMips' meta) takes Godot's material at the GS's level (StageShade.bind_unlit) and the others stay.
-## Regression: --light=off left the stage's mip-mapped materials on the level Godot picks.
-func _stage_under_light_off() -> void:
-	var plain := StandardMaterial3D.new()
-	var mipped := StandardMaterial3D.new()
-	mipped.albedo_texture = ImageTexture.create_from_image(Image.create_empty(4, 4, false, Image.FORMAT_RGBA8))
-	mipped.set_meta(StageMips.META, Vector4(-1.5625, 2, 1, 1))
+## The stage's shading (no assets, BoutViewer.shade_stage): every surface takes StageShade's material, which draws the vertex
+## colours alone until the first `update` (--light=off, where none runs): each state's row holds an ambient of 1 and program 0.
+func _shade_stage() -> void:
 	var am := ArrayMesh.new()
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
-	for m in [plain, mipped]:
+	for i in 2:
 		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-		am.surface_set_material(am.get_surface_count() - 1, m)
+		am.surface_set_material(i, StandardMaterial3D.new())
 	var extras := {sc3_light = {states = [{program = 1, mode = 4, flags = 0x83, ambient = [0.0, 0.0, 0.0, 1.0],
 			diffuse = [1.0, 1.0, 1.0, 1.0], spec = null}]}}
-	for off in [true, false]:
-		var stage := Node3D.new()
-		var mi := MeshInstance3D.new()
-		mi.mesh = am
-		stage.add_child(mi)
-		var shade := BoutViewer.shade_stage(stage, extras, off)
-		var o0 := mi.get_surface_override_material(0) as ShaderMaterial
-		var o1 := mi.get_surface_override_material(1) as ShaderMaterial
-		if off:
-			check(shade.states.is_empty() and o0 == null and o1 != null and o1.get_shader_parameter("mip") == StageMips.of(mipped)
-					and o1.shader.code.contains("source_color"), "--light=off: the levelled material alone, Godot's at the GS's level")
-		else:
-			check(not shade.states.is_empty() and o0 != null and o1 != null and not o1.shader.code.contains("source_color"),
-					"lit: StageShade's material on every surface")
-		stage.free()
-	check(BoutViewer.shade_stage(null, extras, true).mats.is_empty(), "no stage root: nothing bound")
+	var stage := Node3D.new()
+	var mi := MeshInstance3D.new()
+	mi.mesh = am
+	stage.add_child(mi)
+	var shade := BoutViewer.shade_stage(stage, extras)
+	check(mi.get_surface_override_material(0) is ShaderMaterial and mi.get_surface_override_material(1) is ShaderMaterial,
+			"StageShade's material on every surface")
+	for row in shade.states.size() + 1:
+		check(shade.image.get_pixel(0, row) == Color(1, 1, 1, 0) and shade.image.get_pixel(7, row).g == 0.0,
+				"row %d before an update: the vertex colours alone, no fog" % row)
+	stage.free()
+	check(BoutViewer.shade_stage(null, extras).mats.is_empty(), "no stage root: nothing bound")
 
 
 ## Regression (no assets): the HUD line read the pad as the bout's touch reader once a frame, so with one tick a frame a double
@@ -374,8 +367,8 @@ func _setup_keeps_args() -> void:
 	check(w.incumbent == 1, "the versus incumbent comes through the handoff")
 	w.free()
 	# the stage words of a stage file (FUN_001e9738 / FightStart.stage_of_slot): its a4 slot -> id and layout
-	check(BoutViewer._stage_of("res://assets/stage_0102.glb") == Vector2i(6, 0) and BoutViewer._stage_of("stage_0028.glb") == Vector2i(1, 2)
-			and BoutViewer._stage_of("res://assets/select_bg_0038.glb") == Vector2i(-1, -1), "stage file -> (id, layout)")
+	check(FightStart.stage_of_path("res://assets/stage_0102.glb") == Vector2i(6, 0) and FightStart.stage_of_path("stage_0028.glb") == Vector2i(1, 2)
+			and FightStart.stage_of_path("res://assets/select_bg_0038.glb") == Vector2i(-1, -1), "stage file -> (id, layout)")
 
 
 ## A stage with the haze filter (type 2: 0310) keeps the frame's decoding: StageHaze, then GammaFrame in the camera's
@@ -674,11 +667,36 @@ func _glare_checks(w: BoutViewer) -> void:
 	m.w32(MotionVM.P1 + WeaponGlare.F_WEAPON_SHOWN, shown)
 
 
+## The joints that turn draws of a fighter's model (extras.sc3_spin: Yoshimitsu's gears, docs/formats/model.md 3.2): each drawn
+## frame the angle steps by speed x dt first and the joint stands rotated about y by it, and a K.O. replay's recorded poses leave
+## them running.  Regression: the gears were rigid on their bones.
+func _spins(w: BoutViewer) -> void:
+	var r := FighterRig.new()
+	r.node = Node3D.new()
+	r.skeleton = Skeleton3D.new()
+	r.node.add_child(r.skeleton)
+	w.add_child(r.node)
+	for n in ["mune2", "mune2_spin3"]:
+		r.skeleton.add_bone(n)
+	r.skeleton.set_bone_parent(1, 0)
+	r.spins = FighterRig.spins_of({sc3_spin = [{bone = "mune2_spin3", speed = -0.4, angle = 0.0}]}, r.skeleton)
+	var pose := r.capture()
+	for i in 3:
+		r.step_model(BoutViewer.FRAME)
+	var want := Quaternion(Vector3.UP, -0.4 * 3.0 * BoutViewer.FRAME * TAU)
+	check(r.skeleton.get_bone_pose_rotation(1).is_equal_approx(want) and r.skeleton.get_bone_pose_rotation(0).is_equal_approx(
+			Quaternion.IDENTITY), "three frames of -0.4 turns a second (%s, want %s)" % [r.skeleton.get_bone_pose_rotation(1), want])
+	r.replay(pose, pose, 0.0)
+	check(r.skeleton.get_bone_pose_rotation(1).is_equal_approx(want), "the replay's pose leaves the gear at its angle")
+	r.node.free()
+
+
 ## The fighter's light channel point (FUN_00115d70 -> FUN_00147cc0): the body draw adds matrix slot 1 (the hips' height), the
 ## weapon draw slot 0x17 (buki_1) [C PCSX2x6 probe, 2026-11-27: the evaluator's sums +0x610 / +0x620 equal those two slots of
 ## each fighter's current matrix array]; the rigs' light points are those two.
 func _light_point_checks(w: BoutViewer) -> void:
 	# regression: the viewer's own light points asked for a skeleton first, FighterRig.light_points did not (a glb without one)
+	_spins(w)
 	var bare := FighterRig.new()
 	bare.node = Node3D.new()
 	w.add_child(bare.node)
@@ -776,9 +794,12 @@ func _replay_checks() -> void:
 	for k in RoundFlow.INTRO + 40:
 		w.p2_pad = FighterMotion.PAD_FORWARD if k % 40 < 20 else FighterMotion.PAD_BACK   # P2 moves: a pose to replay
 		w._vm_tick()
+		if k == RoundFlow.INTRO + 20:                         # an effect command of P2 into the replay's stream
+			r.replay.mirror(MotionVM.P2, PackedInt32Array([CommandFx.STAR, 1, 30]))
 	w.p2_pad = 0
 	m.w32(MotionVM.P2 + RoundFlow.RESULT, 1)
 	m.wf(MotionVM.P2 + RoundFlow.LIFE, 0.0)
+	_source_checks(w)
 	m.w8(MotionVM.g(RoundFlow.G_MATCH_CODE), 1)           # the match's last replay: the narrator task runs
 	var n := 0
 	while r.phase() != 4 and n < 400:
@@ -792,6 +813,7 @@ func _replay_checks() -> void:
 	var eyes := []
 	var texts := 0
 	var p2_x := []
+	var star: FxStar = null                                # the stream's command 5000
 	n = 0
 	while r.phase() == 4 and n < 1000:
 		if n == 10 and w.audio.narrator_player and w.audio.narrator_player.playing:
@@ -802,6 +824,11 @@ func _replay_checks() -> void:
 			eyes.append(CameraBlend.transform(m, BoutCameras.DIRECTOR_AT).origin)
 			p2_x.append(w.rigs[1].node.global_position.x)
 		texts += int(w.battle_hud.replay_text)
+		var stars: Array = w.command_fx.groups[0].filter(func(t: FxTask) -> bool: return t is FxStar)
+		if star == null and not stars.is_empty():
+			star = stars[0]
+			check(star.at.is_equal_approx(w.rigs[1].slot_world(1).origin),
+					"a replayed command reads its frame's own matrices (%s, %s)" % [star.at, w.rigs[1].slot_world(1).origin])
 		if r.own_sound.x >= 0:
 			voiced.append([m.s32(MotionVM.g(RoundFlow.G_PHASE_TIME)), r.own_sound.x, n, r.own_sound.y])
 		if heard < 0 and own and w.audio.sound_players.any(func(pl: AudioStreamPlayer3D) -> bool: return pl.playing and pl.stream == own):
@@ -826,6 +853,7 @@ func _replay_checks() -> void:
 				played = k
 		check(asked == [[0, Vector2i(0, RoundFlow.RESULT_VOICE_ENTRY)]] and played == 1,
 				"phase 5: the winner's (P1) entry 0 asked at frame 0 and played on the next tick (%s, played %d)" % [asked, played])
+	check(star != null, "the K.O. replay runs the stream's effect commands again")
 	check(texts > 0 and texts < n, "REPLAY blinks (%d of %d)" % [texts, n])
 	var spread := 0.0
 	for e in eyes:
@@ -1218,6 +1246,27 @@ func _sound_state_checks() -> void:
 	check(v.audio.sound_loops[1] == null and v.audio.sound_loops[0] == mine, "2023 stops the requesting side's loop only")
 	mine.free()
 	other.free()
+
+
+## The matrices an effect command finds (BoutViewer._fx_source): each side's this frame's once its step and pose were done (Bout.posed).
+## Regression: both sides' were always the frame before's, also for a hit reaction's scripts and for P2's look at P1.
+func _source_checks(w: BoutViewer) -> void:
+	const SLOT := 1
+	var kept := [0, 1].map(func(s: int) -> Transform3D: return w.fxs[s]._prev[SLOT])
+	var now := [0, 1].map(func(s: int) -> Vector3: return w.rigs[s].slot_world(SLOT).origin)
+	var before := [Vector3(50, 0, 0), Vector3(60, 0, 0)]
+	for s in 2:
+		w.fxs[s]._prev[SLOT] = Transform3D(Basis.IDENTITY, before[s])
+	for posed in 4:
+		for s in 2:
+			var who: CommandFx.Source = w._fx_source(s, posed)
+			var own: Vector3 = who.seen(SLOT).origin
+			var foe: Vector3 = (who.foe.call(SLOT) as Transform3D).origin
+			var o := 1 - s
+			check(own.is_equal_approx(now[s] if posed >> s & 1 else before[s]), "side %d's own matrix with %d posed: %s" % [s, posed, own])
+			check(foe.is_equal_approx(now[o] if posed >> o & 1 else before[o]), "side %d's opponent with %d posed: %s" % [s, posed, foe])
+	for s in 2:
+		w.fxs[s]._prev[SLOT] = kept[s]
 
 
 func _ring_checks() -> void:

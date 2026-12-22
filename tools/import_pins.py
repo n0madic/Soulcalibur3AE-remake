@@ -7,7 +7,11 @@ The glb files' textures are extracted to PNG files and imported by Godot's textu
 on (`detect_3d/compress_to=1`): an editor session that draws such a texture in a 3D view rewrites its .import to
 `compress/mode=2` (VRAM compressed, lossy) with `detect_3d/compress_to=0` and imports it again.  The port needs the stored
 pixels: StageMips puts the game's own mip levels into the texture's chain, which a compressed image refuses, and the
-picture's texels are compared with the game's.  New files take the project's importer defaults; this tool pins the files
+picture's texels are compared with the game's.  Its default also gives a texel of alpha below 20 (of
+255) the colour of its nearest neighbour of alpha 20 or more, up to four texels away (`process/fix_alpha_border`): the game
+draws those texels' own colours where the surface is opaque or its blend does not multiply by As, and filters them into their
+neighbours everywhere (4,282 textures of the assets were repainted, 10.6 million texels; stage 0028's ropes came out striped and
+twice as bright).  New files take the project's importer defaults; this tool pins the files
 imported before them and repairs the ones Detect 3D already changed.
 
 Godot imports a file again when its .import changed (4.7.2: an edited parameter alone does it, the products' .md5 record
@@ -21,7 +25,7 @@ import os
 import re
 import sys
 
-PINS = {'compress/mode': '0', 'detect_3d/compress_to': '0'}
+PINS = {'compress/mode': '0', 'detect_3d/compress_to': '0', 'process/fix_alpha_border': 'false'}
 TEXTURE = 'importer="texture"'
 PROJECT_FILE = 'project.godot'
 IMPORTED = '.godot/imported'

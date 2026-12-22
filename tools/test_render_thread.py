@@ -12,6 +12,11 @@ Regression: the compositor effects (GammaFrame, StageGlow, StageHaze) freed thei
 thread, which the device refuses once the renderer has a thread of its own ("free_rid can only be called from the render
 thread", then the RIDs leaked at exit).  StageHaze's render callback also read the grid the main thread steps (a race found
 in the code, no torn picture was caught: `StageHaze.publish`, remake/tests/test_stage_filter.gd).
+
+Pictures that differed now and then were the keyboard's, not the thread's: the viewer's window takes the focus, and what was
+typed meanwhile played the bout.  24 runs on 0291 and 0102 (2026-12-22): keys pressed under either thread model change the
+picture, by the same pixels under both; without keys, or with the devices out (`Pad.unplug`, which `--screenshot` does since),
+every run of a stage gives one picture (remake/tests/test_pad.gd).
 """
 from __future__ import annotations
 
@@ -37,8 +42,9 @@ ENGINE_NOISE = (
 
 
 def run_viewer(stage: str, thread: str, shot: str) -> list[str]:
-    """Draw the viewer's training bout on `stage` under the thread model `thread` into `shot`; its ERROR lines."""
-    cmd = [GODOT, '--path', PROJECT, '--fixed-fps', '60', '--render-thread', thread, 'res://viewer/viewer.tscn', '--',
+    """Draw the viewer's training bout on `stage` under the thread model `thread` into `shot`; its ERROR lines.
+    On top of the other windows, as macOS slows a covered window's frames."""
+    cmd = [GODOT, '--path', PROJECT, '--always-on-top', '--fixed-fps', '60', '--render-thread', thread, 'res://viewer/viewer.tscn', '--',
            '--training', '--camera=bout', '--sound=off', f'--stage=res://assets/stage_{stage}.glb',
            f'--screenshot={shot}', f'--shot-frames={SHOT_FRAMES}']
     done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=TIMEOUT, check=False)

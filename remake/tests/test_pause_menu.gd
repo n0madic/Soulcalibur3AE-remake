@@ -384,7 +384,7 @@ func _from_game(arc: Node) -> void:
 	check(f.screen.mode == ScreenFade.FROM_COLOR and f.screen.color == Color(0, 0, 0) and f.screen.shown == 1.0,
 			"the title fades in from black, black from its first frame")
 	check(arc._curtain.curtain == f.curtain and arc._xfade.fade == f.xfade, "the views draw the fresh flow's curtain and fade")
-	for _i in GameFlow.TITLE_FRAMES + 2:
+	for _i in GameFlow.TITLE_FRAMES - GameFlow.TITLE_DIM + 2:
 		f.step(PackedInt32Array([0, 0]))
 	check(f.next_scene == GameFlow.BATTLE and f.mode in GameFlow.ATTRACT_MODES, "after TITLE_FRAMES the attract bout (mode %d)"
 			% f.mode)

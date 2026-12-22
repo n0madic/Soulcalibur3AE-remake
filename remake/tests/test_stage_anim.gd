@@ -20,6 +20,9 @@ extends SceneTree
 ## stage_0102.json (the rocking ships on the instance motion; the fire arrows' and cannon splashes' arrays as inputs; pairs read
 ## between the instance motion's task and the node streams count apart).  SC3_STAGE_VERBOSE=1 lists, per node and per counter,
 ## the results off.
+## With SC3_SPRING_STATES=<tools/state_capture.py extract --a4-dir JSON files, comma-separated> of stages with springs (0102's
+## sails ..): one pass of the stage's springs from the state's arrays of the two frames before must give its newest one
+## (`_spring_state`).
 
 const TOL := 1e-4
 const DT := 1.0 / 60.0
@@ -34,6 +37,7 @@ const WORLD := 300
 const STORE := 500
 const PP := 600                      # matrix-array header: current element STORE
 const WORD := 700                    # a weight word read through a pointer operand
+const SPRING_TOL := 5e-4             # m: a spring's tip against the state's (up to 24 m from its root, float32 positions)
 const PAIR_M := 1500                 # a (0xd) matrix pair {M, M^-1}
 
 var failures := 0
@@ -62,8 +66,18 @@ func _init() -> void:
 	_gimmick_sounds()
 	_skinning()
 	_skinned_overrides()
+	_unseen_skins()
+	_written_once()
+	_table_order()
+	_springs()
 	_unknown_record()
 	_real_stages()
+	var states := OS.get_environment("SC3_SPRING_STATES")
+	if states != "":
+		for path in states.split(","):
+			_spring_state(path.strip_edges())
+	else:
+		print("spring states skipped (set SC3_SPRING_STATES)")
 	var cap := OS.get_environment("SC3_STAGE_CAPTURE")
 	if cap != "":
 		_capture_tests(cap, OS.get_environment("SC3_STAGE_GLB"))
@@ -915,24 +929,136 @@ func _movers() -> void:
 	check(a.mem[BUF_B - 0x40].origin == Vector3(7, 7, 7), "variant 3 without an instance motion leaves element -1")
 
 
-## Skinned packets (stage-geometry.md 2.1): vertex = sum w_i (p_i x A[palette[k_i]]) over the array's current buffer.
+## Skinned packets (stage-geometry.md 2.1): vertex = sum (p_i, w_i) x A[palette[k_i]] over the array's current buffer, p_i stored
+## x its weight.
 func _skinning() -> void:
 	var x := extras([], [], [0, 0, 0], [])
 	x.mats = {str(BUF_A): rows(Transform3D(Basis.IDENTITY, Vector3(10, 0, 0))), str(BUF_A + 0x40): rows(Transform3D(Basis(Vector3.UP, TAU / 4)))}
 	x["arrays"] = {str(PP): BUF_A}
-	var infl := PackedFloat32Array([1.0, 1, 0, 0, 0.5, 1, 0, 0, 0.5, 0, 1, 0])     # (w, x, y, z) per influence
+	var infl := PackedFloat32Array([1.0, 1, 0, 0, 0.5, 0.5, 0, 0, 0.5, 0, 0.5, 0])     # (w, x, y, z) per influence
 	x.nodes[0]["skin"] = {"array": PP, "palette": [1, 0], "surfaces": [{
 		"counts": Marshalls.raw_to_base64(PackedByteArray([1, 2])), "slots": Marshalls.raw_to_base64(PackedByteArray([0, 0, 1])),
 		"infl": Marshalls.raw_to_base64(infl.to_byte_array()),
 		"uv": Marshalls.raw_to_base64(PackedFloat32Array([0, 0, 1, 0]).to_byte_array()),
 		"col": Marshalls.raw_to_base64(PackedFloat32Array([1, 1, 1, 1, 1, 1, 1, 1]).to_byte_array()),
+		"uv2": Marshalls.raw_to_base64(PackedFloat32Array([3, 1, 3, 1]).to_byte_array()),
+		"nrm": Marshalls.raw_to_base64(PackedFloat32Array([0, 0, 2, 0.5, 0, 0, 0.5, 0, 0]).to_byte_array()),
 		"tris": Marshalls.raw_to_base64(PackedInt32Array([0, 1, 0]).to_byte_array())}]}
 	var a := StageAnim.new(x)
 	var pos: PackedVector3Array = a.skin_positions(0)[0]
 	check(pos[0].distance_to(Vector3(0, 0, -1)) < TOL, "one influence: palette entry 0 = element 1 turns (1, 0, 0) to %s" % pos[0])
 	check(pos[1].distance_to(Vector3(5, 0.5, -0.5)) < TOL, "two halves: (0, 0, -1) / 2 + (10, 1, 0) / 2 = %s" % pos[1])
+	# the normals the lit draws read: rotated, not moved, summed over the influences, and their lengths as they are in the light
+	# state's fraction (an env pass's in its place).  Regressions: a skinned draw had none, its light state and env pass were
+	# left out; the lengths were lost, so a vertex between two bones was too bright
+	var nrm: Dictionary = a.skin_normals(0)[0]
+	check(nrm.nrm[0].distance_to(Vector3(1, 0, 0)) < TOL and nrm.nrm[1].distance_to(Vector3(1, 0, -1).normalized()) < TOL,
+			"the skinned normals (%s)" % [nrm.nrm])
+	check(nrm.uv2[0].distance_to(Vector2(3.25, 1)) < TOL and nrm.uv2[1].distance_to(Vector2(3 + (sqrt(0.5) - 1) / 4, 1)) < TOL,
+			"their lengths 2 and 0.71 in the light state 3 (%s)" % [nrm.uv2])
+	x.nodes[0].skin.surfaces[0]["env"] = true
+	var ev: PackedVector2Array = StageAnim.new(x).skin_normals(0)[0].uv2
+	check(ev[0].distance_to(Vector2(2, 1)) < TOL, "an env pass's vector factor is the length itself (%s)" % [ev])
+	x.nodes[0].skin.surfaces[0].erase("env")
+	x.nodes[0].skin.surfaces[0].erase("nrm")
+	check((StageAnim.new(x).skin_normals(0)[0].nrm as PackedVector3Array).is_empty(), "none where no draw reads them")
 	a.arrays[PP] = BUF_A + 0x40                      # the other buffer: entry 0 -> BUF_A + 0x80, not loaded (identity)
 	check(a.skin_positions(0)[0][0].distance_to(Vector3(1, 0, 0)) < TOL, "the palette follows the array's current buffer")
+
+
+## A record of `extras.sc3_stage_anim.springs`: 1 m long under `parent` at `t`.
+static func spring(bone: int, parent: int, t: Array, damp := 0.9) -> Dictionary:
+	return {"bone": bone, "name": "S%d" % bone, "parent_bone": parent, "t": t, "rest": [0, 0, 0, 1], "length": 1.0, "radius": 1.0,
+		"k": 0.01, "damp": damp, "mode_a": 0, "mode_b": 3, "ext_mode": 0, "weight_a": 1.0, "weight_b": 0.0, "wind": true,
+		"wind_weight": 1.0, "flags": 0, "weapon": true, "el_limits": [-0.25, 0.25], "az_limits": [-0.5, 0.5], "links": [],
+		"colliders": []}
+
+
+## The stage's springs (stage-geometry.md 3.2 "Springs"): the stream's [15] steps the array through its three buffers, [17] stores
+## the parent, [11] runs the fighters' solver on it: a chain of two hangs from element 2.  Regression: neither tuple was
+## exported, 0102's sails and the hanging nodes of eight more stages were not drawn.
+func _springs() -> void:
+	var bufs := [STORE, STORE + 0xc0, STORE + 0x180]
+	var x := extras([[15, 0], [1], [3, MAT], [17, PP, 2], [11, 0]], [], [0, 0, 0], [], Transform3D(Basis.IDENTITY, Vector3(0, 10, 0)))
+	x["arrays"] = {str(PP): STORE}
+	for b in bufs:
+		for i in 2:
+			x.mats[str(b + 0x40 * i)] = range(16).map(func(_k: int) -> float: return 0.0)
+		x.mats[str(b + 0x80)] = rows(Transform3D(Basis.IDENTITY, Vector3(0, 10, 0)))
+	x["springs"] = [{"array": PP, "buffers": bufs, "count": 3, "c1": 1.0, "springs": [spring(0, 2, [1, 0, 0]), spring(1, 0, [1, 0, 0])],
+		"colliders": []}]
+	var a := StageAnim.new(x)
+	var at := func(b: int, i: int) -> Transform3D: return a.mem[bufs[b] + 0x40 * i]
+	check(at.call(0, 0).origin.is_equal_approx(Vector3(1, 10, 0)) and at.call(0, 1).origin.is_equal_approx(Vector3(2, 10, 0)),
+			"the load stands the chain at its rest (%s, %s)" % [at.call(0, 0).origin, at.call(0, 1).origin])
+	a.step(DT, Transform3D.IDENTITY)
+	check(int(a.arrays[PP]) == bufs[1] and at.call(1, 1).origin.y < 10.0 and at.call(0, 1).origin.y == 10.0,
+			"a frame goes to the next buffer and the chain sinks there (%s)" % at.call(1, 1).origin)
+	a.step(0.0, Transform3D.IDENTITY)
+	check(int(a.arrays[PP]) == bufs[1], "a stopped clock keeps the array and the springs")
+	for f in 600:
+		a.step(DT, Transform3D.IDENTITY)
+	var cur := bufs.find(int(a.arrays[PP]))
+	var tip: Vector3 = at.call(cur, 1) * Vector3.RIGHT
+	check(cur == 601 % 3 and tip.distance_to(Vector3(1, 8, 0)) < 0.05, "it comes to hang below its anchor (%s)" % tip)
+	a.wind = Vector3(0, 0, 0.005)
+	for f in 600:
+		a.step(DT, Transform3D.IDENTITY)
+	tip = at.call(bufs.find(int(a.arrays[PP])), 1) * Vector3.RIGHT
+	check(tip.z > 0.2 and tip.y > 8.0, "the wind swings it (%s)" % tip)
+	# no centrifugal term (FUN_001d0958 clears it): a turning parent moves the chain as one whose matrix of the frame before is
+	# unknown does, and an element in a fighter's weapon slots keeps its scale
+	var sim: SwingSystem = a.springs[0].sim
+	check(sim.stage and not sim._cf_on, "the solver's stage pass")
+	var mats := range(23).map(func(i: int) -> Transform3D: return Transform3D(Basis.IDENTITY if i != 22 else Basis.from_scale(Vector3(2, 2, 2)),
+			Vector3(0, 10, 0)))
+	var low := SwingSystem.new({"c1": 1.0, "springs": [spring(0, 22, [1, 0, 0])]})
+	low.stage = true
+	low.step(mats, Vector3.ZERO, StageAnim.SPRING_FLOOR)
+	check((mats[0] as Transform3D).origin.is_equal_approx(Vector3(2, 10, 0)), "element 22's scale stays (%s)" % mats[0].origin)
+
+
+## One pass of a state's stage springs (`path`: the extract, its stage_nodes): every spring starts at the picture's frame's matrix
+## and the velocity from the frame before it, and in the state's wind its tip must land where the state's newest array has it.
+func _spring_state(path: String) -> void:
+	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var nodes: Dictionary = data.get("stage_nodes", {})
+	var glb := "res://assets/stage_%04d.glb" % int(nodes.get("slot", -1))
+	if (nodes.get("previous", {}) as Dictionary).is_empty() or not ResourceLoader.exists(glb):
+		check(false, "%s: no stage springs in the state, or no %s" % [path.get_file(), glb])
+		return
+	var root := (load(glb) as PackedScene).instantiate()
+	var stage: Node = root if root.name == "stage" else root.find_child("stage", true, false)
+	var a := StageAnim.new(stage.get_meta("extras").sc3_stage_anim)
+	root.free()
+	for lo in nodes.mem:
+		var f := Marshalls.base64_to_raw(nodes.mem[lo]).to_float32_array()
+		for k in f.size() / 16:
+			a.mem[int(lo) + 0x40 * k] = StageAnim.engine_matrix(Array(f.slice(16 * k, 16 * k + 16)))
+	for sp: Dictionary in a.springs:
+		var n: int = (sp.buffers as Array).size()
+		var now := (sp.buffers as Array).map(func(b: Variant) -> int: return int(b)).find(int(nodes.arrays[str(sp.array)]))
+		var tip := func(s: SwingSystem.Spring, back: int) -> Vector3:
+			return (a.mem[int(sp.buffers[posmod(now - back, n)]) + 0x40 * s.bone] as Transform3D) * Vector3(s.length, 0, 0)
+		var sim: SwingSystem = sp.sim
+		var game := []
+		var moved := 0.0
+		for s: SwingSystem.Spring in sim.springs:
+			game.append(tip.call(s, 0))
+			s.P = tip.call(s, 1)
+			s.N = s.P
+			s.V = s.P - tip.call(s, 2)
+			s.state_step = 1
+			s.state_commit = 1
+			moved = maxf(moved, s.P.distance_to(game.back()))
+		a.arrays[sp.array] = int(sp.buffers[now])
+		a.wind = Vector3(nodes.wind[0], nodes.wind[1], nodes.wind[2])
+		a._run_springs(sp)
+		var worst := 0.0
+		for i in sim.springs.size():
+			worst = maxf(worst, (tip.call(sim.springs[i], 0) as Vector3).distance_to(game[i]))
+		print("%s: %d springs, the farthest moved %.4f m, the worst tip %.6f m off" % [path.get_file(), sim.springs.size(), moved, worst])
+		check(moved > 0.0 and worst < SPRING_TOL, "%s: the state's own pass" % path.get_file())
 
 
 ## Regression (2026-12-21): a skinned node's mesh is rebuilt on its instance every frame, and MeshInstance3D cuts its surface
@@ -945,6 +1071,7 @@ func _skinned_overrides() -> void:
 	var surface := {"counts": Marshalls.raw_to_base64(PackedByteArray([1, 1, 1])), "slots": Marshalls.raw_to_base64(PackedByteArray([0, 0, 0])),
 		"infl": Marshalls.raw_to_base64(tri.to_byte_array()), "uv": Marshalls.raw_to_base64(PackedFloat32Array([0, 0, 1, 0, 0, 1]).to_byte_array()),
 		"col": Marshalls.raw_to_base64(PackedFloat32Array([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]).to_byte_array()),
+		"uv2": Marshalls.raw_to_base64(PackedFloat32Array([4, 1, 4, 1, 4, 1]).to_byte_array()),
 		"tris": Marshalls.raw_to_base64(PackedInt32Array([0, 1, 2]).to_byte_array())}
 	x.nodes[0]["skin"] = {"array": PP, "palette": [0], "surfaces": [surface, surface, surface, surface]}
 	var mi := MeshInstance3D.new()
@@ -970,6 +1097,8 @@ func _skinned_overrides() -> void:
 		a.apply()
 		check(mi.mesh != file and mi.mesh.get_surface_count() == 4 and wears.call(),
 				"frame %d: the rebuilt skinned mesh keeps its instance's overrides" % (f + 1))
+		check(mi.mesh.surface_get_arrays(3)[Mesh.ARRAY_TEX_UV2] == PackedVector2Array([Vector2(4, 1), Vector2(4, 1), Vector2(4, 1)]),
+				"the light state and the culling flag of its draws ride on it")
 	lit[1] = ShaderMaterial.new()
 	lit[3] = null
 	mi.set_surface_override_material(1, lit[1])
@@ -979,6 +1108,124 @@ func _skinned_overrides() -> void:
 	a.rest()
 	check(mi.mesh == file and wears.call(), "rest(): the imported mesh back under the same overrides")
 	root.free()
+
+
+## A skinned node none of whose vertices can be in the view is hidden and keeps its last mesh; it comes back with the first frame
+## that can show it, on that frame's vertices.  Without a frustum every one is built.
+func _unseen_skins() -> void:
+	var x := extras([], [], [0, 0, 0], [])
+	x.nodes[0]["skin"] = {"array": PP, "palette": [0, 1], "surfaces": [_two_bones()]}
+	var mi := MeshInstance3D.new()
+	mi.name = x.nodes[0].name
+	var file := ArrayMesh.new()
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+	file.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	file.surface_set_material(0, StandardMaterial3D.new())
+	mi.mesh = file
+	var root := Node3D.new()
+	root.add_child(mi)
+	var a := StageAnim.new(x)
+	a.bind(root)
+	var cur := int(a.arrays.get(PP, 0))
+	var put := func(left: Vector3, right: Vector3) -> void:
+		a.mem[cur] = Transform3D(Basis.IDENTITY, left)
+		a.mem[cur + 0x40] = Transform3D(Basis.IDENTITY, right)
+	var first := func() -> Vector3: return mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX][0]
+	put.call(Vector3(50, 0, 0), Vector3(50, 0, 0))
+	a.apply()
+	check(mi.visible and first.call() == Vector3(50, 0, 0), "no frustum: every skinned node built")
+	# the half space x < 10 seen: the plane's normal points out of the view
+	a.frustum = [Plane(Vector3(0, 0, 1), 100.0), Plane(Vector3(1, 0, 0), 10.0)]
+	put.call(Vector3(60, 0, 0), Vector3(60, 0, 0))
+	a.apply()
+	check(not mi.visible and first.call() == Vector3(50, 0, 0), "out of the view: hidden, not rebuilt")
+	put.call(Vector3(60, 0, 0), Vector3(-60, 0, 0))
+	check(not a.skin_unseen(0), "a bone on either side of the plane: its middle may show")
+	put.call(Vector3(12, 0, 0), Vector3(12, 0, 0))
+	check(not a.skin_unseen(0), "the vertices' reach from their bones counts (%s)" % a.nodes[0].skin.reach)
+	a.apply()
+	check(mi.visible and first.call() == Vector3(12, 0, 0), "back in the view with its own frame's vertices")
+	root.free()
+
+
+## Three vertices: one on bone 0, one on bone 1, 3 m off it, one half on each.
+static func _two_bones() -> Dictionary:
+	var infl := PackedFloat32Array([1, 0, 0, 0, 1, -3, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0.5, 0])
+	return {"counts": Marshalls.raw_to_base64(PackedByteArray([1, 1, 2])), "slots": Marshalls.raw_to_base64(PackedByteArray([0, 1, 0, 1])),
+		"infl": Marshalls.raw_to_base64(infl.to_byte_array()), "uv": Marshalls.raw_to_base64(PackedFloat32Array([0, 0, 1, 0, 0, 1]).to_byte_array()),
+		"col": Marshalls.raw_to_base64(PackedFloat32Array([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]).to_byte_array()),
+		"uv2": Marshalls.raw_to_base64(PackedFloat32Array([4, 1, 4, 1, 4, 1]).to_byte_array()),
+		"tris": Marshalls.raw_to_base64(PackedInt32Array([0, 1, 2]).to_byte_array())}
+
+
+## `apply` leaves a node alone that stands where it put it, moves one that moved, and writes them all again after `rest`.
+func _written_once() -> void:
+	var x := extras([], [], [0, 0, 0], [])
+	var mi := MeshInstance3D.new()
+	mi.name = x.nodes[0].name
+	var root := Node3D.new()
+	root.add_child(mi)
+	var a := StageAnim.new(x)
+	a.bind(root)
+	var at := int(a.nodes[0].world)
+	a.world[at] = Transform3D(Basis.IDENTITY, Vector3(1, 2, 3))
+	a.apply()
+	check(mi.transform == a.node_transform(0), "placed")
+	mi.position.x = 7.0                                    # another's write stays while the node stands still
+	a.apply()
+	check(mi.position.x == 7.0, "not written twice")
+	a.world[at] = Transform3D(Basis.IDENTITY, Vector3(1, 2, 4))
+	a.apply()
+	check(mi.transform == a.node_transform(0), "a node that moved is placed again")
+	a.rest()
+	check(mi.transform == Transform3D.IDENTITY, "at rest")
+	a.apply()
+	check(mi.transform == a.node_transform(0), "and placed again after it, though it did not move")
+	root.free()
+
+
+## A section-2 node's triangles (0564's ropes) draw in the effects' ordering table's order for the frame's camera (TableSort);
+## another node's in the strips'.  With the glb's turn of the triangles.
+func _table_order() -> void:
+	var infl := PackedFloat32Array()
+	for z in [0.0, 1.0, -1.0]:
+		infl.append_array([1, 0, 0, z, 1, 1, 0, z, 1, 0, 1, z])
+	var nine := PackedByteArray()
+	nine.resize(9)
+	var ones := nine.duplicate()
+	ones.fill(1)
+	var zeros := PackedFloat32Array()
+	zeros.resize(36)
+	for section in [1, 2]:
+		var x := extras([], [], [0, 0, 0], [])
+		x.nodes[0]["section"] = section
+		x.nodes[0]["skin"] = {"array": PP, "palette": [0], "surfaces": [{"counts": Marshalls.raw_to_base64(ones),
+			"slots": Marshalls.raw_to_base64(nine), "infl": Marshalls.raw_to_base64(infl.to_byte_array()),
+			"uv": Marshalls.raw_to_base64(zeros.to_byte_array()), "col": Marshalls.raw_to_base64(zeros.to_byte_array()),
+			"uv2": Marshalls.raw_to_base64(zeros.to_byte_array()),
+			"tris": Marshalls.raw_to_base64(PackedInt32Array(range(9)).to_byte_array())}]}
+		var mi := MeshInstance3D.new()
+		mi.name = x.nodes[0].name
+		var file := ArrayMesh.new()
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+		file.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		mi.mesh = file
+		var root := Node3D.new()
+		root.add_child(mi)
+		var a := StageAnim.new(x)
+		a.bind(root)
+		var strips := PackedInt32Array([2, 1, 0, 5, 4, 3, 8, 7, 6])
+		for view in [[Transform3D(Basis.IDENTITY, Vector3(0, 0, 5)), PackedInt32Array([8, 7, 6, 2, 1, 0, 5, 4, 3])],
+				[Transform3D(Basis(Vector3.UP, PI), Vector3(0, 0, -5)), PackedInt32Array([5, 4, 3, 2, 1, 0, 8, 7, 6])]]:
+			a.step(1.0 / 59.94, view[0])
+			a.apply()
+			var got: PackedInt32Array = mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_INDEX]
+			check(got == (view[1] if section == 2 else strips), "section %d from %s: %s" % [section, view[0].origin, got])
+		root.free()
 
 
 ## Op 0xc0 turns the node's z axis to the camera; (0x11) stores the current matrix into element 1 of the array at PP, (0xc)
@@ -1096,9 +1343,11 @@ func _real_stages() -> void:
 							off_words += 1
 			check(a.movers.size() == 1 and on > 0 and off_words > 0, "0074: the mover's path words (%d on, %d off)" % [on, off_words])
 		if name == "stage_0102":
-			check(skinned == 15, "0102: the fire arrows (type 6) and the splash pieces (type 5) are exported, the arrays without a gimmick not (%d)" % skinned)
+			check(skinned == 25, "0102: the fire arrows (type 6), the splash pieces (type 5) and the ten sails on the springs (%d)" % skinned)
+		if name in ["stage_0102", "stage_0564"]:
+			_check_unseen(name, bound)
 		if name == "stage_0564":
-			check(skinned == 0, "0564: no skinned object of a ported system")
+			check(skinned == 6, "0564: the three sails on the springs and the three ropes of section 2 (%d)" % skinned)
 		if skinned:
 			print("%s: %d skinned nodes, bounds of the skinned vertices vs the imported mesh at the file pose: %.5f m" % [name, skinned, skin_off])
 			check(skin_off < 1e-3, "%s: the skinned meshes match their baked pose (%f m)" % [name, skin_off])
@@ -1132,6 +1381,33 @@ func _real_stages() -> void:
 
 ## The eagles of 0000 (clip players of variant 2) / 0014 (variant 3): skinned over arrays whose element -1 rides a kind-3
 ## mover; after 2 s they have flown off their file pose (at the origin), on 0000 to their movers' paths.
+## `skin_unseen` from cameras round the ring against the vertices themselves: it hides no node with a vertex in the view, and most
+## of those without.
+func _check_unseen(name: String, a: StageAnim) -> void:
+	var skins := range(a.nodes.size()).filter(func(i: int) -> bool: return a.nodes[i].skin != null and not (a.nodes[i].skin.parts as Array).is_empty())
+	var hidden := 0
+	var unseen := 0
+	var wrong := 0
+	for n in 12:
+		var eye := Vector3(sin(TAU * n / 12.0) * 5.0, 1.5, cos(TAU * n / 12.0) * 5.0)
+		var view := Transform3D(Basis.looking_at(-eye), eye)
+		a.frustum = []
+		for side: Vector2 in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:      # half tangents 0.42 / 0.3
+			var out := view.basis * Vector3(side.x, side.y, 0.42 if side.x != 0.0 else 0.3).normalized()
+			a.frustum.append(Plane(out, eye))
+		for i in skins:
+			var pos := a.skin_positions(i)
+			var out: bool = a.frustum.any(func(p: Plane) -> bool: return pos.all(func(ps: PackedVector3Array) -> bool:
+				return Array(ps).all(func(v: Vector3) -> bool: return p.distance_to(v) > 0.0)))
+			var hides := a.skin_unseen(i)
+			unseen += int(out)
+			hidden += int(hides)
+			wrong += int(hides and not out)
+	a.frustum = []
+	print("%s: %d of %d skinned nodes unseen from 12 cameras, %d hidden" % [name, unseen, 12 * skins.size(), hidden])
+	check(wrong == 0 and hidden > 0 and hidden > 0.1 * unseen, "%s: %d nodes hidden with a vertex in the view" % [name, wrong])
+
+
 func _check_eagles(name: String, a: StageAnim, bound: StageAnim, skinned: int) -> void:
 	var targets := []
 	for mv in a.movers:

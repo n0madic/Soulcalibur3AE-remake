@@ -97,7 +97,8 @@ w8   0x00420401 | 0x00410401 | 0x00010401 | 0x00030401 | 0x00020401   op 1, the 
                                 bits 0..3 = program (0 unlit, 1 lit, 2 lit + highlight, 3 the env pass), bits 5..6 the table
                                 (0 / 1: set A, the rigid packets; 2 / 3: set B, the skinned ones; tables 1 and 3 hold the
                                 back-face culled programs, "Back-face culling" below) [C code + the captured tables]; bit 0x80 adds 6, the
-                                same program without the fog word, always with op 0x0b's mode bit 2 (`root-a4.md` 4.1) [C]
+                                same program without the fog word, in the files always with op 0x0b's mode bit 2 (`root-a4.md` 4.1); the loader sets
+                                it on every draw of a fighter or weapon and clears the packets' FGE: they take no fog (`root-a4.md` 4.2) [C]
 w9   0x00000805                 op 5: the entry's DMA chain follows
 chain u32                       offset of the DMA chain of the entry
 ```
@@ -190,11 +191,8 @@ which Godot's 8-bit vertex colours truncate: the vertex alphas of the tested sec
 the late blends' lie there and lose a fragment of 3 / 128 of its colour] [corrected 2026-12-21:
 "MASK with the `cutoff`", the glb's alphaCutoff, then 2 / 128, which draws the texels at 2 themselves and which a glTF BLEND does
 not hold].  On 75 views of fifteen fighters 942 pixels are left out, none is added and none comes nearer; an alpha-tested texel at 2
-was drawn whole (Lizardman's frill, 0080), a late blend's at 2 / 128 of its colour [C render: rest pose].  Godot's own materials
-(the viewer's `--light=off`) take the same test: a MASK material's alphaCutoff is (above + 1) / 128 = 3 / 128, and a blend with
-`above` draws `StageMips.godot`'s copy, which drops its fragments below that (`FighterLight.unlit`) [corrected 2026-12-21: they
-tested alpha >= 2 / 128, and a blend's test was left out, port]; on 75 views of the fifteen fighters 10,613 pixels change, each
-where a tested draw has a fragment the new test drops and the old one drew [C render: rest pose].  The stages' is in
+was drawn whole (Lizardman's frill, 0080), a late blend's at 2 / 128 of its colour [C render: rest pose].  The glTF material of an alpha-tested
+draw holds the same cutoff, (above + 1) / 128 = 3 / 128 [corrected 2026-12-21: 2 / 128].  The stages' is in
 `stage-geometry.md` 4.1.
 
 **Untextured draws** [C data, 2026-11-27]: 244 draws of the DVD's models (235 body, 9 weapon) point their texture pointer at a GIF tag
@@ -237,18 +235,9 @@ the mip-mapped stage textures took Godot's generated levels at Godot's screen-de
 their base level, port]. The glTF sampler of a stage texture is LINEAR_MIPMAP_LINEAR when it samples levels, LINEAR otherwise
 (the 14 MMIN 1 descriptors included), and so is a fighter's and a weapon's (`sc3_gltf._materials`, their env passes' own textures
 too) [corrected 2026-12-20: every fighter and weapon sampler was LINEAR_MIPMAP_LINEAR whatever TEX1 said, which the shaders above
-do not read but Godot's own materials do, port]: Godot's importer gives a LINEAR sampler's material `texture_filter` LINEAR, the
-base level. The viewer's `--light=off` (Godot's materials, no
-`GammaFrame`) draws every material with the game's levels as `StageMips.godot`: Godot's material in its own modes and
-parameters, its texture read at `gs_lod` (the stage's 670 such materials in the 68 stage and select files,
-`StageShade.bind_unlit`; 0086's +0x2b10, whose levels `FighterLight.unlit` gives itself, `StageMips.apply_ops`), and the billboard
-draws' material reads its level too [corrected 2026-12-20: they read the level Godot picks from the screen derivatives,
-trilinear, and 0086's levels came only with the env passes, port]; its other textures read their base level there, as the
-GS does (their samplers above). Checked: the exported level 1 of stage 0000's descriptors equals the texture Godot
-samples there (`tests/test_stage_mips.gd`), and 0086's (`tests/test_fighter_light.gd`); under `--light=off` the same frames with
-`texture` in place of `textureLod` in those materials equal the frames of Godot's materials (stages 0310 and 0074, 0086 on 0040,
-Abyss's demonstration; 0310 within a level; 0086 with `--env=off` once `unlit`'s `apply_ops` is left out too, its game level 1
-being new there) [C render, 2026-12-20; 0266 is 0086's other voice language (slot + 180, the same model), no glb of its own]; the
+do not read, port]. Checked: the exported level 1 of stage 0000's descriptors equals the texture Godot samples there
+(`tests/test_stage_mips.gd`), and 0086's (`tests/test_fighter_light.gd`) [0266 is 0086's other voice language (slot + 180, the
+same model), no glb of its own]; the
 picked level itself is not compared
 with a game picture [L: the sampling at the level is Godot's bilinear filter, the GS's rounding of the LOD to its fixed point is
 not modelled].
@@ -283,7 +272,7 @@ over 0.25 gives 0.5647, unclamped 0.5625), so the port over-blends the flames as
 does, and Rock's 90 vertices too:
 Godot's import clips COLOR_0's alpha at 1, so the export divides such a material's alphas by 255 / 212 = 1.2028 (a whole number of
 steps, so 1 comes back exactly and 1.2 as 1.198) and names it as `vertex_alpha_scale` in its `extras.sc3_light` entry
-(`sc3_gltf.scale_bright_alphas`), which `FighterLight`, its `--light=off` copies and StageGlow's marks multiply back [corrected
+(`sc3_gltf.scale_bright_alphas`), which `FighterLight` and StageGlow's marks multiply back [corrected
 2026-12-22: "the vertex colours are float"; the fur of 0051 / 0053 / 0055 blended at 1, up to 10 levels off, C render; no other
 fighter, weapon or stage has a vertex alpha above 1, C data]; the GS clamps each channel of the result at 0 .. 255 (COLCLAMP), Godot only at the output [L: the 90 vertices' texels
 over a darker frame stay within it].
@@ -291,21 +280,10 @@ over a darker frame stay within it].
 **Packet colours above 1** (port, 2026-12-21): the packets' colours reach 2.0 (128 = 1), and Godot's import stores COLOR_0 in 8 bits,
 clipped at 1. The export divides the colours of a material that has one above 1 by their maximum, in whole steps of 1 / 255, and
 names it as `colour_scale` in the material's `extras.sc3_light` entry (`sc3_gltf.scale_lit_colours`, the stages' way,
-`stage-geometry.md` 4.2); `FighterLight` multiplies it back in the lit shader and its extra passes, under `--light=off` in
-`StageMips.godot`'s copy, which reads the colours whatever the importer's flag says [corrected 2026-12-21: 10,874 vertices of 81
+`stage-geometry.md` 4.2); `FighterLight` multiplies it back in the lit shader and its extra passes [corrected 2026-12-21: 10,874 vertices of 81
 materials of the 21 fighter files a5/0050 .. 0061, 0099, 0101, 0103 and 0140 .. 0145 drew too dark, C data; Rock's 0051 up to 42
 levels, C render; not compared with a picture of the game]. The env passes read no colour, so the one weapon with such a colour,
 a5/0425, on its env pass alone, stays as it was.
-
-**The env passes and the vertex colours under `--light=off`** (port, 2026-12-22): that mode's frame holds linear values (no
-`GammaFrame`), and the env passes wrote their stored ones into it, so an added sheen came out several times too bright: Rock's
-skin (0051 +0x1b90 / +0x1c10 under the env map +0x2710) looked grey blue. `StageTex` with `linear` takes the frame after the
-opaque draws, blends in the GS's values and hands Godot's blend what gives the decoded result; the fighters', the weapons' and
-the stages' passes alike [C probe: the four blends (Cs, Cs x Ad + Cd, Cd x As, Cd x As + Cs) equal the lit mode's within a level;
-a pass whose base is itself blended takes what lies behind the base for Cd, L]. And `FighterLight.unlit` sets the vertex colour
-flags on every surface that has them but the env passes', decoded from sRGB as the stages' (`stage-geometry.md` 4.1): the importer leaves them off a
-material that is only ever a mesh's first primitive, 164 surfaces of the fighters and 473 of the weapons, 73 of them with colours
-other than white [C data].
 
 **Back-face culling** [C code + the captured tables, 2026-11-28; corrected: "op 1's arg bit 0x40 takes the micro-program from
 the back-face culled table"]: op 1's arg bits 5..6 pick one of four run-time tables (B03 0x391b80, 4 x 12 words, zero in the
@@ -370,7 +348,14 @@ starts the DMA again after it) that begins with ZBUF_1 = 0x010000d2 (the z buffe
 P1's body and P2's body (sections 0), then the stage, which turns ZMSK on for its blended section; a `next` leads to set 1, which
 begins with ZBUF_1 **ZMSK 1** and draws the bodies' sections 1 (P1's, then P2's; section 2 is not drawn by VU1: "Section 2"
 below) [corrected 2026-11-28: "sections 1 / 2"], and a `next` back to set 0's buffer reaches
-the `end` whose address word is 0x12345678. Every blended material of a section 1 (ALPHA 0x44 / 0x48: 40 node draws over the
+the `end` whose address word is 0x12345678. **The frame's three lists** [C code (the same in A10 and B03) + C state, 2026-12-22]: beside
+this list on the VIF1 channel a list of as many pieces goes out on the GIF channel (texture uploads, state, the shadow volumes and
+the shadows' End sprite), its two buffer sets turned with the model list's. A VIF1 piece ends with SIGNAL 2, a GIF piece with 1; the
+handler FUN_0010e528 starts the next piece of both (FUN_0010cb58 / FUN_0010cd50) only when both have come, and after the last pair
+(signals 6 and 5, the bit 4) it sends the effects' ordering table (`DAT_004e4d5c`) as the last list of the frame. In the states
+`s0564_300` and `s0428_300` both lists have 15 pieces in both buffers: set 1's bodies lie in the pairs 10 .. 13, the volumes and End in the
+GIF piece of the pair 14, whose VIF1 piece draws nothing. So End comes after every model draw of the sections 0 and 1 and before
+the table: the shadows darken neither section 2 nor the effects. Every blended material of a section 1 (ALPHA 0x44 / 0x48: 40 node draws over the
 twelve states) is drawn with ZMSK 1, every section-0 draw with ZMSK 0 (Rock's face, ALPHA 0x44, and his two 0x48 passes in states
 404 / 750 included); the materials' ALPHA_1 / TEST_1 travel in the UNPACK payloads the VU kicks [C state]. No state's weapon has a
 section-1 draw (the attract's weapons w = 7 have none), so a weapon's place in set 1 follows from the buffers: before the bodies,
@@ -406,8 +391,9 @@ views, some weapons' twice, one without a pixel of it; under the test at 2 / 128
 agreed within 0.0005). An env pass writes its whole sheet's depth (every one of the DVD's 4,922: TEST_1 0x50000, no alpha test),
 over an alpha-tested surface too: the passes over 0158's 0x2c10 and 0160's and 0162's 0x2810 cover the 426 texels at alpha 2
 that their base's test drops [C data; corrected 2026-12-21: "whose sheet there shows no hole"], so the game's z there is the
-pass's [L: from its TEST_1], and the depth pictures hold it, while the port's lit frame, whose blended env passes write no z,
-holds the depth behind it (0158: 4 .. 11 pixels of a view [C render]; a `TODO:` of `StageTex`). Before, every back face was dropped: 826 pixels of the
+pass's [L: from its TEST_1], and the depth pictures hold it; the port's lit frame too since 2026-12-22 (`StageTex._env_shader`,
+`writes_z`: the 140 triangles of those three; it held the depth behind it, 4 .. 11 pixels of a view of 0158 [C render]). Every other
+section-0 env pass with an add or multiply blend lies on a section-0 base with the same triangles, which has written the same z [C data]. Before, every back face was dropped: 826 pixels of the
 first 45 views had no depth (Ivy's blade segments, Abyss's cape) and 1,005 that of what lies behind (inside Maxi's collar); and
 an alpha-tested layer wrote its whole sheet's, the holes of its texture too: 11 pixels of those views and 645 of the other 40
 (0051, 0083, 0085, 0156, 0158, 0160, 0162, 0182) nearer than the lit frame's or over nothing [C render: rest pose, the port's lit
@@ -419,20 +405,31 @@ which counted materials, the fighters' default weapons' alone among the weapons'
 section-2 lists are not drawn by VU1. The tuple `(5, 0x605)` before them calls FUN_00108800(6): bit 1 sends the draw stream's
 skinning tuple (7) to VU0 (FUN_0010b1c8: the palette's matrices `(array + 0x40 k)` as VIF0 UNPACKs) and bit 2 makes op 1 take
 FUN_001094a0 (the EE programs' table, B03 0x391c28: program 2 -> 0x2099000d, 1 -> 0x1099000c, 3 -> 0x0919000e; op 1's arg bit
-0x20 sets DAT_00391d8c, the back-face test) and op 2 FUN_00109820, which calls the program's draw object (B03 0x391d90[word &
+0x20 sets DAT_00391d8c, the back-face test) and op 2 FUN_00109820 (the modes of the tuple: `stage-geometry.md` 3.2), which calls the program's draw object (B03 0x391d90[word &
 0xffff], object 0xd for program 2, method FUN_0010b288): the packet (op 2's arg = its quad words) is copied to the scratchpad and
 skinned and lit on VU0, and FUN_0010b370 sends each strip triangle (the ADC kick, the strip's parity) as a GIF packet of its own
 (a DMA ref of the bound descriptor's state, then GIF tag PRIM 0x5c: triangle, Gouraud, textured, blended, context 1; ST / RGBAQ
-/ XYZF2) into the **effects' ordering table** by FUN_0010db58: slot min(0.12 z, 1) x DAT_004e4d34 of the triangle's mean depth,
-linked at the slot's head (the last of a slot drawn first); with DAT_00391d8c a triangle whose screen cross product is positive
+/ XYZF2) into the **effects' ordering table** by FUN_0010db58: slot int(min(0.12 k, 1) x 8168), k the mean of the
+three vertices' **1 / w** (their packed Q; the word after it where the first one's Q is 1), 8168 = DAT_004e4d34 = 0x1fea - 2,
+linked at the slot's head: the far triangles draw first, of one slot the last linked (3 m away a slot is about 1 cm of depth)
+[C code; C state: all 3,313 section-2 triangles in the tables of 19 save states lie in that slot, those of one slot at rising
+addresses, the packets being allocated downwards: `draw_records.section2_triangles`; corrected 2026-12-22: "min(0.12 z, 1) ... of
+the triangle's mean depth"]; with DAT_00391d8c a triangle whose screen cross product is positive
 is dropped. Counts: 1,875 op-2 packets in 600 entries of 250 models, all skinned packets, all in section 2; op 1 args 0x42 465,
 0x62 50, 0x41 49, 0x63 / 0x61 / 0x43 12 each (the 74 with bit 0x20 are `culled_program`'s too). In 0764's pair state (P1
 Olcadan, P2 Hwang) the picture frame's ordering table holds Hwang's triangles of descriptors 0x1e80 / 0x1f00 / 0x2700 (his hair
 strands and headband tails; ALPHA_1 0x44, TEST_1 0x5002d / 0x50000), whose alpha writes are 0764's spot (`stage-geometry.md`
 3.1). **Port**: the export makes primitives of the op-2 packets (`a5_parse.Model`, 8 / 1 / 1 packets of Hwang's three textures,
 `tools/test_a5_parse.py`) and `FighterLight` draws section 2 at the ordering table's priority (`TABLE_PRIORITY`, with the
-effects), blended without depth writes. TODO: the game sorts every triangle by its own depth; Godot sorts the layer's surface as
-a whole.  Their As falls below 1 on draws 25 (texel alphas 0 .. 0x80), 34 / 37 / 39 (vertex alphas
+effects), blended without depth writes; `TableSort` (`remake/engine/table_sort.gd`) puts each surface's triangles into the
+table's order before every frame, its key 1 / the w of the triangle's centroid, and stacks the model's surfaces by the mean slot
+of their triangles; section 2 takes no shadow (`FighterLight.shader`'s `table`: the table goes out after End, "The frame's three
+lists" above) [corrected 2026-12-22: it was darkened under the shadow mask as section 1; C picture: on the states `s0014_300` / `s0014_900`
+all 57 fighter pixels in view that this changes come nearer the game's, 41.7 -> 19.0 levels off on average, a flash lying over them]. The stages' three section-2 nodes that draw (0564's
+ropes) run the same way (`stage-geometry.md` 2.1). The triangles of two surfaces do not interleave, nor do they with the effects' sprites. Against a render that
+draws every triangle on its own in the table's order (126 fighters at rest, six views each, 640 x 448) 35,858 pixels differed
+by more than 2 levels in the strips' order, 1,466 with the triangles sorted, and stacking the surfaces takes the worst model
+(0045) from 455 to 172 [C render, the port's own reference].  Their As falls below 1 on draws 25 (texel alphas 0 .. 0x80), 34 / 37 / 39 (vertex alphas
 0 .. 128) and 0176's draw 12 [C data, 2026-11-28; corrected: "Rock's face textures are all alpha 0x80"].  **What lies under
 such a fragment** where no fighter was drawn before it: set 0 is drawn before the stage, and the battle's render context
 clears nothing at the frame's start: its begin `FUN_0012a488` fills the viewport through `FUN_0013cf28` only with its flags
@@ -484,14 +481,14 @@ There are **two kinds**, distinguished by the first VIF codes:
 
 ```
 VIF   STCYCL cl=1 wl=1 | UNPACK V4-32 num=N addr=0x8000 (FLG=1: add TOPS)
-qw    GIFtag: NLOOP = output vertices, EOP, PRE=1, PRIM=0x303e4000 -> prim 0x7c (tri-strip, Gouraud, textured, fog, alpha), NREG=3, REGS=0x412 (ST, RGBAQ, XYZ2)
+qw    GIFtag: NLOOP = output vertices, EOP, PRE=1, PRIM=0x303e4000 -> prim 0x7c (tri-strip, Gouraud, textured, fog, alpha; the loader clears the fog bit, `root-a4.md` 4.2), NREG=3, REGS=0x412 (ST, RGBAQ, XYZ2)
 then, per output vertex, a variable number of quadwords (the N-1 data quadwords are consumed exactly: 218/218 packets of 0008, all 76,516 in the archive):
   1..k x { qw: x, y, z, WEIGHT (f32)         w * (vertex position in the local space of ONE influencing bone), w = its weight
            qw: nx, ny, nz, u32 FLAGS }        normal also pre-multiplied by w;        FLAGS bit 15 = last influence of this vertex; (FLAGS & 0x7fff) >> 2 = slot in the node's palette (0..27)
   qw: u, v, 1.0, u32 ADC (0|1)               texture coordinate; ADC = 1: this vertex does not kick a triangle (strip start)
   qw: r, g, b, a as float (128.0 = 1.0)      vertex colour
 ```
-* **World position** = `sum_i ( R[bone_i] * p_i + w_i * t[bone_i] )` and normal = `normalize(sum_i R[bone_i] * n_i)` with `bone_i = palette[slot_i]`, `M = (R | t)` the (animated)
+* **World position** = `sum_i ( R[bone_i] * p_i + w_i * t[bone_i] )` and normal = `sum_i R[bone_i] * n_i`, as it is (5.4 "The lit normal"), with `bone_i = palette[slot_i]`, `M = (R | t)` the (animated)
   bone world matrix: **the weight is baked into the stored position and normal** [C: after dividing by `w_i` all influences of a vertex are one rigid
   point set per bone pair, Kabsch error < 3e-7 m over 207 bone pairs of 0008; without the division the median error is 13 mm; |n| grows with w].
   (Corrected 2026-10: the parser used `sum w_i * (M p_i)`, i.e. the weight twice.) 1 influence
@@ -527,15 +524,20 @@ grip), `buki_2` = scabbard or the second weapon of a pair (renders in `docs/samp
 
 **Modifier programs of the rigid nodes [C code, C data; 2026-12-20]**: the optional `(0x13, ptr)` of the sub-record is the modifier
 program of the stage nodes (`stage-geometry.md` 3.2 "Modifier program": FUN_00106af8, at the same address in B03, runs it on the node's
-current matrix before its draw list). 127 rigid draws of the a5 models have one (`a5_parse.node_record` / `modifier_program`, none on a
-skinned draw), in four shapes:
+current matrix before its draw list). 170 draws of the a5 models lie under one (`a5_parse.node_record`, `node_programs`; 43 of them
+skinned [corrected 2026-12-22: "none on a skinned draw"]), in four shapes. A channel `k` is one of the model's **own animation
+records**: its transform stream's `(0x12, anim)` tuple, which FUN_00104300 runs through FUN_00105ae0 into the frame's channel arrays
+before the nodes, as a stage's (`stage-geometry.md` 3.2; `a5_parse.model_anim`) [C code + data + state, 2026-12-22]:
 
 | program | draws | files | in the remake |
 |---|---:|---|---|
 | `(0xc0)` | 48 | Inferno 0104 (10, on bones 3 / 6 / 10 / 14 / 18), Abyss 0170 / 0171 / 0173 (2 each) and 0172 (1), their other-language copies 0350..0353, Night Terror's wings 0593 / 0595 / 0597 (8 each) | ported |
-| `(3, ptr) (0xc0)` | 24 | Night Terror's wings 0592 / 0594 / 0596 (8 each) | the billboard ported; the weight `min= *ptr` not (the word the pointer names is 1.0 in the file [L]) |
-| `(0x41, k)` | 48 | 0086, 0088, 0090, 0266, 0268, 0270 | not ported (the matrix channel `k`'s source is not known) |
-| `(3, k)` | 7 | 0573, 0584..0589 | not ported (the weight channel `k`'s source is not known) |
+| `(3, ptr)`, 24 of them with `(0xc0)` | 36 | Night Terror's wings 0592 .. 0597 | the billboard ported; the weight `min= *ptr` is 1: the word (file +0x100, 1.0) is entry 1 of the file's table +0x44, which only command 4050 writes, and no script but Lizardman's calls it (`motion-commands.md` 4050) [C code + data] |
+| `(0x41, k)` | 48 | Yoshimitsu's gears: 0086, 0088, 0090 and their other-language copies 0266, 0268, 0270 | ported: record type 4 on the channels 0 .. 3, a turn about the node's y by 0.35 / 0.3 / -0.3 / -0.4 a second; the export draws such a part on a joint of its own under the bone (`sc3_gltf.spin_joints`, `extras.sc3_spin`) and `FighterRig` turns it every drawn frame |
+| `(3, k)` | 38 | 0098, 0100, 0102 and 0278, 0280, 0282 (4 each), the weapons 0573 and 0584 .. 0589 (1 each); Ivy's weapons 0440 .. 0442, 0445, 0447 (7) | ported: record type 6, the flicker max(0, a sin(10 t) + 1 + b sin(t)) (a, b = 0.1, 0.1 for the fighters, 0.2, 0 for the weapons), scales the draws' vertex alphas (`extras.sc3_light` `flicker`, `FighterLight.step_flicker`); Ivy's is type 0xd, the fade under the instance flags 0x16, 1 while they are clear, left out |
+
+[Corrected 2026-12-22: the channels' "source is not known"; the gears stood still and the layers were drawn at the weight 1. The angles
+and times of the save states' loaded models move so.]
 
 Op 0xc0 is the stages' **billboard**: rows 0..2 of the node's matrix := (x, y, z) with z = normalize(camera - node position), x =
 normalize(camera up x z), y = z x x (camera up = column 1 of the view matrix); the translation, the bone's position, stays and the bone's
@@ -546,10 +548,7 @@ remake (corrected 2026-12-20; the exporter had read the node like any other and 
 him along his arm and turned with his chest): `tools/sc3_gltf.py` `billboard_packet` puts every vertex of such a draw at its bone's origin with its own position in the
 glTF TEXCOORD_2 / TEXCOORD_3 (Godot's CUSTOM0), the material's `billboard` (`extras.sc3_light`) has the vertex shader place it under
 the basis of the camera that draws it (`FighterLight.BILLBOARD_GLSL`, StageGlow's alpha passes too; the CPU form of the basis is
-`StageAnim.billboard_basis`), and the instance's cull margin reaches its farthest vertex. The viewer's `--light=off` (Godot's
-materials, which run no vertex code) gives these draws an unshaded material of their own with the same vertex placement, its
-texture decoded like those materials' and read at the GS's level (the base level of TEX1 0x61), and its sheet moving with its op-8
-UV animation (`FighterLight.unlit_billboard`). `tests/render_state.gd` leaves them out of its side pictures: every one adds or
+`StageAnim.billboard_basis`), and the instance's cull margin reaches its farthest vertex. `tests/render_state.gd` leaves them out of its side pictures: every one adds or
 subtracts its colour on the pixel behind it (Cd + Cs x As, Cd - Cs x As), which shows the surface behind, so that surface's
 fighter owns the pixel (`_flat`; their whole sheets in the side's colour took fighter 0008's pixels behind Abyss's aura, 811 ..
 2,823 of them in three views, and gave Inferno and Night Terror the flames over the empty frame [C render: rest pose, Abyss in
@@ -575,17 +574,19 @@ aura 1 .. 19, behind fighter 0009's sub layer 2 .. 9; fighter 0086's add env pas
 and their pixels over the empty frame (Night Terror's 460 .. 564, Inferno's 149 .. 310), which the port pictures' alpha already
 kept out of the comparison [C render: rest pose, five fighters in front of 0008 in three views, no fighter pixel added; not
 on a save state]. The alpha-tested and alpha-blended layers (every one of the fighters' and weapons' bound to its lit shader in
-an instance of its own) take the pixels their draw covers (`_side_layer`: a copy of the lit shader in the side's colour, its
-alpha 1 where the draw's As, the texel's alpha x the op's `alpha_scale` x the vertex alpha, reaches 64 / 128 (`BLEND_CUT`) or
-its texel passes the alpha test and 0 elsewhere, in the lit draw's pass, order and depth): drawn as whole sheets they took the
+an instance of its own) take the pixels their draw covers (`_side_layer`: a copy of the lit shader in the side's colour, blended
+with the draw's own As, the texel's alpha x the op's `alpha_scale` x the vertex alpha, or its texel's alpha test, in the lit draw's
+pass, order and depth; `_owners` then gives each drawn pixel whole to the side, or the stage, that makes 64 / 128 of it or more,
+`BLEND_CUT`): drawn as whole sheets they took the
 pixels of fighter 0008 behind their transparent texels (the hair cards' and the cloth's edges: up to 122 pixels of a view
 behind fighters 0008, 0009, 0044 and 0086; behind 0008's own cards Abyss's parts that reach behind it, 13 .. 29) and gave the
 fighters their sheets over the empty frame (Night Terror's wing edge, 969 pixels of a three-quarter view; 0008's own, 0 .. 106
 of a view). Drawn alone, each layer takes the pixels where its lit draw
 leaves an alpha of 64 / 128 or more: the alpha-tested `body_tex_4210` of 0008 exactly, Night Terror's section-0 blends within
 17 pixels (their faint fragments write z and hide what lies behind them, the copy's too; a copy that discarded them took 342
-more pixels of `body_tex_1510`), but where faint fragments of one late layer overlap the lit frame adds their alpha past the
-cut (0009's `body_tex_2480` 126 pixels, 0008's `body_tex_3380` 296, a front view; a `TODO:`). The copies draw both faces as
+more pixels of `body_tex_1510`), and faint fragments of one late layer over each other add up as in the lit frame (corrected
+2026-12-22: each was cut on its own, so 126 pixels of 0009's `body_tex_2480` and 296 of 0008's `body_tex_3380` in a front view
+had no side). The copies draw both faces as
 the lit shader does: 0 .. 13 back-face pixels of a view, which the culled side material left out, are a fighter's now, and 5 ..
 21 of them lay in front of the other fighter's (none of either with the copies culled). The side colour's own material
 drops the faces each surface's own material drops (`_cull_of` of what it draws: the lit shader draws both sides of a surface
@@ -601,8 +602,10 @@ the culled material missed 6,690 of 2.4 million, and their lit pictures come bac
 meshes are the fighters' and take back their own materials; not on a save state]. Night Terror's wing sheet (`weapon_tex_610`,
 As about 0.97) stays his; its pixels lie below the port pictures' alpha 255 [C render: rest pose, eight fighters in front of
 0008 in three views at the render's supersampling, and every such layer of four fighters alone; not on a save state]. The
-multiplying env passes still draw their whole sheets (up to 4 of Night Terror's pixels of a view; a `TODO:`), and the floors of
-`SC3_STATE_RENDER` were measured on the sheets. Its depth pictures drop the same faces and test the same texels' alpha (2.2
+multiplying env passes are left out like the adding ones (corrected 2026-12-22: they drew whole sheets, up to 4 of Night Terror's
+pixels of a view), and the stage in front of the fighters shows the faces the game draws, both sides but the back faces of a
+culled program's draws (corrected 2026-12-22: its side material culled every back face, and the fighter behind 0442's pillar
+counted as seen); the floors of `SC3_STATE_RENDER` are measured again on them (`motion-commands.md` 5). Its depth pictures drop the same faces and test the same texels' alpha (2.2
 "Draw sections"). It leaves
 the billboards out of its depth pictures with every other draw of sections 1 / 2: they write no z (2.2 "Draw sections")
 [corrected 2026-12-20: "Not drawn: the flat and depth pictures of `tests/render_state.gd`"; corrected 2026-12-20: "The side
@@ -753,6 +756,23 @@ median 5e-8 m, **all 168 < 1 mm (max 0.4 mm, 0054)**; 0008 (Mitsurugi): 6e-8 m.
 the skin does not constrain (twist of thin hair/belt chains, bones without vertices) took that arbitrary frame: residual up to 4.1 cm (0165/0167/0169)
 and the bind skeleton disagreed with the engine rest by 90/180 deg on 20 bones of 0008, which broke the helper rules.)
 
+**The lit normal** [C code + picture, 2026-12-22; corrected: "`normalize(sum_i R[bone_i] * n_i)`"]: the skinned micro-programs (set B
+of 2.2: the diffuse and specular dot products of 182 / 442 .., the sphere map of 840) take `n = sum_i R[bone_i] * n_i` as it is; the
+whole set holds no reciprocal square root. So a bent joint is lit by a shorter normal (two bones 90 degrees apart, half each:
+0.71), and a scaled bone by a longer one: Night Terror's wings, whose weapon is drawn at the scale 1.15, are 15 % brighter than a
+unit normal makes them, which was what the state `s0298_900` had left open (`motion-commands.md` 5 "Results": 8 / 5 / 3 levels -> 3 / 3 / 3).
+A rigid part's normal is turned by its node's rows, each normalised (FUN_001023a8), so its length stays 1.
+The port: Godot skins in a compute pass that normalises, so the skinned glb meshes carry the bind normal and the influences as
+custom channels (`sc3_gltf.skin_channels`: TEXCOORD_2 .. 7 = CUSTOM0 .. CUSTOM2) and `engine/skin_normals.gd` hands the
+skeleton's bone matrices to the shaders (`FighterLight`, the env passes); `tests/test_skin_normals.gd`, `tests/render_skin_normals.gd`
+(with a display).
+
+**Normals of no number** [C data; C picture, `s0428_300`, 2026-12-22]: 27 CHAR files (0050 .. 0055, 0069 / 71 / 73, 0110 / 112 / 114,
+0117 / 119 / 121, 0140 / 142 / 144, 0147 / 149 / 151, 0182 .. 0187) and 6 WEAP files (0440 .. 0444, 0447) hold vertices whose normal is
+0xffc00000 three times. A word of exponent 255 is an ordinary number to the VU, a huge one of its sign, so the lit colour saturates or
+goes to 0 with the sign of the dot product; the export writes +-1e15 (`a5_parse.vu_numbers`) and keeps such a normal out of the sums
+that would lose it [corrected, port: they reached Godot as NaN].
+
 ### 5.5 Weapon bones [C]
 
 A WEAP blob's kind-1 bones `buki_1`..`buki_9` carry their fighter slot in the index byte (+0x3e = 21..29); FUN_0014c730 copies them into the
@@ -779,8 +799,13 @@ index + 3 [C: Raphael 0119, highest index 156: `KEN1__SWING` (WEAP 1) = bone 158
 index 198: `ctx+0x18` = 201 in RAM], i.e. right after the highest CHAR index (not after the CHAR table length); the parent byte is remapped through the same table, so a weapon spring
 hangs from `buki_N` (fighter slot 21..29) or from another weapon spring. FUN_0014c730 then copies the records into the fighter's bone
 table (kind < 4 into their slots, the others after the character bones `0x56 + n`, name-matched first) and remaps parents, links and
-colliders. **The weapon's bind pose is its bone-table rest** `parent * (E | t)` (`a5.bind_world`): skin residual <= 8e-8 m in all 9 distinct
-skinned weapons, and every skinned vertex lies in the subtree of one kind-1 bone.
+colliders. **The weapon's bind pose is its bone-table rest** `parent * (E | t)` (`a5.bind_world`): skin residual <= 8e-8 m on the
+skinned weapons but Night Terror's wings (0592 .. 0597) and the seven of group 22 (0544 .. 0549, 0551), and every skinned vertex lies in the subtree of one kind-1 bone. The wings'
+skin was authored in another pose, bent at buki_3 / 4 / 6 / 7: `a5.weapon_bind` recovers it from the influences as the fighters' (5.4)
+where the table's rest leaves them apart (2.33 m -> 2.7e-7 m). Group 22's four-part weapons join their bars with a small skinned
+prism of 20 vertices whose pose has buki_4 (0545 and 0551: buki_2 too) elsewhere than the table (0.72 m -> 0) [C data; C picture for
+the wings, 2026-12-22: the stage behind them on state `s0028_300` 5.51 -> 2.83 levels off; corrected: "in all 9 distinct skinned
+weapons", which drew the wings and the prisms torn at those joints].
 Export (`sc3_gltf.weapon_gltf`, 5.9): every weapon bone is a joint node below its WEAP parent (by name) at its rest `(E | t)`; rigid
 parts hang below the node of the bone they are drawn with, the skinned part is `<name>_skinned` on a skin of the weapon's own bones (bind = the
 weapon's bone-table rest).  The engine's indices (highest CHAR index + 1 + WEAP index) are added when a fighter takes the weapon
@@ -984,7 +1009,8 @@ turns).
   0.777, 1 with the flag above).  Update (FUN_001ed7e8, Para and Ring): `phase += f (1 + jitter (2 r - 1))`;
   `el = el0 + 2/3 (sin e0 a0 + sin e1 a1 / 2)`, `az` likewise, `s = 2/3 (|sin| sin s0 a + |sin| sin s1 a / 2)` (sin in turns); `s + 1`
   unless `s < 0` and `r < calm` (then 0); `m = strength * s`, shaped `pow(m - 1, 1.2247) + 1` from 2, `m (1 + sin(m / 8 + 3/4))` below;
-  output `+0x70 = lerp(+0x70, Ry(az) Rx(el) (0, 0, m / 600), 0.765)`.  Force: Para = output; Ring = output * 0.25 * the fighter's
+  output `+0x70 = lerp(+0x70, Ry(az) Rx(el) (0, 0, m / 600), 0.765)`.  The root keeps the sum at its default point (0, 64, 0) as `DAT_0055b720` (FUN_001f0160), the wind of the stage's own springs
+  (`stage-geometry.md` 3.2 "Springs"; `StageWind.far`) [C code].  Force: Para = output; Ring = output * 0.25 * the fighter's
   **ring-edge level** (`DAT_00425d98[side]`, 0..3; 0 for the default point and while no collision table is loaded: FUN_001bca48
   returns the table's loaded flag DAT_00425b59, so 0 in the views without a stage table, the select's included): FUN_001bcbf0 sets it every frame from the collision polygon under the fighter, nibble 24..27 of its first
   vertex's attribute word (15 = keep the level; `stage-geometry.md` 6), which marks concentric bands 1 / 2 / 3 at the ring edge;
@@ -1259,8 +1285,8 @@ different kind-1 roots (12,423 vertices in the 233 files), so a weapon's skin do
   body-relative rest of `te_r` / `te_l` (translation `t`, quaternion `q`), `scale` = the weapon scale above, `base` = the number the engine
   gives the weapon's first non-kind-1 bone (highest CHAR index + 1, `sc3_gltf.engine_base`).
 * `weapons/weapon_NNNN.glb` (one per WEAP slot, 233 files; the four old-magic packages 590 / 591 / 598 / 599 have none): the bones as nodes in the
-  weapon's bind pose (`a5.bind_world`), the rigid parts `weapon_<bone>` below their bones, `<name>_skinned` (vertices in that bind pose, inverse
-  binds = the inverse bone-table rests) and `extras.sc3_weapon`: `bones` (parents first: `name`, WEAP index `i`, `parent`, local rest `t` / `q`, `slot` 21..29 for
+  weapon's bind pose (`a5.weapon_bind`, 5.5), the rigid parts `weapon_<bone>` below their bones, `<name>_skinned` (vertices in that bind pose, inverse
+  binds = that pose's inverses) and `extras.sc3_weapon`: `bones` (parents first: `name`, WEAP index `i`, `parent`, local rest `t` / `q`, `slot` 21..29 for
   a kind-1 bone), `rigid` ({node: bone}), `skinned`, `swing` (springs, colliders and kind-1 `joints` as in `extras.sc3_swing`, `bone` /
   `parent_bone` = WEAP indices, `weapon: true` on the records), `mech`, `hit_shapes` (base64), `sound` (the SE bank), `ik_mode` (the kind-1 count,
   the hand IK runs for 1), `env`, `light` (the materials' env passes and light constants, as `sc3_env` / `sc3_light` of the body), `glare`
@@ -1349,7 +1375,9 @@ by the task GlareMan (vtable 0x4b5078: init FUN_002945f8 -> parse FUN_002952c8, 
 * **The flash** (task 0x4b52d0, FUN_00298820 / update FUN_00298a80): one sprite at the glint, colour (1, 1, 1, 1), size 0.2 x 0.2
   (`+0x38` 0.15 its depth bias, `+0x3c` = the part's `+0xec`, its angle in turns: the draw turns the corners by its sine and
   cosine, `FUN_00100ae0` [C code, 2026-11-27; earlier H]), life 60: each frame the size shrinks by 0.2 / fps and the alpha is
-  life x 0.3 / fps; at 0 (or at a zero position) it dies and clears the part's `+0xe0`.
+  life x 0.3 / fps; at 0 (or at a zero position) it dies and clears the part's `+0xe0`. A new flash runs in its own frame
+  already: 59 left, size 0.19667 and alpha 0.3 at that frame's end [C capture glare_select3, 2026-12-22; corrected: the port ran it
+  first on the next frame].
 * **Drawing**: the strips are draw type 9 (task `+0xc`, FUN_00113388: triangle lists, each block's quads as triangle strips, Gouraud,
   textured), the flash type 5 (FUN_00110d30, one sprite), both ALPHA 0x48 (Cs x As + Cd, additive) with the texture set of a2/0006
   (0x42ef80, `formats/root-a2.md`): descriptor 1 (the soft oval) for the strips, descriptor 0 (the star) for the flash. Both set
@@ -1441,7 +1469,11 @@ by the task GlareMan (vtable 0x4b5078: init FUN_002945f8 -> parse FUN_002952c8, 
   brightness, factors, fade, local arc, length rate), tip, vertex positions and alphas within 2e-5 / 1e-4: glare_select1 (380 pairs:
   Zasalamel's type 1, Yun-seong's type 0 and three of Nightmare's set) and glare_select2 (506 pairs: Nightmare's type 3, Voldo's) all
   equal. The previews draw the CHAR file's costume weapon (568 / 536 / 480 for the captured costumes), not the weapon word `+0x235a`,
-  which read 7 after an attract bout; the test builds the glare from `Roster.costume_of`.
+  which read 7 after an attract bout; the test builds the glare from `Roster.costume_of`. glare_select3 (2026-12-22, two previews at
+  once, one of them turning; 6472 pairs: fighter 5's two sets, the types 0, 1 and 3 again, 114 pairs of flashes with their life,
+  alpha, size, turn and place, one in the frame that made it) equal too, after the polls taken inside a frame's update and 66 vertex blocks are left out: while the
+  select loads the next preview the heap closes its gaps, the blocks' `+0x94` step down and the move writes the old contents over
+  what the parts wrote in that frame.
 
 ## 6. Textures [C]
 

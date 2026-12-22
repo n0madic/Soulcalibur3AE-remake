@@ -73,10 +73,7 @@ func _compositor() -> void:
 
 ## Every spatial / sky shader of the port writes the frame buffer's values: no texture decoded (source_color), no colour
 ## decoded or encoded in the shader; and no Godot material outside the viewer's debug ruler (its 0 / 1 colours decode to
-## themselves).  The exceptions are the two shaders of the viewer's --light=off alone, whose camera has no GammaFrame:
-## FighterLight.UNLIT_BILLBOARD_SHADER (the billboard draws' material) and StageMips.GODOT_SHADER (Godot's material at the GS's
-## mip level: the stage's and the fighters' mip-mapped materials); they decode their texture as the Godot materials they are
-## drawn with.  StageTex.LINEAR_GLSL, which converts the env passes' result, goes into the --light=off shaders alone (test_stage_tex.gd).
+## themselves).  Regression: --light=off drew two shaders of linear values, whose blends were not the GS's.
 func _shaders() -> void:
 	var count := 0
 	for dir in DIRS:
@@ -88,22 +85,12 @@ func _shaders() -> void:
 				if not SHADER_KINDS.any(func(k: String) -> bool: return code.contains(k)):
 					continue
 				count += 1
-				if code in [FighterLight.UNLIT_BILLBOARD_SHADER, StageMips.GODOT_SHADER]:   # --light=off alone, whose camera
-					continue                     # has no GammaFrame (viewer.gd): linear values, as Godot's materials there
 				check(not code.contains("source_color"), "%s: a shader decodes a texture or colour (source_color)" % f)
 				check(not code.contains("srgb_to_linear") and not code.contains("linear_to_srgb"),
 						"%s: a shader converts its colour" % f)
 			if dir != "res://viewer":
 				check(not text.contains("StandardMaterial3D.new()"), "%s: a Godot material (linear values)" % f)
 	check(count >= 14, "the shaders scanned (%d)" % count)
-	# the exempt ones decode as Godot's materials (texture and colour; the vertex colour on BaseMaterial3D's curve where the
-	# material says sRGB), the lit ones in their place nothing
-	for code: String in [FighterLight.UNLIT_BILLBOARD_SHADER, StageMips.GODOT_SHADER]:
-		check(code.contains("sampler2D tex : source_color") and code.contains("vec4 albedo : source_color"),
-				"a --light=off shader decodes its texture and colour as Godot's materials")
-	var g := StageMips.GODOT_SHADER
-	check(g.contains("pow((COLOR.rgb + vec3(0.055)) * (1.0 / (1.0 + 0.055)), vec3(2.4))") and g.contains("COLOR.rgb * (1.0 / 12.92)")
-			and g.contains("lessThan(COLOR.rgb, vec3(0.04045))"), "GODOT_SHADER: BaseMaterial3D's sRGB vertex colour")
 	check(not FighterLight.SHADER.contains("source_color") and not StageShade.SHADER.contains("source_color"),
 			"the lit shaders decode nothing")
 

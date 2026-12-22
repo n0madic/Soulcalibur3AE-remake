@@ -131,7 +131,16 @@ render_mode unshaded, blend_premul_alpha, depth_draw_never, cull_disabled;
 uniform sampler2D tex : filter_linear;
 uniform vec2 src = vec2(0.0, 1.0);
 uniform vec2 dst = vec2(1.0, 0.0);
+varying float lost;
+GS_DEPTH_FUNCS
+void vertex() {
+	vec4 view = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	lost = gs_lost(PROJECTION_MATRIX, view.xyz, vec2(0.0)) ? 1.0 : 0.0;
+}
 void fragment() {
+	if (lost > 0.0) {
+		discard;                                  // a triangle with a vertex off the GS's coordinates
+	}
 	vec4 t = texture(tex, UV);
 	float a_s = t.a * COLOR.a * 2.0;
 	ALBEDO = t.rgb * COLOR.rgb * (src.x + src.y * a_s);
@@ -729,7 +738,7 @@ func draw(parent: Node, sprites: Dictionary, palettes: Dictionary) -> void:
 	if mesh == null:
 		var mat := ShaderMaterial.new()
 		var sh := Shader.new()
-		sh.code = SHADER
+		sh.code = GsDepth.with_funcs(SHADER)
 		mat.shader = sh
 		mat.render_priority = StageFx.EFFECT_PRIORITY            # after the stage's blended layers
 		mesh = MeshInstance3D.new()

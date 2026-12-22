@@ -64,6 +64,7 @@ from legend_capture import FRAMES as VSYNC, SCENE as SCENE_WORD  # noqa: E402  (
 
 log = logging.getLogger('glow_capture')
 
+PICTURE_TOP = 248                       # the 16-bit picture's brightest value (5 bits a channel)
 GS_LOCAL = 425                          # GS.bin: the local memory starts at this byte (docs/05 3 "Shadows", the saved mask)
 GS_BYTES = 4 * 1024 * 1024
 PAGE_BLOCKS = 32                        # a frame page (FBP unit, 2048 words) holds 32 blocks (TBP unit, 64 words)
@@ -684,7 +685,7 @@ def compare(glow: str, flat: str, slot: int, a4dir: str, png: str | None = None,
     """The game's glow against the packet's model: `flat` (pass 5's FIX patched to 0, so the scene alone) run through `run`
     gives the picture `glow` shows (the same frame of the same start).  Both pictures are the displayed 16-bit buffer
     (`to_picture`), so the model runs on the scene behind the flat picture (`scene_estimate`) and the added colours are compared
-    on 8 x 8 block means (game: glow - flat, model: run(scene) - scene), away from the boxes `exclude` ([x0, y0, x1, y1]: the 2D
+    on 8 x 8 block means (game: glow - flat, model: run(scene) - scene, both sides capped at the picture's PICTURE_TOP), away from the boxes `exclude` ([x0, y0, x1, y1]: the 2D
     layers drawn after the glow).  `mask`: the port's glow mask (`mask_alpha`) for a glow with an AREF; `alpha`: instead
     the scene alpha the game wrote, the scene buffer of that state (`state_alpha`: a title pair's <out>_prev.p2s drew the frame
     the pictures show); `title`: a title pair (its counters are vsyncs, `clock`); `spots`: frame points (x, y) whose 8 x 8
@@ -698,7 +699,8 @@ def compare(glow: str, flat: str, slot: int, a4dir: str, png: str | None = None,
     sa = state_alpha(alpha) if alpha else mask_alpha(mask, b.shape[:2])
     model = run(np.concatenate([est, sa[..., None]], axis=-1), cfg, tint)['scene'][..., :3]
     keep = keep_mask(b.shape[:2], exclude)
-    dg, dm = (a - b).astype(np.float64), (model - est).astype(np.float64)
+    dg = (a - b).astype(np.float64)
+    dm = (np.minimum(model, PICTURE_TOP) - np.minimum(est, PICTURE_TOP)).astype(np.float64)   # the picture shows no more
     kb = blocks(keep[..., None].astype(np.float64))[..., 0] == 1.0
     bg, bm = blocks(dg)[kb], blocks(dm)[kb]
     err = np.abs(bg - bm).max(axis=-1)
