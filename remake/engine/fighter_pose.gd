@@ -253,8 +253,6 @@ static func mute_locals(lib: AnimationLibrary) -> void:
 				a.track_set_enabled(i, false)
 
 
-## The root slot's translation of a clip at `frames` (FUN_001c8718's sample before the axis scales): the clip's root_motion
-## position track (root motion, MotionVM.root_sample).
 ## A glb loaded at run time (GLTFDocument) with the clips' keys as stored (BAKE_FPS, no track removal); null on failure.
 static func load_glb(path: String) -> Node:
 	var doc := GLTFDocument.new()
@@ -262,27 +260,6 @@ static func load_glb(path: String) -> Node:
 	if doc.append_from_file(path, state) != OK:
 		return null
 	return doc.generate_scene(state, BAKE_FPS, false, KEEP_IMMUTABLE)
-
-
-static func root_at(a: Animation, frames: float) -> Vector3:
-	if a == null:
-		return Vector3.ZERO
-	for i in a.get_track_count():
-		if a.track_get_type(i) == Animation.TYPE_POSITION_3D and str(a.track_get_path(i)).ends_with("root_motion"):
-			return a.position_track_interpolate(i, clampf(frames / FPS, 0.0, a.length))
-	return Vector3.ZERO
-
-
-## The root slot's sampled yaw in turns at `frames` (the yaw short of channel type 0x13, `root_motion`'s rotation about +Y),
-## NAN when the clip does not store the root slot.
-static func root_yaw_at(a: Animation, frames: float) -> float:
-	if a == null:
-		return NAN
-	for i in a.get_track_count():
-		if a.track_get_type(i) == Animation.TYPE_ROTATION_3D and str(a.track_get_path(i)).ends_with("root_motion"):
-			var q := a.rotation_track_interpolate(i, clampf(frames / FPS, 0.0, a.length))
-			return 2.0 * atan2(q.y, q.w) / TAU
-	return NAN
 
 
 ## Pose the skeleton from the layers; returns false when no layer has a clip the libraries hold.

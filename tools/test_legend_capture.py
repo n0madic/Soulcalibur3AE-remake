@@ -244,5 +244,22 @@ class Connect(unittest.TestCase):
             L.connect(tries=3)
 
 
+class EndsTest(unittest.TestCase):
+    """How the driver ends the battles (`--ends`)."""
+
+    def test_the_names_take_turns(self):
+        self.assertEqual([L.end_of(b, ('ring', 'hurt')) for b in (1, 2, 3)], ['ring', 'hurt', 'ring'])
+
+    def test_what_a_poll_writes(self):
+        life = [f + L.F_LIFE for f in L.FIGHTERS]
+        full, hurt = L.float_word(L.FULL_LIFE), L.float_word(L.HURT_LIFE)
+        self.assertEqual(L.fight_writes('perfect', 2, False, False, True, 0), [(life[0], full)])
+        self.assertEqual(L.fight_writes('perfect', 2, True, False, True, 0), [(life[1], L.ONE), (life[0], full)])
+        self.assertEqual(L.fight_writes('perfect', 3, True, True, True, 0), [])
+        self.assertEqual(L.fight_writes('hurt', 2, True, True, False, 0), [(life[0], hurt)])
+        self.assertEqual(L.fight_writes('time', 2, True, False, True, 0), [(life[0], full)])
+        self.assertEqual(L.fight_writes('ring', 3, True, False, True, 0x00030201), [(L.FIGHTERS[1] + 0x23a0, 0x01030201)])
+
+
 if __name__ == '__main__':
     unittest.main()

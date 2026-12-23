@@ -382,6 +382,24 @@ clips' `<bone>_local` tracks and a chained joint's from the two joints' body-rel
 in the median (an [L] until then; regression `_chain_blend`). Both re-express each layer's local in the table parent's frame
 first (2.2).
 
+**The root in the game's arithmetic** [C code + capture, 2026-12-23; B03 0x1c39a0]. The channel holds shorts: a clip's stored frame k is
+three translation shorts and a yaw short, every 1, 2 or 4 frames (header flags 4 / 8). At time t the evaluator takes the key at or
+before t / step and the next one (FUN_001c3790; the last key alone), then
+* the translation: the two keys' lerp on the shorts, p - p w + q w (FUN_00103050, VU0), times the unit 0x3a83126e or 0x3883126e
+  (FUN_00102ed0), turned about y by the quaternion of base + layer `+0x98` (FUN_00100438 on the axis (0, 1, 0), FUN_00102fb0);
+* the yaw: base + q w + p (1 - w) on the FPU, p moved by a turn when the keys lie more than half a turn apart, then wrapped.
+Root motion (FUN_001df050) takes each player's difference of two such samples through the layer's axes, its weight and the rows of
+Rz Ry Rx of the facing (FUN_00101638, FUN_00102f60). A turn by 0 is not the identity there: the VU programs' cosine of 0 is
+0x3f800001. The EE's rules hold throughout: add.s, sub.s, mul.s and every VU0 operation round toward zero, div.s and sqrt.s to the
+nearest, and there are no denormals: a result below 2^-126 is a zero with its sign (a halved speed 0x80a1580b gives 0x80000000).
+Port: `engine/root_keys.gd` (`RootKeys`: the shorts come back exactly from the imported clips, all 1,890,894 translation and
+630,298 yaw shorts of the packs), `VuTrig.turn_y / euler_rows / rows_mul`, `MotionVM.layer_root / root_motion`; `tests/test_ee_exact.gd`.
+Against the game (`SC3_WORLD_POSES`, `EXACT_WORDS`): the positions, average moves, speeds, yaws and layer weights equal the captured words
+bit for bit on every step of `stats_pads1` (4668 of P1, 4570 of P2) and `shake_slams1` (2196, 2044) without a body push, but the
+frames read late and four landings where a foot stands within a float's error of the floor. On the frames of a body push the
+positions part by a median of 0.1 .. 0.5 um and 18 um at most, since the push reads the posed arrays, which the port computes
+in the engine's floats (`06` 8.0).
+
 **Extra layers** blend only the slots their clip stores (the layer mask & the clip's slot mask, FUN_001c37b8's return; 7,169 of 12,580
 clips lack some body slots, mostly the toes 16 / 20). A player clip id with **bit 15** names a clip of the opponent's pack (the
 layer's `+0` is the opponent's pack: the throws' victim plays the thrower's clip). While pose object `+0xf24` (fighter `+0x20a4`)

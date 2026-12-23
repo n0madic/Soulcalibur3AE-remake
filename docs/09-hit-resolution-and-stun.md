@@ -548,7 +548,7 @@ A fifth, `auto_break`, is `guard_along` with Rock's Auto-Break forced to always 
 * **The one-step check** on the same capture: 23 of 23 hits, 36 of 36 shake starts. Its positions differed by more than 1 mm in 355 / 334 of 3,121 steps (P1 / P2), and the reason
   is the check's own input, not the port [C, closed 2026-12-23]: a captured frame holds the arrays as the leg pass and the pose blend left them, while the game's world step reads
   them before either. `SC3_WORLD_POSES=<sets>` first runs the sets free, keeps each frame's arrays as the poses wrote them, and steps the world on those: 2 steps are left, both on P1's
-  frame 741, which was read a frame late (`POSED_OFF`). Three smaller faults of the check went with it: the body spheres that command 39 switches off, the cylinder's
+  frame 741, which was read a frame late (`POSED_OFF`; since 2026-12-23 `motion_capture.py` reads a frame once its tick is over, `07` 1.7). Three smaller faults of the check went with it: the body spheres that command 39 switches off, the cylinder's
   ramp `+0x220`, and pads read late, now taken from the next frame's history.
 
 **Sixteen more bouts, all equal to their ends** (2026-12-23) [C capture]: the scenarios of the older captures, which are no longer at hand, taken again and packed (`.sc3cap`, `tools/capture_pack.py`); a
@@ -596,7 +596,8 @@ free run on the captured pads alone gives the game's positions, motion ids, live
 * **What they found in the port**: command 57 (`INERTIA_FROM_DISPLACEMENT`) divided by the move's length in space where the code takes it over the floor (FUN_001030f8, x and z), so a
   body that falls over the edge lost its speed: 0.6 mm a frame for 6 mm at frame 702 of `stats_pads1` set 1, up to 8 cm off afterwards (`_displacement_unit`).
 * **The one-step check** on the arrays the poses wrote (`SC3_WORLD_POSES`) gives all 50, 26, 5 and 4 hits; on `stats_pads1` one position of 5,883 steps differs by more than 1 mm, the round's first frame,
-  and none on the others (`stats_slams1` with `SC3_FREE_FROM=4`, so that set 2 is posed too).
+  and none on the others (`stats_slams1` with `SC3_FREE_FROM=4`, so that set 2 is posed too). The words the scripts and hits write equal the game's bit for bit since the port computes them
+  in the EE's arithmetic (`formats/animation.md` 2.2 "The root in the game's arithmetic").
   Three faults of the check went with it: the steps of a set's second round took the first round's poses, the look had no camera to turn to (now the drawn view's eye), and
   a guard the AI pressed after the poll had read the frame was lost when the move it started emptied the input history (`_read_pad`).
 

@@ -799,7 +799,11 @@ another random fighter every round, `04` 2.2.1 "Olcadan's reload"); its times ar
   the frame after; the curtain opens over the round's intro and is gone at its frame 30 (the word -2). That frame 0 asks for the
   command file of a side without one (`07` 1.6), in at phase 1's frame 6 (5 in the third reload: the disc's time).
 
-The callers' other next phases are 7 (the continue: `03` 2.4.1), 0x13 and 0x14 (the console's).
+The callers' other next phase is 7 (the continue: `03` 2.4.1). The function also has branches for the next phases 0x13 and 0x14, which
+nothing reaches [C code + image scan, B03, 2026-12-23]: no call of sc3_battle_set_phase asks phase 0xa for 0x13 (the one user of phase 0x13,
+FUN_001ad488, sets it directly), and the one call with 0x14 (FUN_001ab3d0's end, the demonstration's next costume) stands behind the byte
+0x41a1ce = 1, whose only store in the executable is the 0 of sc3_match_state_reset, and behind a battle kind other than 5, the only kind that
+starts phase 0x14 (`03` 2.3).
 Ported: `RoundFlow.reload` on the capture's times (`_loader`), `Roster.load_picks`, `viewer.gd` `_reload` (the side's model, weapon,
 pack, shadows, glow marks, camera tracks, sounds and voices anew, the curtain drawn over the bout outside the arcade too);
 `tests/test_round_reload.gd` steps the three captured reloads word by word (`SC3_RELOAD_CAPTURE`) and plays two in the viewer, one of them with the computer

@@ -26,7 +26,8 @@ const RUN_ROW9 := 0x98                    # the run block 0x540998: battle n's r
 const RUN_ENTRIES := 0x90                 # ... the battles' entries (0x540a28 + n)
 const RUN_ROWS := 0xbc                    # ... battle n's 18 soul-point rows at RUN_ROWS + 0x48 (n - 1) (0x540a54)
 const ROW_BYTES := 0x48
-const UNCAPTURED_ROWS := [0, 1, 2, 13]    # from the time, the life and the round's end: not in legend_karma1.json (no `score`)
+const UNCAPTURED_ROWS := [0, 1, 2, 13]    # from the time, the life and the round's end: not in a capture without `score`
+const TEXTS_LEAST := {"legend_karma2.json": 11, "legend_ends1.json": 6}   # bonus texts a capture shows at least
 const FIGHTERS := [0x3dd380, 0x3fb500]    # tools/legend_capture.py FIGHTERS: the score's human fighter is one of them
 const POSITION_SLACK := 0.001             # px: the Japanese width read back from a start's single-precision place
 const FIGHT_PHASES := [2, 3]
@@ -372,7 +373,9 @@ func _replay(frames: Array) -> void:
 	print(("karma capture: %d frames, %d texts, %d gaps, %d read before the update, %d edge words read twice, "
 			+ "%d updates between two polls rebuilt, %d more stepped without words, %d frames without an update, the largest "
 			+ "counter %d; off %s") % [compared, texts_seen, gaps, stale, repeated, rebuilt, missed, idle, counted, off])
-	check(compared > 1000 and texts_seen > 10 and counted > 0, "the capture holds Legend fights with bonuses")
+	var least := int(TEXTS_LEAST.get(OS.get_environment("SC3_KARMA_CAPTURE").get_file(), 1))
+	check(compared > 1000 and texts_seen >= least and counted > 0,
+			"the capture holds Legend fights with bonuses (%d texts, at least %d)" % [texts_seen, least])
 	check(off.manager == 0 and off.texts == 0 and off.counter == 0, "KARMANBO equals the game")
 	b.dispose()
 

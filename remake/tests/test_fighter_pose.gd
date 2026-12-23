@@ -1836,9 +1836,10 @@ func _glb_keys() -> void:
 	if scene == null:
 		return
 	var back := (scene.find_child("AnimationPlayer", true, false) as AnimationPlayer).get_animation_library(&"").get_animation(&"clip_000")
+	var moved := range(back.get_track_count()).filter(func(i: int) -> bool: return back.track_get_type(i) == Animation.TYPE_POSITION_3D)
 	for i in z.size():
-		check(absf(FighterPose.root_at(back, float(i)).z - z[i]) < 1e-6, "frame %d keeps its stored root %.3f: %.5f" % [
-				i, z[i], FighterPose.root_at(back, float(i)).z])
+		var at := back.position_track_interpolate(moved[0], i / FighterPose.FPS).z
+		check(absf(at - z[i]) < 1e-6, "frame %d keeps its stored root %.3f: %.5f" % [i, z[i], at])
 	var kept := false
 	for i in back.get_track_count():
 		kept = kept or (back.track_get_type(i) == Animation.TYPE_ROTATION_3D and str(back.track_get_path(i)).ends_with("body"))

@@ -20,7 +20,10 @@ distinct state the frame's polls saw in their order (a poll can fall before, ins
 With `--karma` the polls also keep the bonus messages KARMANBO (docs/06 section 12): the human fighter's statistics head
 +0x46c8 .. +0x46f3 and the battle's record where they change, the message manager MsgMan (0x4bc4a8: the queue, head, count,
 delay and row) and its text tasks (0x4bc478, walked down the task list from the manager), and `--fight N` fights N seconds a
-bout on random pads, keeping the human's life full, before the computer's life is set to 1.0.
+bout on random pads, keeping the human's life full, before the computer's life is set to 1.0.  `--ends` names how the battles
+end, in turn (`ENDS`): `perfect` as above, `hurt` with the human's life held at HURT_LIFE (a K.O. without a perfect), `ring` with the
+computer's ring-out flag 0x33 set (a won ring out), `time` with nothing written but the human's full life and idle pads (a won
+time up): the soul-point rows 1, 2 and 13 of docs/04 2.2.2.
 
     python3 -I tools/legend_capture.py capture --seconds 160 --out work/captures/legend_screens1.json
     python3 -I tools/legend_capture.py capture --karma --fight 30 --seconds 200 --out work/captures/legend_karma1.json
@@ -81,6 +84,9 @@ CHILDREN = 8
 STATS, STATS_HEAD, STATS_SIZE = 0x46c8, 0x2c, 0x7d4
 RECORDS, RECORD_SIZE = 0x46f4, 0x8c
 FULL_LIFE = 240.0
+HURT_LIFE = 150.0
+F_RING_OUT = 0x23a0                      # the u32 whose top byte is the ring-out flag 0x33 (+0x23a3)
+ENDS = ('perfect', 'hurt', 'ring', 'time')
 
 
 def u32(b, o=0):
@@ -224,6 +230,30 @@ def summary(frames: list) -> list:
             out.append('%6d battle %d profile %d counter %d phase %d time %d %s' % (f['frame'], g[3], g[0], g[1], g[4], g[5],
                                                                                    ' '.join(key[3])))
             last = key
+    return out
+
+
+def float_word(v: float) -> int:
+    return struct.unpack('<I', struct.pack('<f', v))[0]
+
+
+def end_of(battle: int, ends: tuple[str, ...]) -> str:
+    """How battle `battle` (from 1) ends: the names in turn."""
+    return ends[(battle - 1) % len(ends)]
+
+
+def fight_writes(end: str, phase: int, over: bool, killed: bool, keep: bool, flags: int) -> list[tuple[int, int]]:
+    """The words a poll of the fight writes: once `over` (the random pads' time is up) and not yet `killed`, what ends the battle
+    as `end` (the computer's life 1.0, or its ring-out flag in the captured word `flags`); in phase 2 the human's life, held at
+    full with `keep` and at HURT_LIFE for `hurt`."""
+    out = []
+    if over and not killed:
+        if end == 'ring':
+            out.append((FIGHTERS[1] + F_RING_OUT, flags & 0xffffff | 1 << 24))
+        elif end != 'time':
+            out.append((FIGHTERS[1] + F_LIFE, ONE))
+    if phase == 2 and (keep or end == 'hurt'):
+        out.append((FIGHTERS[0] + F_LIFE, float_word(HURT_LIFE if end == 'hurt' else FULL_LIFE)))
     return out
 
 
@@ -390,7 +420,7 @@ class Driver:
         if decode_g(self.read(G, G_SIZE))[2] != MODE_LEGEND:
             raise SystemExit('the battle is not a Legend bout')
 
-    def run_legend(self, seconds, fight=0.0):
+    def run_legend(self, seconds, fight=0.0, ends=('perfect',)):
         self.start_run()
         t0 = time.time()
         polls = 0
@@ -411,12 +441,17 @@ class Driver:
             polls += 1
             if g[4] in (2, 3) and g[0] == 1:             # the fight
                 begun = started.setdefault(g[3], time.time())
-                if g[3] not in killed and time.time() - begun >= fight:
-                    self._write([(FIGHTERS[1] + F_LIFE, ONE)])
+                end = end_of(g[3], ends)
+                over = time.time() - begun >= fight
+                flags = u32(self.read(FIGHTERS[1] + F_RING_OUT, 4)) if end == 'ring' and over and g[3] not in killed else 0
+                writes = fight_writes(end, g[4], over, g[3] in killed, fight > 0, flags)
+                if writes:
+                    self._write(writes)
+                if over:
                     killed.add(g[3])
-                if fight:
-                    if g[4] == 2:
-                        self._write([(FIGHTERS[0] + F_LIFE, struct.unpack('<I', struct.pack('<f', FULL_LIFE))[0])])
+                if end == 'time' and over:
+                    self.pad(0)
+                elif fight:
                     if polls % MASH_POLLS == 0:
                         mash = rng.choice(MASH)
                     self.pad(mash)
@@ -454,6 +489,7 @@ def main(argv):
     c.add_argument('--out', required=True)
     c.add_argument('--karma', action='store_true', help='also KARMANBO\'s statistics, queue and texts')
     c.add_argument('--fight', type=float, default=0.0, help='seconds of random pads a bout before the computer\'s life is 1.0')
+    c.add_argument('--ends', default='perfect', help='how the battles end, in turn, comma-separated: %s' % ', '.join(ENDS))
     r = sub.add_parser('reduce')
     r.add_argument('raw')
     r.add_argument('--out', required=True)
@@ -462,9 +498,12 @@ def main(argv):
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format='%(message)s')
     if a.cmd == 'capture':
+        ends = tuple(a.ends.split(','))
+        if not set(ends) <= set(ENDS):
+            ap.error('--ends: unknown name in %s' % a.ends)
         p = connect()
         try:
-            frames = Driver(p, a.karma).run_legend(a.seconds, a.fight)
+            frames = Driver(p, a.karma).run_legend(a.seconds, a.fight, ends)
         finally:
             p.close()
     elif a.cmd == 'reduce':

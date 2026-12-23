@@ -244,6 +244,7 @@ func attach(fighter: FighterMotion) -> void:
 	var iv := ivy()
 	fm.libs = [lib, c.get("lib"), null, null, iv.get("lib")]
 	fm.clip_yaw = [clip_yaw, c.get("yaw", {}), {}, {}, iv.get("extras", {}).get("sc3_clip_yaw", {})]
+	fm.clip_ik = [ik_clips, c.get("ik", {}), {}, {}, iv.get("extras", {}).get("sc3_ik", {})]
 	pose_eval = FighterPose.new(skeleton, motion_node, lib, c.get("lib"), kh11.get("bones", []))
 	pose_eval.clip_yaw = [clip_yaw, c.get("yaw", {}), {}, {}, {}]
 	pose_eval.clip_slots = [clip_slots, c.get("slots", {}), {}, {}, {}]
@@ -266,6 +267,7 @@ func attach(fighter: FighterMotion) -> void:
 func set_select_clips(select_lib: AnimationLibrary, ex: Dictionary) -> void:
 	fm.libs[2] = select_lib
 	fm.clip_yaw[2] = ex.get("sc3_clip_yaw", {})
+	fm.clip_ik[2] = ex.get("sc3_ik", {})
 	pose_eval.libs[3] = select_lib
 	pose_eval.clip_yaw[3] = ex.get("sc3_clip_yaw", {})
 	pose_eval.clip_slots[3] = ex.get("sc3_clip_slots", {})
@@ -276,7 +278,7 @@ func set_select_clips(select_lib: AnimationLibrary, ex: Dictionary) -> void:
 ## Bank 3 of an a3 scene (FighterPose.BANK_EVENT, FighterMotion.set_event_pack): the clips of its glb (`Ending`'s motions) and
 ## its root extras, for the pose and the root motion.  After `join`.
 func set_event_clips(frames: PackedInt32Array, event_lib: AnimationLibrary, ex: Dictionary) -> void:
-	fm.set_event_pack(frames, event_lib, ex.get("sc3_clip_yaw", {}))
+	fm.set_event_pack(frames, event_lib, ex.get("sc3_clip_yaw", {}), ex.get("sc3_ik", {}))
 	pose_eval.set_event(event_lib, ex)
 
 

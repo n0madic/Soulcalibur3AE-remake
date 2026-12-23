@@ -69,6 +69,7 @@ var effects: Array = []                  # [fighter, id, args, times, Bout.posed
 var libs: Array = [null, null, null, null, null]   # [the fighter's clips (bank 0), the common clips (banks 1..3), the select's (bank 2), an a3
                                                  # scene's (bank 3), IVY COMMON MOTION's (bank 4)]
 var clip_yaw: Array = [{}, {}, {}, {}, {}]   # [own, common, select, scene, Ivy's common] motions glb extras.sc3_clip_yaw (MotionVM.root_base)
+var clip_ik: Array = [{}, {}, {}, {}, {}]    # the same banks' extras.sc3_ik, here for each clip's `step` and unit (RootKeys)
 ## The fighter's model is loaded (+0x5350 = 5): its 1ST task runs (FUN_001e4bd0 returns at once otherwise; Bout.step skips it).
 ## A select preview's side waiting for its files stands as the opponent, placed by the select but not stepped.
 var loaded := true
@@ -440,14 +441,15 @@ func place(pos: Vector3, turns: float) -> void:
 
 
 ## FUN_001e2ed8(f, 3, chunk 1 of the scene's file): an a3 scene's MOTION chunk is the fighter's bank 3 (its clips 0x3000 ..: the
-## clip lengths in `frames`, the pose clips in `lib` with the root extras `ex`: sc3_clip_yaw ..), the pack pointer +0x427c + 12.
-func set_event_pack(frames: PackedInt32Array, lib: AnimationLibrary, yaw: Dictionary) -> void:
+## clip lengths in `frames`, the pose clips in `lib` with the root extras sc3_clip_yaw and sc3_ik), the pack pointer +0x427c + 12.
+func set_event_pack(frames: PackedInt32Array, lib: AnimationLibrary, yaw: Dictionary, ik := {}) -> void:
 	vm.packs[PACK_EVENT + PACK_SIDE * side] = frames
 	m.w32(f + MotionVM.F_PACKS + 12, PACK_EVENT + PACK_SIDE * side)
 	libs[3] = lib
 	while clip_yaw.size() < 4:                          # a host that set the base turns of the own and common banks only
 		clip_yaw.append({})
 	clip_yaw[3] = yaw
+	clip_ik[3] = ik
 
 
 const FOLLOW_LIFT := 1.19999993           # 0x3f999999: the followed point's height over the position

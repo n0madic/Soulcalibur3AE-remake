@@ -602,6 +602,13 @@ Skeleton/bone matrices (`model+0x80`, 0x40 bytes per bone) are produced by `0x1c
   of 5918 steps (none clean; 18 / 16 before). Until 2026-10-30 neither was ported: the captures supplied
   them, and two live fighters off the x axis pushed each other sideways and hit nothing.
 * The step ends with the hit detection FUN_001b8d80 (both fighters in state 5) and `sc3_hit_resolve_contacts` per fighter.
+* **Its arithmetic** [C code; C capture, 2026-12-23]: add.s, sub.s, mul.s and VU0 round toward zero, div.s and sqrt.s to the nearest, a
+  result below 2^-126 is a zero with its sign; the sines and cosines are FUN_00100ae0's, the lengths on the floor FUN_001030f8's
+  (mula.s / madd.s). The body push (FUN_001b8950, the spheres' overlap FUN_001b7b98), the follow, the average move `+0x44a0`, the
+  impulses of a hit (FUN_001e4830) and the knockback (FUN_001e6ac0 / FUN_001e6ca0) run so in the port (`WorldStep`, `HitReact`,
+  `MotionVM.knockback_push`) and give the captured words bit for bit; the root's motion: `formats/animation.md` 2.2 "The root in the
+  game's arithmetic". The push itself reads the posed arrays, which the port poses in the engine's floats, so its frames part by a
+  median of 0.1 .. 0.5 um, 18 um at most. On two of `stats_pads1`'s frames that decides whether a point touches a wall: 1 mm, for one frame.
 
 ### 8.0.2 Stage push (2026-10-18) **[C code; C on the capture]**
 The fighters against the stage's collision table (`formats/stage-geometry.md` 6), which the game keeps as it is in RAM: FUN_001be820
@@ -943,7 +950,9 @@ else the row's cap `+0x70` x `+0x3af8`); a moving push decays `+0x3af0 / +0x3af4
 with `+0x39d8` set it halves the push instead. The rows (DAT_0041a664 -> 0x426bb8, 0x90 bytes per kind): `+0x68` frames (4 for
 kinds 1..3), `+0x6c` rise (kind 1: 0.59), `+0x70` cap (kind 2: 0.01, kind 3: 0.02), impulses (turn, speed, cap factor) at `+0x80 + 0xc
 x index` (running on into the next kind's row). Ported (`MotionVM.knockback`); on `motion_world1.json` the push and the factors match
-the game on every clean step but one. The start is the hit reaction's `HitReact._knockback` (`remake/engine/hit_react.gd`,
+the game on every clean step but one, and since 2026-12-23 (`knockback_push` in the EE's arithmetic, 8.0) they equal it bit for bit on
+every clean step of the captures, the 84 frames on which the stick pushes a launched body among them (`ai_ability3` set 9, `ai_astaroth` 1,
+`ai_rare1` 9) [C capture]. The start is the hit reaction's `HitReact._knockback` (`remake/engine/hit_react.gd`,
 FUN_001e6f20), run in the viewer's bout.
 * **The hit's spin** [C code; C capture, 2026-12-23]: FUN_001e8388 [B03 0x1e7ea0] leaves a knockback group's speed / 100 in `+0x3afc` and an axis in
   `+0x3b00`: (the hit height's direction, table B03 0x429d00, in the attacker's placement) x (the attacker's facing).  The table's entries without

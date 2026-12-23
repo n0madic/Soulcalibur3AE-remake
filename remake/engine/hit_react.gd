@@ -683,23 +683,24 @@ func _apply(f: int, o: int, ab: int, ab_o: int, t: int) -> void:
 		vm.motion_start(0.0, f, 1, ch1, -1, -1, 0, 0)
 		m.w32(f + 0x43c, 1)
 	m.wf(f + 0x43a4, m.f32(f + 0x43d4))
-	vm.turn(f, MotionVM.wrap_turn(m.f32(f + 0x439c) - m.f32(f + 0x43d4)))   # FUN_001e37a0
+	vm.turn(f, MotionVM.wrap_turn(StageAnim.fpu_add(m.f32(f + 0x439c), -m.f32(f + 0x43d4))))   # FUN_001e37a0
 	if kb >= 0.0:                                   # without a record too (a throw's escape: `impulse` of no group)
 		for k in 3 if gp != 0 else 0:               # -0x8000: inherit group 0
 			if m.s16(gp + 2 * k) == -0x8000:
 				m.w16(gp + 2 * k, m.s16(rec + 8 + 2 * k))
 		if m.f32(ab_o + 0x20) > 1.0:
 			WeaponEffects.event(m, o, 5)
-		impulse(kb * m.f32(ab_o + 0x20), f, gp, mode)
-		var vy := m.f32(f + 0x4474) * ymul
-		m.wf(f + 0x4470, m.f32(f + 0x4470) * xz)
-		m.wf(f + 0x4478, m.f32(f + 0x4478) * xz)
+		impulse(_mul(kb, m.f32(ab_o + 0x20)), f, gp, mode)
+		var vy := _mul(m.f32(f + 0x4474), ymul)
+		m.wf(f + 0x4470, _mul(m.f32(f + 0x4470), xz))
+		m.wf(f + 0x4478, _mul(m.f32(f + 0x4478), xz))
 		m.wf(f + 0x4474, vy)
 		if ko and vy > 0.0 and not (BattleRules.any(vm) and vm.rule_on(f, BattleRules.KNOCKBACK)):
-			var l := Vector2(m.f32(f + 0x4470), m.f32(f + 0x4478)).length()
-			if l > 0.06999999:
-				m.wf(f + 0x4470, m.f32(f + 0x4470) * (0.06999999 / l))
-				m.wf(f + 0x4478, m.f32(f + 0x4478) * (0.06999999 / l))
+			var l := WorldStep.flat(m.f32(f + 0x4470), m.f32(f + 0x4478))
+			var top := EeMem.f(0.06999999)
+			if l > top:
+				m.wf(f + 0x4470, _mul(m.f32(f + 0x4470), EeMem.div(top, l)))
+				m.wf(f + 0x4478, _mul(m.f32(f + 0x4478), EeMem.div(top, l)))
 	if stun != NONE:
 		m.wf(f + 0x3a50, 0.0)
 		m.wf(f + 0x3a48, float(stun))
@@ -825,7 +826,7 @@ func _kills(f: int, ratio: float) -> bool:
 
 ## a x b on the EE's FPU (mul.s: rounded toward zero), `b` taken as a single float.
 static func _mul(a: float, b: float) -> float:
-	return StageAnim.chop(a * EeMem.f(b))
+	return StageAnim.chop(EeMem.f(a) * EeMem.f(b))
 
 
 ## Battle rule 0x11 (BattleRules.HEAVY_PUSH) on a heavy hit of `f`: the horizontal push scale `xz` x the rule's value, the product
@@ -940,49 +941,43 @@ func _knockback(f: int, kind: int) -> void:
 
 
 ## FUN_001e4830: the knockback impulse of group `gp` (s16 speed / 1000 x scale, yaw / 360 + the attacker's facing, pitch /
-## 360) into the inertia +0x4470 (FUN_001a4ac0: (cos yaw cos pitch, -sin pitch, sin yaw cos pitch) x speed [L: sin / cos
-## order]); `mode` >= 0 lifts a downward pitch by the juggle row, -2 shares it with the attacker by the masses.
+## 360) into the inertia +0x4470 (`_polar`); `mode` >= 0 lifts a downward pitch by the juggle row, -2 shares it with the attacker by the masses.
 func impulse(scale: float, f: int, gp: int, mode: int) -> void:
 	var o := m.u32(f + MotionVM.F_OPP)
-	var pitch := float(m.s16(gp + 4)) / 360.0 if gp != 0 else 0.0
-	var yaw := float(m.s16(gp + 2)) / 360.0 if gp != 0 else 0.0
-	var speed := float(m.s16(gp)) / 1000.0 * scale if gp != 0 else 0.0
+	var pitch := EeMem.div(m.s16(gp + 4), 360.0) if gp != 0 else 0.0
+	var yaw := EeMem.div(m.s16(gp + 2), 360.0) if gp != 0 else 0.0
+	var speed := _mul(EeMem.div(m.s16(gp), 1000.0), scale) if gp != 0 else 0.0
 	if m.s16(o + 0x25a0) == 0x21:
 		yaw = StageAnim.fpu_add(VuTrig.atan_t(StageAnim.fpu_add(m.f32(o + 0x4420), -m.f32(f + 0x4420)),
 				StageAnim.fpu_add(m.f32(o + 0x4428), -m.f32(f + 0x4428))), -m.f32(o + 0x43d4))
 	if BattleRules.any(vm) and vm.rule_on(f, BattleRules.KNOCKBACK):
 		pitch *= 0.5
-		yaw = (0.099999994 - vm.rng.mrg_float() * 0.19999999) * yaw + yaw      # FUN_00155298
+		yaw = StageAnim.fpu_add(_mul(StageAnim.fpu_add(EeMem.f(0.099999994), -_mul(vm.rng.mrg_float(), 0.19999999)), yaw), yaw)   # FUN_00155298
 	if m.u8(f + 0x23ba) != 0:
 		yaw *= 0.03125
 		speed *= 0.125
 		pitch *= 0.03125
-	yaw += m.f32(o + 0x43d4)
+	yaw = StageAnim.fpu_add(yaw, m.f32(o + 0x43d4))
 	if mode >= 0 and pitch < 0.0:
 		var row := vm.gs32(G_KB) + mode * 0x10 + 0x40
-		pitch += m.f32(row + 0x10)
-		speed *= m.f32(row + 0xc)
+		pitch = StageAnim.fpu_add(pitch, m.f32(row + 0x10))
+		speed = _mul(speed, m.f32(row + 0xc))
 		pitch = minf(pitch, 0.0)
 	if mode == -2:
 		var a: float = vm._weight(f)               # FUN_001d5c60
 		var b: float = vm._weight(o)
-		var d := (a - b) * 0.35
-		if d > 0.0:
-			d = minf(b, d)
-			b += d
-			a -= d
-		else:
-			d = maxf(d, -a)
-			b -= d
-			a += d
+		var d := _mul(StageAnim.fpu_add(a, -b), 0.35)
+		d = minf(b, d) if d > 0.0 else -maxf(d, -a)
+		b = StageAnim.fpu_add(b, d)
+		a = StageAnim.fpu_add(a, -d)
 		var h := minf(a, b * 0.5)
-		b += h
-		a -= h
-		var s := a + b
-		_polar((speed * b) / s, yaw, pitch, f + 0x4470)
+		b = StageAnim.fpu_add(b, h)
+		a = StageAnim.fpu_add(a, -h)
+		var s := StageAnim.fpu_add(a, b)
+		_polar(EeMem.div(_mul(speed, b), s), yaw, pitch, f + 0x4470)
 		if m.u8(o + 0x2390) != 0 or m.u8(o + 0x2374) != 0:
 			speed *= 0.125
-		_polar((speed * a) / s, yaw + 0.5, pitch, o + 0x4470)
+		_polar(EeMem.div(_mul(speed, a), s), StageAnim.fpu_add(yaw, 0.5), pitch, o + 0x4470)
 		m.wf(o + 0x4474, 0.0)
 	else:
 		_polar(speed, yaw, pitch, f + 0x4470)
@@ -990,12 +985,10 @@ func impulse(scale: float, f: int, gp: int, mode: int) -> void:
 		m.w32(f + 0x3ab0 + 4 * k, m.u32(f + 0x4470 + 4 * k))
 
 
-## FUN_001a4ac0.
+## FUN_001a4ac0: (sin yaw cos pitch, -sin pitch, cos yaw cos pitch) x speed, angles in turns.
 func _polar(speed: float, yaw: float, pitch: float, out: int) -> void:
-	var sy := sin(yaw * TAU)
-	var cy := cos(yaw * TAU)
-	var sp := sin(pitch * TAU)
-	var cp := cos(pitch * TAU)
-	m.wf(out, speed * sy * cp)
-	m.wf(out + 4, -sp * speed)
-	m.wf(out + 8, speed * cy * cp)
+	var y := VuTrig.sincos(yaw)
+	var p := VuTrig.sincos(pitch)
+	m.wf(out, _mul(_mul(speed, y.x), p.y))
+	m.wf(out + 4, _mul(-p.x, speed))
+	m.wf(out + 8, _mul(_mul(speed, y.y), p.y))

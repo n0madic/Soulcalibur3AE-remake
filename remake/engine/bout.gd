@@ -157,15 +157,14 @@ func _callables() -> void:
 			s.effects.append([fi, id, args, s.times(fi), posed])
 		elif fi == 0 and on_event.is_valid():
 			on_event.call(id, args)                   # an a3 scene's script (EndingScene) runs on fighter 0
-	vm.root_sample = func(pack: int, idx: int, frames: float) -> Vector3:
-		var lib := _lib(pack)
-		var nm := FighterPose.clip_key(lib, idx)
-		return FighterPose.root_at(lib.get_animation(nm), frames) if lib != null and lib.has_animation(nm) else Vector3.ZERO
 	vm.ready = _fighter_ready
-	vm.root_yaw = func(pack: int, idx: int, frames: float) -> float:
+	vm.root_keys = func(pack: int, idx: int) -> RootKeys:
 		var lib := _lib(pack)
 		var nm := FighterPose.clip_key(lib, idx)
-		return FighterPose.root_yaw_at(lib.get_animation(nm), frames) if lib != null and lib.has_animation(nm) else NAN
+		if lib == null or not lib.has_animation(nm):
+			return null
+		var ik: Dictionary = _pack_side(pack).clip_ik[_lib_index(pack)]
+		return RootKeys.of(lib.get_animation(nm), ik.get(String(nm), {}))
 	vm.root_base = func(pack: int, idx: int) -> float:
 		var s = _pack_side(pack)
 		var i := _lib_index(pack)
@@ -180,9 +179,8 @@ func dispose() -> void:
 	sides.clear()
 	vm.on_effect = Callable()
 	vm.on_mirror = Callable()
-	vm.root_sample = Callable()
 	vm.ready = Callable()
-	vm.root_yaw = Callable()
+	vm.root_keys = Callable()
 	vm.root_base = Callable()
 	on_event = Callable()
 	_poses = []

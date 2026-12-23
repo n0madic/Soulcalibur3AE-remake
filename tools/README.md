@@ -118,7 +118,10 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     added per frame, with the scoring inputs `score` (the round result, the clock's
 #                                                     seconds, the human fighter, both fighters' life scale and life) (`legend_karma2.json`;
 #                                                     replay: SC3_KARMA_CAPTURE=<absolute path>
-#                                                     test_legend_karma.gd, docs/06 12.2)
+#                                                     test_legend_karma.gd, docs/06 12.2); `--ends perfect,hurt,ring,time`: how
+#                                                     each battle is won in turn (the human's life left at 150, the loser put
+#                                                     over the void, the clock run out), `legend_ends1.json`: --karma --fight 6
+#                                                     --ends ring,hurt,time,ring --seconds 1000
 #   tools/motion_capture.py capture --a5 work/dvd/ex/a5 --a1 work/dvd/ex/a1 --ai --world --frames 5000 --timeout 1500 \
 #       --out work/captures/ai_attract4.sc3cap       (the attract's bouts with the computer players' state: both brains, the AI
 #                                                     generators' indices, the pad histories and move memory, the libc rand

@@ -274,7 +274,9 @@ func _motions() -> void:
 		print("select preview motions skipped (run make import)")
 		return
 	var n := (load(SelectView3D.SELECT_MOTIONS) as PackedScene).instantiate()
-	var kh: Dictionary = SelectView3D._root_extras(n).get("sc3_kh11", {})
+	var extras: Dictionary = SelectView3D._root_extras(n)
+	var kh: Dictionary = extras.get("sc3_kh11", {})
+	var ik: Dictionary = extras.get("sc3_ik", {})
 	var lib := (n.find_child("AnimationPlayer", true, false) as AnimationPlayer).get_animation_library(&"")
 	n.free()
 	if kh.is_empty():
@@ -285,6 +287,7 @@ func _motions() -> void:
 		var b := Bout.new()
 		var fm := b.add(SelectPreview.kh11(kh, {}, id, id, 0, 0), Vector3.ZERO, 0.0)
 		fm.libs[2] = lib                              # bank 2's clips: the root motion of the confirmed motions
+		fm.clip_ik[2] = ik
 		_opponent(b, kh, id)
 		var p := SelectPreview.new(0)
 		p.slide = 0.0
@@ -297,7 +300,7 @@ func _motions() -> void:
 			b.step(PackedInt32Array([0, 0]), [])
 		check(fm.motion(0) == CAPTURED[id] + 2, "fighter %d confirmed plays %x (4k + 5)" % [id, fm.motion(0)])
 		if id == ZASALAMEL[0]:
-			_walk(kh, lib, rows)
+			_walk(kh, lib, ik, rows)
 		check(b.vm.unknown.is_empty(), "fighter %d: no unported script calls %s" % [id, b.vm.unknown.keys()])
 		b.dispose()
 
@@ -311,10 +314,11 @@ func _opponent(b: Bout, kh: Dictionary, id: int) -> void:
 
 
 ## The confirmed walk back against the Standard capture, frame by frame (WALK): chosen on the settled preview, confirmed, walked.
-func _walk(kh: Dictionary, lib: AnimationLibrary, rows: Array) -> void:
+func _walk(kh: Dictionary, lib: AnimationLibrary, ik: Dictionary, rows: Array) -> void:
 	var b := Bout.new()
 	var fm := b.add(SelectPreview.kh11(kh, {}, 36, 36, 0, 0), Vector3.ZERO, 0.0)
 	fm.libs[2] = lib
+	fm.clip_ik[2] = ik
 	_opponent(b, kh, 36)
 	var p := SelectPreview.new(0)
 	p.slide = 0.0
@@ -335,7 +339,9 @@ func _walk(kh: Dictionary, lib: AnimationLibrary, rows: Array) -> void:
 	var creep: float = at[int(WALK_CREEP[1])].z - at[int(WALK_CREEP[0])].z
 	check(absf(creep - float(WALK_CREEP[2])) < 2e-6, "0x72 creeps %.7f over frames %d .. %d (the game's %.7f)" % [
 			creep, WALK_CREEP[0], WALK_CREEP[1], WALK_CREEP[2]])
-	var root := FighterPose.root_at(lib.get_animation(&"clip_077"), float(CLIP_77_STEP[0])).z
+	var clip := lib.get_animation(&"clip_077")
+	var root := clip.position_track_interpolate(clip.find_track(^"fighter/root_motion", Animation.TYPE_POSITION_3D),
+			CLIP_77_STEP[0] / FighterPose.FPS).z
 	check(absf(root - float(CLIP_77_STEP[1])) < 1e-7, "the imported clip 77 keeps its root key at frame %d: %.7f (stored %.7f)" % [
 			CLIP_77_STEP[0], root, CLIP_77_STEP[1]])
 	b.dispose()

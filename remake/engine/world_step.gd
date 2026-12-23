@@ -72,12 +72,12 @@ func slot_basis(f: int, s: int) -> Basis:
 	return Basis(m.v3(a), m.v3(a + 16), m.v3(a + 32))
 
 
-## Move every slot's translation of fighter f's current array by (dx, dz).
+## Move every slot's translation of fighter f's current array by (dx, dz), add.s.
 func shift(f: int, dx: float, dz: float) -> void:
 	var a := array_of(f)
 	for s in SLOTS:
-		m.wf(a + SLOT * s + 0x30, EeMem.f(m.f32(a + SLOT * s + 0x30) + dx))
-		m.wf(a + SLOT * s + 0x38, EeMem.f(m.f32(a + SLOT * s + 0x38) + dz))
+		m.wf(a + SLOT * s + 0x30, StageAnim.fpu_add(m.f32(a + SLOT * s + 0x30), dx))
+		m.wf(a + SLOT * s + 0x38, StageAnim.fpu_add(m.f32(a + SLOT * s + 0x38), dz))
 
 
 ## FUN_001b8790 / FUN_001b87d0: the highest / lowest height over slots 2..22.
@@ -109,40 +109,45 @@ func extent(f: int) -> Vector2:
 	return Vector2(maxf(hi, lo), minf(hi, lo))
 
 
-## FUN_001b8950: push the two bodies apart along the yaw (turns); returns true when the cylinders pushed.
+## FUN_001b8950: push the two bodies apart along the yaw (turns), on the EE's FPU; returns true when the cylinders pushed.
 func body_push(f1: int, f2: int, yaw: float) -> bool:
 	var o1 := f1 + OWNER
 	var o2 := f2 + OWNER
 	for o in [o1, o2]:
 		if m.s32(o + O_STATE) == 0:
-			m.wf(o + O_RAMP, minf(EeMem.f(m.f32(o + O_RAMP) + RAMP_STEP), 1.0))
+			m.wf(o + O_RAMP, minf(StageAnim.fpu_add(m.f32(o + O_RAMP), RAMP_STEP), 1.0))
 	var pushed := false
 	var p1 := slot_pos(f1, 1)
 	var p2 := slot_pos(f2, 1)
-	var dx := p1.x - p2.x
-	var dz := p1.z - p2.z
-	var reach := m.f32(o1 + O_RADIUS) + m.f32(o2 + O_RADIUS)
-	var d2 := dx * dx + dz * dz
-	var dirx := cos(yaw * TAU)
-	var dirz := sin(yaw * TAU)
-	var share1 := m.f32(o1 + O_MASS) / (m.f32(o1 + O_MASS) + m.f32(o2 + O_MASS))   # each by its own mass share (as the code)
-	var share2 := m.f32(o2 + O_MASS) / (m.f32(o1 + O_MASS) + m.f32(o2 + O_MASS))
-	if d2 < reach * reach:
+	var dx := StageAnim.fpu_add(p1.x, -p2.x)
+	var dz := StageAnim.fpu_add(p1.z, -p2.z)
+	var reach := StageAnim.fpu_add(m.f32(o1 + O_RADIUS), m.f32(o2 + O_RADIUS))
+	var d2 := StageAnim.fpu_add(StageAnim.chop(dx * dx), StageAnim.chop(dz * dz))
+	var dir := VuTrig.sincos(yaw)                              # (z, x) of the push axis
+	var both := StageAnim.fpu_add(m.f32(o1 + O_MASS), m.f32(o2 + O_MASS))
+	var share1 := EeMem.div(m.f32(o1 + O_MASS), both)          # each by its own mass share (as the code)
+	var share2 := EeMem.div(m.f32(o2 + O_MASS), both)
+	if d2 < StageAnim.chop(reach * reach):
 		var e1 := extent(f1)
 		var e2 := extent(f2)
 		if not (e1.x <= e2.y or e2.x <= e1.y):
-			var k := (reach - sqrt(d2)) * minf(m.f32(o1 + O_RAMP), m.f32(o2 + O_RAMP))
-			shift(f1, -dirx * k * share1, -dirz * k * share1)
-			shift(f2, dirx * k * share2, dirz * k * share2)
+			var k := StageAnim.chop(StageAnim.fpu_add(reach, -EeMem.f(sqrt(d2))) * minf(m.f32(o1 + O_RAMP), m.f32(o2 + O_RAMP)))
+			var kx := StageAnim.chop(dir.y * k)
+			var kz := StageAnim.chop(dir.x * k)
+			shift(f1, -StageAnim.chop(kx * share1), -StageAnim.chop(kz * share1))
+			shift(f2, StageAnim.chop(kx * share2), StageAnim.chop(kz * share2))
 			pushed = true
 	for o in [o1, o2]:
 		if m.s32(o + O_STATE) == 1:
 			m.wf(o + O_RAMP, RAMP_HIT)
 	var depth := _deepest(f1, f2)
 	if depth > 0.0:
-		var k1 := depth * m.f32(o1 + O_MASS) / (m.f32(o1 + O_MASS) + m.f32(o2 + O_MASS))
-		shift(f1, -dirx * k1, -dirz * k1)
-		shift(f2, dirx * depth - dirx * k1, dirz * depth - dirz * k1)
+		var ex := StageAnim.chop(dir.y * depth)
+		var ez := StageAnim.chop(dir.x * depth)
+		var ex1 := StageAnim.chop(ex * share1)
+		var ez1 := StageAnim.chop(ez * share1)
+		shift(f1, -ex1, -ez1)
+		shift(f2, StageAnim.fpu_add(ex, -ex1), StageAnim.fpu_add(ez, -ez1))
 		pushed = true
 	return pushed
 
@@ -161,10 +166,21 @@ func _deepest(f1: int, f2: int) -> float:
 			var b: Dictionary = l2[j]
 			var cb: Vector3 = c2[j]
 			var r: float = a.radius + b.radius
-			var d2 := ca.distance_squared_to(cb)
-			if d2 < r * r:
-				best = maxf(best, (r - sqrt(d2)) * minf(a.weight, b.weight))
+			if ca.distance_squared_to(cb) < r * r * NEAR:
+				best = maxf(best, StageAnim.chop(_overlap(ca, cb, StageAnim.fpu_add(a.radius, b.radius)) * minf(a.weight, b.weight)))
 	return best
+
+
+const NEAR := 1.0001                      # the pairs the engine's floats may tell apart otherwise go through _overlap
+
+
+## FUN_001b7b98: r - |a - b|, 0 when apart.
+static func _overlap(a: Vector3, b: Vector3, r: float) -> float:
+	var x := StageAnim.fpu_add(a.x, -b.x)
+	var y := StageAnim.fpu_add(a.y, -b.y)
+	var z := StageAnim.fpu_add(a.z, -b.z)
+	var d2 := StageAnim.chop_add(StageAnim.chop_add(StageAnim.chop(x * x), StageAnim.chop(y * y)), StageAnim.chop(z * z))   # mula.s / madd.s
+	return StageAnim.fpu_add(r, -EeMem.f(sqrt(d2))) if d2 < StageAnim.chop(r * r) else 0.0
 
 
 ## The world centres of fighter `f`'s active body spheres `list`, kept in `centres` by their place in the owner's list.
@@ -196,9 +212,19 @@ func body_spheres(f: int) -> Array:
 	return out
 
 
-## FUN_001b9980: a sphere's centre = its local centre x the slot's matrix.
+## FUN_001b9980: a sphere's centre = its local centre x the slot's matrix (FUN_00102f28, on the VU).
 func _center(f: int, sh: Dictionary) -> Vector3:
-	return slot_basis(f, sh.slot) * (sh.center as Vector3) + slot_pos(f, sh.slot)
+	var a := array_of(f) + SLOT * int(sh.slot)
+	var c: Vector3 = sh.center
+	var x := m.v3(a)
+	var y := m.v3(a + 0x10)
+	var z := m.v3(a + 0x20)
+	var t := m.v3(a + 0x30)
+	var out := Vector3.ZERO
+	for k in 3:
+		var v := StageAnim.chop_add(StageAnim.chop(x[k] * c.x), StageAnim.chop(y[k] * c.y))
+		out[k] = StageAnim.chop_add(StageAnim.chop_add(v, StageAnim.chop(z[k] * c.z)), t[k])
+	return out
 
 
 ## FUN_001e60b0: the fighter's position follows the root slot's move (old - new subtracted), +0x4390 / +0x4394 keep it,
@@ -211,9 +237,9 @@ func follow(f: int, moved_x: float, moved_z: float) -> void:
 	m.wf(f + 0x438c, StageAnim.fpu_add(m.f32(f + 0x438c), flat(EeMem.f(moved_x), EeMem.f(moved_z))))
 
 
-## FUN_001030f8: the x z length on the EE's FPU (SQRT.S rounds to the nearest).
+## FUN_001030f8: the x z length on the EE's FPU (mula.s / madd.s: chop_add; SQRT.S rounds to the nearest).
 static func flat(x: float, z: float) -> float:
-	return EeMem.f(sqrt(StageAnim.fpu_add(StageAnim.chop(z * z), StageAnim.chop(x * x))))
+	return EeMem.f(sqrt(StageAnim.chop_add(StageAnim.chop(x * x), StageAnim.chop(z * z))))
 
 
 ## FUN_001e6210 [B03 0x1e5d28]: keep the fighters within DAT_0041a7fc (8 m in the captures) of each other on the floor (x z,
@@ -257,10 +283,11 @@ func root_delta(f: int) -> void:
 	var now := slot_pos(f, 1)
 	var prev_ptr := m.u32(f + 0xb98)
 	var prev := Vector3(m.f32(prev_ptr + 0x70), m.f32(prev_ptr + 0x74), m.f32(prev_ptr + 0x78)) if m.has(prev_ptr + 0x70, 12) else now
-	var d := now - prev
 	for k in 3:
-		m.wf(f + 0x44b0 + 4 * k, d[k])
-		m.wf(f + 0x44a0 + 4 * k, EeMem.f(m.f32(f + 0x44a0 + 4 * k) + (d[k] - m.f32(f + 0x44a0 + 4 * k)) * 0.5))
+		var d := StageAnim.fpu_add(now[k], -prev[k])
+		var was := m.f32(f + 0x44a0 + 4 * k)
+		m.wf(f + 0x44b0 + 4 * k, d)
+		m.wf(f + 0x44a0 + 4 * k, StageAnim.fpu_add(was, StageAnim.chop(StageAnim.fpu_add(d, -was) * 0.5)))
 	if vm.gs32(DRIFT + 4 * m.s8(f + MotionVM.F_SLOT)) == 0:
 		m.wf(f + 0x4498, m.f32(f + 0x44a8))
 		m.wf(f + 0x4490, m.f32(f + 0x44a0))
@@ -314,8 +341,8 @@ func throw_sync() -> void:
 	if n == 0:
 		root_delta(t)
 		var cur := m.u32(t + 0xb94)
-		m.wf(cur + 0x70, EeMem.f(m.f32(cur + 0x70) - m.f32(t + 0x44b0)))
-		m.wf(cur + 0x78, EeMem.f(m.f32(cur + 0x78) - m.f32(t + 0x44b8)))
+		m.wf(cur + 0x70, StageAnim.fpu_add(m.f32(cur + 0x70), -m.f32(t + 0x44b0)))
+		m.wf(cur + 0x78, StageAnim.fpu_add(m.f32(cur + 0x78), -m.f32(t + 0x44b8)))
 		var own := true
 		var atk := m.u32(t + 0x3b58)
 		if atk != 0:
@@ -498,7 +525,7 @@ func push_and_follow_one(f: int) -> void:
 		vm.set_flag(f, 0x26, int(contact != 0), 8)
 		vm.set_value(f, 0x11, contact, 8)
 	var n := slot_pos(f, 1)
-	follow(f, r.x - n.x, r.z - n.z)
+	follow(f, StageAnim.fpu_add(r.x, -n.x), StageAnim.fpu_add(r.z, -n.z))
 	_slide(f)
 	root_delta(f)
 	m.w8(f + 0x23fa, m.u8(f + 0x23a4))
@@ -544,9 +571,9 @@ func push_and_follow(f1: int, f2: int) -> void:
 				vm.log_unknown("world step: the training wall counter (DAT_003e2044)")
 	var n1 := slot_pos(f1, 1)
 	var n2 := slot_pos(f2, 1)
-	follow(f1, r1.x - n1.x, r1.z - n1.z)               # each follow ends with the feet's slide (FUN_001bdbc8)
+	follow(f1, StageAnim.fpu_add(r1.x, -n1.x), StageAnim.fpu_add(r1.z, -n1.z))               # each follow ends with the feet's slide (FUN_001bdbc8)
 	_slide(f1)
-	follow(f2, r2.x - n2.x, r2.z - n2.z)
+	follow(f2, StageAnim.fpu_add(r2.x, -n2.x), StageAnim.fpu_add(r2.z, -n2.z))
 	_slide(f2)
 	root_delta(f1)                                     # FUN_001e6158 and the leash FUN_001e6210, each P1 then P2 (FUN_001dccb0)
 	root_delta(f2)

@@ -230,11 +230,16 @@ static func f32(x: float) -> float:
 	return PackedFloat32Array([x])[0]
 
 
+const MIN_NORMAL := 1.1754943508222875e-38   # 2^-126: the EE has no denormals, a smaller result is a signed zero
+
+
 ## The EE's FPU and VU0 round toward zero (stage-geometry.md 3.1, the movers): `x` is the exact result of an operation on
 ## float32 values, or the double nearest to it with `err` = exact - x; -> the float32 next to it toward zero.
 static func chop(x: float, err := 0.0) -> float:
 	var f := f32(x)
-	if f != 0.0 and (absf(f) > absf(x) or (f == x and err != 0.0 and (err > 0.0) != (x > 0.0))):
+	if absf(f) < MIN_NORMAL:
+		return f * 0.0
+	if absf(f) > absf(x) or (f == x and err != 0.0 and (err > 0.0) != (x > 0.0)):
 		var b := PackedFloat32Array([f]).to_byte_array()
 		b.encode_u32(0, b.decode_u32(0) - 1)
 		return b.decode_float(0)

@@ -64,11 +64,11 @@ static func exec(vm: MotionVM, f: int, argc: int, a: PackedInt32Array) -> int:
 					if vm.channel_live(p):
 						var n := vm.time_expr(f, cur, a[2])
 						m.w16(p + 0x18, int(n))
-						m.wf(p + 0x1c, (w - m.f32(p + 0x10)) / n if n != 0.0 else INF)
+						m.wf(p + 0x1c, EeMem.div(StageAnim.fpu_add(w, -m.f32(p + 0x10)), n))
 		3:
 			pass
 		4:
-			_polar(vm, f, float(_s(a, 1)) / 360.0, float(_s(a, 2)) / 1000.0, false)
+			_polar(vm, f, EeMem.div(_s(a, 1), 360.0), EeMem.div(_s(a, 2), 1000.0), false)
 		5:
 			m.wf(f + 0x4484, float(_s(a, 1)) / 1000.0)
 		6:
@@ -80,9 +80,9 @@ static func exec(vm: MotionVM, f: int, argc: int, a: PackedInt32Array) -> int:
 		8:
 			m.wf(f + 0x4484, 0.0)
 		9:
-			_polar(vm, f, float(_s(a, 1)) / 360.0, float(_s(a, 2)) / 1000.0, true)
+			_polar(vm, f, EeMem.div(_s(a, 1), 360.0), EeMem.div(_s(a, 2), 1000.0), true)
 		10:
-			m.wf(f + 0x4484, m.f32(f + 0x4484) + float(_s(a, 1)) / 1000.0 * vm.tick())
+			m.wf(f + 0x4484, StageAnim.fpu_add(m.f32(f + 0x4484), StageAnim.chop(EeMem.div(_s(a, 1), 1000.0) * vm.tick())))
 		11, 60:
 			if id == 60:
 				m.w32(f + 0x4338, 1)
@@ -127,9 +127,9 @@ static func exec(vm: MotionVM, f: int, argc: int, a: PackedInt32Array) -> int:
 					if vm.channel_live(p):
 						vm.player_ease(f, m.s16(p), EeMem.f(EeMem.half(a[1]) / 100.0), factor)
 		23:
-			m.wf(f + 0x4470, m.f32(f + 0x4470) * 0.7)
-			m.wf(f + 0x4478, m.f32(f + 0x4478) * 0.7)
-			m.wf(f + 0x4474, absf(m.f32(f + 0x4474)) * 0.29999998)
+			m.wf(f + 0x4470, StageAnim.chop(m.f32(f + 0x4470) * EeMem.f(0.7)))
+			m.wf(f + 0x4478, StageAnim.chop(m.f32(f + 0x4478) * EeMem.f(0.7)))
+			m.wf(f + 0x4474, StageAnim.chop(absf(m.f32(f + 0x4474)) * EeMem.f(0.29999998)))
 		24:                                         # channels' speed ramp
 			var tv := 0 if argc == 2 else a[2]
 			var mask := (1 << (cix & 31)) if argc == 2 or argc == 3 else a[3]
@@ -210,15 +210,15 @@ static func exec(vm: MotionVM, f: int, argc: int, a: PackedInt32Array) -> int:
 		55:                                         # GROUND_OFFSET: down by the root slot's height
 			var p := m.u32(cur + 0x88)
 			var r := vm.layer_root(f, m.s16(p)) if p != 0 else Vector3.ZERO
-			m.wf(f + 0x4424, m.f32(f + 0x4424) - r.y)
+			m.wf(f + 0x4424, StageAnim.fpu_add(m.f32(f + 0x4424), -r.y))
 		56:
 			anchor(vm, f)
 		57:                                         # INERTIA_FROM_DISPLACEMENT: 2 cm a frame x scale along the move over the
-			var sc := 1.0 if argc == 1 else StageAnim.chop(EeMem.half(a[1]) / 100.0)     # floor, whose length FUN_001030f8
+			var sc := 1.0 if argc == 1 else EeMem.div(EeMem.half(a[1]), 100.0)     # floor, whose length FUN_001030f8
 			var x := m.f32(f + 0x44a0)                                                   # takes on x and z alone
 			var z := m.f32(f + 0x44a8)
 			var l := WorldStep.flat(x, z)
-			var k := 0.0 if l == 0.0 else StageAnim.chop(EeMem.f(0.02) / l)
+			var k := 0.0 if l == 0.0 else EeMem.div(EeMem.f(0.02), l)
 			m.wf(f + 0x4470, StageAnim.chop(StageAnim.chop(x * sc) * k))
 			m.wf(f + 0x4478, StageAnim.chop(StageAnim.chop(z * sc) * k))
 		58:
@@ -274,7 +274,7 @@ static func exec(vm: MotionVM, f: int, argc: int, a: PackedInt32Array) -> int:
 		71:
 			if vm.gs32(0x5239d8) != 0:
 				return 0
-			_face(vm, f, m.f32(f + 0x3b38) + m.f32(f + 0x43a0))
+			_face(vm, f, StageAnim.fpu_add(m.f32(f + 0x3b38), m.f32(f + 0x43a0)))
 		3000:
 			motion_length(vm, f, a)
 		3001:
@@ -352,14 +352,10 @@ static func heal(vm: MotionVM, f: int, n: int) -> void:
 ## FUN_001e4720 / FUN_001e4780: script velocity x z = speed (sin, cos) of (angle + facing) (set or add).
 static func _polar(vm: MotionVM, f: int, turns: float, speed: float, add: bool) -> void:
 	var m := vm.m
-	var t := (turns + m.f32(f + MotionVM.F_FACING)) * TAU
-	var x := speed * sin(t)
-	var z := speed * cos(t)
-	if add:
-		x += m.f32(f + 0x4480)
-		z += m.f32(f + 0x4488)
-	m.wf(f + 0x4480, x)
-	m.wf(f + 0x4488, z)
+	var sc := VuTrig.sincos(StageAnim.fpu_add(turns, m.f32(f + MotionVM.F_FACING)))
+	for k in 2:
+		var v := StageAnim.chop(speed * sc[k])
+		m.wf(f + 0x4480 + 8 * k, StageAnim.fpu_add(m.f32(f + 0x4480 + 8 * k), v) if add else v)
 
 
 ## LAB_0018c5a0: turn by `t` turns (FUN_001e37a0), the yaw word (FUN_001e3778), the layers' yaw offsets cleared (FUN_001b6988).
@@ -384,7 +380,7 @@ static func tracking(vm: MotionVM, f: int, s: float, t: int, mode: int) -> void:
 		var n := int(vm.time_expr(f, m.u32(f + MotionVM.F_CUR), t))
 		m.wf(f + 0x4330, s)
 		m.w32(f + 0x4328, n)
-		m.wf(f + 0x4334, (s - m.f32(f + 0x432c)) / float(n) if n != 0 else INF)
+		m.wf(f + 0x4334, EeMem.div(StageAnim.fpu_add(s, -m.f32(f + 0x432c)), float(n)))
 
 
 ## START_SUB_CLIP (12): a clip on player a1 (1 = A, 2 = B) of the running channel (FUN_001b5908 from time 0): clip a2,
@@ -441,9 +437,9 @@ static func throw_hold(vm: MotionVM, f: int, motion: int, clip: int) -> void:
 		var lb := f + MotionVM.F_LAYERS + MotionVM.PL_SIZE * 2
 		var base: float = vm.root_base.call(m.u32(lb), m.s32(lb + 4)) if vm.root_base.is_valid() else 0.0
 		m.wf(f + 0x43a0, base)
-		vm.turn(o, MotionVM.wrap_turn((m.f32(o + 0x3b34) - base) - 0.5))
-		var t := MotionVM.wrap_turn(m.f32(o + 0x43d4) - m.f32(f + 0x43a0))
-		vm.turn(f, t - m.f32(f + 0x43d4))
+		vm.turn(o, MotionVM.wrap_turn(StageAnim.fpu_add(StageAnim.fpu_add(m.f32(o + 0x3b34), -base), -0.5)))
+		var t := MotionVM.wrap_turn(StageAnim.fpu_add(m.f32(o + 0x43d4), -m.f32(f + 0x43a0)))
+		vm.turn(f, StageAnim.fpu_add(t, -m.f32(f + 0x43d4)))
 	if n >= 2 or m.u8(o + 0x2374) != 0 or m.u8(o + 0x2390) != 0:
 		vm.root_restart(o)
 	# FUN_001b3aa0: the bit goes to fighter + 0x408 c + 0x3f0, the current channel's +0x3e8 (channels at fighter + 8): the
@@ -537,7 +533,7 @@ static func _turn_players(vm: MotionVM, f: int, k: int, t: float, rate: float, m
 		match mode:
 			0: m.wf(p + 0x94, 0.0)
 			1: m.wf(p + 0x94, t)
-			2: m.wf(p + 0x9c, t / float(n))
+			2: m.wf(p + 0x9c, EeMem.div(t, float(n)))
 			3: m.wf(p + 0xa0, rate)
 
 
@@ -557,8 +553,8 @@ static func ground_bounce(vm: MotionVM, f: int) -> void:
 			found = true
 	if found:
 		m.w32(f + 0x4380, 0)
-		m.wf(f + 0x4424, m.f32(f + 0x4424) + best)
-		m.wf(f + 0x4474, m.f32(f + 0x4474) * -0.29999998)
+		m.wf(f + 0x4424, StageAnim.fpu_add(m.f32(f + 0x4424), best))
+		m.wf(f + 0x4474, StageAnim.chop(m.f32(f + 0x4474) * EeMem.f(-0.29999998)))
 
 
 ## FUN_001c9868: contact depth = word +0x1c - word +0x18 of the shape's entry (the second value of FUN_001c9800's pair).
@@ -696,4 +692,4 @@ static func bone_param(vm: MotionVM, f: int, a: PackedInt32Array) -> void:
 		m.wf(base, target)
 		m.wf(base + 0x20, 0.0)
 	else:
-		m.wf(base + 0x20, EeMem.f((target - m.f32(base)) / float(n)))
+		m.wf(base + 0x20, EeMem.div(StageAnim.fpu_add(target, -m.f32(base)), float(n)))

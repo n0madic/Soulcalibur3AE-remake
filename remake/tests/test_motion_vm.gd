@@ -229,6 +229,16 @@ func _knockback() -> void:
 	vm.m.w32(f + 0x3ac0, 4)
 	vm.knockback(f)
 	check(vm.m.u16(f + MotionVM.F_VALUES + 2 * 0xd) == 2, "kind 1 rises to state 2 (0.2 x 0.5 > the y speed 0.05)")
+	# the push in the EE's arithmetic: a capped one of side 2, the words computed apart from the port on exact fractions
+	var o := MotionVM.P2
+	var imp := row + MotionVM.KB_IMPULSE
+	for w in [[row + 0x70, 0.01], [row + 0x74, 0.7], [imp, 0.07], [imp + 4, 0.0231], [MotionVM.g(0x419dd8), 0.3],
+			[o + 0x3ae0, 0.004], [o + 0x3ae8, -0.002], [o + 0x3af0, 0.9], [o + 0x3af8, 0.8]]:
+		vm.m.wf(w[0], w[1])
+	vm.m.w8(o + MotionVM.F_SLOT, 1)
+	check(vm.knockback_push(o, 2, 0), "the push moves")
+	for w in [[0x3ae0, 0x3bbeea0e], [0x3ae8, 0xbbb3a453], [0x3af0, 0x3f2147ad]]:
+		check(vm.m.u32(o + w[0]) == w[1], "the capped push +0x%x: %08x, expected %08x" % [w[0], vm.m.u32(o + w[0]), w[1]])
 
 
 ## Regression: FootSteps (made after the stage push loaded its table, Bout._world) mapped a zeroed region over the stage
@@ -637,7 +647,8 @@ func _side_unit() -> void:
 	check(vm.m.s32(f + 0x3b4c) == 3, "thrown (+0x2586 2): the side stays")
 	# the root yaw: layer 0 sets, layer 1 (slot 1 in its mask) blends by its slot-1 weight, unwrapped toward the new value
 	var yaws := {7: 0.4, 8: 0.3}
-	vm.root_yaw = func(_pack: int, idx: int, _t: float) -> float: return float(yaws.get(idx, NAN))
+	vm.root_keys = func(_pack: int, idx: int) -> RootKeys:
+		return RootKeys.made([Vector3.ZERO], [yaws[idx]]) if yaws.has(idx) else null
 	vm.root_base = func(_pack: int, idx: int) -> float: return 0.5 if idx == 7 else 0.0
 	var l0 := f + MotionVM.F_LAYERS
 	var l1 := l0 + MotionVM.PL_SIZE
@@ -2423,12 +2434,15 @@ func _capture() -> void:
 		var hit_floor: int = HIT_FLOORS.get(path.get_file(), 0) if limit == 0 else 0   # SC3_MOTION_STEPS: a part, no floor
 		check(hit_ev.equal >= hit_floor, "%d of the game's hit events equal in the port (at least %d)" % [hit_ev.equal, hit_floor])
 	if world_poses != "" and limit == 0 and path.get_file() in POSED_OFF:
-		for want: String in POSED_OFF[path.get_file()]:
+		var allowed: Dictionary = POSED_OFF[path.get_file()].duplicate()
+		for w: String in EXACT_WORDS:
+			allowed.get_or_add("exact " + w, 0)
+		for want: String in allowed:
 			var off := 0
 			for k: String in stats:
 				if k.ends_with(want):
 					off = maxi(off, stats[k][0])
-			check(off <= int(POSED_OFF[path.get_file()][want]), "one step on the posed arrays: %s off in %d steps" % [want, off])
+			check(off <= int(allowed[want]), "one step on the posed arrays: %s off in %d steps, at most %d" % [want, off, allowed[want]])
 	if world_on:
 		print("  world steps with the arrays read late (not clean): ", world_unsettled, ", under the pose blend (not clean): ",
 				world_blended, ", without a world step: ", world_skipped,
@@ -2991,22 +3005,18 @@ func _load(cap: Dictionary, fr: Dictionary, tables: Array, franges: Array, grang
 			for p in t.packs.slice(1):
 				by_pack[int(p[0])] = _library("%s/motions_%04d.glb" % [motions_dir, int(p[1])])
 		var yaw_by := {}
+		var ik_by := {}
 		for t in tables:
-			yaw_by[int(t.packs[0][0])] = _yaws.get("%s/motions_%04d.glb" % [motions_dir, int(t.packs[0][1])], {})
-			for p in t.packs.slice(1):
-				yaw_by[int(p[0])] = _yaws.get("%s/motions_%04d.glb" % [motions_dir, int(p[1])], {})
+			for p in t.packs:
+				var glb := "%s/motions_%04d.glb" % [motions_dir, int(p[1])]
+				yaw_by[int(p[0])] = _yaws.get(glb, {})
+				ik_by[int(p[0])] = _iks.get(glb, {})
 		vm.root_base = func(pack: int, idx: int) -> float:
 			return float((yaw_by.get(pack, {}) as Dictionary).get("clip_%03d" % idx, 0.0))
-		vm.root_sample = func(pack: int, idx: int, frames: float) -> Vector3:
+		vm.root_keys = func(pack: int, idx: int) -> RootKeys:
 			var lib: AnimationLibrary = by_pack.get(pack)
-			var nm := StringName("clip_%03d" % idx)
-			if lib == null or not lib.has_animation(nm):
-				return Vector3.ZERO
-			return FighterPose.root_at(lib.get_animation(nm), frames)
-		vm.root_yaw = func(pack: int, idx: int, frames: float) -> float:
-			var lib: AnimationLibrary = by_pack.get(pack)
-			var nm := StringName("clip_%03d" % idx)
-			return FighterPose.root_yaw_at(lib.get_animation(nm), frames) if lib != null and lib.has_animation(nm) else NAN
+			var nm := "clip_%03d" % idx
+			return RootKeys.of(lib.get_animation(nm), (ik_by.get(pack, {}) as Dictionary).get(nm, {})) if lib != null and lib.has_animation(nm) else null
 	for f in fs:                                    # the loaded model's parts (+0x3d90 / +0x3db4 / +0x3db8, outside the ranges)
 		for a in [0x3d90, 0x3db4, 0x3db8]:
 			if m.u32(int(f) + a) == 0:
@@ -3049,12 +3059,15 @@ func _library(path: String) -> AnimationLibrary:
 			var ex: Dictionary = n.get_meta("extras", {})
 			if ex.has("sc3_clip_yaw"):
 				_yaws[path] = ex.sc3_clip_yaw
+			if ex.has("sc3_ik"):
+				_iks[path] = ex.sc3_ik
 		scene.free()
 	_libs[path] = lib
 	return lib
 
 
 var _yaws := {}                           # motions glb path -> extras.sc3_clip_yaw
+var _iks := {}                            # ... -> extras.sc3_ik (each clip's frames per stored frame)
 
 
 func _common_base(m: EeMem) -> int:
@@ -3202,6 +3215,11 @@ func _count(key: String, bad: bool, what: String) -> void:
 			print("  ", cur_set, ":", what)
 
 
+## A word bit for bit.
+func _exact(vm: MotionVM, nxt: MotionVM, key: String, a: int, frame: int) -> void:
+	_count(key, vm.m.u32(a) != nxt.m.u32(a), "%d %s: %08x vs game %08x" % [frame, key, vm.m.u32(a), nxt.m.u32(a)])
+
+
 func _cmp(vm: MotionVM, nxt: MotionVM, key: String, a: int, size: int, is_float: bool, frame: int) -> void:
 	var x: Variant
 	var y: Variant
@@ -3295,9 +3313,18 @@ func _compare(vm: MotionVM, nxt: MotionVM, frame: int) -> void:
 		for a in [0x4470, 0x4474, 0x4478, 0x4480, 0x4484, 0x4488]:
 			_cmp(vm, nxt, tag + "velocity 0x%x" % a, f + a, 4, true, frame)
 		if world_poses != "":
+			for p in MotionVM.PLAYERS:                                 # the layers' weights, ramps and yaw offsets, bit for bit
+				for o in [0x18, 0x1c, 0x94, 0x98, 0x9c]:
+					_exact(vm, nxt, tag + "exact layer +0x%x" % o, f + MotionVM.F_LAYERS + MotionVM.PL_SIZE * p + o, frame)
+			for o in [0x4470, 0x4474, 0x4478, 0x4480, 0x4484, 0x4488]:   # the speeds of the hits and the scripts
+				_exact(vm, nxt, tag + "exact 0x%x" % o, f + o, frame)
+			# the root slot's motion (RootKeys) and its eased average; the body push moves by the pose's arrays, which the port
+			# poses in the engine's floats, so the frames it ran on count apart
+			var pushed := vm.m.f32(f + 0x4390) != 0.0 or vm.m.f32(f + 0x4394) != 0.0
+			for o in [0x4420, 0x4428, 0x44a0, 0x44a8]:
+				_exact(vm, nxt, tag + ("pushed 0x%x" if pushed else "exact 0x%x") % o, f + o, frame)
 			for a in [0x43d4, 0x439c, 0x3b30, 0x3b34, 0x3b38]:         # bit for bit: MotionVM.relation / turn in the EE's arithmetic
-				_count(tag + "exact 0x%x" % a, vm.m.u32(f + a) != nxt.m.u32(f + a), "%d %sexact 0x%x: %08x vs game %08x" % [
-						frame, tag, a, vm.m.u32(f + a), nxt.m.u32(f + a)])
+				_exact(vm, nxt, tag + "exact 0x%x" % a, f + a, frame)
 		for a in [0x43d4, 0x3b30, 0x3b34, 0x432c]:
 			_cmp(vm, nxt, tag + "facing / tracking 0x%x" % a, f + a, 4, true, frame)
 		_cmp(vm, nxt, tag + "hit side 0x3b4c", f + 0x3b4c, 4, false, frame)   # FUN_001d92c0
@@ -3343,7 +3370,7 @@ func _compare(vm: MotionVM, nxt: MotionVM, frame: int) -> void:
 			for i in 24:
 				_cmp(vm, nxt, tag + "contact codes", f + 0x3bc4 + i, 1, false, frame)
 		for a in [0x3ae0, 0x3ae8, 0x3af0, 0x3af4, 0x3af8]:            # the knockback (FUN_001e7188)
-			_cmp(vm, nxt, tag + "knockback 0x%x" % a, f + a, 4, true, frame)
+			_exact(vm, nxt, tag + "knockback 0x%x" % a, f + a, frame)
 		for a in [0x3ad8, 0x3adc, 0x3ac0]:
 			_cmp(vm, nxt, tag + "knockback 0x%x" % a, f + a, 4, false, frame)
 		_cmp(vm, nxt, tag + "voice tension (channel 6)", f + MotionVM.F_BLEND + 4 * MotionVM.CH_VOICE, 4, false, frame)   # FUN_001e7b20, bit for bit
@@ -3424,10 +3451,21 @@ const FREE_FROM_FLOORS := {"timeup_taps1.json": {0: [2320, 50, 260, 0]}, "stats_
 ## arrays are those the leg pass and the pose blend left at the frame's end, moved back by the push; the game's world step reads
 ## them before either.  So the sets run free first (equal to the game to their ends: FREE_FLOORS), each frame's arrays are kept as
 ## the poses wrote them, and the one-step check of these sets pushes the fighters apart on them.
-## What stays off then, by capture file: P1's frame 741 of set 3 was read a frame late (its position and array index are frame
-## 742's already): two steps, one of them with the bearing words.
-const POSED_OFF := {"shake_slams1.json": {"position 0x4420 > 1 mm": 2, "position 0x4428 > 1 mm": 2, "exact 0x43d4": 1,
-		"exact 0x3b30": 1, "exact 0x3b34": 1, "flag 0xb": 0, "flag 0x2e": 0, "flag 0x7": 0}}
+## What stays off then, by capture file, the "exact" words bit for bit.  shake_slams1.json: P1's frame 741 of set 3 was read a frame
+## late (its position and array index are frame 742's already): two steps, one of them with the bearing words; 758's arrays were read
+## two ticks late (frame 759 is missing, array 0 holds frame 760's pose), so its average move is off; on four
+## frames (0x4474) the foot stands within a float's error of the floor and the pose decides whether the fighter falls.
+## stats_pads1.json: frame 1 of set 1, the round's reset.  The averages 0x44a0 / 0x44a8 are off beside them in the steps under the
+## pose blend, which this check runs without (their arrays before it are not captured).  The frames of a body push count apart ("pushed"): it moves by the pose's arrays, some 0.1 um off
+## (Godot's floats against the VU's), and on two of them (1:620, 2:980) that decides whether a point touches the wall, 1 mm.
+const EXACT_WORDS := ["layer +0x18", "layer +0x1c", "layer +0x94", "layer +0x98", "layer +0x9c", "0x4470", "0x4474", "0x4478", "0x4480",
+		"0x4484", "0x4488", "0x4420", "0x4428", "0x44a0", "0x44a8", "0x43d4", "0x439c", "0x3b30", "0x3b34", "0x3b38"]
+const POSED_OFF := {
+	"shake_slams1.json": {"position 0x4420 > 1 mm": 2, "position 0x4428 > 1 mm": 2, "flag 0xb": 0, "flag 0x2e": 0, "flag 0x7": 0,
+		"exact 0x43d4": 1, "exact 0x439c": 1, "exact 0x3b30": 1, "exact 0x3b34": 1, "exact 0x3b38": 1, "exact 0x4420": 2,
+		"exact 0x4428": 2, "exact 0x4474": 2, "exact 0x44a0": 19, "exact 0x44a8": 3, "exact layer +0x98": 2},
+	"stats_pads1.json": {"exact 0x3b34": 1, "exact 0x3b38": 1, "exact 0x4420": 1, "exact 0x4428": 1, "exact 0x4474": 2, "exact 0x44a0": 33,
+		"exact 0x44a8": 21}}
 var late_pads := 0
 var world_poses := OS.get_environment("SC3_WORLD_POSES")
 var posed_arrays := {}                    # [set, restarts of its frame counter before the step, counter] -> [P1's current array before the world step, P2's, their positions then]

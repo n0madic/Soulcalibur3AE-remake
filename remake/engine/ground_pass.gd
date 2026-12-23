@@ -120,8 +120,8 @@ func ground(f: int) -> void:
 
 
 func _scale_inertia(f: int, k: float) -> void:
-	m.wf(f + 0x4470, m.f32(f + 0x4470) * k)
-	m.wf(f + 0x4478, m.f32(f + 0x4478) * k)
+	m.wf(f + 0x4470, StageAnim.chop(m.f32(f + 0x4470) * EeMem.f(k)))
+	m.wf(f + 0x4478, StageAnim.chop(m.f32(f + 0x4478) * EeMem.f(k)))
 
 
 ## FUN_001d5c88: the gravity ramp +0x4380 grows by 0.001 a frame up to 0.006 (0.002 / 0.012 under battle rule 0xf while

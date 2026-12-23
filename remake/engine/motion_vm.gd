@@ -1189,11 +1189,11 @@ func hit_layer_ramp(f: int) -> void:
 		return
 	var r := m.f32(f + 0x2624)
 	if m.u64(f + 0x3e90) & 0xfffd == 0:
-		r = maxf(EeMem.f(r - 0.00099999993), -0.0099999998)
+		r = maxf(StageAnim.fpu_add(r, -0.00099999993), -0.0099999998)
 	else:
-		r = minf(EeMem.f(r + 0.00099999993), 0.049999997)
+		r = minf(StageAnim.fpu_add(r, 0.00099999993), 0.049999997)
 	m.wf(f + 0x2624, r)
-	var v := clampf(EeMem.f(m.f32(f + 0x2620) + r), 0.0, 1.0)
+	var v := clampf(StageAnim.fpu_add(m.f32(f + 0x2620), r), 0.0, 1.0)
 	m.wf(f + 0x2620, v)
 	m.w16(f + 0x8de, 0xc)
 	m.wf(f + 0x8e0, v)
@@ -1370,7 +1370,7 @@ func slot_weights(f: int, l: int, w: float, profile: int) -> void:
 	var lb := f + F_LAYERS + PL_SIZE * l
 	var over := 0.0
 	if w > 1.0:
-		over = w - 1.0
+		over = StageAnim.fpu_add(w, -1.0)
 		w = 1.0
 	else:
 		w = maxf(w, 0.0)
@@ -1378,9 +1378,9 @@ func slot_weights(f: int, l: int, w: float, profile: int) -> void:
 		var row: Array = PROFILES[profile] if profile >= 0 and profile < PROFILES.size() else PROFILES[0]
 		var p := EeMem.f(float(row[k]) / 100.0)
 		if over > 0.0:
-			p = EeMem.f(p + (1.0 - p) * over)
+			p = StageAnim.fpu_add(p, StageAnim.chop(StageAnim.fpu_add(1.0, -p) * over))
 		else:
-			p = EeMem.f(p * w)
+			p = StageAnim.chop(p * w)
 		if p >= 0.98999995:
 			p = 1.0
 		slot_weight(lb, k, p)
@@ -2352,12 +2352,12 @@ func knockback(f: int) -> void:
 			if v == 9 or (v == 0 and m.u8(f + 0x2383) == 0):
 				_knockback_end(f)
 	var k := m.f32(f + 0x3af4)
-	m.wf(f + 0x3ae0, m.f32(f + 0x3ae0) * k)
-	m.wf(f + 0x3ae8, m.f32(f + 0x3ae8) * k)
+	m.wf(f + 0x3ae0, StageAnim.chop(m.f32(f + 0x3ae0) * k))
+	m.wf(f + 0x3ae8, StageAnim.chop(m.f32(f + 0x3ae8) * k))
 	var frames_out := m.s32(f + 0x3ac0) >= m.s32(row + KB_FRAMES)
 	match m.u16(f + 0x258e):
 		1:
-			if frames_out and m.f32(f + 0x3ab4) * m.f32(row + 0x6c) > m.f32(f + 0x4474):
+			if frames_out and StageAnim.chop(m.f32(f + 0x3ab4) * m.f32(row + 0x6c)) > m.f32(f + 0x4474):
 				set_value(f, 0xd, 2, 4)
 		2:
 			if knockback_push(f, m.s32(f + 0x3ad8), m.s32(f + 0x2304)):
@@ -2389,40 +2389,42 @@ func _knockback_end(f: int) -> void:
 ## FUN_001e6fa8: impulse `idx` of the kind's row adds speed x +0x3af0 along (its turn + the camera's yaw DAT_00419dd8, half a
 ## turn more for side 2 and with flag 0x239f) to the push, which is capped (kind 1: the impulse's factor x +0x3af8 x the stance
 ## class's base; else the row's cap x +0x3af8); a push that moves decays +0x3af0 / +0x3af4 / +0x3af8 by the row.  Returns
-## whether it moves.  While +0x39d8 is set the push halves instead.
+## whether it moves.  While +0x39d8 is set the push halves instead.  On the EE's FPU, sine and cosine FUN_00100ae0 (B03 0x1e6ac0).
 func knockback_push(f: int, kind: int, idx: int) -> bool:
 	if m.s32(f + 0x39d8) != 0:
-		m.wf(f + 0x3ae0, m.f32(f + 0x3ae0) * 0.5)
-		m.wf(f + 0x3ae8, m.f32(f + 0x3ae8) * 0.5)
+		m.wf(f + 0x3ae0, StageAnim.chop(m.f32(f + 0x3ae0) * 0.5))
+		m.wf(f + 0x3ae8, StageAnim.chop(m.f32(f + 0x3ae8) * 0.5))
 		return false
 	var tbl := gs32(0x41a664)
 	var row := tbl + KB_ROW * kind
 	var imp := row + KB_IMPULSE + KB_IMPULSE_SIZE * idx
-	var speed := EeMem.f(m.f32(imp + 4) * m.f32(f + 0x3af0))
-	var turn := m.f32(imp) + gf(0x419dd8)
+	var speed := StageAnim.chop(m.f32(imp + 4) * m.f32(f + 0x3af0))
+	var turn := StageAnim.fpu_add(m.f32(imp), gf(0x419dd8))
 	if m.s8(f + F_SLOT) != 0:
-		turn += 0.5
+		turn = StageAnim.fpu_add(turn, 0.5)
 	if m.u8(f + 0x239f) != 0:
-		turn += 0.5
-	m.wf(f + 0x3ae0, m.f32(f + 0x3ae0) + speed * cos(turn * TAU))
-	m.wf(f + 0x3ae8, m.f32(f + 0x3ae8) + speed * sin(turn * TAU))
-	var x := m.f32(f + 0x3ae0)
-	var z := m.f32(f + 0x3ae8)
-	var length := EeMem.f(sqrt(z * z + x * x))
+		turn = StageAnim.fpu_add(turn, 0.5)
+	var sc := VuTrig.sincos(turn)
+	var x := StageAnim.fpu_add(m.f32(f + 0x3ae0), StageAnim.chop(speed * sc.y))
+	var z := StageAnim.fpu_add(m.f32(f + 0x3ae8), StageAnim.chop(speed * sc.x))
+	m.wf(f + 0x3ae0, x)
+	m.wf(f + 0x3ae8, z)
+	var length := WorldStep.flat(x, z)
 	var b := m.f32(f + 0x3af8)
 	var cap := 0.0
 	if kind == 1:
-		cap = m.f32(imp + 8) * b * m.f32(tbl + KB_CAP1 + 0x10 * m.s32(f + 0x3a5c))
+		cap = StageAnim.chop(StageAnim.chop(m.f32(imp + 8) * b) * m.f32(tbl + KB_CAP1 + 0x10 * m.s32(f + 0x3a5c)))
 	else:
-		cap = m.f32(row + 0x70) * b
+		cap = StageAnim.chop(m.f32(row + 0x70) * b)
 	if cap < length:
-		m.wf(f + 0x3ae0, x * (cap / length))
-		m.wf(f + 0x3ae8, z * (cap / length))
+		var r := EeMem.div(cap, length)
+		m.wf(f + 0x3ae0, StageAnim.chop(x * r))
+		m.wf(f + 0x3ae8, StageAnim.chop(z * r))
 	if length == 0.0:
 		return false
-	m.wf(f + 0x3af0, m.f32(f + 0x3af0) * m.f32(row + 0x74))
-	m.wf(f + 0x3af4, m.f32(f + 0x3af4) * m.f32(row + 0x78))
-	m.wf(f + 0x3af8, b * m.f32(row + 0x7c))
+	m.wf(f + 0x3af0, StageAnim.chop(m.f32(f + 0x3af0) * m.f32(row + 0x74)))
+	m.wf(f + 0x3af4, StageAnim.chop(m.f32(f + 0x3af4) * m.f32(row + 0x78)))
+	m.wf(f + 0x3af8, StageAnim.chop(b * m.f32(row + 0x7c)))
 	return true
 
 
@@ -2482,7 +2484,7 @@ func relation(f: int) -> void:
 	var b := MotionQuery.wrap_turn(StageAnim.fpu_add(VuTrig.atan_t(dx, dz), -m.f32(f + F_FACING)))
 	if m.u8(f + 0x238c) != 0:                       # under a throw: less the throw clip's base turn (pose layer 2)
 		var lb := f + F_LAYERS + PL_SIZE * 2
-		b -= root_base.call(m.u32(lb), m.s32(lb + 4)) if root_base.is_valid() else 0.0
+		b = StageAnim.fpu_add(b, -(root_base.call(m.u32(lb), m.s32(lb + 4)) if root_base.is_valid() else 0.0))
 	var near := g(G_NEAR) + 4 * m.s8(f + F_SLOT)
 	if m.has(near, 4):
 		m.w32(near, int(m.f32(f + 0x3b30) <= 0.29999998))
@@ -2565,41 +2567,38 @@ func pose_yaw(f: int) -> void:
 	for l in PLAYERS:
 		var lb := f + F_LAYERS + PL_SIZE * l
 		var mask := m.u64(lb + 0x10)
-		if mask == 0 or not root_yaw.is_valid():
+		if mask == 0 or not root_keys.is_valid():
 			continue
-		var y: float = root_yaw.call(m.u32(lb), m.s32(lb + 4), m.f32(lb + 8))
-		if is_nan(y):
+		var keys: RootKeys = root_keys.call(m.u32(lb), m.s32(lb + 4))
+		if keys == null:
 			m.wf(lb + 0x9c, pose_yaws.x)               # a layer in use keeps the global yaw a, sampled or not
 			continue
 		var base: float = root_base.call(m.u32(lb), m.s32(lb + 4)) if root_base.is_valid() else 0.0
-		var a := _wrap_round(base + y)
-		var b := _wrap_round(a + m.f32(lb + 0x94))
+		var a := keys.yaw_at(m.f32(lb + 8), base)
+		var b := RootKeys.wrap_round(StageAnim.fpu_add(a, m.f32(lb + 0x94)))
 		m.wf(lb + 0x9c, a)                              # command 13 FACE(-1) turns by it (motion_cmd.gd)
 		if l > 0 and mask & 1 == 0:                     # layer 0 is not masked
 			continue
 		if l > 0:
 			var w := m.f32(lb + 0x18)
 			var pa := pose_yaws.x
-			if pa - a > 0.5:
-				pa -= 1.0
-			elif pa - a <= -0.5:
-				pa += 1.0
+			var da := StageAnim.fpu_add(pa, -a)
+			if da > 0.5:
+				pa = StageAnim.fpu_add(pa, -1.0)
+			elif da <= -0.5:
+				pa = StageAnim.fpu_add(pa, 1.0)
 			var pb := pose_yaws.y
-			if pb - b > 0.5:
-				pb -= 1.0
-			elif pb - b < -0.5:
-				pb += 1.0
-			a = _wrap_round(a * w + pa * (1.0 - w))
-			b = _wrap_round(b * w + pb * (1.0 - w))
+			var db := StageAnim.fpu_add(pb, -b)
+			if db > 0.5:
+				pb = StageAnim.fpu_add(pb, -1.0)
+			elif db < -0.5:
+				pb = StageAnim.fpu_add(pb, 1.0)
+			var rest := StageAnim.fpu_add(1.0, -w)
+			a = RootKeys.wrap_round(StageAnim.fpu_add(StageAnim.chop(a * w), StageAnim.chop(pa * rest)))
+			b = RootKeys.wrap_round(StageAnim.fpu_add(StageAnim.chop(b * w), StageAnim.chop(pb * rest)))
 		pose_yaws = Vector2(a, b)
 	m.wf(f + 0x16f0, pose_yaws.x)
 	m.wf(f + 0x16f4, pose_yaws.y)
-
-
-## The evaluator's wrap: v - int(v +- 0.5) (toward zero), then -1/2 goes to +1/2.
-static func _wrap_round(v: float) -> float:
-	var r := v - float(int(v + 0.5 if v > 0.0 else v - 0.5))
-	return r + 1.0 if r <= -0.5 else r
 
 
 ## FUN_001e3778: +0x439c = facing + the root yaw (+0x16f4); +0x43a0 = 0 unless under a throw.
@@ -2617,9 +2616,9 @@ func side_flags(f: int) -> void:
 	var skip := m.u8(f + 0x2438) != 0 if thrown == 0 else m.f32(f + 0x420) - m.f32(f + 0x418) < 5.0
 	if skip:
 		return
-	var b := MotionQuery.wrap_turn(m.f32(f + 0x3b34) + m.f32(f + 0x43a0))
+	var b := MotionQuery.wrap_turn(StageAnim.fpu_add(m.f32(f + 0x3b34), m.f32(f + 0x43a0)))
 	set_flag(f, 10, 1 if absf(b) > 0.25 else 0, 4)
-	b = MotionQuery.wrap_turn(m.f32(f + 0x3b38) + m.f32(f + 0x43a0))
+	b = MotionQuery.wrap_turn(StageAnim.fpu_add(m.f32(f + 0x3b38), m.f32(f + 0x43a0)))
 	set_flag(f, 0x2f, 1 if absf(b) > 0.25 else 0, 4)
 	if thrown != 0:
 		set_flag(f, 10, m.u8(f + 0x239f), 4)
@@ -2628,17 +2627,20 @@ func side_flags(f: int) -> void:
 		set_flag(f, 0x2f, 0, 4)
 
 
-## The root slot of pose layer l at its time (FUN_001c8718 for one layer, before the facing): the viewer's sample turned by
-## the layer's yaw offsets (+0x94 / +0x98) and scaled by its axis mask (+0xa0..+0xa8).
+## The root slot of pose layer l at its time (FUN_001c8718 for one layer, before the facing): the clip's sample turned by its
+## base turn and the layer's yaw offset +0x98 (+0x94 turns the body (FighterPose), not the translation) and scaled by the
+## layer's axis mask (+0xa0..+0xa8).  The turn by the pose object's angles +0x4c0 .. is one by 0
+## (root_motion clears them first), which is not quite the identity (VuTrig.turn_y).
 func layer_root(f: int, l: int) -> Vector3:
-	if l < 0 or not root_sample.is_valid():
+	if l < 0 or not root_keys.is_valid():
 		return Vector3.ZERO
 	var lb := f + F_LAYERS + PL_SIZE * l
-	var s: Vector3 = root_sample.call(m.u32(lb), m.s32(lb + 4), m.f32(lb + 8))
+	var keys: RootKeys = root_keys.call(m.u32(lb), m.s32(lb + 4))
+	if keys == null:
+		return Vector3.ZERO
 	var base: float = root_base.call(m.u32(lb), m.s32(lb + 4)) if root_base.is_valid() else 0.0
-	var yaw := (base + m.f32(lb + 0x98)) * TAU     # +0x94 turns the body (FighterPose), not the translation
-	s = Vector3(s.x * cos(yaw) + s.z * sin(yaw), s.y, -s.x * sin(yaw) + s.z * cos(yaw))
-	return Vector3(s.x * m.f32(lb + 0xa0), s.y * m.f32(lb + 0xa4), s.z * m.f32(lb + 0xa8))
+	var s := keys.pos_at(m.f32(lb + 8), StageAnim.fpu_add(base, m.f32(lb + 0x98)))
+	return VuTrig.rows_mul(VuTrig.euler_rows(Vector3.ZERO), Vector3(s.x * m.f32(lb + 0xa0), s.y * m.f32(lb + 0xa4), s.z * m.f32(lb + 0xa8)))
 
 
 ## The previous-frame copy and delta of the status flags (1 set, 0xff cleared) and the values' low bytes.
@@ -2773,7 +2775,7 @@ func pose_step(f: int) -> void:
 	pose_yaw(f)                                      # FUN_001c5f00 (the pose evaluation)
 	var was := m.f32(f + 0x439c)                     # after the pose: the yaw word again, the relative bearing follows it
 	yaw_word(f)
-	m.wf(f + 0x3b38, MotionQuery.wrap_turn(m.f32(f + 0x3b38) + (m.f32(f + 0x439c) - was)))
+	m.wf(f + 0x3b38, MotionQuery.wrap_turn(StageAnim.fpu_add(m.f32(f + 0x3b38), StageAnim.fpu_add(m.f32(f + 0x439c), -was))))
 	m.w32(f + 0x4384, m.s32(f + 0x4384) + 1)
 
 
@@ -2946,7 +2948,7 @@ func weight_ramp(f: int, p: int) -> bool:
 	layer_clip(f, m.s16(pl), m.s16(pl + 2), m.f32(pl + 0x3c), false)
 	if m.s16(pl + 0x18) > 0:
 		m.w16(pl + 0x18, m.s16(pl + 0x18) - 1)
-		m.wf(pl + 0x10, clampf(m.f32(pl + 0x10) + m.f32(pl + 0x1c), 0.0, 2.0))
+		m.wf(pl + 0x10, clampf(StageAnim.fpu_add(m.f32(pl + 0x10), m.f32(pl + 0x1c)), 0.0, 2.0))
 		slot_weights(f, p, m.f32(pl + 0x10), m.s16(pl + 0xe))
 	var not_root := (m.u16(pl + 0xc) & 0xf) != 1
 	if m.u8(f + 0x2385) == 0:
@@ -2969,10 +2971,10 @@ func yaw_ramp(f: int, p: int) -> void:
 	elif mode == 2:
 		var n := m.s32(pl + 0x98) - 1
 		m.w32(pl + 0x98, n)
-		v = m.f32(pl + 0xa4) if n < 0 else v + m.f32(pl + 0x9c)
+		v = m.f32(pl + 0xa4) if n < 0 else StageAnim.fpu_add(v, m.f32(pl + 0x9c))
 		m.wf(pl + 0x94, v)
 	elif mode == 3:
-		v = v + (m.f32(pl + 0xa4) - v) * m.f32(pl + 0xa0)
+		v = StageAnim.fpu_add(v, StageAnim.chop(StageAnim.fpu_add(m.f32(pl + 0xa4), -v) * m.f32(pl + 0xa0)))
 		m.wf(pl + 0x94, v)
 	m.wf(f + F_LAYERS + PL_SIZE * p + 0x98, m.f32(pl + 0x94))
 
@@ -2990,14 +2992,10 @@ func lerp_position(f: int) -> void:
 			m.wf(f + 0x444c, 0.0)
 
 
-## The root slot's translation of pose layer p at its time (FUN_001c8718): set by the viewer from the clip's root track
-## (pack address, clip index, time) -> Vector3 in metres, Y up.
-var root_sample := Callable()
-## The root slot's sampled yaw of pose layer p at its time (FUN_001c39c8 channel type 0x13): (pack address, clip index, time)
-## -> turns, NAN when the clip does not store the root slot.
+## The root slot's stored keys of a clip: (pack address, clip index) -> RootKeys, null when the clip does not store the slot.
+var root_keys := Callable()
 var ready := Callable()                  # (fighter) -> bool: sc3_fighter_ready(f, 1) (Bout: HitResolve.ready)
 var view := Transform3D.IDENTITY         # the drawn camera's engine view matrix (StageTex.engine_view) of the frame before
-var root_yaw := Callable()
 var hands_of := {}                      # fighter -> HandPose (command 40, the 2ND task's FUN_001e7ff8), when it has one
 var faces_of := {}                      # fighter -> FaceCtl (the fighter's reset, FighterMotion.round_init), when it has one
 var pose_yaws := Vector2.ZERO           # DAT_00426aa0 / DAT_00426aa4: one pair for both fighters (the last evaluation's)
@@ -3008,9 +3006,9 @@ var root_base := Callable()
 
 ## FUN_001df050: the root slot of a live player moves the fighter: its sample (layer_root) x +0x4348 x +0x434c[the player's
 ## channel +0x16], minus the previous sample (player +0x60), weighted by the product of (1 - w) of the layers above it (slot-1
-## weights), turned by the facing (+0x43d0..+0x43d8, yaw only here), added to x z; player +0x70 keeps the delta.  When the
+## weights), turned by the facing (+0x43d0..+0x43d8), added to x z; player +0x70 keeps the delta.  When the
 ## channel started a motion this step the previous sample restarts (0 at frame 0, else the new sample, the last delta x tick
-## added once more).  The sums round toward zero (add.s, `integrate`); the move itself, centimetres, is the native product.
+## added once more).  The arithmetic is the VU's and the FPU's, step for step.
 func root_motion(f: int, p: int) -> void:
 	var pl := f + F_PLAYERS + PL_SIZE * p
 	var lb := f + F_LAYERS + PL_SIZE * p
@@ -3025,9 +3023,12 @@ func root_motion(f: int, p: int) -> void:
 	var w := m.f32(lb + 0x18) if m.u64(lb + 0x10) & 1 else 0.0
 	for q in range(p + 1, PLAYERS):
 		var lq := f + F_LAYERS + PL_SIZE * q
-		w = EeMem.f(w * (1.0 - (m.f32(lq + 0x18) if m.u64(lq + 0x10) & 1 else 0.0)))
+		w = StageAnim.chop(w * StageAnim.fpu_add(1.0, -(m.f32(lq + 0x18) if m.u64(lq + 0x10) & 1 else 0.0)))
 	var cix := m.s16(pl + 0x16)
-	var s := layer_root(f, p) * m.f32(f + 0x4348) * m.f32(f + 0x434c + 4 * cix)
+	var s := layer_root(f, p)
+	for a in [0x4348, 0x434c + 4 * cix]:
+		for k in 3:
+			s[k] = StageAnim.chop(s[k] * m.f32(f + a))
 	if cix != -1 and m.s32(ch(f, cix) + 0x2c) != 0:
 		if m.f32(pl + 0x3c) == 0.0:
 			for k in 3:
@@ -3037,13 +3038,13 @@ func root_motion(f: int, p: int) -> void:
 				m.wf(pl + 0x60 + 4 * k, s[k])
 			m.wf(f + 0x4420, StageAnim.fpu_add(m.f32(f + 0x4420), StageAnim.chop(m.f32(pl + 0x70) * tick())))
 			m.wf(f + 0x4428, StageAnim.fpu_add(m.f32(f + 0x4428), StageAnim.chop(m.f32(pl + 0x78) * tick())))
-	var prev := Vector3(m.f32(pl + 0x60), m.f32(pl + 0x64), m.f32(pl + 0x68))
-	var d := (s - prev) * w
-	var yaw := m.f32(f + F_FACING) * TAU
-	var world := Vector3(d.x * cos(yaw) + d.z * sin(yaw), d.y, -d.x * sin(yaw) + d.z * cos(yaw))
+	var d := Vector3.ZERO
+	for k in 3:
+		d[k] = StageAnim.chop(StageAnim.chop_add(s[k], -m.f32(pl + 0x60 + 4 * k)) * w)
+	var world := VuTrig.rows_mul(VuTrig.euler_rows(Vector3(m.f32(f + 0x43d0), m.f32(f + F_FACING), m.f32(f + 0x43d8))), d)
 	if gs32(0x5239f0 + 4 * m.s8(f + F_SLOT)) == 0:
-		m.wf(f + 0x4420, StageAnim.fpu_add(m.f32(f + 0x4420), StageAnim.chop(world.x)))
-		m.wf(f + 0x4428, StageAnim.fpu_add(m.f32(f + 0x4428), StageAnim.chop(world.z)))
+		m.wf(f + 0x4420, StageAnim.fpu_add(m.f32(f + 0x4420), world.x))
+		m.wf(f + 0x4428, StageAnim.fpu_add(m.f32(f + 0x4428), world.z))
 	else:
 		log_unknown("root motion in training drift (FUN_001defc8)")
 	for k in 3:
