@@ -805,7 +805,12 @@ pack, shadows, glow marks, camera tracks, sounds and voices anew, the curtain dr
 `tests/test_round_reload.gd` steps the three captured reloads word by word (`SC3_RELOAD_CAPTURE`) and plays two in the viewer, one of them with the computer
 as Olcadan.
 Its two exceptions to equality: polls that ran into the next frame, and the third reload's command file, a frame earlier than the
-port's 6. Not ported: the shadow task's restart (nothing shows it behind the curtain; the volumes are built anew for the pick).
+port's 6.
+The shadow task restarts twice in a reload [C code FUN_001fcac0 / sc3_shadowrs_task_create -> FUN_001fca48 [B03]]: as the curtain has
+closed (B03 0x1a9548) and once each reloaded side's files are in (the fighter loader's state 3, 0x1e2e4c). Its step ends every volume
+(DAT_0042b242 = -1), waits until none is left (DAT_0042b240) and builds both sides' again (FUN_001fc9a0(0) / (1)), so the side that
+keeps its fighter gets new volumes and new ChkLand floors too. A round without a reload builds nothing. Ported: `RoundFlow.on_shadows`,
+the viewer's `shadow_built`; `test_round_reload.gd` `_shadows`.
 
 ### 3.4 Effect lights and light dimming (phase 6.11) [C code; B03 addresses; ported, `remake/engine/effect_lights.gd` (6.13b)]
 
@@ -1581,7 +1586,10 @@ pool +0x7c, a copy of `FUN_00300698`'s pool `DAT_00540a20` made at the count's e
 [C code; C capture: 26 in the run block after all of them went; corrected: the port placed the run's word before].  States,
 timers, the sum left, the levels and the points equal the game frame by frame on three battles (states 0 .. 8) [C capture], and
 on the eight battles of `work/captures/legend_screens2.json` (2026-11-24: states 0 .. 8, 0xd .. 0x11 with battle 5's strengthen and
-battle 8's power-up; the change screen's states, timers, soul points, levels, floors and points placed too) [C capture].  The end
+battle 8's power-up; the change screen's states, timers, soul points, levels, floors and points placed too) [C capture]; a second
+run of eight battles (the file of 2026-12-23) loses battle 5, whose states 0xb, 0xc and 0xf (text 544) equal the game too, and
+registers the record after battle 8 (states 9 / 0xa) [C capture]; the run of `legend_karma2.json` (2026-12-23) wins battle 5 and
+strengthens its record: the change screen's 2746 frames equal the game [C capture].  The end
 state 0xf (timer 0, re-armed below 0) is the last the task updates: the dim of the next battle's reload or of the summary's scene
 starts in that frame, so `FUN_001a60c8` skips the update until phase 5 kills the task (+0x2c / +0x50 stay as they were) [C capture
 + code].
@@ -1610,7 +1618,9 @@ Diagram there is the same class at the scale 1 at (496 + the slide, 212).
 * **Key-on request struct** (`FUN_00274898(engine, req, handle)`): `req = {u32 kind (1/2 = EE/IOP bank class, 0 = ...), u32 bank, u32 entry, ... pan/volume/pitch fields, priority}`; free voice allocation `FUN_00275be0`, entry lookup `FUN_00273fd0/00274120`, each entry record is 0x50 bytes (`+0x34` flags, `+0x38` length). [L]
 * **Sources**: `bgm.afs` (622 MB, ADX stereo), `voice.afs` (212 MB), `se.afs` (4.8 MB) via CRI AFS; fighter/stage-local banks come from `root.olk`. The EE keeps a global volume table (`0x464a84`, 32 channel masters, slider faders `0x53c608`, `FUN_002738b0(vol, ch)`, `FUN_00273940(ch, 0x40)` = centre pan) refreshed each iteration in `sc3_sound_frame`.
 * **The buses and sliders** [C code, 2026-11-23 / 24; checked live on `work/captures/sound_state1.json` (the attract, the join,
-  the mode select, the select and a Standard bout, 8 465 frames): every slider bus bit for bit, every slider step, the loops' ramp;
+  the mode select, the select and a Standard bout, 8 465 frames; taken again 2026-12-23 with `tools/sound_capture.py` from the
+  power-on, 6 118 frames): every slider bus bit for bit, every slider step, the loops' ramp (on the first three frames the engine
+  runs, before its sliders are set up, every bus stands at the reset's 1.0, 1 and 2 at 0.47 [C capture]);
   A10 names, B03 in brackets]. **Buses**: 32, each a volume word DAT_00464a84 + 4 n [0x464484] (static: 1.0, 0.1, 0.1, 1.0, 0,
   1.0, 0.6, 0.4, 0.4, 0.65, 0.55, 0.9, 0.4, 0.7, 0.7, 0.78, 2.0, twelve 0, 0.85, 0.8, 0.8, the literals as stored, 0.6 =
   0x3f199999) and the volume the engine mixes, 0x550f0c + 0x20 n [0x55090c], written by FUN_002738b0 [0x2732f8] as value x the

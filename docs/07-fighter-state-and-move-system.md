@@ -949,7 +949,7 @@ them in found the area keys 0x15 / 0x16 wrong in the port (1.9).
 Frames of the compared steps spent in a tactic (action: frames): attract 0x20: 215, 0x23: 153, 0x24: 1728, 0x25: 124, 0x2c: 72,
 0x2d: 26, 0x32: 287, 0x33: 73, 0x34: 55, 0x35: 97, 0x39: 188, 0x3d: 24, 0x44: 40; Standard 0x20: 96, 0x24: 81, 0x35: 308,
 0x36: 23, 0x39: 48, 0x3c: 9, 0x44: 2065, 0x45: 182; training 0x20: 147, 0x24: 267, 0x44: 137 [C capture]. The attack tactics
-0x3e .. 0x43 never run there (1.13); `ai_attract4` runs 0x41 (1.14).
+0x3e .. 0x43 never run there; `ai_attract4` runs 0x41, the scripted bouts of 2026-12-23 the others (1.14).
 
 The "other draws" frames equal the game once one generator is moved on by up to 48 draws, but 27 (attract 5, Standard 18,
 training 4; the test's `DRAWN_KNOWN` lists each frame's offsets): they need more draws of one generator, or draws of several,
@@ -1083,8 +1083,9 @@ The world step's word `DAT_0041adec` (0 the thrower carries a throw's momentum, 
 ### 1.12 The movement and attack-wait tactics (0x1e .. 0x3d) in B03 **[C code, B03; checked on captures where run, 2026-11-26]**
 
 Port: `remake/engine/ai_tactics_moves.gd` (`AiTacticsMoves`; 0x22, 0x24 and 0x3a are the guards of 1.11). Tests:
-`remake/tests/test_ai_tactics.gd` (from the code) and `test_ai_vm.gd` (the captures; the numbers in 1.10). The captures run
-0x20, 0x23, 0x25, 0x2c, 0x2d, 0x32 .. 0x36, 0x39, 0x3c and 0x3d; the others are checked from the code only. f, o, "value n",
+`remake/tests/test_ai_tactics.gd` (from the code) and `test_ai_vm.gd` (the captures; the numbers in 1.10). The captures of
+2026-11 run 0x20, 0x23, 0x25, 0x2c, 0x2d, 0x32 .. 0x36, 0x39, 0x3c and 0x3d; those of 2026-12-23 (1.14) the others but 0x1e, 0x1f,
+0x21, 0x29 and 0x38, which the arcade never starts (1.13 "Coverage"). f, o, "value n",
 "flag n", lv and "draw" as in 1.11; "side" 1 or 2 is also the direction word `+0x15ec`.
 
 **Shared steps.**
@@ -1214,12 +1215,13 @@ Port: `remake/engine/ai_tactics_moves.gd` (`AiTacticsMoves`; 0x22, 0x24 and 0x3a
 | `FUN_00240488(f)` | free to step: o's flag-0x23 timer (0x452910) at least 15, f's flag 3, and flag 0xe clear or f's channel 1 with no frame left |
 | `FUN_00251120(f, 0)` | the band 0 .. 3 of f's distance (1.9) |
 
-### 1.13 The attack tactics (0x3e .. 0x43) in B03 **[C code, B03, 2026-11-26]**
+### 1.13 The attack tactics (0x3e .. 0x43) in B03 **[C code, B03, 2026-11-26; checked on captures, 2026-12-23]**
 
-Port: `remake/engine/ai_tactics_attacks.gd` (`AiTacticsAttacks`). Tests: `remake/tests/test_ai_tactics.gd`. **Neither capture
-runs any of them** [C capture]: the 281 frames of action 0x40 at the start of `ai_attract3.json` are the second side's brain
-left over from before the capture (its time `+0x1520` stands at 11.0 and its state `+0x1524` turns 0 -> 2), never an update.
-So this section is from the code alone. The keys that choose them are in 1.9. Notation as in 1.12; also S = `+0x1548` (the
+Port: `remake/engine/ai_tactics_attacks.gd` (`AiTacticsAttacks`). Tests: `remake/tests/test_ai_tactics.gd`. The bouts of
+the attract, Standard and training run none of them but 0x41 (the 281 frames of action 0x40 at the start of `ai_attract3.json`
+are the second side's brain left over from before the capture: its time `+0x1520` stands at 11.0 and its state `+0x1524` turns
+0 -> 2, never an update); **five scripted bouts of 2026-12-23 run the other five, and every checked frame equals the port**
+[C capture] (1.14, "The special keys' bouts"). The keys that choose them are in 1.9. Notation as in 1.12; also S = `+0x1548` (the
 tactic's state, a request bit in 0x41 / 0x42), the phase `+0x1550`, the held directions `+0x1554`, the mode `+0x1590`, the
 branch `+0x1592`, the count `+0x1594`, the period `+0x1596`, the ending flag `+0x1588` (all u16 from `+0x1588`), the command's
 argument `+0x166c`. "dirs d / request r" write `+0x15ec` / `+0x15f0`. *Ahead* = the frames left of o's attack: the record's
@@ -1351,7 +1353,9 @@ with value 0x16 not 0x10 adds (distance - 1.5) x 8; 0x42 takes ahead as it is. T
   committed (`+0x16c4`); a picked command runs.
 
 **Coverage.** With 1.10 .. 1.13 all 69 tactics are ported: `test_ai_tactics.gd` starts and updates every action 1 .. 0x45 and
-finds no gap.
+finds no gap. **Seven of them never run in the arcade** [C code + data, 2026-12-23]: 0x16, 0x17, 0x1e, 0x1f, 0x21, 0x29 and
+0x38 stand in no event table of the 51 command files that a settable tactic uses (tactic 2's table names two of them, and nothing
+sets tactic 2), and the code starts none of them. The other 62 all ran in the captures of 1.14.
 
 ### 1.14 The training's CPU modes and the dummies in B03 **[C code, B03; checked on a capture, 2026-11-26]**
 
@@ -1439,6 +1443,37 @@ sweeps (down + A); the computer's (id 0x23) switches between the control types 2
   `ai_attract4` adds the tactics 0x22, 0x27, 0x30, 0x31 and the attack tactic 0x41 (34 frames) to those a capture ran, `ai_training3`
   0x22, 0x25, 0x34, 0x35 and 0x45 in training. Its dummies (STAND 495, RANDOM GUARD 812 frames) are equal on 1245 frames, the other 62 off only
   in the guard's draw, and down + G (pad 0x1040) came up on 28 frames.
+* **The special keys' bouts** [C capture, 2026-12-23]: five bouts of `tools/motion_capture.py --ai --world --pads
+  tools/pad_scenarios.json:ai_<fighter>`, in which player 1's pad repeats the attacks that raise the sensors 0x1f / 0x20 or value
+  0x16 8, and the computer's Mitsurugi thinks (the script leaves that side to the AI; in the first two bouts only from each attack on):
+
+  | Bout, P1's input | Tactics it adds (checked frames) | Command steps: equal / explained / off | Think with the tactics: equal / behind other draws / read before the update / torn / off |
+  |---|---|---|---|
+  | `ai_astaroth` (6A then B, A A, 2 1 4 A; the bout twice) | 0x3e (211), 0x3f (15) | 448 / 0 / 0 | 1769 / 37 / 0 / 8 / 0 of 1814 |
+  | `ai_nightmare` (Soul Charge, then 1A, also held) | 0x40 (112), 0x42 (370) | 56 / 2 / 1 of 59 | 681 / 16 / 0 / 6 / 0 of 703 |
+  | `ai_cervantes` (2 B+K held) | 0x43 (139) | 168 / 6 / 2 of 176 | 1297 / 26 / 2 / 7 / 0 of 1332 |
+  | `ai_xianghua` (2 B+K held) | 0x43 (118) | 70 / 2 / 0 of 72 | 944 / 15 / 4 / 2 / 0 of 965 |
+  | `ai_hwang` (A+K) | 0x42 (104) | 124 / 1 / 0 of 125 | 992 / 9 / 0 / 3 / 0 of 1004 |
+
+  The fight tick's words, the ring probes (39) and think's words before the key scan are equal on every frame but those read inside
+  the tick. The three command steps off follow a frame read inside the VM's step [L]. Two of `ai_cervantes`' frames (826, 1080) need
+  MT19937 as sc3_frame's waiting loop **seeded it anew** between the frames (`03` 4.1), not moved on: the seeds 823 and 701, read from
+  the words the frame itself holds, with the AI's draw the 1883rd of 1885 and the 1482nd of 1485 [C capture]: the AI draws among a
+  tick's last.
+* **The rare actions** [C capture, 2026-12-23]: attract bouts whose command files are changed in RAM, so that the event tables name
+  chosen actions (`tools/motion_capture.py --ai-actions`: on the keys whose own tables hold them; `--ai-any-key`: on every key, for
+  actions whose own keys are rare: a ring edge, a jump). The code that runs is the game's; the capture keeps the changed bytes and
+  the tests apply them to the DVD's file. `ai_ability3` is the capture with forced ability fields (`06` 12.1).
+
+  | Capture | Actions it adds (frames) | Command steps: equal / explained / off | Think with the tactics: equal / behind other draws / read before the update / torn / off |
+  |---|---|---|---|
+  | `ai_rare1` | 0x6 (1100), 0xb (1066), 0x11 (175), 0x14 (1033), 0x18 (270), 0x19 (46), 0x1d (502), 0x2b (99), 0x2d (40), 0x2e (35), 0x36 (166), 0x37 (66), 0x3a (45), 0x3b (748) | 1286 / 26 / 6 of 1318 | 7693 / 124 / 0 / 11 / 0 of 7828 |
+  | `ai_ability3` | 0xd (464), 0xe (216), 0x26 (139) | 761 / 2 / 0 of 763 | 4824 / 46 / 5 / 5 / 0 of 4880 |
+  | `ai_rare2` (`--ai-any-key`) | 0xf (1843), 0x12 (797), 0x1b (1230), 0x1c (955), 0x28 (242), 0x2a (175), 0x2f (255), 0x3c (424) | 1624 / 10 / 7 of 1641 | 6193 / 209 / 4 / 4 / 0 of 6410 |
+
+  The 13 command steps and 3 think frames (one of `ai_rare1`, two of `ai_rare2`) off follow a frame read before or inside the AI's step [L]. The ring probes
+  (47, 6 and 154) are equal, the fight tick too. `ai_rare2`'s frame 972 shows the limit of polling: frame 971's Park-Miller word had been
+  read after tick 972's draws, and from frame 970's word the AI's draw is the 1700th [C capture].
 
 ## 2. Frame/time base **[C]**
 

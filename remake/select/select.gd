@@ -36,7 +36,6 @@ const STAGE_MUSIC_LEVEL := 0.349999994      # the stage select's music level (FU
 const STAGE_MUSIC_FRAMES := 0xb4
 const STAGE_SIDE := 0                      # the side that picks the stage on its own (no flow: P1's pad)
 const TICK := 1.0 / 59.94
-const STEPS := {Pad.LEFT: Vector2i(-1, 0), Pad.RIGHT: Vector2i(1, 0), Pad.UP: Vector2i(0, -1), Pad.DOWN: Vector2i(0, 1)}
 const WEAPON := Pad.WEAPON                 # the remake's weapon step, above the pad word's 16 bits
 ## The select's keys besides the pads' (key -> side, bits) and joypad buttons (button -> bits).
 const EXTRA_KEYS := {KEY_SPACE: Vector2i(0, Pad.A), KEY_ENTER: Vector2i(1, Pad.A), KEY_KP_ENTER: Vector2i(1, Pad.A),
@@ -66,10 +65,12 @@ var shot_path := ""
 var shot_frames := 120
 var _shot_wait := 0
 var _acc := 0.0
-var _wait := 0                             # frames since both fighters were chosen (state 4)
+var _wait := 0                             # frames since both fighters were chosen and stood (state 4)
 var _stage_out := false                    # the stage select's timer ran out and took the stage
 var _legend_begun := false                 # the Legend run started (LegendFlow.begin)
 var _sticks := Pad.sticks_now()            # the joypads' left sticks as last seen (Pad.press)
+var _held := [0, 0]                        # per pad: the directions held in the last frame (`_repeat_pads`)
+var _repeats: Array[Pad.Repeat] = [Pad.Repeat.new(), Pad.Repeat.new()]
 var _sound: ArcadeSound                    # the sounds' player without the arcade's flow (the select on its own), else null
 var _bgm: Bgm                              # the select's own music without the arcade's flow (its track 0x62), else null
 const SOUND_NODE := "SelectSound"          # that player under the tree's root (_own_sound)
@@ -331,13 +332,7 @@ func _press_event(event: InputEvent) -> void:
 	if p.x < 0 or model.second >= 0 and p.x != 1 - model.second:
 		return                                         # the one player's two picks: the other pad does nothing
 	var s := model.driven(p.x)
-	for bit in STEPS:
-		if p.y & bit:
-			model.move(s, STEPS[bit].x, STEPS[bit].y)
-	if p.y & Pad.G:
-		model.variant(s, 1)
-	if p.y & Pad.PREV:
-		model.variant(s, -1)
+	model.pad(s, p.y & ~Pad.BUTTONS, p.y, rng.tt_float, rng.rand)
 	if p.y & WEAPON:
 		model.weapon(s, 1)
 	if p.y & Pad.BUTTONS and model.confirmable():
@@ -408,12 +403,35 @@ func _book(before: Array) -> void:
 ## One game frame: the timer (its run-out confirms the sides still choosing, or takes the stage cursor's stage), the wait of
 ## state 4 from both fighters chosen to the stage select, and the 2D half's animations; then the frame's sounds.
 func _tick() -> void:
+	_repeat_pads()
 	_frame()
 	_sounds()
 	if _bgm:                                           # on its own: sc3_sound_frame's step and the player (ArcadeSound.frame)
 		_bgm.step()
 		if _sound.bgm_player:
 			_sound.bgm_player.sync(_bgm)
+
+
+## The held directions of both pads that repeat in this frame (Pad.Repeat at 20 / 12 frames, the select's set-up 0x265028: the
+## game steers both cursors by the repeat word); the new ones came as events (`_press_event`).
+func _repeat_pads() -> void:
+	for p in 2:
+		var held := Pad.held(p, &"select") & SelectModel.STAGE_DIRECTIONS
+		var fresh := held & ~int(_held[p])
+		_held[p] = held
+		var word := _repeats[p].step(fresh, held, Pad.REPEAT_MENU)
+		if fresh == 0 and word != 0:
+			steer_pad(p, word)
+
+
+## Pad `p`'s direction bits on the cursor it steers: the stage picker's, its side's, or the one player's second pick's.
+func steer_pad(p: int, bits: int) -> void:
+	if phase == Phase.STAGE:
+		if p == _stage_side():
+			model.stage_pad(bits)
+	elif model.second < 0 or p == 1 - model.second:
+		model.steer(model.driven(p), bits)
+	_refresh()
 
 
 ## The select's sounds asked for since the last call (SelectModel.take_sounds: sub-bank 0's entries) keyed on: under the arcade
@@ -445,6 +463,8 @@ func _frame() -> void:
 			return
 	else:
 		var before := model.confirmed.duplicate()
+		if view:
+			model.loaded = [view.side_ready(0), view.side_ready(1)]
 		if model.step(rng.tt_float, rng.rand):
 			_wait += 1
 			if _wait == SelectModel.STAGE_WAIT:        # once (a stage select without files warns once)

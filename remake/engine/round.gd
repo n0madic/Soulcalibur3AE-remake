@@ -315,6 +315,7 @@ var on_loops := Callable()                # () -> void: FUN_0027c690 keys the st
 var on_reload := Callable()               # (sides: Array of bool) -> void: phase 0xa's new files (`reload`): the host picks a random
                                           # fighter for each marked side and puts his pack and weapon on the side's fighter;
                                           # without it (a bare Bout, a captured memory) the round goes on at once
+var on_shadows := Callable()              # () -> void: ShadowRS (sc3_shadowrs_task_create): both sides' shadow volumes built anew
 var on_side_sounds := Callable()          # (fighter) -> void: FUN_0027c7e0(side, 2, 0), the side's sounds, voices and lips stopped
 var reloading := [false, false]           # the sides whose files phase 0xa loads (its state word DAT_00422d6c is 0 while one does)
 var own_curtain: Curtain = null           # phase 0xa's curtain outside the arcade (`curtain`)
@@ -550,9 +551,8 @@ func needs_reload(k: int) -> bool:
 ## new files are asked for (`on_reload`; FUN_001a9290) and both results cleared; with both fighters ready (sc3_fighter_ready)
 ## the word 1 opens the curtain and phase 1 begins behind it.  The game's loads take RELOAD_WEAPON / RELOAD_IN; the port's host
 ## puts the files on at once, the words that hold the fighter back (+0x5354, +0x5360, the AI's +0x3de4 / +0x26d8) follow the
-## game's times (`_loader`; the command file's: Ai.load_missing / file_in in phase 1).  Not ported: the shadow task's restart (FUN_001fcac0, sc3_shadowrs_task_create: no volume shows
-## behind the curtain), the next phases 7 (the continue's, GameFlow's here), 0x13 and 0x14 (the console's).  [C code + capture
-## reload_standard1.json, tests/test_round_reload.gd]
+## game's times (`_loader`; the command file's: Ai.load_missing / file_in in phase 1).  Not ported: the next phases 7 (the
+## continue's, GameFlow's here), 0x13 and 0x14 (the console's).  [C code + capture reload_standard1.json, tests/test_round_reload.gd]
 func reload() -> bool:
 	var t := vm.gs32(G_PHASE_TIME)
 	if t == 0:
@@ -575,6 +575,7 @@ func reload() -> bool:
 				m.w32(fighters[k] + F_AI_SET, 0)
 			m.w32(fighters[k] + RESULT, 0)
 	if t < RELOAD_AT and (_share() >= 1.0 or curtain().state() == Curtain.State.CLOSED):
+		_restart_shadows()
 		world_stop()
 		for f in fighters:                                # FUN_001b6d28
 			for c in 2:
@@ -616,6 +617,15 @@ func _loader(t: int) -> void:
 			m.w32(f + F_FILES_IN, FILES_IN)
 			stance(f)
 			show(f, true)
+			_restart_shadows()
+
+
+## FUN_001fcac0 and sc3_shadowrs_task_create [B03]: ShadowRS ends the volumes of both sides and builds them again on the fighters
+## as they stand, ChkLand's floors from the start: as the curtain has closed, and with each side's new files in (the loader's state
+## 3), so the side that keeps its fighter starts the round on new floors too.  [C code]
+func _restart_shadows() -> void:
+	if on_shadows.is_valid():
+		on_shadows.call()
 
 
 ## The round's links out, cut when its bout is freed (Bout.dispose): the host's callbacks, the battle load (it holds the round),
@@ -630,6 +640,7 @@ func release() -> void:
 	on_voices_clear = Callable()
 	on_script_reset = Callable()
 	on_reload = Callable()
+	on_shadows = Callable()
 	on_side_sounds = Callable()
 	on_eyelids = Callable()
 	step_fighters = Callable()

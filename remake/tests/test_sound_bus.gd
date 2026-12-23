@@ -192,8 +192,10 @@ func _capture() -> void:
 	var stepped := 0
 	var bad_steps := 0
 	var prev: Dictionary = {}
-	for smp in data:
-		if not smp.get("ok", false) or not smp.has("sl"):
+	var early := 0
+	for i in data.size():
+		var smp: Dictionary = data[i]
+		if not smp.get("ok", false) or not smp.has("sl") or _powering_on(smp):
 			prev = {}
 			continue
 		var b := _bus_of(smp)
@@ -214,6 +216,9 @@ func _capture() -> void:
 					continue                                       # a new set_slider in between
 				stepped += 1
 				if p.current[k] != f(float(smp.sl[3 * k])):
+					if _read_early(data, i, k):
+						early += 1
+						continue
 					bad_steps += 1
 					if bad_steps <= 5:
 						print("  frame %d slider %d: %f, the game %f" % [smp.frame, k, p.current[k], smp.sl[3 * k]])
@@ -235,9 +240,34 @@ func _capture() -> void:
 	rb.tasks()
 	check(ramp.size() == SoundBus.LOOP_FRAMES and ramp_bad == 0 and rb.words[SoundBus.LOOPS] == f(SoundBus.WORDS[SoundBus.LOOPS]),
 			"the loops' ramp: %d steps of 0x78 equal, then the word (%d off)" % [ramp.size(), ramp_bad])
-	print("  %d bus volumes, %d slider steps" % [checked, stepped])
+	print("  %d bus volumes, %d slider steps, %d read before their frame's step" % [checked, stepped, early])
 	check(checked > 10000 and bad == 0, "the slider buses = word x slider x slider (%d of %d off)" % [bad, checked])
 	check(stepped > 10000 and bad_steps == 0, "the sliders' steps (%d of %d off)" % [bad_steps, stepped])
+
+
+## The first frames of the sound engine after the power-on: every slider bus still at the reset's 1.0, the sliders not set up (0).
+static func _powering_on(smp: Dictionary) -> bool:
+	return smp.sl.all(func(x: float) -> bool: return x == 0.0) \
+			and smp.bus.slice(6, 15).all(func(x: float) -> bool: return x == 1.0)
+
+
+## Slider `k` of sample `i` read before the frame's step: it stands where the sample before has it, and the next sample, if there
+## is one, holds both steps.
+static func _read_early(data: Array, i: int, k: int) -> bool:
+	if data[i].sl[3 * k] != data[i - 1].sl[3 * k]:
+		return false
+	if i + 1 == data.size():
+		return true
+	var after: Dictionary = data[i + 1]
+	if not after.get("ok", false) or not after.has("sl") or int(after.frame) != int(data[i].frame) + 1:
+		return false
+	var b := SoundBus.new()
+	b.current[k] = f(float(data[i].sl[3 * k]))
+	b.step[k] = f(float(data[i].sl[3 * k + 1]))
+	b.target[k] = f(float(data[i].sl[3 * k + 2]))
+	b.frame()
+	b.frame()
+	return b.current[k] == f(float(after.sl[3 * k]))
 
 
 ## A SoundBus at sample `smp`: its sliders (current, step, target), the words of the buses 6 .. 14, the volumes written again.

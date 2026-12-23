@@ -388,7 +388,9 @@ stage 2 Clock Tower, round 1, `work/captures/start_attract1.json`, 1687 frames) 
 1 (counter 127, after the character intros of phase 0); from counter 129 to the fight (phase 2 at counter 156) the fighters stand at
 P1 (-0.961665, -0.02, 0.961665) facing 0.375 and P2 (0.961665, -0.02, -0.961665) facing -0.125 = the formula with `a = 0.375 + 0.5`,
 `d = 1.36` and the floor y = -0.02 (equal to `remake/engine/start.gd` within 1e-6 m; P1 stood 1 mm off for the first two frames of
-phase 1). This confirms the sin / cos order (swapped, P1 would stand at (+0.96, -0.96)) and the facing formula; `atan2(o.x, o.z)` of
+phase 1). Retaken 2026-12-23 with another pair (900 frames) [C capture]: both stand on the placement exactly on the phase's first
+frames; then a stance can sway on its clip's root motion, P2's by up to 18 mm within the phase, so the check (`test_start.gd`)
+takes the phase's first frames, not its last. This confirms the sin / cos order (swapped, P1 would stand at (+0.96, -0.96)) and the facing formula; `atan2(o.x, o.z)` of
 later rounds is still from the other callers of the helper [L] (the attract demo plays one round), and the normal half distance 1.7 is
 from the code only (no arcade fight was captured).
 
@@ -1255,8 +1257,8 @@ The one-step check of the motion VM (`test_motion_vm.gd`, `SC3_WORLD=1 SC3_REACT
 are P1's record `+0x20` and `+0x24` (3 each), all on steps that are not clean (the same steps' value 0xa differs); the hit log is
 equal on 70 / 70 events.  The rest is checked from the code (`tests/test_battle_stats.gd`).
 On `ai_ability2.json` / `ai_ability3.json` (12.1) the ported `FUN_002fbe50` gives the next block on all 2431 and 1915 checked
-frames, on a training capture of every CPU mode (`ai_training2.json`) on all 3688, on `ai_attract4`, `ai_standard2` and
-`ai_training3` (2026-12-23) on all 4276, 5049 and 3687; the first four captures' event bits together
+frames, on a training capture of every CPU mode (`ai_training2.json`) on all 3688, on `ai_attract4`, `ai_standard2`,
+`ai_training3` and the new `ai_ability3` (2026-12-23) on all 4276, 5049, 3687 and 3117; the first four captures' event bits together
 are 0x6fb9 [C capture], not seen: 2, 4, 0x40, 0x1000, 0x20000 [C code].  Left out are the pairs with a new bout's first tick
 read inside it (one in `ai_ability2.json`, two in `ai_ability3.json`): the capture read the fighters inside tick 1, after its
 motion update and before its statistics update, so the block still holds the previous bout's counters (the clip time is 1.0 as
@@ -1305,7 +1307,10 @@ does not draw it.  Port: `WeaponEffects.event` /
 **Checked against the game** (`work/captures/ai_ability2.json`, `ai_ability3.json`: attract bouts during which a script writes
 both fighters' ability fields after every frame, `tools/README.md`) [C capture]: the one-step check (`test_motion_vm.gd`,
 `SC3_WORLD=1 SC3_REACT=1`) gives both fighters' event words `+0x04` / `+0x08` on every clean step (2043 and 1584 clean steps);
-the 8 and 4 words off are on steps that are not clean.  The two captures together raise every bit of the table.  The script sets
+the 8 and 4 words off are on steps that are not clean.  The two captures together raise every bit of the table.  A new
+`ai_ability3.sc3cap` (2026-12-23, `motion_capture.py --ability`; the first two are gone) raises 2, 3, 5 .. 8 and 0xa .. 0xd and
+gives the words on all 2618 clean steps of 3969; its second bout, run free on the captured pads (`SC3_WORLD_POSES=9`), keeps both
+fighters' positions and motions to its last frame (1423 frames).  The script sets
 the chance fields to 1.0: a roll draws the shared MRG generator (`FUN_00155298`), which code the one-step does not run also
 advances (up to ~2000 draws between two captured ticks), so a roll below 1 cannot be followed (a capture with chances of 0.5
 differs in its hit classes and events).
@@ -1372,7 +1377,10 @@ frame's update, the next after its own): the event word `+0x46e8` changes with n
 0x80; the first, of two hits, wrote the record's greatest combo and gave the game's combo text 3400), one the ukemi bit's end
 (0x800 -> 0), and the replay rebuilds the update this frame's task read from the two
 event words (`test_legend_karma.gd` `_unseen_update`; exact when the later poll's edges are 0, since the combo words change only on
-damage).  The widths of the Japanese names come from the capture (the game measures them proportionally with its second text
+damage).  A second run (the file of 2026-12-23: all eight battles won, 31524 frames, 28 texts, the largest counter 3600) equals the
+port on every frame too [C capture].  Its polls missed whole ticks: the replay steps by the phase time, 37 ticks more than frames,
+and leaves out 5 frames in which only the VSync counter moved; five unseen updates are rebuilt, one of them a hit's bits that came
+and went between two polls (0x80, then 0x280 with 0x110 newly cleared: the later poll's own edges lead back to 0x390).  The widths of the Japanese names come from the capture (the game measures them proportionally with its second text
 engine, `05` 4.3).  The kinds seen are 0, 1, 2, 4, 7, 8 and 11; 3, 5, 6, 9 and 10 are checked from the code only [C code].  The drawing has not been compared with a window shot of the
 game.
 

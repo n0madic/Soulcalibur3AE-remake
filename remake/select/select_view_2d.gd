@@ -256,7 +256,8 @@ var cursor_t := [0.0, CURSOR_PHASE]
 var cell_t := 0.0                          # the shared cell's pulse (the cell's +0x2c: it runs in state 3 only)
 var subface_t := 0.0                       # its SUBFACE copy's
 ## The fighter cells' states (+0x169, FUN_0025be98) by grid cell, SMALL where none: 1 small, 2 full size, 4 the frame a cell both
-## cursors share creates its SUBFACE copy (the copy's clock the cell's + 50 mod 100; no step, no pulse yet), 3 pulsing with it.
+## cursors share creates its SUBFACE copy (the copy's clock the cell's + 50 mod 100, its first step in the same frame, the cell's
+## not yet; the game's word is 3 again once the cell's task has run), 3 pulsing with it.
 var cell_state := {}
 var cell_face := {}                        # grid cell -> the variant its face shows (+0x10a, FUN_0025bd30): the last a cursor gave it
 var _at := [-1, -1]                        # per side: the cell its cursor stood on at its last choosing frame (the cursor's +0x133)
@@ -374,7 +375,7 @@ func _mode_windows(title_done: bool) -> void:
 		if mode_win != null and not mode_win.killed():     # a window the first pick has closed for good stays closed
 			mode_win.open()
 		legend_panel.open()
-	if legend and model.confirmed[0] and mode_win != null and not mode_win.killed():
+	if legend and not model.waiting(1) and mode_win != null and not mode_win.killed():
 		mode_win.close_kill()
 		prompt_win.open()
 	for win in [mode_win, prompt_win, legend_panel]:
@@ -390,7 +391,7 @@ func _mode_windows(title_done: bool) -> void:
 ## when the prompt task starts.
 func _training_windows(title_done: bool) -> void:
 	var cpu := model.second
-	var picked: bool = model.confirmed[1 - cpu]
+	var picked := not model.waiting(cpu)
 	if not picked and mode_win == null:
 		mode_win = GameWindow.new(Rect2(Vector2(MODE_X[cpu], MODE_Y), MODE_SIZE)).set_text(_t(ID_TRAINING_MODE, TEXT_TRAINING_MODE), SysFont.MEDIUM,
 				true, true, true)
@@ -542,7 +543,8 @@ func _cells_step() -> void:
 		elif not cell_state.get(c, SMALL) in [PULSING, COPYING]:
 			cell_state[c] = COPYING
 			cell_t = cursor_t[0]
-			subface_t = fmod(cell_t + SUBFACE_PHASE, PULSE_FRAMES)     # FUN_0012f688(t + 50, 100)
+			subface_t = _pulse_step(fmod(cell_t + SUBFACE_PHASE, PULSE_FRAMES))     # FUN_0012f688(t + 50, 100); the copy's
+			                                                                        # own task, made in this frame, runs in it too
 			fresh = c
 		cell_face[c] = model.k[0] if shared else model.k[s]
 	var p := pulsing_cell()

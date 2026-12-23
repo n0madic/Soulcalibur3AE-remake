@@ -163,6 +163,8 @@ func _second_pick(model: SelectModel) -> void:
 	check(_eq(model.take_sounds(), [SelectModel.SOUND_CONFIRM[0]]), "training: the player's own pick sounds 8")
 	var s := model.second
 	check(s == 1, "training: the second pick is side 1 (%d)" % s)
+	model.step(_rand, _rand_int)
+	model.step(_rand, _rand_int)                       # the second pick opens the frame after the confirm
 	var at: int = model.cursor[s]
 	model.move(s, 1, 0)
 	check(model.cursor[s] != at and _eq(model.take_sounds(), [SelectModel.SOUND_CURSOR[s]]),

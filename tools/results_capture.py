@@ -143,6 +143,14 @@ class Driver(L.Driver):
         return reduce(self.samples)
 
 
+class TrainingDriver(Driver):
+    """Starts a training bout instead; nothing of the menus is kept."""
+    ENTRY, MODE, NAME = L.MENU_TRAINING, L.MODE_TRAINING, 'Training'
+
+    def sample(self, part: str, with_run: bool = False) -> None:   # noqa: ARG002 (the base's signature)
+        return None
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='cmd', required=True)

@@ -23,11 +23,14 @@ const G_HUMAN := 7
 const G_WINNER := 8
 const G_BATTLE := 3
 const RUN_ROW9 := 0x98                    # the run block 0x540998: battle n's row 9 at RUN_ROW9 + 0x48 n (DAT_00540a30 + 0x48 n)
+const RUN_ENTRIES := 0x90                 # ... the battles' entries (0x540a28 + n)
 const RUN_ROWS := 0xbc                    # ... battle n's 18 soul-point rows at RUN_ROWS + 0x48 (n - 1) (0x540a54)
 const ROW_BYTES := 0x48
 const UNCAPTURED_ROWS := [0, 1, 2, 13]    # from the time, the life and the round's end: not in legend_karma1.json (no `score`)
 const FIGHTERS := [0x3dd380, 0x3fb500]    # tools/legend_capture.py FIGHTERS: the score's human fighter is one of them
 const POSITION_SLACK := 0.001             # px: the Japanese width read back from a start's single-precision place
+const FIGHT_PHASES := [2, 3]
+const MAX_UPDATES := 4                    # a longer step of the phase time is a cut, not a lag
 const SHOW := 4                           # differences printed per kind
 
 var failures := 0
@@ -167,7 +170,16 @@ func _unseen() -> void:
 	check(_unseen_update(last, next).is_empty(), "the captured edge explains the change")
 	next.encode_u32(at + 8, 0)
 	next.encode_u32(at + 4, 0x100)
-	check(_unseen_update(last, next).is_empty(), "the next words' own edges leave the update between unknown")
+	check(_unseen_update(last, next).is_empty(), "edges that contradict the event word leave the update between unknown")
+	next.encode_u32(at + 4, 0)
+	# battle 3 of the capture of 2026-12-23: 0x80, then 0x280 with 0x110 newly cleared: a counter hit came and went unseen
+	last.encode_u32(at, 0x80)
+	next.encode_u32(at, 0x280)
+	next.encode_u32(at + 8, 0x110)
+	got = _unseen_update(last, next)
+	check(got.size() == head and got.decode_u32(at) == 0x390 and got.decode_u32(at + 4) == 0x310 and got.decode_u32(at + 8) == 0,
+			"a hit's bits that came and went between two polls are rebuilt from the cleared edge")
+	next = last.duplicate()
 	check(_unseen_update(last, last).is_empty() and _unseen_update(PackedByteArray(), next).is_empty(), "no change, no words")
 
 
@@ -260,6 +272,9 @@ func _replay(frames: Array) -> void:
 	var counted := 0
 	var prev_frame := -1
 	var gaps := 0
+	var missed := 0
+	var idle := 0
+	var last_g := []
 	for i in frames.size():
 		var f: Dictionary = frames[i]
 		if f.has("run"):
@@ -285,9 +300,11 @@ func _replay(frames: Array) -> void:
 					wide_width = 2.0 * (LegendKarma.SIDE_X[side] - start)
 					texts_seen += 1
 			var read := stats.duplicate()
+			var older := PackedByteArray()      # the words of an update before `read`'s
 			if f.has("stats"):
 				var unseen := _unseen_update(stats, (f.stats as String).hex_decode())
 				if not unseen.is_empty():
+					older = stats
 					read = unseen
 					rebuilt += 1
 			var at_edges := BattleStats.EVENTS_ON - BattleStats.BASE
@@ -298,12 +315,22 @@ func _replay(frames: Array) -> void:
 			last_edges = edges
 			var before_m := _manager(k)
 			var before_t := _port_texts(k)
-			_phase(b, int(g[G_PHASE]), int(g[G_TIME]))
 			b.m.w32(MotionVM.g(RoundFlow.G_RESULT_LOCK), int(g[G_LOCK]))
 			b.m.w8(MotionVM.g(RoundFlow.G_HUMAN_SIDE), int(g[G_HUMAN]))
 			b.set_battle(int(g[G_BATTLE]))
-			_write_stats(b, read, int(g[G_BATTLE]))
-			k.step(b.vm)
+			var runs := _updates(last_g, g)
+			missed += maxi(runs - 1, 0)
+			idle += int(runs == 0)
+			for n in range(runs - 1, -1, -1):   # each update on the words of the one before it
+				var words := read
+				if n > 0 and not older.is_empty():
+					words = older if n == runs - 1 else _without_edges(older)
+				elif n < runs - 1 and older.is_empty():
+					words = _without_edges(read)
+				_phase(b, int(g[G_PHASE]), int(g[G_TIME]) - n)
+				_write_stats(b, words, int(g[G_BATTLE]))
+				k.step(b.vm)
+			last_g = g
 			compared += 1
 			var game_m := _game_manager(managers[-1])
 			var game_t := _game_texts(game_list)
@@ -316,6 +343,8 @@ func _replay(frames: Array) -> void:
 			port_t.sort_custom(_before)
 			before_t.sort_custom(_before)
 			for pair in [["manager", _manager(k), game_m, before_m], ["texts", port_t, game_t, before_t]]:
+				if runs == 0:
+					break                       # no update by the phase time, but the polls may have read across one
 				if not _same(pair[1], pair[2]):
 					if _same(pair[2], pair[3]):
 						late = true             # every poll of the frame came before the task's update
@@ -326,7 +355,7 @@ func _replay(frames: Array) -> void:
 							printerr("frame %d (battle %d phase %d time %d) %s:\n  port %s\n  game %s" %
 									[int(f.frame), int(g[G_BATTLE]), int(g[G_PHASE]), int(g[G_TIME]), pair[0], pair[1], pair[2]])
 			stale += int(late)
-			if not _same(_manager(k), game_m):
+			if runs > 0 and not _same(_manager(k), game_m):
 				_resync(k, managers[-1])            # one difference counted once
 			var phase := int(g[G_PHASE])
 			var at := RUN_ROW9 + ROW_BYTES * int(g[G_BATTLE])
@@ -341,11 +370,29 @@ func _replay(frames: Array) -> void:
 		if f.has("stats"):
 			stats = (f.stats as String).hex_decode()
 	print(("karma capture: %d frames, %d texts, %d gaps, %d read before the update, %d edge words read twice, "
-			+ "%d updates between two polls rebuilt, the largest counter %d; off %s") % [compared, texts_seen, gaps, stale,
-			repeated, rebuilt, counted, off])
+			+ "%d updates between two polls rebuilt, %d more stepped without words, %d frames without an update, the largest "
+			+ "counter %d; off %s") % [compared, texts_seen, gaps, stale, repeated, rebuilt, missed, idle, counted, off])
 	check(compared > 1000 and texts_seen > 10 and counted > 0, "the capture holds Legend fights with bonuses")
 	check(off.manager == 0 and off.texts == 0 and off.counter == 0, "KARMANBO equals the game")
 	b.dispose()
+
+
+## The game's updates between two captured frames by the phase time, which each tick of a fight moves by one: 0 when the frame
+## counter (a VSync's) moved alone, 2 and more where the polls missed a tick; 1 where the phase time does not tell.
+static func _updates(a: Array, b: Array) -> int:
+	if a.is_empty() or int(a[G_PHASE]) != int(b[G_PHASE]) or int(a[G_BATTLE]) != int(b[G_BATTLE]) or not int(b[G_PHASE]) in FIGHT_PHASES:
+		return 1
+	var n := int(b[G_TIME]) - int(a[G_TIME])
+	return n if n >= 0 and n <= MAX_UPDATES else 1
+
+
+## The statistics words with the event edges cleared, as an update after the one that raised them reads them.
+static func _without_edges(stats: PackedByteArray) -> PackedByteArray:
+	var out := stats.duplicate()
+	for at in [BattleStats.EVENTS_ON - BattleStats.BASE, BattleStats.EVENTS_OFF - BattleStats.BASE]:
+		if out.size() >= at + 4:
+			out.encode_u32(at, 0)
+	return out
 
 
 ## The rows of every battle the capture saw scored, from the last statistics words of that battle at the first frame the game's
@@ -356,12 +403,15 @@ func _soul_points(frames: Array) -> void:
 	var words := {}                             # battle -> its last statistics words
 	var scored := {}
 	var counted := 0
+	var table := PackedByteArray()              # the last Legend table read before the frame
 	var score := []                             # the last poll's tools/legend_capture.py decode_score
 	for f in frames:
 		if f.has("score"):
 			score = f.score
 		if f.has("stats"):
 			words[int(f.g[G_BATTLE])] = (f.stats as String).hex_decode()
+		if f.has("table"):
+			table = (f.table as String).hex_decode()
 		if not f.has("run"):
 			continue
 		var block := (f.run as String).hex_decode()
@@ -385,6 +435,9 @@ func _soul_points(frames: Array) -> void:
 			var run := LegendRun.new(LegendTable.new(), GameRng.new())
 			run.start(1, 0, 2, false)
 			run.battle = n
+			run.entries[n] = block[RUN_ENTRIES + n]     # a record battle scores by its record's Lv
+			if not table.is_empty():
+				check(run.table.from_bytes(table), "battle %d: the captured Legend table reads" % n)
 			var bout := {"karma": game[LegendRun.ROW_COMBO], "run": {"stats": stats}}
 			var won := game[10] != 0
 			var skip := UNCAPTURED_ROWS
@@ -426,10 +479,10 @@ static func _resync(k: LegendKarma, s: Array) -> void:
 		k.queue[n] = {"kind": int(s[4][n][0]), "value": int(s[4][n][1]), "y": float(s[4][n][2])}
 
 
-## The update no poll saw between the captured words `last` and `next`: `next`'s event word changed from `last`'s but its edge
-## words are 0, so `next` came after a second update that changed no bit, and the words of the one before (which this frame's
-## task read) are `next`'s (the combo words change only on damage, which a running combo's bit would show) with the edges of
-## the change.  Empty when the edges explain the change, or when `next`'s own edges leave the middle update unknown.
+## The update no poll saw between the captured words `last` and `next`: the edge words lead back from `next`'s event word to the
+## one of the update before it (its new bits off, its cleared ones on); where that is not `last`'s, a second update lies between,
+## whose words (which this frame's task read) are `next`'s (the combo words change only on damage, which a running combo's bit
+## would show) with the edges from `last` to it.  Empty when `next`'s own edges explain the change or contradict its word.
 static func _unseen_update(last: PackedByteArray, next: PackedByteArray) -> PackedByteArray:
 	var at := BattleStats.EVENTS - BattleStats.BASE
 	var on_at := BattleStats.EVENTS_ON - BattleStats.BASE
@@ -438,11 +491,15 @@ static func _unseen_update(last: PackedByteArray, next: PackedByteArray) -> Pack
 		return PackedByteArray()
 	var was := last.decode_u32(at)
 	var now := next.decode_u32(at)
-	if was == now or next.decode_u32(on_at) != 0 or next.decode_u32(off_at) != 0:
+	var on := next.decode_u32(on_at)
+	var gone := next.decode_u32(off_at)
+	var middle := (now & ~on) | gone
+	if middle == was or now & on != on or now & gone != 0:
 		return PackedByteArray()
 	var out := next.duplicate()
-	out.encode_u32(on_at, now & ~was)
-	out.encode_u32(off_at, was & ~now)
+	out.encode_u32(at, middle)
+	out.encode_u32(on_at, middle & ~was)
+	out.encode_u32(off_at, was & ~middle)
 	return out
 
 

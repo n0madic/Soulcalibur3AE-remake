@@ -695,6 +695,7 @@ func _setup_vm() -> void:
 		if vs:
 			vs.stop()
 	bout.round.on_reload = _reload
+	bout.round.on_shadows = func() -> void: shadow_built = [[], []]   # (`_shadow_frame` builds both sides again)
 	bout.round.on_side_sounds = func(fi: int) -> void: audio.stop_side(_side_of(fi))
 	bout.round.on_standing = func(fi: int) -> void:      # FUN_00211a70: the side's standing effects
 		if effect_lights:

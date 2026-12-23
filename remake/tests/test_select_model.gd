@@ -26,6 +26,7 @@ func _initialize() -> void:
 	_cells(model)
 	_starts()
 	_cell_variants(SelectModel.new())
+	_pads(SelectModel.new())
 	_parting()
 	_variants(model)
 	_weapons(SelectModel.new())
@@ -78,7 +79,15 @@ func _timer() -> void:
 	check(m.cursor[0] == held, "a confirmed side does not move")
 	m.seconds = 0
 	m.timer_frames = SelectModel.TIMER_FRAMES - 1
-	check(m.step(rand, rand_int) and m.confirmed == [true, true] and not m.timer_running, "the run-out confirms the other side, the timer stops")
+	check(not m.step(rand, rand_int) and m.confirmed == [true, true] and m.timer_running, "the run-out confirms the other side")
+	# regression: the timer stopped and state 4's wait began at the last confirm; the game waits for the pick's files
+	m.loaded = [true, false]
+	check(not m.step(rand, rand_int) and m.stands == [true, false] and m.timer_running, "its files not in: the timer runs on")
+	m.loaded = [true, true]
+	var shown: int = m.timer_frames
+	check(not m.step(rand, rand_int) and m.both_stand() and not m.timer_running and m.timer_frames == shown, "both stand: it stops")
+	var n: int = m.fighter_frames
+	check(m.step(rand, rand_int) and m.fighter_frames == n, "state 4's wait from the next frame on")
 	# the stage select: its own 40 seconds, no confirm in its first 30 frames, the run-out takes the stage
 	m.open_stage_select()
 	check(m.seconds == 40 and m.timer_running and m.stage_frames == 0, "the stage select starts a fresh 40 seconds")
@@ -429,8 +438,12 @@ func _legend(model: SelectModel) -> void:
 	model.confirm(0, func(): return 0.5, func(): return 0)
 	var rec_k: int = t.record_of(1).k
 	var want_k: int = rec_k if model.variants_of(1).has(rec_k) else model.variants_of(1)[0]
-	check(model.cursor[1] == mit and model.k[1] == want_k and model.driven(0) == 1 and not model.waiting(1), "the second pick: side 0's cell, the record's variant (%d)" % model.k[1])
-	check(model.seconds == SelectModel.TIMER_SECONDS and model.timer_frames == 0 and model.timer_running, "and a fresh count")
+	check(model.waiting(1) and model.cursor[1] == c1 and model.driven(0) == 1, "side 1 waits in the confirm's own frame")
+	check(model.seconds == SelectModel.TIMER_SECONDS and model.timer_frames == 0 and model.timer_running, "with a fresh count at once")
+	model.step(func(): return 0.5, func(): return 0)
+	check(model.waiting(1), "and at its end")
+	check(not model.steer(0, 0) and not model.waiting(1), "the next frame's pads find the second pick open")
+	check(model.cursor[1] == mit and model.k[1] == want_k, "the second pick: side 0's cell, the record's variant (%d)" % model.k[1])
 	check(model.picks(1) and model.cursor == [mit, mit] and model.preview_id(1) == 1, "then both cursors stand on the cell, side 1 previewed")
 	model.variant(1, 1)
 	check(model.k[1] == want_k, "side 1 keeps the record's variant")
@@ -458,12 +471,23 @@ func _legend(model: SelectModel) -> void:
 			pick = r.id
 			break
 	if pick > 0:
-		m3.cursor[1] = Roster.cell_of(pick)
 		m3.legend_mode(t)
+		m3.cursor[1] = Roster.cell_of(pick)
+		m3._onto_cell(1)
 		var lk: int = m3.k[1]
 		m3.normal_mode()
 		check(lk == t.record_of(pick).k and m3.legend.is_empty() and m3.k[1] == 1 and not m3.waiting(1),
 				"the Legend mode off: side 1 back in its own variant (%d -> %d)" % [lk, m3.k[1]])
+	# regression: the opponent's start cell (Tira's) keeps the fighter object's variant, the costume B, not her record's 4
+	var m4 := SelectModel.new()
+	var tira := Roster.cell_of(Roster.SIDE_START[1])
+	if m4.cursor[1] == tira and m4.variants_of(Roster.SIDE_START[1]).has(4):
+		m4.legend_mode(t)
+		check(t.record_of(Roster.SIDE_START[1]).k == 4 and m4.k[1] == 1, "the Legend select's Tira in variant 1 (%d)" % m4.k[1])
+		m4.move(1, 1, 0)
+		m4.cursor[1] = tira
+		m4._onto_cell(1)
+		check(m4.k[1] == 1, "and when the cursor comes back")
 	var f := model.bout_files(1, 99)
 	check(not f.is_empty() and f.k == model.variants_of(1)[0] and f.fighter != "" and f.motions != "", "a missing variant plays the fighter's first")
 	if not model.variants_of(Roster.RANDOM_ID).is_empty():
@@ -485,7 +509,8 @@ func _solo(model: SelectModel) -> void:
 	model.k[0] = model.variants_of(1)[0]
 	check(not model.step(rand, ri), "still choosing")
 	model.confirm(0, rand, ri)
-	check(model.both_confirmed() and not model.timer_running, "the player's confirm ends the fighter select")
+	check(model.both_confirmed() and not model.step(rand, ri) and not model.step(rand, ri) and model.step(rand, ri)
+			and not model.timer_running, "the player's confirm ends the fighter select")
 	var f := model.side_files(0)
 	check(f.id == 1 and f.k == model.k[0] and f.fighter != "" and f.motions != "" and f.w == Roster.costume_of(f.k), "the player's files")
 	model.unconfirm()
@@ -533,6 +558,34 @@ func _starts() -> void:
 	m.cursor = [Roster.cell_of(1), Roster.cell_of(2)]
 	m.k = [3, 2]
 	check(m.starts() == [{"code": 1, "k": 3}, {"code": 0x23, "k": 2}], "training: the computer's cell is Tira's again (%s)" % [m.starts()])
+
+
+## A side's pad in one frame: each direction bit steps from the frame's cell in the order up, down, left, right and the last one
+## stays; the variant steps only on a frame the cursor stayed (sc3_charselect_main's side state 0, uStack_13c).
+func _pads(m: SelectModel) -> void:
+	var r := func(): return 0.0
+	var ri := func(): return 0
+	var from := Roster.cell_of(1)
+	m.cursor[0] = from
+	m.move(0, 1, 0)
+	var right: int = m.cursor[0]
+	m.cursor[0] = from
+	m.move(0, 0, 1)
+	var down: int = m.cursor[0]
+	check(right != from and down != from and right != down, "two ways off the cell")
+	m.cursor[0] = from
+	m.pad(0, 0, Pad.DOWN | Pad.RIGHT, r, ri)
+	check(m.cursor[0] == right, "a diagonal: the last direction alone (%d)" % m.cursor[0])
+	m.cursor[0] = from
+	m._onto_cell(0)
+	var k: int = m.k[0]
+	m.pad(0, Pad.G, Pad.RIGHT, r, ri)
+	check(m.cursor[0] == right and m.cell_k[0].get(right, 0) == 0, "a moving frame steps no variant")
+	m.pad(0, Pad.G, 0, r, ri)
+	check(m.k[0] == m.variants_of(m.fighter_id(0))[1 % m.variants_of(m.fighter_id(0)).size()], "a still one does")
+	m.cursor[0] = from
+	m._onto_cell(0)
+	check(m.k[0] == k, "the cell left keeps its variant")
 
 
 ## Regression: a move put the new cell in the fighter's first variant.  Every cell keeps the variant each side left it in, at first
@@ -607,15 +660,23 @@ func _training(model: SelectModel) -> void:
 	for _i in 100:
 		model.step(r, ri)
 	model.confirm(1, r, ri)
-	check(model.confirmed == [false, true] and model.driven(1) == 0 and not model.waiting(0), "then P2's keys drive side 0")
-	check(model.cursor[0] == c0 and model.cursor[1] == c1, "its cursor stays where it was")
+	check(model.confirmed == [false, true] and model.driven(1) == 0 and model.waiting(0), "then P2's keys drive side 0")
 	check(model.seconds == SelectModel.TIMER_SECONDS and model.timer_frames == 0 and model.timer_running, "with a fresh count")
+	# side 0's turn in the loop comes before side 1's: its pick opens a frame later than side 1's would
+	for _i in 2:
+		model.step(r, ri)
+		model.variant(0, 0)
+		check(model.waiting(0), "side 0 still waits (%d)" % _i)
+	model.steer(1, 0)
+	check(not model.waiting(0) and model.cursor[0] == c0 and model.cursor[1] == c1, "it opens, its cursor where it was")
 	var id := model.fighter_id(0)
 	if id >= 0 and model.variants_of(id).size() > 1:
 		var k0: int = model.k[0]
 		model.variant(0, 1)
 		check(model.k[0] != k0, "the computer's variant steps")
 	model.confirm(0, r, ri)
+	for _i in 2:
+		model.step(r, ri)
 	check(model.both_confirmed() and not model.timer_running, "both chosen")
 	var m2 := SelectModel.new()
 	m2.training_mode(0)

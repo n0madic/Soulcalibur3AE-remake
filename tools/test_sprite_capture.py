@@ -188,6 +188,22 @@ class PoolTests(unittest.TestCase):
         runs = C.command_tasks(cap)
         self.assertEqual({k: [i for i, _, _ in r] for k, r in runs.items()}, {(0x10, 1): [0, 2], (0x10, 2): [2]})
 
+    def test_the_held_pad_is_written_before_every_batch(self):
+        log = []
+
+        class Fake:
+            def pad(self, bits):
+                log.append(('pad', bits))
+
+            def call(self, payload):
+                log.append(('call', payload))
+                return b'reply'
+
+        f = Fake()
+        held = C.HeldPad(f, f, 0x320)
+        self.assertEqual([held.call(b'a'), held.call(b'b')], [b'reply', b'reply'])
+        self.assertEqual(log, [('pad', 0x320), ('call', b'a'), ('pad', 0x320), ('call', b'b')])
+
 
 if __name__ == '__main__':
     unittest.main()

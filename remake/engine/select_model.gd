@@ -74,6 +74,10 @@ var legend := {}                           # the Legend mode: fighter id -> its 
 var legend_table: LegendTable              # the Legend mode's table (the panel's records); null outside it
 var second := -1                           # the side the one player picks second (the Legend character, training's computer); -1 none
 var follow := false                        # the second pick starts on the first pick's cell (the Legend mode)
+var loaded := [true, true]                 # per side: its fighter's files are in (sc3_fighter_ready; the view's word, true without one)
+var stands := [false, false]               # per side: chosen and placed (the side state 0xc)
+var _chosen_now := [false, false]          # chosen since the last step's end: its state 7 runs in the next one
+var opening := 0                           # steps until the second pick opens after the first one's confirm (`_open_second`)
 var sounds: Array[int] = []                # sub-bank 0's entries asked for since the last take_sounds (SOUND_*), in order
 
 
@@ -198,13 +202,38 @@ func rollable() -> Array:
 	return out
 
 
-## Move side `s`'s cursor one step along the grid's neighbour table (dx / dy: the pad direction, one of them non-zero), on to the
-## next available cell in that direction, in the variant the side left that cell in (`_cell_variant`).  A move onto another cell
-## sounds the side's SOUND_CURSOR (sc3_charselect_main [B03 0x2625a4]: FUN_0019f3a0(side) once the cell differs from +0x133).
-func move(s: int, dx: int, dy: int) -> void:
+## Side `s`'s pad in one frame (sc3_charselect_main's side state 0, B03 0x262428 ..): the directions of the repeat word `repeat`
+## (Pad.Repeat), then, on a frame the cursor stayed, the variant step of the new bits `pressed` (0x40 on, else 0x4 back), then
+## their confirm.  [C code + capture select_versus1.json, tests/test_select_capture.gd]
+func pad(s: int, pressed: int, repeat: int, rand: Callable, rand_int: Callable) -> void:
+	_open_due()
 	if confirmed[s] or waiting(s):
 		return
-	var c := _walk(cursor[s], dx, dy, available)
+	if not steer(s, repeat) and pressed & (Pad.G | Pad.PREV):
+		variant(s, 1 if pressed & Pad.G else -1)
+	if pressed & Pad.BUTTONS and confirmable():
+		confirm(s, rand, rand_int)
+
+
+## The direction bits of `bits` for side `s`'s cursor in one frame, on the frame's cell (`_steered`).  Whether it moved.
+func steer(s: int, bits: int) -> bool:
+	_open_due()
+	if confirmed[s] or waiting(s):
+		return false
+	var from: int = cursor[s]
+	_onto(s, _steered(from, bits, available))
+	return cursor[s] != from
+
+
+## Move side `s`'s cursor one step along the grid's neighbour table (dx / dy: the pad direction, one of them non-zero).
+func move(s: int, dx: int, dy: int) -> void:
+	if not confirmed[s] and not waiting(s):
+		_onto(s, _walk(cursor[s], dx, dy, available))
+
+
+## Side `s`'s cursor onto cell `c`, in the variant the side left that cell in (`_cell_variant`).  A move onto another cell
+## sounds the side's SOUND_CURSOR (sc3_charselect_main [B03 0x2625a4]: FUN_0019f3a0(side) once the cell differs from +0x133).
+func _onto(s: int, c: int) -> void:
 	if c != cursor[s]:
 		cursor[s] = c
 		rolled[s] = {}                             # a new cell drops the RANDOM roll (select_b03.c 453 .. 466: +0xd0 .. +0xe8)
@@ -221,14 +250,14 @@ func take_sounds() -> Array[int]:
 
 
 ## The variant side `s` finds its cell in (the cell's byte +0x110 + side): the one it left it in, at first the side's own (FUN_0025d7c0:
-## 0 for P1, 1 for P2, the costume B of every fighter), on side 1 of the Legend mode the record's; the first the fighter has when
+## 0 for P1, 1 for P2, the costume B of every fighter; side 1 of the Legend mode: `legend_mode`); the first the fighter has when
 ## that one's file is missing.  0 on the RANDOM cell.
 func _cell_variant(s: int) -> int:
 	var id := fighter_id(s)
 	var v := variants_of(id) if id >= 0 else []
 	if v.is_empty():
 		return 0
-	var kk: int = legend[id] if s == 1 and legend.has(id) else cell_k[s].get(cursor[s], s)
+	var kk: int = cell_k[s].get(cursor[s], s)
 	return kk if v.has(kk) else v[0]
 
 
@@ -269,12 +298,16 @@ func _step_variant(id: int, kk: int, by: int) -> int:
 	return v[posmod(maxi(v.find(kk), 0) + by, v.size())]
 
 
-## The Legend mode (game mode 0x1b): side 1 becomes the second pick of side 0's player, its variants the records' of `table`.
+## The Legend mode (game mode 0x1b): side 1 becomes the second pick of side 0's player, its cells in the variants of `table`'s
+## records (FUN_0025d7c0), but for the cell its cursor starts on (Tira's), which the set-up then gives the fighter object's
+## variant.  [C code + capture select_legend1.json; regression: Tira stood there in her record's variant 4]
 func legend_mode(table: LegendTable) -> void:
 	legend = {}
 	legend_table = table
+	cell_k[1] = {cursor[1]: cell_k[1].get(cursor[1], 1)}
 	for r in table.records:
 		legend[r.id] = r.k
+		cell_k[1].get_or_add(Roster.GRID.find(r.id), r.k)
 	second = 1
 	follow = true
 	_onto_cell(1)
@@ -290,10 +323,13 @@ func training_mode(player: int) -> void:
 
 ## The Legend mode or training off: side 1 an ordinary side again, its cell in its own variant.
 func normal_mode() -> void:
+	if not legend.is_empty():
+		cell_k[1] = {}
 	legend = {}
 	legend_table = null
 	second = -1
 	follow = false
+	opening = 0
 	_onto_cell(1)
 
 
@@ -302,9 +338,27 @@ func picks(s: int) -> bool:
 	return not no_pick[s] and not waiting(s)
 
 
-## Side `s` waits for the other side's pick (the second pick before the player's side has chosen, the side state 2).
+## Side `s` waits for the other side's pick (the second pick before the player's side has chosen, the side state 2, and until the
+## chosen side's next update opens it).
 func waiting(s: int) -> bool:
-	return s == second and not confirmed[1 - s]
+	return s == second and (not confirmed[1 - s] or opening > 0)
+
+
+## The second pick opens: the chosen side's state 7, a frame after its confirm (sc3_charselect_main's side loop, B03 0x263620 ..),
+## gives the other side its control word and its state 0, in the Legend mode on the player's cell in the record's variant.
+## [C code + capture select_training1.json / select_legend1.json; regression: the port opened it in the confirm's own frame]
+func _open_second() -> void:
+	opening = 0
+	if follow:
+		cursor[second] = cursor[1 - second]
+		_onto_cell(second)
+
+
+## The opening that falls in the frame whose pads are read now: the loop runs side 0 first, so its state 7 opens side 1's before
+## side 1 reads the pad in the same frame.
+func _open_due() -> void:
+	if opening == 1:
+		_open_second()
 
 
 ## The Legend panel's code (its +0x58): the grid code under the cursor of the side still choosing (sc3_charselect_main writes the
@@ -327,6 +381,17 @@ func preview_id(s: int) -> int:
 ## The side the one player's keys drive (its own side, then the second pick's), else `s`.
 func driven(s: int) -> int:
 	return second if second >= 0 and s == 1 - second and confirmed[s] else s
+
+
+## The cell the direction bits of `bits` (Pad.UP / DOWN / LEFT / RIGHT) lead to in one frame: each bit steps from the frame's cell
+## in the order up, down, left, right, each step overwriting the last, so the last bit set wins (the game reads the cell once,
+## +0x132, before the four tests).  [C code]
+func _steered(from: int, bits: int, ok: Callable) -> int:
+	var to := from
+	for d in [[Pad.UP, Vector2i(0, -1)], [Pad.DOWN, Vector2i(0, 1)], [Pad.LEFT, Vector2i(-1, 0)], [Pad.RIGHT, Vector2i(1, 0)]]:
+		if bits & int(d[0]):
+			to = _walk(from, d[1].x, d[1].y, ok)
+	return to
 
 
 ## The cell one pad step (dx / dy, one of them non-zero) from `from` along the neighbour table, on to the next cell `ok` accepts;
@@ -446,19 +511,13 @@ func _stage_onto(c: int) -> void:
 		stage_pick = Vector2i(-1, -1)
 
 
-## The stage picker's pad bits `bits` (Pad.UP / DOWN / LEFT / RIGHT) in one frame: the cursor's step and SOUND_STAGE_CURSOR once
+## The stage picker's repeat word `bits` (Pad.Repeat) in one frame: the cursor's step (`_steered`) and SOUND_STAGE_CURSOR once
 ## when any direction is among them, whether the cursor moves or not (sc3_charselect_main state 6 [B03 0x2640c0]: FUN_0019f4b0 on
-## `pad & 0x3c00`).  Each bit steps from the frame's cell in the order up, down, left, right, each step overwriting the last, so
-## the last bit set wins (the game reads the cell once, +0x132, before the four tests).
+## `pad & 0x3c00`).
 func stage_pad(bits: int) -> void:
 	if bits & STAGE_DIRECTIONS == 0:
 		return
-	var from := stage_cell
-	var to := from
-	for d in [[Pad.UP, Vector2i(0, -1)], [Pad.DOWN, Vector2i(0, 1)], [Pad.LEFT, Vector2i(-1, 0)], [Pad.RIGHT, Vector2i(1, 0)]]:
-		if bits & int(d[0]):
-			to = _walk(from, d[1].x, d[1].y, stage_available)
-	_stage_onto(to)
+	_stage_onto(_steered(stage_cell, bits, stage_available))
 	sounds.append(SOUND_STAGE_CURSOR)
 
 
@@ -511,7 +570,6 @@ func arrive(s: int, rand: Callable, rand_int: Callable) -> void:
 	if again[s]:                                       # `keep`: the roulette's roll is the pick at once, without its sound
 		again[s] = false
 		confirmed[s] = true
-		timer_running = timer_running and not both_confirmed()
 
 
 ## The fighter side `s`'s roll avoids: the other side's, none while that side has no pick or waits (its object's +0x2340 is 0).
@@ -639,14 +697,11 @@ func confirm(s: int, rand: Callable, rand_int: Callable) -> void:
 	if fighter_id(s) < 0 and rolled[s].is_empty():
 		rolled[s] = roll(_rival(s), rand, rand_int)
 	confirmed[s] = true
+	_chosen_now[s] = true
 	sounds.append(SOUND_CONFIRM[s])                    # FUN_0019f330(side): the button's or the run-out's (its 0x200) pick
-	if second >= 0 and s == 1 - second:                # the second pick: a fresh count (the Legend mode: on the player's cell)
-		if follow:
-			cursor[second] = cursor[s]
-			_onto_cell(second)
+	if second >= 0 and s == 1 - second:                # the second pick: a fresh count at once, its turn with the next update; side
+		opening = 2 + s                                # 1's confirm comes after side 0's turn in the loop: a frame more
 		start_timer()
-	if both_confirmed():
-		timer_running = false
 
 
 func both_confirmed() -> bool:
@@ -667,6 +722,7 @@ func chosen_k(s: int) -> int:
 ## Both sides back to choosing with a fresh count (the remake's way back from the stage select; the game has no cancel).
 func unconfirm() -> void:
 	confirmed = no_pick.duplicate()
+	stands = [false, false]
 	rolled = [{}, {}]
 	start_timer()
 
@@ -701,6 +757,8 @@ func versus_join() -> void:
 	no_pick = [false, false]
 	again = [false, false]
 	confirmed = [false, false]
+	stands = [false, false]
+	opening = 0
 	rolled = [{}, {}]
 	start_timer()
 
@@ -725,17 +783,42 @@ func side_files(s: int) -> Dictionary:
 	return files_of(id, chosen_k(s), w[s])
 
 
-## One frame of the character select: the RANDOM rolls of the cursors that came onto the cell, the timer, then, once it has run
-## out, the forced confirm of every side still choosing.  True when both sides have chosen.
+## One frame of the character select: the RANDOM rolls of the cursors that came onto the cell, the chosen sides' placement, the
+## timer, then, once it has run out, the forced confirm of every side still choosing.  True in state 4: both sides stood in the
+## frame before, and its wait (STAGE_WAIT) runs.
 func step(rand: Callable, rand_int: Callable) -> bool:
-	fighter_frames += 1
+	var waits := both_stand()
+	if not waits:
+		fighter_frames += 1
 	for s in SIDES:
 		arrive(s, rand, rand_int)
+	_place()
 	timer_step()
 	for s in SIDES:
 		if timer_out():                                # the Legend mode's first confirm restarts the count for the second pick
 			confirm(s, rand, rand_int)
-	return both_confirmed()
+	if opening > 0:
+		opening -= 1
+		if opening == 0:
+			_open_second()
+	_chosen_now = [false, false]
+	return waits
+
+
+## A chosen side stands (the side state 7 to 0xc) from the frame after its confirm on, once its fighter's files are in; with both
+## the timer stops and the select goes to state 4.  [C code (sc3_charselect_main's side loop and its end, B03 0x2635f0 ..) +
+## capture select_versus1.json: the timer ran on for the five frames the last pick's files took; regression: it stopped, and the
+## wait for the stage select began, at the last confirm]
+func _place() -> void:
+	for s in SIDES:
+		if confirmed[s] and not _chosen_now[s] and (loaded[s] or no_pick[s]):
+			stands[s] = true
+	if both_stand():
+		timer_running = false
+
+
+func both_stand() -> bool:
+	return stands[0] and stands[1]
 
 
 ## The character select takes a confirm button (not in its first CONFIRM_FROM frames).

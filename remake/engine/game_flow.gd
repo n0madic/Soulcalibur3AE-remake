@@ -56,11 +56,6 @@ const MENU_COMMIT := 30                    # a button commits from the state's f
 const START_SOUND := 0                     # FUN_0019f310(0) in FUN_0019ea20 (not with its third argument, the versus select's):
                                            # a player's Start (join, challenge, continue) and the mode select's commit
 const MENU_SOUND := 1                      # FUN_0019f3a0(0) in scene 7: FUN_0027c310(0, 1), sub-bank 0's entry 1 on a move
-## The pads' repeat word (FUN_001307a0, pad +0xc): the new bits, or while none is new the held ones once every `repeat_timing.y`
-## frames after the first `repeat_timing.x` (the counter +0x70, float).  FUN_0012fc00 sets the two (0: 18 / 2.5, the boot's):
-## the mode select's init FUN_00292c28 and the select's set-up 0x265028 20 / 12, their ends (FUN_00292e98, FUN_00265b80) back.
-const REPEAT_DEFAULT := Vector2(18.0, 2.5)
-const REPEAT_MENU := Vector2(20.0, 12.0)
 
 # The scenes' lengths in frames (docs/03 2.2 / 2.4.1).
 const SETUP_FRAMES := 180                  # scene 2's wait for the IOP / JVS / dongle
@@ -301,9 +296,9 @@ var stage_word := 1                        # DAT_00419688: the stage the last bo
 var launch := {}                           # what the view must start now: {"kind": "select" | "bout" | "legend", ..}
 var pressed := PackedInt32Array([0, 0])    # this frame's new pad bits
 var repeated := PackedInt32Array([0, 0])   # this frame's repeat word (FUN_001307a0)
-var repeat_timing := REPEAT_DEFAULT
+var repeat_timing := Pad.REPEAT_DEFAULT
 var _held := PackedInt32Array([0, 0])
-var _repeat_t := PackedFloat32Array([0.0, 0.0])
+var _repeats: Array[Pad.Repeat] = [Pad.Repeat.new(), Pad.Repeat.new()]
 var rng: GameRng
 var legend_table: LegendTable              # the attract's Legend bosses (FUN_002ff7a0: the table's ranks 1 .. 3)
 var skip_setup := false                    # the boot goes on to the logos without scene 2 (the cabinet's start-up check: out of the port)
@@ -453,7 +448,7 @@ func step(held: PackedInt32Array, coins := PackedInt32Array([0, 0])) -> void:
 	for s in 2:
 		pressed[s] = held[s] & ~_held[s]
 		_held[s] = held[s]
-		_repeat(s)
+		repeated[s] = _repeats[s].step(pressed[s], held[s], repeat_timing)
 		_coined[s] = coins[s]
 		if coins[s] > 0:
 			credits[s] += coins[s]
@@ -514,21 +509,6 @@ func _sound_frame() -> void:
 			_system_sound(s.y, s.z)
 	for l in bgm.take_lines():
 		_sub0_sound(l)
-
-
-## FUN_001307a0's repeat word of side `s`: a new bit restarts the counter at the first delay; without one the counter runs down
-## a frame and, at 0 or below, the held bits repeat and the period is added.
-func _repeat(s: int) -> void:
-	if pressed[s] != 0:
-		_repeat_t[s] = repeat_timing.x
-		repeated[s] = pressed[s]
-		return
-	var t := _repeat_t[s] - 1.0
-	repeated[s] = 0
-	if t <= 0.0:
-		t += repeat_timing.y
-		repeated[s] = _held[s]
-	_repeat_t[s] = t
 
 
 ## FUN_0027ca38 [B03 0x27c480]: system sound `id` (`delay` frames on) behind the gate and the result lock.  [C code]  (In phase 8,
@@ -638,7 +618,7 @@ func _start(id: int) -> void:
 	summary = null
 	staff = null
 	_words()
-	repeat_timing = REPEAT_MENU if id == MODE_SELECT or id == LOAD else REPEAT_DEFAULT
+	repeat_timing = Pad.REPEAT_MENU if id == MODE_SELECT or id == LOAD else Pad.REPEAT_DEFAULT
 	match id:
 		BOOT, SETUP, NAMCO, TITLE, RANKING:
 			_sound_reset()

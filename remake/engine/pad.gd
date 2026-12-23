@@ -31,9 +31,34 @@ const KEYS := [P1_KEYS, P2_KEYS]           # per side
 const JOY_BUTTONS := {JOY_BUTTON_DPAD_UP: UP, JOY_BUTTON_DPAD_DOWN: DOWN, JOY_BUTTON_DPAD_LEFT: LEFT,
 	JOY_BUTTON_DPAD_RIGHT: RIGHT, JOY_BUTTON_X: A, JOY_BUTTON_Y: B, JOY_BUTTON_B: K, JOY_BUTTON_A: G, JOY_BUTTON_START: START}
 const STICK_THRESHOLD := 0.5
+## The repeat word's timings (`Repeat`): the frames to the first repeat and from one to the next.  FUN_0012fc00 sets the two (0:
+## 18 / 2.5, the boot's): the mode select's init FUN_00292c28 and the select's set-up 0x265028 20 / 12, their ends (FUN_00292e98,
+## FUN_00265b80) back.
+const REPEAT_DEFAULT := Vector2(18.0, 2.5)
+const REPEAT_MENU := Vector2(20.0, 12.0)
 const NO_PRESS := Vector2i(-1, 0)
 const TOUCH_DEVICE := 0x100                # the touch controls' device id: above Godot's joypads (16 at most)
 const TOUCH_SIDE := 0
+
+
+## A pad's repeat word (FUN_001307a0, pad +0xc): the new bits, or while none is new the held ones once every `timing.y` frames
+## after the first `timing.x`.  [C code]
+class Repeat:
+	extends RefCounted
+	var t := 0.0                           # the counter +0x70 (float)
+
+	## One frame: a new bit restarts the counter at the first delay; without one it runs down a frame and, at 0 or below, the
+	## held bits repeat and the period is added.
+	func step(pressed: int, held: int, timing: Vector2) -> int:
+		if pressed != 0:
+			t = timing.x
+			return pressed
+		t -= 1.0
+		if t > 0.0:
+			return 0
+		t += timing.y
+		return held
+
 
 static var touch := TouchLatch.new()       # the touch controls' bits (TouchView sets them)
 static var displaced := false              # joypad 0 plays P2 (side 1), the touch controls P1

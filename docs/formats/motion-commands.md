@@ -1627,7 +1627,9 @@ words), 898 clean frames over the levels 0 .. 4; `test_fighter_fx.gd` (`SC3_AURA
 levels: it counts the same frames, makes and drops its groups on the same frames with the game's class (the group task's
 copy of the class row), bone set, limit, time and endless / held / group-B bits (70 groups against their group task, 21
 streaks that had emitted all their particles against their array and the particles' bones) and 13 lights with the game's
-kind, life, owner, hue, saturation and value.  The same capture also replays in the sprite system's particle steps (11615)
+kind, life, owner, hue, saturation and value.  Taken again on 2026-12-23 (`sprite_capture.py capture --charge`, 869 clean frames,
+50 groups, 20 emitted streaks, 12 lights): the same; a frame can be read before its aura's step, so the test counts the game's
+steps by the other side's count, which no level change resets.  The first capture also replays in the sprite system's particle steps (11615)
 and in the effect lights and the shock wave (`SC3_SPRITE_CAPTURE`, `SC3_EFFECT_CAPTURE`).  The levels 5 / 6, fighter 0x19
 and the other resources' sets follow the code [C code] (`_stun_aura`) [corrected: "value 1 .. 18, value 2 colour 0x48"
 only; "no capture reaches a level"].

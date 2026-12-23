@@ -109,13 +109,13 @@ func _subface() -> void:
 			"each cursor's cell full size in its variant's face (%s, %s)" % [v.cell_state, v.cell_face])
 	m.cursor[1] = 3
 	v.step()
-	check(v.cell_state == {3: SelectView2D.COPYING, 6: SelectView2D.SMALL} and v.cell_t == 70.0 and v.subface_t == 20.0,
-			"both on one cell: state 4 on P1's cursor's clock, the copy at (t + 50) mod 100 (%s, %f, %f)" % [v.cell_state, v.cell_t, v.subface_t])
+	check(v.cell_state == {3: SelectView2D.COPYING, 6: SelectView2D.SMALL} and v.cell_t == 70.0 and v.subface_t == 21.0,
+			"both on one cell: state 4 on P1's cursor's clock, the copy a step past (t + 50) mod 100 (%s, %f, %f)" % [v.cell_state, v.cell_t, v.subface_t])
 	v.step()
-	check(v.cell_state[3] == SelectView2D.PULSING and v.cell_t == 71.0 and v.subface_t == 21.0, "state 3: both clocks step")
+	check(v.cell_state[3] == SelectView2D.PULSING and v.cell_t == 71.0 and v.subface_t == 22.0, "state 3: both clocks step")
 	for _i in 30:
 		v.step()
-	check(v.cell_t == 0.0 and v.subface_t == 51.0, "the cell's clock wraps past 100 (%f, %f)" % [v.cell_t, v.subface_t])
+	check(v.cell_t == 0.0 and v.subface_t == 52.0, "the cell's clock wraps past 100 (%f, %f)" % [v.cell_t, v.subface_t])
 	m.confirm(0, zero, zero_int)
 	v.step()
 	check(v.cell_state[3] == SelectView2D.PULSING and v.cell_face[3] == 1, "a confirm changes nothing, the face P1's")
@@ -203,6 +203,7 @@ func _windows() -> void:
 	v.step()
 	check(v.mode_win == null and v.prompt_win == null, "the versus select has no mode window")
 	m.legend = {1: 0}
+	m.second = 1
 	m.cursor[0] = 3
 	v.step()
 	check(v.mode_win != null and v.prompt_win != null and v.mode_win.state() == 6 and v.mode_win.panel_shown()
@@ -215,12 +216,14 @@ func _windows() -> void:
 		v.step()
 	check(v.mode_win.text_shown() and v.mode_win.text == "LEGEND MODE", "it stands with its text")
 	m.confirm(0, zero, zero_int)
+	m._open_second()                                   # (two model steps on)
 	v.step()
 	check(v.mode_win.killed() and v.prompt_win.state() == 1, "the first pick: the mode window closes for good, the prompt opens")
 	for i in 7:
 		v.step()
 	check(v.mode_win == null and v.prompt_win.text_shown() and v.prompt_win.font == SysFont.SMALL, "the mode window is gone, the prompt stands")
 	m.legend = {}
+	m.second = -1
 	v.step()
 	check(v.legend_panel == null and v.prompt_win != null and v.prompt_win.killed(),
 			"out of the Legend mode (a joining player, FUN_00261418): the panel ends, the prompt closes for good")
@@ -237,10 +240,12 @@ func _windows() -> void:
 	var m2 := SelectModel.new()
 	var v2 := SelectView2D.new(m2)
 	m2.legend = {1: 0}
+	m2.second = 1
 	m2.cursor[0] = 3
 	while v2.frame < f5 - 3:
 		v2.step()
 	m2.confirm(0, zero, zero_int)
+	m2._open_second()                                  # (two model steps on)
 	for i in 12:
 		v2.step()
 	check(v2.title.state == 5 and v2.mode_win == null and v2.prompt_win.text_shown(),
@@ -266,6 +271,11 @@ func _training_windows() -> void:
 		v.step()
 	check(v.mode_win.text_shown() and v.mode_win.text == "TRAINING MODE", "it opens with the title's end")
 	m.confirm(1, zero, zero_int)
+	m.step(zero, zero_int)
+	v.step()
+	check(not v.mode_win.killed(), "the confirm's own frame leaves the mode window")
+	m.step(zero, zero_int)
+	m.step(zero, zero_int)
 	v.step()
 	check(v.mode_win.killed() and v.prompt_win != null and v.prompt_win.text == "Please select your opponent."
 			and v.prompt_win.font == SysFont.MEDIUM, "the player's pick: the mode window goes, the prompt opens")
@@ -290,6 +300,8 @@ func _training_windows() -> void:
 	v2.step()
 	check(v2.mode_win.rect.position == Vector2(356, 136), "P1 the player: the mode window at x 356")
 	m2.confirm(0, zero, zero_int)
+	m2.step(zero, zero_int)
+	m2.step(zero, zero_int)
 	v2.step()
 	m2.confirm(1, zero, zero_int)
 	v2.step()

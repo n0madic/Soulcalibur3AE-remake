@@ -599,7 +599,7 @@ func _menu() -> void:
 	_until_open(h, GameFlow.TITLE)
 	_press(h, 0, GameFlow.PAD_START)
 	_until(h, GameFlow.MODE_SELECT)
-	check(h.repeat_timing == GameFlow.REPEAT_MENU, "the mode select's repeat: 20 / 12 (FUN_00292c28)")
+	check(h.repeat_timing == Pad.REPEAT_MENU, "the mode select's repeat: 20 / 12 (FUN_00292c28)")
 	h.take_sounds()
 	var moves := []
 	for i in 45:
@@ -634,7 +634,7 @@ func _menu() -> void:
 	check(h.menu == still, "the timer run out: no move")
 	h.goto(GameFlow.TITLE, 0)
 	h.step(PackedInt32Array(IDLE))
-	check(h.repeat_timing == GameFlow.REPEAT_DEFAULT, "off the menus the repeat is the boot's 18 / 2.5")
+	check(h.repeat_timing == Pad.REPEAT_DEFAULT, "off the menus the repeat is the boot's 18 / 2.5")
 
 
 ## FUN_0026bb68 at the select's confirm: the player's own pick counts (RANDOM as the last row with k 0), not the computer's side

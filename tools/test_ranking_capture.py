@@ -49,6 +49,14 @@ class RankingCaptureTests(unittest.TestCase):
         self.assertAlmostEqual(d[11], 0.09, places=6)
         self.assertEqual(d[14:17], [2, 7, 0x80002])
 
+    def test_reduce_drops_a_poll_among_the_page_tasks_being_freed(self):
+        both = {'7a0190': sprite(TASK), '7a0320': sprite(TASK)}
+        frames = R.reduce([poll(100, None, store=True), poll(101, 1, {}), poll(102, 2, both), poll(103, 3, both),
+                           poll(103, 4, {'7a0190': sprite(TASK)})])[0]['frames']
+        self.assertEqual([f['c'] for f in frames], [1, 2, 3])
+        frames = R.reduce([poll(100, None, store=True), poll(101, 1, both), poll(102, 2, both)])[0]['frames']
+        self.assertEqual([f['c'] for f in frames], [1, 2])
+
     def test_reduce_keeps_the_last_clean_poll_of_each_page_frame(self):
         frames = R.reduce([
             poll(100, None, store=True),

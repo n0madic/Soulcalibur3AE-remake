@@ -203,6 +203,38 @@ func _stick(device: int, value: float) -> void:
 	root.push_input(e)
 
 
+## Regression: the cursor stepped once for a held direction.  The game's repeats after 20 frames, then every 12 (the select's
+## FUN_0012fc00(20, 12); capture select_versus1.json).
+func _held_cursor(sc: Node) -> void:
+	var at: Array = sc.model.cursor.duplicate()
+	var k: Array = sc.model.k.duplicate()
+	var w: Array = sc.model.w.duplicate()
+	var e := _event(KEY_RIGHT)
+	e.physical_keycode = KEY_RIGHT                     # (Pad.held reads the physical key)
+	Input.parse_input_event(e)
+	Input.flush_buffered_events()
+	var was: int = sc.model.cursor[0]
+	check(was != at[0], "the press moves at once")
+	var moves := []
+	for i in 46:
+		sc._tick()
+		if sc.model.cursor[0] != was:
+			was = sc.model.cursor[0]
+			moves.append(i)
+	check(moves == [20, 32, 44], "Right held: the cursor steps on at 20, 32, 44 (%s)" % [moves])
+	e = _event(KEY_RIGHT)
+	e.physical_keycode = KEY_RIGHT
+	e.pressed = false
+	Input.parse_input_event(e)
+	Input.flush_buffered_events()
+	for i in 30:
+		sc._tick()
+	check(sc.model.cursor[0] == was, "released: it stays")
+	sc.model.cursor = at
+	sc.model.k = k
+	sc.model.w = w
+
+
 ## The joypads in the fighters' phase, both sides still choosing: the D-pad and the stick move the cursors, Cross steps the
 ## variant without confirming, Square / Triangle confirm.  Leaves both sides choosing again where they stood.
 func _joypads(sc: Node) -> void:
@@ -239,10 +271,22 @@ func _choose(sc: Node) -> void:
 		sc._tick()
 	_key(KEY_SPACE)
 	_key(KEY_ENTER)
+	_stand(sc)
 	for _i in SelectModel.STAGE_WAIT:
 		sc._tick()
 	for _i in SelectModel.STAGE_CONFIRM_FROM:
 		sc._tick()
+
+
+## Ticks the select until both chosen sides stand (SelectModel._place): the frame after the last confirm, once their files are in.
+func _stand(sc: Node) -> void:
+	for _i in 2000:
+		sc._tick()
+		if sc.model.both_stand():
+			return
+		if _i > 2:
+			OS.delay_msec(5)
+	check(false, "both sides stand")
 
 
 func _process(_d: float) -> bool:
@@ -304,7 +348,9 @@ func _process(_d: float) -> bool:
 		_key(KEY_LEFT)
 		check(first.model.cursor[0] == held, "a confirmed side's cursor stays")
 		_key(KEY_ENTER)                                         # P2 confirms
-		check(first.model.both_confirmed() and not first.model.timer_running, "Enter confirms P2, the timer stops")
+		check(first.model.both_confirmed() and first.model.timer_running, "Enter confirms P2, the timer runs on")
+		_stand(first)
+		check(not first.model.timer_running, "it stops once both stand, their files in")
 		for _i in SelectModel.STAGE_WAIT - 1:
 			first._tick()
 		check(first.phase == first.Phase.FIGHTERS, "no stage select before 121 frames")
@@ -324,11 +370,13 @@ func _process(_d: float) -> bool:
 		_key(KEY_BACKSPACE)
 		check(first.phase == first.Phase.FIGHTERS and first.fighter_grid.visible == plain and not first.model.confirmed.has(true), "Backspace goes back to the fighters, both choosing")
 		_joypads(first)
+		_held_cursor(first)
 		# the timer's run-out confirms both sides on their cells
 		first.model.seconds = 0
 		first.model.timer_frames = SelectModel.TIMER_FRAMES - 1
 		first._tick()
 		check(first.model.both_confirmed() and first.model.cursor == [Roster.cell_of(1), Roster.cell_of(2)], "the run-out confirms both sides where they stand")
+		_stand(first)
 		for _i in SelectModel.STAGE_WAIT + SelectModel.STAGE_CONFIRM_FROM:
 			first._tick()
 		# regression: the stage select opened again on the last cell; state 5 starts on the RANDOM cell

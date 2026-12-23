@@ -1651,6 +1651,7 @@ const AURA_G_ROW := [[0x50, 0x08], [0x60, 0x10], [0x6c, 0x1c], [0x70, 0x20], [0x
 const AURA_ROW := 0x50                        # the class table's row (channel / force blocks at +0x38 / +0x3c, flags +0x48)
 const AURA_P_BONE := 0x12                     # a particle's bone slot
 const AURA_FLAG_BITS := FighterSprites.F_ENDLESS | FighterSprites.F_ETERNAL | FighterSprites.F_GROUP_B
+const AURA_BLOCK := 0x18                      # a side's aura words
 const AURA_L_KIND := 0x140                    # the light task
 const AURA_L_LIFE := 0x144
 const AURA_L_HSV := 0x170
@@ -1691,6 +1692,8 @@ func _aura_group(table: PackedByteArray, parsed: Dictionary, tasks: Dictionary, 
 	if not tasks.has(int(a.a[8]) - CAP_DATA):
 		return "?"
 	var data: PackedByteArray = (tasks[int(a.a[8]) - CAP_DATA] as PackedByteArray).slice(CAP_DATA)
+	if data.decode_u32(AURA_G_FLAGS) == 0:        # the task made, its data not written yet
+		return "?"
 	var row := table.slice(AURA_ROW * g.cls, AURA_ROW * (g.cls + 1))
 	for r in AURA_G_ROW:
 		if data.decode_u32(r[0]) != row.decode_u32(r[1]):
@@ -1745,12 +1748,13 @@ func _aura_capture() -> void:
 	fx.resource_id = int(cap.ids[1])
 	fx.lights = EffectLights.new(sl, m)
 	fx.owner = MotionVM.P1
-	var last := -1
+	var from := 0                                 # the frame counter less the steps at the first frame
+	var clock := -1                               # the steps the game had made: the other side's count, which no level change resets
 	var seen := [null, null, null, null]         # per slot (3 groups, the light): the game's [handle, level] at the last clean frame
 	var kept := [null, null, null, null]         # ... and the port's object then
 	var pending := {}                             # slot -> [id, the port's object] not in the capture's tasks yet
 	var levels := {}
-	var made := {frames = 0, groups = 0, arrays = 0, lights = 0, never_listed = 0}
+	var made := {frames = 0, groups = 0, arrays = 0, lights = 0, never_listed = 0, early = 0}
 	var fails: Array = []
 	for fr: Dictionary in cap.frames:
 		var c := int(fr.counter)
@@ -1758,14 +1762,22 @@ func _aura_capture() -> void:
 			continue
 		var w := Marshalls.base64_to_raw(fr.aura)
 		var level := w.decode_s32(0)
-		if last < 0:                              # the capture starts with no aura: take the game's count
+		if clock < 0:                             # the capture starts with no aura: take the game's count
 			fx.aura_level = level
 			fx.aura_t = w.decode_float(16)
-			last = c
+			clock = int(w.decode_float(AURA_BLOCK + 16))
+			from = c - clock
 			continue
-		for _k in c - last:
-			fx.aura_step(level)
-		last = c
+		var steps := int(w.decode_float(AURA_BLOCK + 16)) - clock
+		clock += steps
+		var late: int = c - from - clock              # a frame can be read before its aura's step: a step behind the frame counter
+		if absi(late) > 1 or w.decode_s32(AURA_BLOCK) != 0:
+			fails.append("%d: %d steps behind the frame counter, the other side at level %d" % [c, late, w.decode_s32(AURA_BLOCK)])
+		if steps == 0:
+			made.early += 1
+			continue
+		for k in steps:                           # the steps before a level change are the old level's: the count starts at 0 with it
+			fx.aura_step(fx.aura_level if level != fx.aura_level and k < steps - int(w.decode_float(16)) else level)
 		if not fr.clean:
 			continue
 		made.frames += 1
@@ -1804,8 +1816,8 @@ func _aura_capture() -> void:
 			seen[i] = id
 			kept[i] = port
 	print(("aura capture: %d clean frames, levels %s, %d groups, %d emitted arrays and %d lights equal, %d replaced before "
-			+ "the capture showed them, %d differences") % [made.frames, levels.keys(), made.groups, made.arrays, made.lights,
-			made.never_listed + pending.size(), fails.size()])
+			+ "the capture showed them, %d frames read before the step, %d differences") % [made.frames, levels.keys(), made.groups, made.arrays, made.lights,
+			made.never_listed + pending.size(), made.early, fails.size()])
 	for f in fails.slice(0, 20):
 		print("  ", f)
 	check(levels.has(1) and levels.has(4) and made.groups > 0 and made.lights > 0, "the capture holds a Soul Charge")

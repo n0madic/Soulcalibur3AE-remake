@@ -377,7 +377,8 @@ class Driver:
             self.hold(0, gap, part)
         return False
 
-    def run_legend(self, seconds, fight=0.0):
+    def start_run(self):
+        """Join from the attract, put the mode select's cursor on LEGEND and press A until its first battle loads."""
         log.info('mode select %s', self.until_scene(SCENE_MODES, PAD_START, 300, 'join'))
         self.hold(0, 1.0, 'mode')
         if not self.to_entry(MENU_LEGEND):
@@ -388,6 +389,9 @@ class Driver:
         log.info('battle %s', self.until_scene(SCENE_BATTLE, PAD_A, 90, 'select', 1.2))
         if decode_g(self.read(G, G_SIZE))[2] != MODE_LEGEND:
             raise SystemExit('the battle is not a Legend bout')
+
+    def run_legend(self, seconds, fight=0.0):
+        self.start_run()
         t0 = time.time()
         polls = 0
         last = None

@@ -29,6 +29,33 @@ def cmd_bytes(tag):
     return struct.pack('<9I', 7, *offs) + bytes(0x30 - 0x24) + body * 7
 
 
+PAIRS = 7
+
+
+def events(entries):
+    """An event table (formats/root-a1-data-tables.md 3.1): {key: [(action, weight), ...]}."""
+    out = bytes(8) + struct.pack('<2H', len(entries), PAIRS) + bytes(4)
+    for key, pairs in entries.items():
+        out += struct.pack('<H', key) + bytes(v for p in pairs for v in p).ljust(M.EVENT_SIZE - 2, b'\0')
+    return out + bytes(-len(out) % 16)
+
+
+def cmd_events(table0, tactics):
+    """A command file whose section 2 is `table0` and section 5 holds the tactics' tables 1 .. n (missing ones empty)."""
+    subs = [events(tactics.get(t, {})) for t in range(1, max(tactics) + 1)]
+    head = 4 + 4 * len(subs)
+    at, offs = head + -head % 16, []
+    for b in subs:
+        offs.append(at)
+        at += len(b)
+    sect5 = struct.pack('<%dI' % (1 + len(subs)), len(subs), *offs).ljust(head + -head % 16, b'\0') + b''.join(subs)
+    out, offsets = b'', []
+    for b in (bytes(16), bytes(16), events(table0), bytes(16), bytes(16), sect5, bytes(16)):
+        offsets.append(0x30 + len(out))
+        out += b
+    return struct.pack('<9I', 7, *offsets, 0x30 + len(out)).ljust(0x30, b'\0') + out
+
+
 def a1_dir(tmp):
     """Slot 8 = file 1, slot 16 = file 2, slot 9 = a command-shaped file of its own off the id x 8 grid (a text slot)."""
     for slot, data in ((8, cmd_bytes(1)), (16, cmd_bytes(2)), (9, cmd_bytes(3))):
@@ -215,6 +242,71 @@ class Capture(unittest.TestCase):
         self.assertEqual(M.gword(g, gr, M.LIBC_RAND, '<Q'), 0x1234_5678_9abc)
         f = M.unpack(cap['frames'][0]['p1'])
         self.assertEqual(M.gword(f, cap['fighter_ranges'], M.F_CMD, '<I'), CMD_ADDR)
+
+    def test_the_ai_actions_patch_leaves_only_the_listed_actions(self):
+        """Key 9: 0xd is in table 0 and 0x6 in tactic 6; key 0xa: 0x38 is in tactic 2 alone, which the game never sets, and 0xe weighs
+        0; key 0xb holds none of them."""
+        data = cmd_events({9: [(1, 80), (0xd, 5)], 0xa: [(2, 90), (0xe, 0)], 0xb: [(3, 100)]},
+                          {2: {0xa: [(0x38, 50)]}, 6: {9: [(6, 40)]}})
+        patch = M.action_patch(data, (0x6, 0xd, 0xe, 0x38))
+        self.assertEqual([p[1] for p in patch], [bytes([6, M.ACTION_WEIGHT, 0xd, M.ACTION_WEIGHT]).ljust(2 * PAIRS, b'\0')])
+        o = patch[0][0]
+        now = M.event_tables(data[:o] + patch[0][1] + data[o + 2 * PAIRS:])[0]
+        self.assertEqual([(a, w) for _, a, w in now[9] if w], [(6, M.ACTION_WEIGHT), (0xd, M.ACTION_WEIGHT)])
+        self.assertEqual([(a, w) for _, a, w in now[0xa] if w], [(2, 90)])
+
+    def test_the_any_key_patch_gives_every_key_the_actions(self):
+        """A key's own action comes first, then the rest, each key from the next one on, as many as fit."""
+        acts = (0xd, 0x1b, 0x1c, 0x28, 0x2a, 0x2f, 0x3c, 0x12)
+        data = cmd_events({9: [(1, 80), (0xd, 5)], 0xa: [(2, 90), (0x3c, 9)], 0xb: [(3, 100)]}, {1: {}})
+        now = bytearray(data)
+        for o, b in M.action_patch(data, acts, True):
+            now[o:o + len(b)] = b
+        got = {k: [a for _, a, w in v if w == M.ACTION_WEIGHT] for k, v in M.event_tables(bytes(now))[0].items()}
+        self.assertEqual(got, {9: list(acts)[:PAIRS], 0xa: [0x3c, 0x1b, 0x1c, 0x28, 0x2a, 0x2f, 0x12],
+                               0xb: list(acts[2:] + acts[:2])[:PAIRS]})
+
+    def test_an_event_table_past_the_file_is_left_out(self):
+        data = cmd_events({9: [(1, 80)]}, {1: {9: [(2, 70)]}, 3: {9: [(3, 60)]}})
+        at = data.rindex(struct.pack('<2H', 1, PAIRS))                 # tactic 3's header: more keys than the file holds
+        self.assertEqual(sorted(M.event_tables(data)), [0, 1, 3])
+        self.assertEqual(sorted(M.event_tables(data[:at] + struct.pack('<H', 0x4000) + data[at + 2:])), [0, 1])
+
+    def test_the_patch_is_written_once_into_the_matched_file(self):
+        data = cmd_events({9: [(1, 80), (0xd, 5)]}, {1: {}})
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, '0008.bin'), 'wb') as f:
+                f.write(data)
+            index = M.a1_index(tmp)
+        p = FakePine()
+        ai_fighter(p, P1, 0, 2)
+        ai_fighter(p, P2, 1, 2, ready=0, cmd=0)
+        p.put(CMD_ADDR, data)
+        with mock.patch.object(M, 'write_patch', side_effect=lambda pine, addr, patch: [[o, b.hex()] for o, b in patch]) as wp:
+            cap = M.capture(p, 'B03', 1, 5.0, {}, ai_index=index, actions=(0xd,))
+        self.assertEqual(wp.call_count, 1)
+        self.assertEqual(wp.call_args[0][1], CMD_ADDR)
+        want = [[o, b.hex()] for o, b in M.action_patch(data, (0xd,))]
+        self.assertEqual(len(want), 1)
+        self.assertEqual(cap['tables'][0][0]['cmd']['patch'], want)
+        self.assertNotIn('patch', cap['tables'][0][1]['cmd'])
+
+    def test_the_abilities_are_written_into_both_blocks(self):
+        log = []
+
+        class Fake:
+            def call(self, payload):
+                log.extend(struct.iter_unpack('<BII', payload))
+
+            def write32(self, addr, value):
+                log.append((addr, value))
+
+        M.write_abilities(Fake(), True)
+        n = len(M.ABILITIES)
+        self.assertEqual([a for _, a, _ in log[:n]], [P1 + 0x26f0 + 0x14 + 4 * i for i in range(n)])
+        self.assertEqual(struct.unpack('<f', struct.pack('<I', log[3][2]))[0], 1.5)       # +0x20
+        self.assertEqual(log[n], (P1 + 0x3a0c, 0x43660000))
+        self.assertEqual(log[n + 1][1], P2 + 0x26f0 + 0x14)
 
     def test_a_file_loaded_after_the_set_start_is_matched_again_once(self):
         """The set starts before the file is in memory (no container header) while the ready flag is up: one more read."""

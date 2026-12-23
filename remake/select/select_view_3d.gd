@@ -600,6 +600,18 @@ func roll_ready(s: int) -> bool:
 	return true
 
 
+## sc3_fighter_ready for side `s`'s fighter, the previewed one's files or the RANDOM cell's roll's: none still loading.
+func side_ready(s: int) -> bool:
+	if not ok:
+		return true
+	if sides[s].want.is_empty():
+		return roll_ready(s)
+	for p in sides[s].loading:
+		if _status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			return false
+	return true
+
+
 ## The side's preview goes: its rig, its held resources and its requests still out (to `_stale`).  Its fighter object stays (the
 ## other side's opponent) until `_placeholder` or `close`.
 func _drop(d: Dictionary) -> void:

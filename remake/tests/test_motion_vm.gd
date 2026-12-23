@@ -2498,7 +2498,9 @@ func _shake_off(vm: MotionVM, nxt: MotionVM) -> Array:
 ## before their 1ST tasks, and a segment's first frame (counter 0) is read between the two.  On each, the words the reset
 ## writes are spoilt, then round_init runs: the status values, the blend channels and their rates, flag 0x1f and the stun word
 ## equal the game's (value 0x21 of Tira, which the reset keeps, left as it is).  The other flags are left out: the motions the
-## handler starts after the reset set some again (0x37, 0x38, 0x3d).
+## handler starts after the reset set some again (0x37, 0x38, 0x3d).  A frame can be read inside the resets (ai_rare2 68: P2's
+## channels cleared, its weight share not yet written): a word the next frame, still at time 0 of the phase, holds as the port
+## writes it counts as read early.
 const RESET_PHASES := [1, 6, 7]
 const RESET_CHECK_CHANNELS := [3, 4, 5, MotionVM.CH_VOICE, 7, 9, 10, 13]
 
@@ -2506,7 +2508,9 @@ const RESET_CHECK_CHANNELS := [3, 4, 5, MotionVM.CH_VOICE, 7, 9, 10, 13]
 func _reset_capture(cap: Dictionary, franges: Array, granges: Array, a5: String, files: Dictionary) -> void:
 	var frames := 0
 	var off := 0
-	for fr: Dictionary in cap.frames:
+	var early := 0
+	for i in cap.frames.size():
+		var fr: Dictionary = cap.frames[i]
 		var tables: Array = cap.tables[int(fr.set)]
 		if int(fr.counter) != 0 or not _loadable(tables):
 			continue
@@ -2534,12 +2538,30 @@ func _reset_capture(cap: Dictionary, franges: Array, granges: Array, a5: String,
 		for w in words:
 			var x := _word(rv.m, w[1], w[2])
 			if x != int(w[3]):
+				if _reset_word_after(cap, i, rv, w[1], w[2], franges, granges, a5, files) == x:
+					early += 1
+					continue
 				off += 1
 				if verbose > 0:
 					print("  set %d P%d reset %s: 0x%x vs game 0x%x" % [int(fr.set), 1 if w[1] < MotionVM.P2 else 2, w[0], x, w[3]])
-	print("  the fighters' reset: %d frames, %d words off" % [frames, off])
+	print("  the fighters' reset: %d frames, %d words off, %d read inside the resets" % [frames, off, early])
 	if frames > 0:
 		check(off == 0, "the fighter's reset (FighterMotion.round_init) writes the game's words on every captured reset frame")
+
+
+## The word at `a` of the frame after frame `i` when it is still at time 0 of the same phase (both read in one tick), else -1.
+func _reset_word_after(cap: Dictionary, i: int, rv: MotionVM, a: int, size: int, franges: Array, granges: Array, a5: String,
+		files: Dictionary) -> int:
+	if i + 1 >= cap.frames.size():
+		return -1
+	var fr: Dictionary = cap.frames[i + 1]
+	var tables: Array = cap.tables[int(fr.set)]
+	if not _loadable(tables):
+		return -1
+	var nv := _load(cap, fr, tables, franges, granges, a5, files)
+	if nv.gs32(RoundFlow.G_PHASE_TIME) != 0 or nv.gs32(MotionVM.G_PHASE) != rv.gs32(MotionVM.G_PHASE):
+		return -1
+	return _word(nv.m, a, size)
 
 
 func _word(m: EeMem, a: int, size: int) -> int:
@@ -3832,7 +3854,7 @@ func _free_ai(bout: Bout, vm: MotionVM, cap: Dictionary, tables: Array) -> bool:
 		var c: Dictionary = tables[k].get("cmd", {})
 		if not c.get("exact", false):
 			return false
-		var file := FileAccess.get_file_as_bytes(Ai.CMD_PATH % int(c.a1))
+		var file := BoutHarness.command_file(c, {})
 		if file.is_empty():
 			return false
 		if not m.has(int(c.addr)):

@@ -41,6 +41,7 @@ func _initialize() -> void:
 		_draw_picks()
 		await _viewer()
 		await _computers()
+		await _shadows()
 	else:
 		print("the viewer's reload skipped (run make import)")
 	BoutHarness.dispose_all()
@@ -99,6 +100,7 @@ func _reloading(id1: int, id2: int) -> Bout:
 	calls = []
 	b.round.on_reload = func(sides: Array) -> void: calls.append(["files", sides.duplicate(), b.vm.gs32(RoundFlow.G_PHASE_TIME)])
 	b.round.on_side_sounds = func(f: int) -> void: calls.append(["sounds", f])
+	b.round.on_shadows = func() -> void: calls.append(["shadows"])
 	b.round.world_start()
 	b.round.set_phase(RoundFlow.NEXT_ROUND)
 	return b
@@ -134,7 +136,7 @@ func _timeline() -> void:
 	check(_time(b) == Curtain.CLOSE_STEPS - 1 and c.state() == Curtain.State.CLOSING and r.world_runs() and calls.is_empty(), "it closes")
 	r.step()
 	check(_time(b) == RoundFlow.RELOAD_CLOSED and not r.world_runs() and c.word == Curtain.CLOSED_WORD, "closed: the time 9998, the world stopped")
-	check(calls == [["sounds", P1], ["sounds", P2]] and m.s16(MotionVM.ch(P1, 0) + 2) == -1 and m.s16(MotionVM.ch(P2, 0) + 2) == -1
+	check(calls == [["shadows"], ["sounds", P1], ["sounds", P2]] and m.s16(MotionVM.ch(P1, 0) + 2) == -1 and m.s16(MotionVM.ch(P2, 0) + 2) == -1
 			and m.s32(P1 + RoundFlow.RESULT) == 5, "both sides' sounds stopped, both fighters' motions ended, the results still set")
 	calls.clear()
 	r.step()
@@ -149,7 +151,7 @@ func _timeline() -> void:
 		n += 1
 	check(n == RoundFlow.RELOAD_IN - RoundFlow.RELOAD_AT + 1 and r.phase() == 1 and _time(b) == 0, "phase 1's frame 0 the frame after the files (%d)" % n)
 	check(c.word == 1 and c.state() == Curtain.State.CLOSED and r.world_runs() and r.xfade.tasks.is_empty(), "the curtain told to open, no cross-fade under it")
-	check(calls.size() == 1, "the files asked for once")
+	check(calls.slice(1) == [["shadows"]], "the files asked for once, the shadows built again on them (%s)" % [calls])
 	for k in CURTAIN_END:
 		r.step()
 	check(not c.alive and c.word == Curtain.OPEN_WORD, "the curtain gone in phase 1")
@@ -158,7 +160,7 @@ func _timeline() -> void:
 	r.step()
 	check(r.phase() == 1 and c.word == Curtain.CLOSED_WORD, "nothing to load: the word -1")
 	b.dispose()
-	check(not r.on_reload.is_valid() and not r.on_side_sounds.is_valid(), "the bout's end cuts the links")
+	check(not r.on_reload.is_valid() and not r.on_side_sounds.is_valid() and not r.on_shadows.is_valid(), "the bout's end cuts the links")
 
 
 ## The computer's side after a reload: its brain set up again on the command file of the new resource fighter at phase 1's frame 0
@@ -202,9 +204,11 @@ func _covered() -> void:
 	check(_time(b) == RoundFlow.RELOAD_CLOSED and not s.curtain.alive, "a covered picture: closed at frame 0, no curtain")
 	r.step()
 	check(calls.back() == ["files", [true, true], RoundFlow.RELOAD_AT], "both sides' files")
+	calls.clear()
 	for k in RoundFlow.RELOAD_IN - RoundFlow.RELOAD_AT + 1:
 		r.step()
 	check(r.phase() == 1 and s.curtain.word == 0, "phase 1, the curtain's word untouched")
+	check(calls == [["shadows"], ["shadows"]], "the shadows built again with each side's files (%s)" % [calls])
 	s.step()
 	check(s.level < 1.0, "the colour fades (%f)" % s.level)
 	r.screen = null
@@ -420,6 +424,42 @@ func _computers() -> void:
 		check(b.m.s32(f + AiBrain.F_READY) == 1, "side %d: its brain is ready" % k)
 	check(b.m.s32(P2 + AiBrain.F_TYPE) == Ai.TYPE_AI and actions.size() >= 3, "still the computer's, its brain starts actions (%s)" % [actions.keys()])
 	check(b.ai.unknown.is_empty(), "no AI gap (%s)" % [b.ai.unknown])
+	check(await BoutHarness.drain_sounds(self, w), "the sounds let go")
+	w.queue_free()
+	BoutViewer.next_bout = null
+	await process_frame
+
+
+## The shadow volumes through a reload of side 2 alone (ShadowRS's restart, RoundFlow.on_shadows): the side that keeps its fighter
+## gets new ones too; a phase of a round without a reload builds nothing.
+func _shadows() -> void:
+	var one := SelectModel.new().bout_files(1, 0)
+	var s := BoutSetup.files(ASSETS + "stage_0102.glb", one.fighter, one.motions, one.weapon, OLCADAN, "", "")
+	s.draw_picks(Roster.no_picks(), scripted([2, 0xb]))
+	BoutViewer.next_bout = s
+	var w: BoutViewer = load("res://viewer/viewer.gd").new()
+	root.add_child(w)
+	w.set_process(false)
+	await process_frame
+	for k in 5:
+		w._process(BoutViewer.FRAME)
+	var r := w.bout.round
+	var objs: Array = w.shadows.objs.duplicate()
+	check(not objs[0].is_empty() and not objs[1].is_empty() and r.phase() != RoundFlow.NEXT_ROUND, "both sides' volumes")
+	r.set_phase(1)
+	for k in RoundFlow.INTRO:
+		w._process(BoutViewer.FRAME)
+	check(is_same(objs[0], w.shadows.objs[0]) and is_same(objs[1], w.shadows.objs[1]), "a new round without a reload keeps them")
+	var seen := []
+	r.set_phase(RoundFlow.NEXT_ROUND)
+	while r.phase() == RoundFlow.NEXT_ROUND and seen.size() < 200:
+		w._process(BoutViewer.FRAME)
+		var fresh := [not is_same(objs[0], w.shadows.objs[0]), not is_same(objs[1], w.shadows.objs[1])]
+		objs = w.shadows.objs.duplicate()
+		seen.append(fresh)
+	var at := range(seen.size()).filter(func(k: int) -> bool: return seen[k][0])
+	check(at.size() == 2 and at.all(func(k: int) -> bool: return seen[k][1]), "the reload: both sides' anew, twice (%s)" % [at])
+	check(w.shadow_built[0][0] == 1 and w.shadow_built[1][1] == w.bout.m.s16(P2 + MotionVM.F_RES_ID), "on the fighters that stand there (%s)" % [w.shadow_built])
 	check(await BoutHarness.drain_sounds(self, w), "the sounds let go")
 	w.queue_free()
 	BoutViewer.next_bout = null

@@ -14,6 +14,7 @@ func _initialize() -> void:
 	_screen()
 	_player_words()
 	_latch()
+	_repeat()
 	_touch_sides()
 	await process_frame
 	_held()
@@ -224,6 +225,26 @@ func _held() -> void:
 			_key(KEY_V, KEY_V, false)]:
 		_send(e)
 	check(Pad.held(0) == 0 and Pad.held(1) == 0, "released")
+
+
+## A pad's repeat word (FUN_001307a0): the new bit at once, the held ones after the first delay and then every period (the menus' and
+## the select's 20 / 12 frames, the default's 18 / 2.5 float ones); a new bit starts the delay again.
+func _repeat() -> void:
+	for c in [[Pad.REPEAT_MENU, [0, 20, 32, 44, 56]], [Pad.REPEAT_DEFAULT, [0, 18, 21, 23, 26, 28, 31]]]:
+		var r := Pad.Repeat.new()
+		var on := []
+		for i in int(c[1].back()) + 1:
+			if r.step(Pad.LEFT if i == 0 else 0, Pad.LEFT, c[0]) == Pad.LEFT:
+				on.append(i)
+		check(on == c[1], "held, timing %v: %s" % [c[0], on])
+	var r2 := Pad.Repeat.new()
+	r2.step(Pad.LEFT, Pad.LEFT, Pad.REPEAT_MENU)
+	for i in 15:
+		check(r2.step(0, Pad.LEFT, Pad.REPEAT_MENU) == 0, "not yet")
+	check(r2.step(Pad.UP, Pad.LEFT | Pad.UP, Pad.REPEAT_MENU) == Pad.UP, "a second direction: it alone")
+	for i in 19:
+		check(r2.step(0, Pad.LEFT | Pad.UP, Pad.REPEAT_MENU) == 0, "the delay from it on")
+	check(r2.step(0, Pad.LEFT | Pad.UP, Pad.REPEAT_MENU) == Pad.LEFT | Pad.UP, "then both held ones")
 
 
 ## The touch controls' bits through TouchLatch: one change a poll for each reader, a tap shorter than a poll held for one poll, a

@@ -36,6 +36,15 @@ driver (free play, Start until the mode select, its cursor on STANDARD, A until 
 boot; the a5 / a1 indexes are built before it, so the first bout's load is captured) and captures its bouts: the human side
 gets no input, the computer plays with the Standard mode's levels (06-combat-logic.md 9.8).
 
+`--ai-actions 0x6,0xb,...` (B03, with --ai) makes the listed actions common: once a set's command file is matched, the pairs of
+the event entries whose key some table of the game's tactics (AI_TACTICS) gives one of these actions are overwritten in memory
+with those actions alone (section 2, the table of tactic 0, which an attract bout keeps; action_patch); `cmd['patch']` =
+[[offset, hex], ...] holds what was written, so the checks put the same bytes into the DVD's file.  Data only, no code.  `--ai-any-key` gives every
+key's entry the listed actions, its own ones first, for actions whose own keys are rare (a ring edge, a jump).
+
+`--ability` (B03, an attract bout) writes both fighters' ability fields after every frame (write_abilities), so the ability
+events of 06-combat-logic.md 12.1 act, and once per set both lives, at the fight's start.
+
 `--joints` adds the chained weapons' joint springs (formats/model.md 5.6 "Chained weapons": Maxi, Ivy, Aurelia, Li Long): each
 fighter's spring context head +0xbc0 .. +0xbf0 (its chain lists, the joint springs' mode +0xbdc and weight +0xbe4), its reset
 request +0x22a0 and the floor / pause words (A10 0x4e50f8 .. 0x4e5108), and per frame `j`: every joint-spring object
@@ -55,7 +64,7 @@ stub's counters); the summary compares the scripted sides' hold words with the t
 
     python3 -I tools/motion_capture.py capture --a5 work/dvd/ex/a5 --frames 600 --out work/captures/motion_attract.json [--build B03]
         [--force STAGE [--layout N]] [--pads tools/pad_scenarios.json:NAME[,NAME...]] [--world] [--ai --a1 work/dvd/ex/a1]
-        [--joints] [--standard | --training]
+        [--ai-actions 0x6,0xb,... [--ai-any-key]] [--ability] [--joints] [--standard | --training]
     python3 -I tools/motion_capture.py summary work/captures/motion_attract.json
 
 An `--out` that ends in `.sc3cap` is written packed (tools/capture_pack.py, about a quarter of the json; `unpack` gives the json the
@@ -113,6 +122,15 @@ F_CMD, F_READY, F_SIDE, F_TYPE, F_INPUT = 0x3de0, 0x3de4, 0x22c0, 0x2318, 0x238e
 F_RESOURCE, CMD_SLOT = 0x2322, 8          # the resource id (s16); its command file is a1 slot id x 8
 B_ACTION, B_KEY, B_LEVEL, B_LEVEL2, B_TACTIC = 0x151c, 0x1a24, 0x15fc, 0x1604, 0x160c
 CMD_SECTIONS, CMD_MAX = 7, 0x40000      # a1 command file: u32 7, u32 offsets[8] (the last = the size), formats/root-a1-data-tables.md 3.1
+CMD_EVENTS, CMD_TACTICS = 2, 5          # the sections: tactic 0's event table; the tactics' tables, tactic t's at t - 1
+EVENTS_KEYS, EVENTS_FIRST, EVENT_SIZE = 8, 0x10, 0x12   # a table: u16 keys, u16 pairs an entry (7), entries {u16 key, (action, weight) ...}
+AI_TACTICS = (0, 1, 3, 4, 5, 6, 8, 9, 0xb, 0xc, 0xd)   # the tactics the game sets (sc3_ai_set_tactic's callers); never 2, 7, 0xa, 0xe, 0xf
+ACTION_WEIGHT = 0xf0                      # --ai-actions: each written action's weight (the fallbacks past the pairs weigh 160 at most)
+# --ability: the fields +0x14 .. +0x44 of the ability block (09 section 4): the chances 1.0 (the game draws up to ~2000 MRG numbers
+# a tick, so the one-step cannot follow a roll below 1), the knock-back factor 1.5, the shares 0.1; the weapon scale +0x1c stays 1
+ABILITY_BLOCK = 0x26f0 + 0x14
+ABILITIES = (0.1, 0.1, 1.0, 1.5, 1.0, 1.0, 0.1, 1.0, 0.1, 0.1, 1.0, 1.0, 1.0)
+ABILITY_LIFE = 230.0
 AI_TYPES = (2,) + tuple(range(0x2e, 0x41))   # control types the AI step FUN_00231650 serves (07 3.3)
 OWNER, LISTS = 0x3df0, (0x200, 0x210)       # collision owner and its shape lists (next +0x10)
 SHAPE_SIZE, SHAPE_CAP = 0x90, 64
@@ -203,6 +221,60 @@ def cmd_file(pine, fighter: int, index: dict[str, int]) -> dict[str, Any]:
     return out
 
 
+def event_tables(data: bytes) -> dict[int, dict[int, list[tuple[int, int, int]]]]:
+    """A command file's event tables: tactic -> {key: [(the pair's offset in the file, action, weight), ...]} (the first entry of a
+    key, the one think finds)."""
+    out = {}
+    tactics = u32(data, 4 + 4 * CMD_TACTICS)
+    starts = {0: u32(data, 4 + 4 * CMD_EVENTS)}
+    starts.update({t: tactics + u32(data, tactics + 4 * t) for t in AI_TACTICS if 0 < t <= u32(data, tactics)})
+    for t, at in starts.items():
+        keys, pairs = struct.unpack_from('<2H', data, at + EVENTS_KEYS)
+        if 2 + 2 * pairs > EVENT_SIZE or at + EVENTS_FIRST + keys * EVENT_SIZE > len(data):
+            continue                                  # a1 slot 296's section 5 holds no tables
+        tab: dict[int, list[tuple[int, int, int]]] = {}
+        for i in range(keys):
+            e = at + EVENTS_FIRST + i * EVENT_SIZE
+            tab.setdefault(struct.unpack_from('<H', data, e)[0], [
+                (e + 2 + 2 * p, data[e + 2 + 2 * p], data[e + 3 + 2 * p]) for p in range(pairs)])
+        out[t] = tab
+    return out
+
+
+def action_patch(data: bytes, actions: tuple[int, ...], any_key: bool = False) -> list[tuple[int, bytes]]:
+    """The writes that leave the entries of tactic 0's table only `actions`: for every key that one of the tactics' tables gives
+    some of them (weight above 0), its pairs become those actions (as many as fit), each at ACTION_WEIGHT, the rest 0.
+    `any_key`: every key takes the rest of the actions after its own, each key from the next one on."""
+    tabs = event_tables(data)
+    out = []
+    for i, (key, pairs) in enumerate(tabs[0].items()):
+        want = [a for a in actions if any(a == b and w for tab in tabs.values() for _, b, w in tab.get(key, []))]
+        if any_key:
+            want += [a for n in range(len(actions)) if (a := actions[(i + n) % len(actions)]) not in want]
+        want = want[:len(pairs)]
+        if want:
+            new = b''.join(bytes([a, ACTION_WEIGHT]) for a in want).ljust(2 * len(pairs), b'\0')
+            out.append((pairs[0][0], new))
+    return sorted(out)
+
+
+def write_patch(pine, addr: int, patch: list[tuple[int, bytes]]) -> list[list[Any]]:
+    """Write an action_patch over the command file at `addr`; returns it as the capture keeps it."""
+    ops = [bytes([P.WRITE8]) + struct.pack('<IB', addr + o + i, v) for o, new in patch for i, v in enumerate(new)]
+    for i in range(0, len(ops), P.WRITE_BATCH):
+        pine.call(b''.join(ops[i:i + P.WRITE_BATCH]))
+    return [[o, new.hex()] for o, new in patch]
+
+
+def write_abilities(pine, lives: bool) -> None:
+    """--ability: both fighters' ability fields ABILITIES written into their blocks; `lives` puts both lives at ABILITY_LIFE too
+    (the attract deals no damage at a full life, docs/09 9.1)."""
+    for f in FIGHTERS['B03']['fighters']:
+        P.write_words(pine, f + ABILITY_BLOCK, [struct.unpack('<I', struct.pack('<f', v))[0] for v in ABILITIES])
+        if lives:
+            pine.write32(f + P.F_LIFE, struct.unpack('<I', struct.pack('<f', ABILITY_LIFE))[0])
+
+
 def tables(pine, fighter, index) -> dict[str, Any]:
     """The fighter's motion table and bank packs: {kh11: [address, a5 slot], packs: [[address, a5 slot], ...]}."""
     head = read(pine, fighter + F_KH11, 4) + read(pine, fighter + F_PACKS, 4 * BANKS)
@@ -283,10 +355,10 @@ def settle(pine, b: Batch, counter: int) -> dict[Any, bytes] | None:
 
 
 def capture(pine, build, frames, timeout, index, world=False, on_frame=None, ai_index: dict[str, int] | None = None,
-            joints=False, shake=False) -> dict[str, Any]:
+            joints=False, shake=False, actions: tuple[int, ...] = (), any_key=False) -> dict[str, Any]:
     """`on_frame(blocks)`: called with each kept frame's blocks {'p1', 'p2', 'g'} (tools/pad_script.py keeps the life scale);
     `ai_index` (a1_index): capture the AI state too (--ai); `joints`: the joint springs (--joints); `shake`: the
-    camera shake (--shake)."""
+    camera shake (--shake); `actions`: the AI's actions made common (--ai-actions), `any_key` under every situation (--ai-any-key)."""
     s = DATA_SHIFT[build]
     ai = ai_index is not None
     franges = fighter_ranges(world, ai, joints)
@@ -349,6 +421,9 @@ def capture(pine, build, frames, timeout, index, world=False, on_frame=None, ai_
                 own = CMD_SLOT * word(fb, franges, F_RESOURCE, '<h')
                 if gword(fb, franges, F_READY) and not t.get('cmd_retried') and (not t['cmd']['exact'] or t['cmd']['a1'] != own):
                     t['cmd'], t['cmd_retried'] = cmd_file(pine, f, ai_index), True
+                c = t['cmd']
+                if actions and gword(fb, franges, F_READY) and c['exact'] and c['a1'] == own and 'patch' not in c:
+                    c['patch'] = write_patch(pine, c['addr'], action_patch(read(pine, c['addr'], c['size']), actions, any_key))
         if on_frame:
             on_frame(blk)
         fr: dict[str, Any] = dict(counter=n1, set=len(sets) - 1, **{k: pack(v) for k, v in blk.items()})
@@ -565,15 +640,7 @@ def training_mode(d, name: str, typ: int, level: int | None) -> None:
 
 def training_capture(pine, a, index, a1) -> dict[str, Any]:
     """Start a training bout and capture it mode by mode (TRAINING_MODES), the human pressing TRAINING_PADS."""
-    import legend_capture as L
-    from results_capture import Driver
-
-    class TrainingDriver(Driver):
-        ENTRY, MODE, NAME = L.MENU_TRAINING, L.MODE_TRAINING, 'Training'
-
-        def sample(self, part, with_run=False):               # nothing of the menus is kept
-            return None
-
+    from results_capture import TrainingDriver
     d = TrainingDriver(pine)
     d.start()
     caps = []
@@ -676,6 +743,10 @@ def main(argv):
     c.add_argument('--pads', help='FILE:NAME[,NAME...]: scenarios of tools/pad_script.py (B03), one bout each')
     c.add_argument('--ai', action='store_true', help='also the computer players\' state: brains, AI globals, libc rand (needs --a1)')
     c.add_argument('--a1', help='extracted a1 files (work/dvd/ex/a1): the command files are matched against them')
+    c.add_argument('--ai-actions', type=lambda v: tuple(int(x, 0) for x in v.split(',')), default=(),
+                   help='make these AI actions common in the loaded command files (needs --ai, B03)')
+    c.add_argument('--ai-any-key', action='store_true', help='... under every situation key, not only those whose tables give them')
+    c.add_argument('--ability', action='store_true', help='write both fighters\' ability fields after every frame (B03)')
     c.add_argument('--standard', action='store_true', help='start a Standard run first (tools/results_capture.py) and capture its bouts')
     c.add_argument('--training', action='store_true', help='start a training bout and capture it CPU mode by CPU mode (needs --ai)')
     c.add_argument('--joints', action='store_true', help='also the chained weapons\' joint springs (Maxi, Ivy, Aurelia, Li Long)')
@@ -688,9 +759,15 @@ def main(argv):
         return 0
     if a.ai and not a.a1:
         ap.error('--ai needs --a1')
+    if a.ai_any_key and not a.ai_actions:
+        ap.error('--ai-any-key goes with --ai-actions')
+    if a.ai_actions and (not a.ai or a.build != 'B03' or a.pads or a.training):
+        ap.error('--ai-actions runs on B03 with --ai, without --pads / --training')
     scs = P.load_scenarios(a.pads) if a.pads else []
     if scs and a.build != 'B03':
         ap.error('--pads patches the B03 code')
+    if a.ability and (a.build != 'B03' or scs or a.standard or a.training):
+        ap.error('--ability runs on B03\'s attract bouts')
     if a.standard and (scs or a.force is not None or a.build != 'B03'):
         ap.error('--standard runs on B03 without --pads / --force')
     if a.training and (a.standard or scs or a.force is not None or a.build != 'B03' or not a.ai):
@@ -721,8 +798,17 @@ def main(argv):
                 from stage_capture import force_stage
                 print('forced stage %d over %d' % (a.force, force_stage(pine, a.build, a.force, a.timeout, a.layout)))
                 time.sleep(a.settle)
-            cap = capture(pine, a.build, a.frames or DEFAULT_FRAMES, a.timeout, index, a.world, ai_index=a1, joints=a.joints,
-                          shake=a.shake)
+            on_frame = None
+            if a.ability:
+                granges = global_ranges(a.world, a.ai, a.joints, a.shake)
+                phases: list[int | None] = [None]
+
+                def on_frame(blk):
+                    ph = gword(blk['g'], granges, P.B03['phase'] - DATA_SHIFT[a.build])
+                    write_abilities(pine, ph == P.FIGHT_PHASE and phases[0] != ph)
+                    phases[0] = ph
+            cap = capture(pine, a.build, a.frames or DEFAULT_FRAMES, a.timeout, index, a.world, on_frame, a1, a.joints,
+                          shake=a.shake, actions=a.ai_actions, any_key=a.ai_any_key)
     finally:
         pine.close()
     save(cap, a.out)

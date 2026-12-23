@@ -363,7 +363,7 @@ func _capture(path: String) -> void:
 		return
 	var frames: Array = cap.frames
 	var name := path.get_file()
-	var seen := {"reset": 0, "setup": 0, "mood": 0}
+	var seen := {"reset": 0, "missed": 0, "setup": 0, "mood": 0}
 	var files := {}
 	var ready_at := _pos(cap.fighter_ranges, READY)
 	var mood_at := _pos(cap.global_ranges, AI_GLOBAL_A10 + AiBrain.BRAIN_SIZE * 0 + (AiBrain.BRAINS - AiBrain.AI_INDEX) + 0x161c)
@@ -386,7 +386,7 @@ func _capture(path: String) -> void:
 		if consecutive and (not rose.is_empty() or not fell.is_empty() or mood):
 			var what := "%s frame %d" % [name, i]
 			if not fell.is_empty():
-				_check_reset(_frame_mem(cap, prev), _frame_mem(cap, cur), cap, fell, what)
+				seen.missed += int(_check_reset(_frame_mem(cap, prev), _frame_mem(cap, cur), cap, fell, what))
 				seen.reset += 1
 			if not rose.is_empty():
 				_check_setup(_frame_mem(cap, prev), _frame_mem(cap, cur), cap, z, rose, files, what)
@@ -395,13 +395,24 @@ func _capture(path: String) -> void:
 				_check_mood(_frame_mem(cap, prev), _frame_mem(cap, cur), what)
 				seen.mood += 1
 		prev = cur
-	print("%s: %d match resets, %d set-ups, %d mood seedings checked" % [name, seen.reset, seen.setup, seen.mood])
+	print("%s: %d match resets (%d after a tick the capture missed), %d set-ups, %d mood seedings checked" % [name, seen.reset,
+			seen.missed, seen.setup, seen.mood])
 	captured.setup += seen.setup
 	captured.mood += seen.mood
 
 
-## FUN_00231700 for the fighters whose ready flag fell at a new bout's counter 0: the brains and the side objects.
-func _check_reset(before: AiBrain, after: AiBrain, cap: Dictionary, sides: Array, what: String) -> void:
+## FUN_00231700 for the fighters whose ready flag fell at a new bout's counter 0: the brains and the side objects.  When think's
+## idle count, which the reset keeps, moved between the frames, the old bout ran a tick more than the capture holds (true): the
+## reset then runs on the game's own words after it and must change none.
+func _check_reset(before: AiBrain, after: AiBrain, cap: Dictionary, sides: Array, what: String) -> bool:
+	var missed := sides.any(func(k: int) -> bool:
+		var at := AiBrain.brain(k) + AiThink.B_IDLE
+		return before.m.u32(at) != after.m.u32(at))
+	if missed:
+		for r in [[AiBrain.brain(0), AiBrain.BRAIN_SIZE], [AiBrain.brain(1), AiBrain.BRAIN_SIZE],
+				[AiBrain.SIDES, AiBrain.MOVE_MEMORY - AiBrain.SIDES]]:
+			for o in range(0, r[1], 4):
+				before.m.w32(r[0] + o, after.m.u32(r[0] + o))
 	for k in sides:
 		before.match_reset(int(cap.fighters[k]))
 	for k in sides:
@@ -409,6 +420,7 @@ func _check_reset(before: AiBrain, after: AiBrain, cap: Dictionary, sides: Array
 				before.m, after.m, AiBrain.brain(k))
 	_report("%s match reset side objects" % what, _diff(before.m, after.m, AiBrain.SIDES, AiBrain.MOVE_MEMORY - AiBrain.SIDES),
 			before.m, after.m, AiBrain.SIDES)
+	return missed
 
 
 ## The load and set-up chain for the fighters whose ready flag came up, their command files at the captured addresses: the whole

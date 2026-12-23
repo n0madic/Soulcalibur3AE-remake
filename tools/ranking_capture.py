@@ -81,7 +81,16 @@ def reduce(samples: list) -> list:
             cur['frames'][-1] = rec
         else:
             cur['frames'].append(rec)
+    for sc in out:
+        drop_teardown(sc['frames'])
     return out
+
+
+def drop_teardown(frames: list) -> None:
+    """Drop a scene's last record when it lost sprites against the one before: the scene's end frees the page's tasks one by one
+    within a frame, the page task among the last, and a poll can fall among them (the frame counter does not show it)."""
+    if len(frames) > 1 and len(frames[-1]['sprites']) < len(frames[-2]['sprites']):
+        frames.pop()
 
 
 def summary(scenes: list) -> list:

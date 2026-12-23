@@ -41,11 +41,15 @@ const PAD_WORDS := [0x22d8, 0x22dc, 0x22e4]
 const FULL_PAD_WORDS := [0x22d8, 0x22dc, 0x22e8, 0x22ec]
 const DRAWN_GENERATORS := ["mt_int", "pm_int", "tt_int", "taus_int", "rand"]   # rand: the VM's RAND (libc)
 const DRAWN_SEARCH := 48
+const VBLANK := "vblank"                   # _full_diff's `drawn`: the tick's VSync counter moved on, no draw
 # full-think frames behind more draws than _drawn_by searches, per capture (frame -> generator -> draws): one generator past
 # DRAWN_SEARCH, or several at once (pairs up to 32 x 32 searched, or random offsets below 3000 around the one that gives the
 # game's new wait `+0x14f4`, the generators not needed then dropped: too slow to repeat here).  Standard's ticks draw 800 ..
 # 2900 words a generator around the AI's step; where several generators are listed, the offsets are one set that gives the
-# game's state, not the only one [L]
+# game's state, not the only one [L].  ai_cervantes 826: MT was seeded anew between the frames; the seed 823 is the one whose
+# words frame 826 holds, 1885 draws on, and the AI's draw is its 1883rd; 1080 the same with the seed 701, 1485 draws on and
+# the 1482nd [C]; ai_rare2 972: frame 971's Park-Miller word was read after tick 972's draws (it is frame 972's, 3282 draws past
+# frame 970's), and the AI's draw is the 1700th from frame 970's word, `pm_state` [C]
 const DRAWN_KNOWN := {"ai_attract3.json": {611: {"tt_int": 55}, 649: {"taus_int": 49}, 1039: {"pm_int": 1361, "tt_int": 17},
 		3152: {"pm_int": 3, "tt_int": 1}, 3386: {"pm_int": 1, "tt_int": 27}},
 		"ai_standard1.json": {1282: {"mt_int": 1871}, 1711: {"pm_int": 242, "tt_int": 2670},
@@ -64,7 +68,20 @@ const DRAWN_KNOWN := {"ai_attract3.json": {611: {"tt_int": 55}, 649: {"taus_int"
 		"ai_attract4.json": {218: {"mt_int": 230, "pm_int": 2}, 4068: {"tt_int": 649, "taus_int": 1},
 		4767: {"pm_int": 1484, "tt_int": 16}},
 		"ai_training3.json": {419: {"mt_int": 2, "pm_int": 1, "tt_int": 2},
-		3546: {"mt_int": 24, "pm_int": 2, "tt_int": 17, "taus_int": 476}}}
+		3546: {"mt_int": 24, "pm_int": 2, "tt_int": 17, "taus_int": 476}},
+		"ai_astaroth.json": {328: {"mt_int": 18, "taus_int": 229}, 669: {"mt_int": 818, "taus_int": 818}},
+		"ai_nightmare.json": {458: {"mt_int": 64, "tt_int": 4}, 486: {"mt_int": 1, "pm_int": 365, "tt_int": 1, "taus_int": 9},
+		1235: {"mt_int": 147, "pm_int": 3, "tt_int": 21}},
+		"ai_cervantes.json": {339: {"taus_int": 721}, 394: {"pm_int": 1877, "taus_int": 11}, 798: {"mt_int": 105, "pm_int": 3},
+		826: {"mt_seed": 823, "mt_int": 1882}, 918: {"mt_int": 5, "taus_int": 1628}, 1022: {"tt_int": 1482},
+		1080: {"mt_seed": 701, "mt_int": 1481, "pm_int": 1}, 1279: {"pm_int": 1904, "tt_int": 22}, 1307: {"taus_int": 2475}},
+		"ai_hwang.json": {492: {"pm_int": 146, "tt_int": 11, "taus_int": 17}},
+		"ai_rare1.json": {429: {"tt_int": 22, "taus_int": 3}, 1137: {"pm_int": 2, "tt_int": 6}, 1372: {"tt_int": 5, "taus_int": 1},
+		3123: {"mt_int": 42, "pm_int": 38}, 5850: {"tt_int": 1, "taus_int": 1}},
+		"ai_rare2.json": {213: {"tt_int": 1220, "taus_int": 10}, 218: {"tt_int": 7, "taus_int": 1243},
+		299: {"mt_int": 15, "taus_int": 1913}, 882: {"tt_int": 1, "taus_int": 2}, 883: {"mt_int": 6, "tt_int": 372},
+		972: {"pm_state": 1292753744, "pm_int": 1699}, 1170: {"tt_int": 15, "taus_int": 1}, 1171: {"tt_int": 229, "taus_int": 11},
+		1227: {"mt_int": 2, "tt_int": 5}}}
 # full-think frames read torn, per capture: ai_standard1 945 and 1126 were read inside the pick (the candidate list half
 # filtered, +0x80c 93 / 16 after FUN_00233f80 / FUN_00243140, 0 / 3 of its float draws made; frame 1127 holds the port's wait);
 # 1142 / 1143 the VM's words half written (frame 1142 read mid-tick, as in OFF_FLOORS); 5758 starts from frame 5757's taus88 words read torn (the third word one
@@ -76,12 +93,30 @@ const DRAWN_KNOWN := {"ai_attract3.json": {611: {"tt_int": 55}, 649: {"taus_int"
 # ai_training3 115 / 116: 115 read inside the VM's first step (its text half written; behind 2009 TT800 draws all but the text
 # equals the game); 166 / 167: 166 read inside the tactic's start (its request word +0x15f0 and state +0x1548 are not yet those
 # of the pad 0x1040, which frame 167 holds without a press: the tick of 166 had written it) [L]
+# the scripted bouts of the special keys: frames read inside think or the update, the frame after each holding the rest
+# (ai_astaroth 183, 194, 196, 231, ai_nightmare 291, 514, 701, ai_cervantes 226, 262, 608, 913, 1052, ai_hwang 182, 248,
+# ai_xianghua 236): the action's time or its counters stand still and then move by 2, the VM's text is half written, or the
+# pad is not yet the request's (ai_nightmare 701, ai_hwang 248: all but the pad equals the game behind 17 TT800 draws);
+# ai_astaroth 196 equals the game but for the counters +0x1574 .. +0x157c behind pm 1, tt 1506 and taus 2 draws [L]
+# ai_rare1 277 / 278 (P1's VM text half written, P2's action time stands still, then moves by 2), 408 / 409 (the request +0x15f0
+# without its pad, the state +0x1548 not yet the one frame 409 holds), 1383 / 1384 (the counter +0x1594 not yet drawn: frame 1384
+# holds the port's 7 less one), 1429 / 1430 (frame 1430 holds the direction and state the port has a frame before), 1432 / 1433 (1432
+# read between two actions of one tick: the port goes on from its 0x41 to the 0x24 that frame 1433 names as the last one) [L]
+# ai_ability3 279 / 280 (read inside the pick: the candidate list half filtered), 339 (the state +0x1524 and the pad not yet those of
+# frame 340), 430 / 431 (the action's time stands still, then moves by 2) [L]
+# ai_rare2 1481 / 1482 (1481 read inside the VM's step: its text cleared, not yet written) and 3223 / 3224 (3223 read before the
+# update: the counter +0x157c stands still, then moves by 2) [L]
 const TORN_KNOWN := {"ai_standard1.json": [945, 1126, 1142, 1143, 5758], "ai_training1.json": [110, 367, 369, 370],
-		"ai_training2.json": [107, 108, 195, 196, 207, 208], "ai_training3.json": [115, 116, 166, 167]}
+		"ai_training2.json": [107, 108, 195, 196, 207, 208], "ai_training3.json": [115, 116, 166, 167],
+		"ai_astaroth.json": [183, 184, 194, 195, 196, 197, 231, 232], "ai_nightmare.json": [291, 292, 514, 515, 701, 702],
+		"ai_cervantes.json": [226, 227, 262, 608, 913, 1052, 1053], "ai_hwang.json": [182, 183, 248], "ai_xianghua.json": [236, 237],
+		"ai_rare1.json": [277, 278, 408, 409, 1383, 1384, 1429, 1430, 1432, 1433],
+		"ai_ability3.json": [279, 280, 339, 430, 431], "ai_rare2.json": [1481, 1482, 3223, 3224]}
 # the brain words the tactic's update counts: a frame read between think's words and the update keeps frame k's values, and the
 # next frame then holds two updates
 const UPDATE_WORDS := [AiThink.B_TIME, AiTactics.B_GATE_OUT]
 const FIGHT_PHASE := 2
+const SCRIPT_AI := 0xffff                  # pad_script.py's AI_PAD
 const DUMMY_AT := 0x50                      # the dummy object in a side object ...
 const DUMMY_POINTER := 0xc0                 # ... and the pointer to it
 # dummy frames off the game only in RANDOM GUARD's draw (D_DRAW), per capture: other code of the tick draws the same
@@ -93,15 +128,21 @@ const DRAW_FLOORS := {"ai_training1.json": 75, "ai_training2.json": 120, "ai_tra
 # ATK's sprintf half written over ATB's), ai_training1 369 / 370 / 383 / 3479 (frames read inside the tick, as TORN_KNOWN's:
 # 382 / 3479 hold the action's time of the frame before), ai_training2 196 (read inside the tick as TORN_KNOWN's: the VM's
 # text half written), ai_attract4 44 / 47 / 50 (the frames before them were read before P2's AI step: the action's time stands
-# still, then moves by 2), ai_training3 116 (from frame 115's half-written words, TORN_KNOWN) [L]
+# still, then moves by 2), ai_training3 116 (from frame 115's half-written words, TORN_KNOWN), ai_cervantes 608 / 1053 and
+# ai_nightmare 515 (the frames before them read inside the VM's step: its text half written), ai_rare1 277, 294, 1405, 1503 (both
+# sides) and 1524 (277 read inside P1's step; the frames before the others read before the step: the action's time stands still,
+# then moves by two steps), ai_rare2 191 (both sides), 200, 204 and 224 (as ai_rare1's others) and 1481 / 1482 (TORN_KNOWN's) [L]
 const OFF_FLOORS := {"ai_attract3.json": 1, "ai_standard1.json": 1, "ai_training1.json": 4, "ai_training2.json": 1,
-		"ai_attract4.json": 3, "ai_training3.json": 1}
+		"ai_attract4.json": 3, "ai_training3.json": 1, "ai_cervantes.json": 2, "ai_nightmare.json": 1, "ai_rare1.json": 6,
+		"ai_rare2.json": 7}
 const LIBC_SEARCH := 4000                  # libc draws counted in a tick (other code draws ~600 .. 1300 a tick)
 # the brain words think writes before its key scan: the area values and distances, the event table, the tactic, the mood's
 # count, mood, limit, ratios, clock bounds, mean and deviation, the situation bits, the opponent's motion flags and words
 const THINK_WORDS := [0x18, 0x1c, 0x20, 0x24, 0x28, 0x160c, 0x1610, 0x1614, 0x1618, 0x161c, 0x1620, 0x1624, 0x1628, 0x162c, 0x1630, 0x1638, 0x163c, 0x16a0,
 		0x16c4, 0x171c, 0x1720, 0x1724]
-const THINK_FLOORS := {}                   # think frames off the game, per capture
+# think frames off the game, per capture: ai_rare1 1608 (frame 1607 read before think: over the polls 1606 .. 1609 the idle count
+# and the action's time move as far as the phase clock, 8, but by 2 where the clock moves by 3 and by 2 where it moves by 1); ai_rare2 200 and 224 the same (frames 199 and 223 read before think) [L]
+const THINK_FLOORS := {"ai_rare1.json": 1, "ai_rare2.json": 2}
 const MOOD_DRAWN := [0x28, 0x160c, 0x1618] # a new mood's drawn words: its tactic's event table, the tactic, the limit
 const TACTIC_SET := 0x16c4                 # the tactic updates FUN_00247cd0 / 7eb8 / 9c68, FUN_0024ae48 / bfa8 / cca0 / e4c8 set it too
 const TICK_WORDS := AiBrain.MOVE_MEMORY + AiEvents.MOVES_LAST_23 + 8 - AiEvents.TIMERS   # FUN_00242978's words from TIMERS on
@@ -614,13 +655,11 @@ func _step_mem(cap: Dictionary, prev: Array, cur: Array, tables: Array, files: D
 		var c: Dictionary = t.cmd
 		if not c.exact:
 			return null
-		var ckey := "c%d" % int(c.a1)
-		if not files.has(ckey):
-			files[ckey] = FileAccess.get_file_as_bytes("res://assets/ai/cmd_%04d.bin" % int(c.a1))
-		if (files[ckey] as PackedByteArray).is_empty():
-			return null
 		if not m.has(int(c.addr)):
-			m.add(int(c.addr), files[ckey])
+			var file := BoutHarness.command_file(c, files)
+			if file.is_empty():
+				return null
+			m.add(int(c.addr), file)
 	m.w32(MotionVM.g(AiVm.VSYNC), _tick_vsync(cap, gprev, gb))
 	if not m.has(AiBrain.FIGHTERS):
 		m.alloc(AiBrain.FIGHTERS, 8)
@@ -967,9 +1006,20 @@ static func _update_only(cap: Dictionary, prev: Array, cur: Array, k: int, d: Pa
 	return not d.is_empty()
 
 
-## Other code of the tick drew these generators first: {generator: draws}.
+## Other code drew these generators first: {generator: draws}; "mt_seed" gives the seed sc3_frame's waiting loop put into MT19937
+## between the frames (docs/03 4.1), "mt_int" then counts from it.
 static func _draw_first(v: AiVm, drawn: Dictionary) -> void:
+	if drawn.has("mt_seed"):
+		v.vm.rng.mt_seed(drawn.mt_seed)
+	if drawn.has("pm_state"):
+		v.vm.rng.pm = drawn.pm_state
 	for g in drawn:
+		if g == "mt_seed" or g == "pm_state":
+			continue
+		if g == VBLANK:
+			var at := MotionVM.g(AiVm.VSYNC)
+			v.m.w32(at, v.m.u32(at) + int(drawn[g]))
+			continue
 		for n in drawn[g]:
 			v.vm.rng.call(g)
 
@@ -982,6 +1032,16 @@ static func _drawn_by(equal: Callable) -> String:
 			if equal.call({g: n}):
 				return "%s x %d" % [g, n]
 	return ""
+
+
+## Side `k`'s pad in fight frame `time` of set `at` comes from a pad script (tools/pad_script.py; `pads`: per scenario its sets and both
+## tables, SCRIPT_AI the frames left to the AI): its AI does not run.
+static func _scripted(cap: Dictionary, at: int, k: int, time: int) -> bool:
+	for p in cap.get("pads", []):
+		var table: Array = p.tables[k]
+		if at >= int(p.sets[0]) and at <= int(p.sets[1]) and time >= 0 and time < table.size() and int(table[time]) != SCRIPT_AI:
+			return true
+	return false
 
 
 ## Think's words, idle count and side words equal to the game, and its key and action too or after a tactic's update
@@ -1001,8 +1061,10 @@ static func _full_equal(res: Dictionary, k: int) -> bool:
 ## tactic's update set (stage 6.6); "drawn" (_think_diff); "early" when the capture read the brain before think ran (its idle
 ## count and, in the mood modes (`moods`), mood count as frame k left them) or the frame after it (`early`: the last frame was
 ## read early); "mid" when it read frame k in the middle of think (between its idle count and the action's start: frame
-## k + 1's action is new, frame k's in its history, the idle count 1).
-static func _think_cause(gp: PackedByteArray, gc: PackedByteArray, bat: int, d: PackedStringArray, early: bool,
+## k + 1's action is new, frame k's in its history, the idle count 1), or frame k + 1 itself there: only the idle count off, one
+## step on, the action and its time still frame k's (every update moves the time), and the frame after (`gn`, empty without one)
+## holds the new action at idle count 1.
+static func _think_cause(gp: PackedByteArray, gc: PackedByteArray, gn: PackedByteArray, bat: int, d: PackedStringArray, early: bool,
 		moods: bool) -> String:
 	if d[0] == "drawn":
 		return "drawn"
@@ -1014,6 +1076,13 @@ static func _think_cause(gp: PackedByteArray, gc: PackedByteArray, bat: int, d: 
 		return "early"
 	if (idle == 1 and gc.decode_u16(bat + AiThink.B_ACTION) != gp.decode_u16(bat + AiThink.B_ACTION)
 			and gc.decode_u16(bat + AiThink.B_HISTORY) == gp.decode_u16(bat + AiThink.B_ACTION)):
+		return "mid"
+	var action := gc.decode_u16(bat + AiThink.B_ACTION)
+	if (d.size() == 1 and d[0].begins_with("b+%x port 0 " % AiThink.B_IDLE) and not gn.is_empty()
+			and idle == gp.decode_u32(bat + AiThink.B_IDLE) + 1 and action == gp.decode_u16(bat + AiThink.B_ACTION)
+			and gc.decode_u32(bat + AiThink.B_TIME) == gp.decode_u32(bat + AiThink.B_TIME)
+			and gn.decode_u32(bat + AiThink.B_IDLE) == 1 and gn.decode_u16(bat + AiThink.B_ACTION) != action
+			and gn.decode_u16(bat + AiThink.B_HISTORY) == action):
 		return "mid"
 	return ""
 
@@ -1037,12 +1106,13 @@ func _capture(path: String) -> void:
 	var phase_at := _pos(cap.global_ranges, RoundFlow.G_PHASE)
 	var mode_at := _pos(cap.global_ranges, HitReact.G_MODE_ID)
 	var files := {}
-	var stats := {"steps": 0, "equal": 0, "libc": 0, "libc_max": 0, "think_start": 0, "think_same": 0, "missing": 0}
+	var stats := {"steps": 0, "equal": 0, "libc": 0, "libc_max": 0, "think_start": 0, "think_same": 0, "think_pad": 0,
+			"missing": 0}
 	var thinks := {"frames": 0, "equal": 0, "behind": 0, "drawn": 0, "tactic": 0, "early": 0, "mid": 0, "off": 0, "seeded": 0,
 			"missing": 0}
 	var think_shown := 0
 	var keyed := {"frames": 0, "equal": 0, "update": 0, "off": 0}
-	var full := {"frames": 0, "equal": 0, "drawn": 0, "early": 0, "torn": 0, "skipped": 0, "skips": {}, "tactics": {}}
+	var full := {"frames": 0, "equal": 0, "vblank": 0, "drawn": 0, "early": 0, "torn": 0, "skipped": 0, "skips": {}, "tactics": {}}
 	var full_early := [false, false]           # the side's last full frame read before its update
 	var probes := {"frames": 0, "equal": 0}
 	var dummies := {"frames": 0, "equal": 0, "drawn": 0, "reset": 0, "idle": 0, "off": 0, "types": {}, "pads": {}}
@@ -1098,6 +1168,8 @@ func _capture(path: String) -> void:
 				var pf: PackedByteArray = prev[k]
 				var cf: PackedByteArray = cur[k]
 				var gp: PackedByteArray = prev[2]
+				if _scripted(cap, int(z.set), k, (cur[2] as PackedByteArray).decode_s32(time_at)):
+					continue
 				if pf.decode_u32(ready_at) == 1 and cf.decode_u8(input_at) != 0 and cf.decode_u32(type_at) == 2:
 					thinking.append(k)
 					if gp.decode_u32(run_at + k * AiBrain.BRAIN_SIZE) != 0:
@@ -1126,7 +1198,9 @@ func _capture(path: String) -> void:
 			var kd: PackedStringArray = both[1]
 			thinks.frames += 1
 			var mode := gc.decode_u16(mode_at)
-			var cause := "" if d.is_empty() else _think_cause(gp, gc, bat, d, early[k],
+			var follows: bool = i + 1 < frames.size() and int(frames[i + 1].counter) == int(z.counter) + 1
+			var gn := _unz(frames[i + 1].g) if follows and not d.is_empty() else PackedByteArray()
+			var cause := "" if d.is_empty() else _think_cause(gp, gc, gn, bat, d, early[k],
 					mode == AiThink.MODE_STANDARD or mode == AiThink.MODE_LEGEND)
 			early[k] = cause == "early" and not early[k]
 			# words, key or action off that nothing else explains: behind other draws of one generator, or DRAWN_KNOWN's
@@ -1171,6 +1245,7 @@ func _capture(path: String) -> void:
 				if not off.is_empty() and probes.frames - probes.equal <= verbose:
 					print("%s frame %d P%d probes: %s" % [name, i, k + 1, ", ".join(off)])
 		# the thinking sides' steps with the tactics, where every side's words before the key scan are the game's
+		var whole := [false, false]                 # the side's full step gives the game's frame
 		if not thinking.is_empty() and checked == thinking:
 			var tables: Array = cap.tables[int(z.set)]
 			var res := _full_diff(cap, prev, cur, tables, files, a5, thinking)
@@ -1188,6 +1263,7 @@ func _capture(path: String) -> void:
 					full.tactics[id] = int(full.tactics.get(id, 0)) + 1
 				if (r.diff as PackedStringArray).is_empty():
 					full.equal += 1
+					whole[k] = true
 					continue
 				if i in TORN_KNOWN.get(name, []):
 					full.torn += 1
@@ -1196,12 +1272,19 @@ func _capture(path: String) -> void:
 					full.early += 1
 					full_early[k] = not late
 					continue
+				# no pad stamp tells the tick's VSync: the capture may have read the counter in the tick's own vblank (_tick_vsync)
+				if (_pad_stamp(cap, prev[2], cur[2]) < 0
+						and _full_equal(_full_diff(cap, prev, cur, tables, files, a5, thinking, {VBLANK: 1}), k)):
+					full.vblank += 1
+					whole[k] = true
+					continue
 				var draws: Dictionary = DRAWN_KNOWN.get(name, {}).get(i, {})
 				var known: Dictionary = {} if draws.is_empty() else _full_diff(cap, prev, cur, tables, files, a5, thinking, draws).get(k, {})
 				if ((known.has("diff") and (known.diff as PackedStringArray).is_empty())
 						or _drawn_by(func(more: Dictionary) -> bool:
 							return _full_equal(_full_diff(cap, prev, cur, tables, files, a5, thinking, more), k)) != ""):
 					full.drawn += 1
+					whole[k] = true
 					continue
 				if full_shown < verbose:
 					full_shown += 1
@@ -1260,18 +1343,20 @@ func _capture(path: String) -> void:
 						stats.libc += 1
 						stats.libc_max = maxi(stats.libc_max, found)
 						continue
-					var kind := _think_kind(prev[2], cur[2], k, brain_at, want)
+					var kind := "think_pad" if whole[k] else _think_kind(prev[2], cur[2], k, brain_at, want)
 					if kind != "":
 						stats[kind] += 1
 					elif shown < verbose:
 						shown += 1
 						print("%s frame %d P%d: %s" % [name, i, k + 1, ", ".join(d.slice(1, 11))])
 		prev = cur
-	var off: int = stats.steps - stats.equal - stats.libc - stats.think_start - stats.think_same
+	var off: int = stats.steps - stats.equal - stats.libc - stats.think_start - stats.think_same - stats.think_pad
 	print(("%s: %d AI steps, %d equal to the game, %d more with the RAND's libc draw behind up to %d other draws; think (6.4) "
-			+ "explains %d (%d command starts, %d with the VM's words unmoved); %d off; %d frames without the files")
-			% [name, stats.steps, stats.equal, stats.libc, stats.libc_max, stats.think_start + stats.think_same, stats.think_start,
-			stats.think_same, off, stats.missing])
+			+ "explains %d (%d command starts, %d with the VM's words unmoved, %d in the full step alone); %d off; %d frames without "
+			+ "the files")
+			% [name, stats.steps, stats.equal, stats.libc, stats.libc_max,
+			stats.think_start + stats.think_same + stats.think_pad, stats.think_start, stats.think_same, stats.think_pad, off,
+			stats.missing])
 	print(("%s: think on %d frames, %d equal to the game, %d more (key and action too) behind other draws of a generator; "
 			+ "explained: %d moods drawn behind other draws, %d +0x16c4 of a tactic (6.6), %d read before think (or the frame "
 			+ "after), %d after a frame read mid-think; %d off; %d moods seeded; %d frames without the files") % [name,
@@ -1282,9 +1367,9 @@ func _capture(path: String) -> void:
 	print("%s: the ring-edge probes of %d frames, %d equal to the game" % [name, probes.frames, probes.equal])
 	check(probes.frames > 0 and probes.equal == probes.frames, "%s: %d of %d ring-edge probes off the game"
 			% [name, probes.frames - probes.equal, probes.frames])
-	var full_off: int = full.frames - full.equal - full.drawn - full.early - full.torn
-	print("%s: think with the ported tactics on %d frames, %d equal to the game, %d behind other draws of a generator, "
-			% [name, full.frames, full.equal, full.drawn] + "%d read before the update (or the frame after), %d read torn; "
+	var full_off: int = full.frames - full.equal - full.vblank - full.drawn - full.early - full.torn
+	print("%s: think with the ported tactics on %d frames, %d equal to the game (%d more with the VSync counter as captured), "
+			% [name, full.frames, full.equal, full.vblank] + "%d behind other draws of a generator, " % full.drawn + "%d read before the update (or the frame after), %d read torn; "
 			% [full.early, full.torn] + "%d off; %d with an action not ported (%s)" % [full_off, full.skipped, full.skips])
 	print("%s: of those the tactics (action: frames) %s" % [name, full.tactics])
 	print(("%s: FUN_00242978 on %d fight ticks (%d first ticks: FUN_00242940): %d equal either way, %d on frame k's fighters "

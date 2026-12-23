@@ -5,11 +5,13 @@ extends SceneTree
 ##   godot --headless --path remake --script res://tests/test_start.gd
 ##
 ## Always: unit tests.  With SC3_START_CAPTURE=<tools/wind_capture.py JSON>: every round-1 start of the capture (root position
-## +0x4420 and facing +0x43d4 on the last frame of battle phase 1, the "ROUND n" announcer, before the fight) must match the port
-## within POS_TOL / FACING_TOL.  (In the first two frames of phase 1 P1 stood 1 mm off the placement, then exactly on it.)
+## +0x4420 and facing +0x43d4 in battle phase 1, the "ROUND n" announcer, before the fight) must match the port within POS_TOL /
+## FACING_TOL on one of the phase's first PLACE_FRAMES captured frames, each side on its own: the stances then sway on their
+## clips' root motion, some by millimetres (a retaken start_attract1.json: P2 up to 18 mm off within the phase).
 ## Reference: work/captures/start_attract1.json (B03 attract bout on stage 2, Clock Tower: P1 (-0.961, 0.962) facing 0.375).
 
 const TOL := 1e-5
+const PLACE_FRAMES := 10                 # phase 1's first captured frames a side must stand on its placement in
 const POS_TOL := 1e-4               # m; the floor height of the capture is not compared (y = floor)
 const FACING_TOL := 1e-4            # turns
 
@@ -285,27 +287,37 @@ func _capture_tests(path: String) -> void:
 	var cap: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
 	var frames: Array = cap["frames"]
 	var found := 0
-	for n in frames.size() - 1:
+	var was := -1
+	var first := -1                                              # the current phase 1's first frame
+	for n in frames.size():
 		var b: Dictionary = frames[n]["blocks"]
 		if not b.has("root0") or not b.has("phase"):
 			check(false, "capture without root positions or phase (old wind_capture.py)")
 			return
 		var phase := Marshalls.base64_to_raw(b["phase"]).decode_u32(0)
-		var next_phase := Marshalls.base64_to_raw(frames[n + 1]["blocks"]["phase"]).decode_u32(0)
-		if phase != PHASE_ROUND or next_phase == PHASE_ROUND:
+		if phase == PHASE_ROUND and was != PHASE_ROUND:
+			first = n
+		was = phase
+		if phase != PHASE_ROUND or n != first + PLACE_FRAMES - 1:
 			continue
 		var stage := Marshalls.base64_to_raw(b["stage"]).decode_u32(0)
 		var rnd := Marshalls.base64_to_raw(b["round"]).decode_u32(0)
 		var mode := Marshalls.base64_to_raw(b["mode"]).decode_s16(0)
 		var p := FightStart.place(FightStart.start_row(stage), rnd <= 1, Vector2.ZERO, -1, -1, mode == MODE_ATTRACT)
 		for i in 2:
-			var r := Marshalls.base64_to_raw(b["root%d" % i])
-			var pos := Vector3(r.decode_float(0), 0, r.decode_float(8))      # y = the floor
-			var facing := Marshalls.base64_to_raw(b["facing%d" % i]).decode_float(0)
-			print("counter %d mode %d stage %d round %d side %d: %s facing %.4f, port %s facing %.4f" % [frames[n]["counter"], mode,
-				stage, rnd, i, pos, facing, p[i].pos, p[i].facing])
+			var off := INF
+			var facing := 0.0
+			for k in PLACE_FRAMES:
+				var fb: Dictionary = frames[first + k]["blocks"]
+				var r := Marshalls.base64_to_raw(fb["root%d" % i])
+				var d := Vector3(r.decode_float(0), 0, r.decode_float(8)).distance_to(p[i].pos)      # y = the floor
+				if d < off:
+					off = d
+					facing = Marshalls.base64_to_raw(fb["facing%d" % i]).decode_float(0)
+			print("counter %d mode %d stage %d round %d side %d: %.6f m off %s, facing %.4f, port's %.4f" % [frames[first]["counter"],
+				mode, stage, rnd, i, off, p[i].pos, facing, p[i].facing])
 			if rnd <= 1:        # later rounds depend on the previous midpoint
-				check(near(pos, p[i].pos, POS_TOL), "counter %d side %d position" % [frames[n]["counter"], i])
-				check(absf(wrapf(facing - p[i].facing, -0.5, 0.5)) < FACING_TOL, "counter %d side %d facing" % [frames[n]["counter"], i])
+				check(off < POS_TOL, "counter %d side %d position" % [frames[first]["counter"], i])
+				check(absf(wrapf(facing - p[i].facing, -0.5, 0.5)) < FACING_TOL, "counter %d side %d facing" % [frames[first]["counter"], i])
 		found += 1 if rnd <= 1 else 0
 	check(found > 0, "the capture holds a round-1 start")

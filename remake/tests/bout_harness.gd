@@ -197,6 +197,23 @@ static func joint_addrs(cap: Dictionary, fr: Dictionary) -> Array:
 	return cap.joint_layouts[int(fr.joints)]
 
 
+## The command file of a capture's `cmd` entry (tools/motion_capture.py --ai): the DVD's file (`make import`) with the bytes the
+## capture wrote over it (`patch`, --ai-actions); empty without the file.  `files` keeps the DVD's files by their slots.
+static func command_file(c: Dictionary, files: Dictionary) -> PackedByteArray:
+	var slot := int(c.a1)
+	var key := "c%d" % slot
+	if not files.has(key):
+		files[key] = FileAccess.get_file_as_bytes("res://assets/ai/cmd_%04d.bin" % slot)
+	var file: PackedByteArray = files[key]
+	if c.has("patch") and not file.is_empty():
+		file = file.duplicate()
+		for p: Array in c.patch:
+			var bytes := (p[1] as String).hex_decode()
+			for i in bytes.size():
+				file[int(p[0]) + i] = bytes[i]
+	return file
+
+
 ## The extras of a glb's scene root read from its JSON chunk (no import needed); {} without the file.
 static func glb_extras(path: String) -> Dictionary:
 	var b := FileAccess.get_file_as_bytes(path)

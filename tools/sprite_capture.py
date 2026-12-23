@@ -499,6 +499,28 @@ def summary(cap):
     print('effect task-frames by kind', eff, 'tasks', {k: len(v) for k, v in serials.items()}, 'dimming frames', dimmed)
 
 
+class HeldPad:
+    """A PINE connection that writes P1's pad word before every batch, so the pad stays held through a capture."""
+
+    def __init__(self, pine, driver, bits: int):
+        self.pine, self.driver, self.bits = pine, driver, bits
+
+    def call(self, payload: bytes) -> bytes:
+        self.driver.pad(self.bits)
+        return self.pine.call(payload)
+
+
+def charge_pine(pine) -> HeldPad:
+    """A training bout whose player 1 holds A + B + K, the Soul Charge (the stun aura's levels, SC3_AURA_CAPTURE)."""
+    import legend_capture as L
+    from results_capture import TrainingDriver
+    d = TrainingDriver(pine)
+    d.start()
+    while L.decode_g(d.read(L.G, L.G_SIZE))[4] != 2:       # until the fight phase
+        d.free()
+    return HeldPad(pine, d, L.PAD_A | L.PAD_B | L.PAD_K)
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -510,6 +532,7 @@ def main(argv):
     c.add_argument('--shots', help='a folder for window shots of new hit effects')
     c.add_argument('--max-shots', type=int, default=12)
     c.add_argument('--shot-kinds', default=','.join(SHOT_KINDS), help='the effect kinds a shot waits for (wave, light)')
+    c.add_argument('--charge', action='store_true', help='start a training bout and hold player 1\'s Soul Charge (B03)')
     k = sub.add_parser('commands', help="the motion commands' effect tasks (B03), the frames with one alone")
     k.add_argument('--frames', type=int, default=1200)
     k.add_argument('--timeout', type=float, default=600.0)
@@ -544,7 +567,7 @@ def main(argv):
             if forcer:
                 cap['calls'] = forcer.calls
         else:
-            cap = capture(pine, a.build, a.frames, a.timeout, a.shots, a.max_shots, tuple(a.shot_kinds.split(',')))
+            cap = capture(charge_pine(pine) if a.charge else pine, a.build, a.frames, a.timeout, a.shots, a.max_shots, tuple(a.shot_kinds.split(',')))
     finally:
         pine.close()
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)

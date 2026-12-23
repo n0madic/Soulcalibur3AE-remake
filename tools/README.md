@@ -47,7 +47,7 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #   tools/sprite_capture.py capture --frames 2400 --out work/captures/sprite_attract3.json   (the fighter sprite system: every
 #                                                     particle array / group / emitter task, the particle pools, the 1010 points,
 #                                                     both fighters' matrices and ids, dt; replay: SC3_SPRITE_CAPTURE make test-godot)
-#   tools/sprite_capture.py capture --build B03 --frames 3000 --out work/captures/effect_attract1.json --shots work/captures/effect_shots
+#   tools/sprite_capture.py capture --build B03 --frames 3000 --out work/captures/effect_attract3.json --shots work/captures/effect_shots
 #                                                     (the same plus the hit effects' tasks, dimming and factors, window shots of
 #                                                     new waves / lights; replay: SC3_EFFECT_CAPTURE on tests/test_effect_capture.gd)
 #   tools/sprite_capture.py commands --force work/dvd/ex/a5 --frames 900 --timeout 400 --out work/captures/commands_forced3.json
@@ -59,11 +59,14 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     makes dust and smokes); restart the emulator after it;
 #                                                     replay: SC3_COMMAND_CAPTURE on tests/test_command_capture.gd; a save state
 #                                                     taken meanwhile, state_capture.py extract: SC3_COMMAND_STATES on the same)
-#   tools/sprite_capture.py capture --build B03 --frames 900 --out work/captures/aura_training1.json   (while P1 charges in
-#                                                     the training: the frames also keep the stun aura's words; replay:
-#                                                     SC3_AURA_CAPTURE on tests/test_fighter_fx.gd.  The 2026-11-26 capture
-#                                                     was driven by a scratch script that joined the training through
-#                                                     legend_capture.py's driver and wrote P1's A + B + K before each batch)
+#   tools/sprite_capture.py capture --charge --frames 900 --out work/captures/aura_training1.json   (joins a training bout and holds
+#                                                     P1's A + B + K: the frames also keep the stun aura's words; replay:
+#                                                     SC3_AURA_CAPTURE on tests/test_fighter_fx.gd)
+#   tools/sound_capture.py capture --out work/captures/sound_state1.json   (the sound buses and sliders, 05 5.1: the attract, then
+#                                                     a Standard bout; replay: SC3_SOUND_CAPTURE on tests/test_sound_bus.gd)
+#   tools/legend_rules_capture.py capture --out work/captures/legend_rules1.json   (a Legend bout's masks, battle rules, ability
+#                                                     blocks and lives on given stats, 04 2.2.2; replay: SC3_LEGEND_CAPTURE on
+#                                                     tests/test_legend.gd)
 #   tools/wind_capture.py capture --frames 600 --out work/captures/wind.json   (wind root + every emitter + both fighters' wind / position,
 #                                                     root position / facing, battle phase and round: the start placement, 06 2.3)
 #   tools/stage_capture.py capture work/dvd/ex/a4 --force 0 --slot 0 --out 'work/captures/stage_{slot:04d}.json'   (--force: the next
@@ -71,7 +74,7 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     its layout: --force 1 --layout 1 --slot 21 for 0021)
 #   tools/stage_capture.py capture work/dvd/ex/a4 --frames 600 --out work/captures/stage.json   (stage node streams of the bout
 #                                                     on screen, saved as stage_NNNN.json; replay: SC3_STAGE_CAPTURE + SC3_STAGE_GLB make test-godot)
-#   tools/smoke_capture.py capture --free-play --seconds 70 --press 0:0x8000:0.3:1,@3:0x0400:0.05:1 --out work/captures/smoke_select5.json
+#   tools/smoke_capture.py capture --free-play --seconds 70 --press 0:0x8000:0.3:1,@3:0x0400:0.05:1 --out work/captures/smoke_select6.json
 #                                                     (the select's smoke, docs/04 2.2.2; --free-play writes u32 1 to 0x528d98, so
 #                                                     sc3_credit_mode reads 'F' (the credit word 0x457350 is rewritten every frame);
 #                                                     --press writes a player's device pad block
@@ -82,15 +85,22 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     (8 battle, 16 ranking); one PINE client at a time: killing a second one mid-reply
 #                                                     killed PCSX2x6 with SIGPIPE; check: smoke_capture.py check FILE --image
 #                                                     work/ghidra/b03/sc3game_B03.bin, or SC3_SMOKE_CAPTURE + SC3_B03_IMAGE tools/test_smoke_capture.py)
-#   tools/glare_capture.py capture --seconds 37 --goto 0x11:20,0x05:13 --image work/ghidra/b03/sc3game_B03.bin --out work/captures/glare_select2.json
+#   tools/glare_capture.py capture --seconds 37 --goto 0x11:20,0x05:13 --image work/ghidra/b03/sc3game_B03.bin --out work/captures/glare_select3.json
 #                                                     (the weapons' glare on the select's previews, model.md 5.10: GlareMan, its
 #                                                     STRIP / FOLLOW / SET / SET_PART tasks and flashes, their vertex buffers and
 #                                                     bone matrices, the fighters' id / variant / weapon words; start it on the
-#                                                     select (glare_select1: --seconds 34 with --press cursor moves); --goto walks
+#                                                     select; --goto walks
 #                                                     P1's cursor to each fighter id on the grid B03 0x4d2c40 and stays; repeated
 #                                                     polls of one frame are dropped, `compact FILE` drops them from older files;
 #                                                     replay: SC3_GLARE_CAPTURE tests/test_weapon_glare.gd)
-#   tools/trail_capture.py capture --fighters 0xb,0xe --seconds 720 --out work/captures/trail_attract1.json
+#   tools/select_capture.py capture --entry standard --walk 60 --end shared --out work/captures/select_versus1.json
+#                                                     (the character select's rules, docs/04 2.2.2: the main task, the 30 cells,
+#                                                     cursors, rolls, timer and both fighters' select words every frame, the pads
+#                                                     it writes; joins from the attract on free play, one entry a run: standard
+#                                                     (player 2 joins: a versus select, a seeded walk of the grid; --end random
+#                                                     --seed 2: select_versus2), training, legend; `summary FILE`;
+#                                                     check: SC3_SELECT_CAPTURE tests/test_select_capture.gd)
+#   tools/trail_capture.py capture --fighters 0xb,0xe --seconds 720 --out work/captures/trail_attract4.json
 #                                                     (the weapon trails' samplers, motion-commands.md 5: of both fighters the
 #                                                     sampler table +0x3c24, each live sampler task's head (slots, vectors, ring
 #                                                     head) and rings, the slots' matrices of all three matrix arrays and +0xb90;
@@ -106,43 +116,51 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     `--karma --fight SECONDS`: the human fights SECONDS before the computer's life
 #                                                     is set to 1, and KARMANBO's tasks, queue and the fighters' statistics words are
 #                                                     added per frame, with the scoring inputs `score` (the round result, the clock's
-#                                                     seconds, the human fighter, both fighters' life scale and life) (`legend_karma2.json`,
-#                                                     `legend_karma1.json` without `score`; replay: SC3_KARMA_CAPTURE=<absolute path>
+#                                                     seconds, the human fighter, both fighters' life scale and life) (`legend_karma2.json`;
+#                                                     replay: SC3_KARMA_CAPTURE=<absolute path>
 #                                                     test_legend_karma.gd, docs/06 12.2)
 #   tools/motion_capture.py capture --a5 work/dvd/ex/a5 --a1 work/dvd/ex/a1 --ai --world --frames 5000 --timeout 1500 \
-#       --out work/captures/ai_attract3.json         (the attract's bouts with the computer players' state: both brains, the AI
+#       --out work/captures/ai_attract4.sc3cap       (the attract's bouts with the computer players' state: both brains, the AI
 #                                                     generators' indices, the pad histories and move memory, the libc rand
 #                                                     state, each fighter's command file matched against a1; `summary FILE`
 #                                                     lists the AI frames, actions, keys and levels; 07 section 1.6; a free
-#                                                     run of its sets 5 / 10 / 15 with both sides driven by the ported
+#                                                     run of its sets 0 / 5 / 9 with both sides driven by the ported
 #                                                     computer players: SC3_FREE=<set> SC3_FREE_AI=1 with
 #                                                     SC3_MOTION_CAPTURE on test_motion_vm.gd, the viewer assets of
 #                                                     `make import`; SC3_FREE_AI_RNG=1 starts every
 #                                                     tick from the captured generator states of the
 #                                                     frame before, a diagnostic; 08 section 5.1, phase 6)
-#   tools/motion_capture.py capture --a5 work/dvd/ex/a5 --a1 work/dvd/ex/a1 --ai --world --frames 6000 --timeout 1500 \
-#       --out work/captures/ai_stats1.json           (the same with each fighter's battle statistics +0x46c8 .. +0x4e9b, which
-#                                                     --ai captures hold since 2026-11-26; replay: SC3_STATS_CAPTURE on
-#                                                     remake/tests/test_battle_stats.gd, 06 section 12)
-#   ability event captures (ai_ability2.json / ai_ability3.json, 2026-11-26): the same capture of attract bouts while a
-#       scratch script writes both fighters' ability fields (+0x26f0) after every frame - the chance fields 1.0 (the game
-#       draws up to ~2000 MRG numbers a tick, so the one-step cannot follow a roll below 1), the others 0.1; ability3 also
-#       +0x20 = 1.5 and once a life of 230 (the attract deals no damage at full life) -> SC3_WORLD=1 SC3_REACT=1 on
-#       test_motion_vm.gd compares the event words (06 section 12.1)
+#   --ai captures also hold each fighter's battle statistics +0x46c8 .. +0x4e9b: SC3_STATS_CAPTURE on
+#       remake/tests/test_battle_stats.gd, 06 section 12
+#   tools/motion_capture.py capture --a5 work/dvd/ex/a5 --a1 work/dvd/ex/a1 --ai --world --ability --frames 4000 --timeout 400 \
+#       --out work/captures/ai_ability3.sc3cap       (the attract's bouts while both fighters' ability fields (+0x26f0) are written
+#                                                     after every frame: the chances 1.0 (the game draws up to ~2000 MRG numbers
+#                                                     a tick, so the one-step cannot follow a roll below 1), the knock-back factor
+#                                                     1.5, the shares 0.1, and once a bout a life of 230, since the attract deals
+#                                                     no damage at full life; SC3_WORLD=1 SC3_REACT=1 on test_motion_vm.gd
+#                                                     compares the event words, 06 section 12.1)
+#   tools/motion_capture.py capture ... --ai --world --ai-actions 0x6,0xb,... --out work/captures/ai_rare1.sc3cap
+#                                                     (writes the chosen AI actions into the event tables of both command files in
+#                                                     RAM, so that actions the arcade's bouts seldom or never pick run; the capture
+#                                                     keeps the patch, which the tests apply to the DVD's file; 07 section 1.14;
+#                                                     ai_rare2.sc3cap: --ai-actions 0xf,0x12,0x1b,0x1c,0x28,0x2a,0x2f,0x3c
+#                                                     --ai-any-key, on every key)
 #   tools/motion_capture.py capture --a5 work/dvd/ex/a5 --a1 work/dvd/ex/a1 --ai --standard --frames 6000 --timeout 900 \
-#       --out work/captures/ai_standard1.json        (start it right after the emulator: joins from the attract, starts a
+#       --out work/captures/ai_standard2.sc3cap      (start it right after the emulator: joins from the attract, starts a
 #                                                     Standard run and captures its first bout, the human side idle)
 #   tools/motion_capture.py capture --a5 work/dvd/ex/a5 --a1 work/dvd/ex/a1 --ai --training --timeout 900 \
-#       --out work/captures/ai_training1.json        (start it right after the emulator: joins from the attract, starts the
+#       --out work/captures/ai_training3.sc3cap      (start it right after the emulator: joins from the attract, starts the
 #                                                     training bout and cycles the computer's CPU mode with Start + right,
 #                                                     EASY, NORMAL, HARD, STAND, RANDOM GUARD, EASY, while the player's side
-#                                                     walks forward and attacks; one set per mode; 07 section 1.14.
-#                                                     ai_training2.json (2026-11-26) adds the battle statistics: replay with
-#                                                     SC3_STATS_CAPTURE, 06 section 12, and SC3_AI_CAPTURE, 07 section 1.14)
-#   the same three calls with --world take ai_attract4 / ai_standard2 / ai_training3 (2026-12-23), and
+#                                                     walks forward and attacks; one set per mode; replay with
+#                                                     SC3_AI_CAPTURE, 07 section 1.14, and SC3_STATS_CAPTURE, 06 section 12)
+#   the three captures on disk (2026-12-23) are taken with --world, and
 #       --world --pads tools/pad_scenarios.json:<names> motion_pads4 / motion_rounds1 (--joints too: motion_joints8); the frames hold the
 #       drawn view too (`view`, but for motion_pads4), and a free run of each bout (SC3_FREE=<set> on test_motion_vm.gd) follows the
 #       game to its end, 09 9.3
+#   the same call with --ai --world --pads tools/pad_scenarios.json:ai_nightmare (ai_cervantes, ai_xianghua, ai_hwang;
+#       ai_astaroth,ai_astaroth: twice) takes the bouts whose scripted attacks raise the AI's special keys (the script leaves the
+#       other side to the AI, "N AI"): SC3_AI_CAPTURE on test_ai_vm.gd, 07 section 1.14 "The special keys' bouts"
 #   tools/capture_pack.py pack work/captures/motion_x.json --replace     (a motion capture without loss at a quarter of its size, .sc3cap;
 #                                                     `unpack FILE.sc3cap OUT.json --sets 1,4` writes the frames of some bouts
 #                                                     alone, which the tests read as the whole capture)
@@ -192,6 +210,29 @@ python3 -I tools/fn_align.py align $W/a10/sc3game_A10.bin $W/a10/out/functions.c
 python3 -I tools/fn_align.py port docs/data/b03_function_map.csv $W/data_map.csv docs/data/ee_symbols_b03.csv docs/data/ee_symbols_engine.csv docs/data/ee_symbols_combat.csv
 tools/ee_ghidra.sh apply $W/b03 docs/data/ee_symbols_b03.csv 1                      # names into the B03 project (col 0 = A10 addresses for the A10 project)
 ```
+
+## Captures gone from disk
+
+`work/` is not in the repository, and the captures the docs cite as evidence by these names were deleted before 2026-12-23. The
+findings stand on the runs of their dates; to run a check again, use the capture in the second column (all taken with the calls above;
+the `.sc3cap` ones are unpacked first, `tools/capture_pack.py unpack`).
+
+| Named in the docs | Capture that replaces it in the checks |
+|---|---|
+| `motion_attract1` .. `3`, `motion_world1` .. `6`, `ai_attract3`, `ai_stats1` | `ai_attract4` |
+| `ai_standard1`; `ai_training1` / `2` | `ai_standard2`; `ai_training3` |
+| `ai_ability1` .. `3` | `ai_ability3` (taken again with `motion_capture.py --ability`) |
+| `motion_joints1` / `2` / `4` / `6`, `swing_joints_maxi*`, `swing_joints_ivy*` | `motion_joints8` |
+| `nt_ring_vm1` / `2`, `nt_ring_out4`, `motion_byte0_1`, `timeup_taps1` | `motion_rounds1` |
+| `motion_pads1` .. `3` | `motion_pads4` |
+| `smoke_select1` / `5` / `7`; `glare_select1` / `2`; `trail_attract1` .. `3` | `smoke_select6`; `glare_select3`; `trail_attract4` |
+| `effect_attract1` / `2`, `sprite_attract1` | `effect_attract3`, `sprite_attract3` |
+| `light_attract7` .. `9` (the later attract stages, the strong hit's light) | `light_attract6` (the first attract bout) |
+| `legend_screens1`, `legend_karma1`, `credit_standard2`, `intro_standard1`, `select_random1` | the same names with the other number on disk; `select_versus2` |
+| `xfade_attract3` / `5`, `camera_attract1`, `camera_director1` / `2` | `xfade_attract1`, `camera_bout2`, `camera_director3` / `4` |
+
+Without a replacement: `replay_live3` (the K.O. replay's camera), `load_attract1` / `load_standard1` / `load_probe*` (the battle load's
+tasks) and the console's `console_*`, which need its disc patched (`console_capture.py patch`).
 
 ## Index
 

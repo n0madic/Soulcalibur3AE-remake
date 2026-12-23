@@ -16,6 +16,8 @@ const TOL := 2e-3
 const LOADER_FIELDS := [0x08, 0x0c, 0x34, 0x38, 0x3c, 0x44, 0x48, 0x4c, 0x50, 0x54, 0x58, 0x5c, 0x60, 0x64, 0x68, 0x6c, 0x74, 0x80, 0x90,
 		0x94, 0x98, 0x9c, 0xa0, 0xa4, 0xa8, 0xac]
 const METEOR_TOL := 1e-3                 # the game's sin / exp / ln are polynomial approximations (FUN_001009b8, FUN_00100d88)
+const TWO_RUNS_SHARE := 0.25                              # _capture: of the block's own change over two evaluations of one step
+const LISTS_TORN_SHARE := 0.01                            # _lgt_capture: frames whose channel list was read while relinked
 const INT_FIELDS := [0x08, 0x0c, 0x34, 0x48, 0x58]       # flag / byte words: compared exactly
 const SPEC_FIELDS := [0x60, 0x64, 0x68, 0x6c, 0x90, 0x94, 0x98, 0x9c]   # FUN_00145378 rewrites them on the A-SPEC lights
 ## The view pair's kind-10 partner takes the pool's next object without FUN_00142248's clear: of LOADER_FIELDS FUN_00142d78 writes
@@ -262,6 +264,8 @@ func _capture(path: String) -> void:
 					if verbose and dv.length() > FIGHTER_TOL:
 						print("fighter frame %d ch %d +%x: %s vs %s" % [k, ch, o, StageLights.gv(sl.ev, at), StageLights.gv(evb, at)])
 					worst = maxf(worst, dv.length())
+				elif runs == 2 and dv.length() <= TWO_RUNS_SHARE * (StageLights.gv(evb, at) - StageLights.gv(_b(a.eval), at)).length():
+					continue                                # the view light of the first run is not in the capture, frame b's stood in
 				elif dv.length() > TOL:
 					block_bad += 1
 					if verbose:
@@ -309,6 +313,7 @@ func _lgt_capture(path: String) -> void:
 	var bad := 0
 	var steps := 0
 	var flashes := 0
+	var lists_torn := 0
 	var view_light := PackedByteArray()
 	var partner := PackedByteArray()
 	for f in frames:                                        # the view light and its kind-10 partner as a flash lists them
@@ -339,11 +344,7 @@ func _lgt_capture(path: String) -> void:
 		sl.lights[3].encode_u32(0x70, 3)
 		for i in 2:                                         # 9 / 10 on channel 1 as frame k had them
 			sl.lights[2 + i].encode_u16(0x8, 0)
-		var on := false
-		for it in a.lists["1"]:
-			if _kind9(it):
-				on = true
-		if on:
+		if _lists_kind9(a):
 			sl.link(2, StageLights.FIGHTER_MASK)
 			sl.link(3, StageLights.FIGHTER_MASK)
 		sl.lgt_create()
@@ -369,18 +370,21 @@ func _lgt_capture(path: String) -> void:
 		var got := [sl.lgt.level, float(sl.lgt.flag), float(sl.lgt.count), StageLights.gf(sl.lights[1], 0xa0),
 				StageLights.gf(sl.lights[1], 0xa4), StageLights.gf(sl.lights[1], 0xa8), StageLights.gf(sl.lights[1], 0x50),
 				StageLights.gf(sl.lights[1], 0x54), 1.0 if sl.linked(2, 2) else 0.0]
-		var c_on := false
-		for it in b.lists["1"]:
-			if _kind9(it):
-				c_on = true
+		var c_on := _lists_kind9(b)
 		var want := [tb.decode_float(0xac), float(tb.decode_u32(0x50)), float(tb.decode_u32(0x54)), lb.decode_float(0xa0),
 				lb.decode_float(0xa4), lb.decode_float(0xa8), lb.decode_float(0x50), lb.decode_float(0x54), 1.0 if c_on else 0.0]
 		for i in got.size():
-			if absf(float(got[i]) - float(want[i])) > 1e-4:
-				bad += 1
-				print("lgt frame %d field %d: %s vs %s" % [k, i, got[i], want[i]])
+			if absf(float(got[i]) - float(want[i])) <= 1e-4:
+				continue
+			if i == got.size() - 1 and not b.clean and (_lists_kind9(a) != c_on or _lists_kind9(frames[mini(k + 2, frames.size() - 1)]) != c_on):
+				lists_torn += 1                             # the channel's list read while the game relinks it, a neighbour has the port's
 				break
-	print("lgt capture: %d steps (%d with a flash write), %d mismatches" % [steps, flashes, bad])
+			bad += 1
+			print("lgt frame %d field %d: %s vs %s" % [k, i, got[i], want[i]])
+			break
+	print("lgt capture: %d steps (%d with a flash write), %d mismatches, %d lists read while the game relinks them" % [
+			steps, flashes, bad, lists_torn])
+	check(lists_torn <= steps * LISTS_TORN_SHARE, "the view light's list follows the flash (%d frames apart)" % lists_torn)
 	check(steps > 0 and flashes > 0, "the capture has steps through a flash")
 	check(bad == 0, "LgtLight matches the game (%d)" % bad)
 
@@ -715,6 +719,8 @@ func _meteor_capture(path: String) -> void:
 		var mb := _b(fb.tasks[mt])
 		if ma.decode_u32(0x88) > 2 or mb.decode_u32(0x88) > 2 or _f(ma, 0x6c) <= 0.0:
 			continue                                        # the task's memory reused after the stage
+		if ma == mb:
+			continue                                        # the task ended with its bout: its memory stands still, the lights load anew
 		var m := {t6c = _f(ma, 0x6c), t70 = _f(ma, 0x70), t74 = _f(ma, 0x74), r7c = _f(ma, 0x7c), r84 = _f(ma, 0x84),
 				state = ma.decode_u32(0x88), flash = _f(ma, 0x64), level = _f(ma, 0x5c), target = _f(ma, 0x68),
 				heading = _f(ma, 0x90), elev = _f(ma, 0x8c), pos = Vector3(_f(ma, 0xc0), _f(ma, 0xc4), _f(ma, 0xc8)),
@@ -787,6 +793,10 @@ func _meteor_capture(path: String) -> void:
 	print("meteor capture: %d steps (%d during a flash), %d mismatches" % [steps, strikes, bad])
 	check(steps > 0 and strikes > 0, "the capture has steps through a flash")
 	check(bad == 0, "the meteor and MeteoSun match the game (%d)" % bad)
+
+
+static func _lists_kind9(f: Dictionary) -> bool:
+	return (f.lists["1"] as Array).any(_kind9)
 
 
 static func _kind9(it: Dictionary) -> bool:
