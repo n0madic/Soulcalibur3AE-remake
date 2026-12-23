@@ -77,11 +77,13 @@ const AI_ACTIONS_MIN := 3                  # actions each brain must start in a 
 # The words past section 0 a shipped command file jumps to, by its resource id (docs/07 1.7): Yun-seong's GOTO and Li Long's five
 # IFs without their offsets.
 const AI_PAST_RECORD := {0x1a: [68301], 0x1e: [76922, 77234, 77270, 77580, 77664]}
+const OP_IF := 0x50002
 const CMD_DIR := "res://assets/ai"
 const MITSURUGI := ["fighter_0008.glb", "motions_0608.glb"]
 const FIGHT_STAGE := "stage_0102.glb"           # the fighters' bouts stand on its collision table (the viewer's stage)
 
 var failures := 0
+var gaps_of := {}                          # `_shipped_gaps` by resource id
 var holder: Node3D
 var harness: BoutHarness
 var unknown_total := {}                     # key -> [count, first fighter or stage that logged it]
@@ -267,7 +269,9 @@ func _ai(full: bool) -> void:
 		print("AI content skipped (no %s; run make import)" % CMD_DIR)
 		return
 	_command_files()
-	_past_records()
+	for id in AI_PAST_RECORD:
+		var shipped := _shipped_gaps(id)
+		print("command file 0x%x: the data's own gaps %s" % [id, shipped])
 	var floor_table := BoutHarness.stage_table(FIGHT_STAGE)
 	for p in ViewerCatalog.list(ASSETS, "fighter_"):
 		var file: String = p.get_file()
@@ -321,31 +325,33 @@ func _command_files() -> void:
 	BoutHarness.free_bout(t)
 
 
-## The gaps the two brains' command files bring themselves (AI_PAST_RECORD), Olcadan's by his pick's file.  By the resource id:
+## The gaps the two brains' command files bring themselves (`_shipped_gaps`), Olcadan's by his pick's file.  By the resource id:
 ## the check went by the fighter's name until the text bank wrote it in capitals, and knew Yun-seong's file alone.
 func _shipped_jumps(m: EeMem) -> Array:
-	var out := []
-	for f in [MotionVM.P1, MotionVM.P2]:
-		for w in AI_PAST_RECORD.get(m.s16(f + AiBrain.F_RESOURCE), []):
-			out.append(AiVm.PAST_RECORD % w)
-	return out
+	return _shipped_gaps(m.s16(MotionVM.P1 + AiBrain.F_RESOURCE)) + _shipped_gaps(m.s16(MotionVM.P2 + AiBrain.F_RESOURCE))
 
 
-## The shipped jumps stand in the files as AI_PAST_RECORD has them: a jump's offset is an INPUT token, its target the offset's pc
-## + the token, past the section (docs/07 1.7).
-func _past_records() -> void:
-	for id in AI_PAST_RECORD:
-		var path: String = Ai.CMD_PATH % (id * Ai.SLOTS_PER_ID)
-		if not FileAccess.file_exists(path):
-			continue
-		var data := FileAccess.get_file_as_bytes(path)
-		var at := data.decode_u32(4)                   # section 0 of the chunk file
-		var n := (data.decode_u32(8) - at) / 4
-		for w in AI_PAST_RECORD[id]:
-			var from := range(n).filter(func(pc: int) -> bool:
-				var tok := data.decode_u32(at + 4 * pc)
-				return tok >> 16 == 1 and pc + tok == w)
-			check(w >= n and from.size() == 1, "file 0x%x: one jump to word %d of %d (from %s)" % [id, w, n, from])
+## The gaps of resource `id`'s command file, looked up in the file: each jump of AI_PAST_RECORD, whose offset is an INPUT token and
+## its target the offset's pc + the token, past the section, and after an IF that does not jump the word behind that token, the
+## INPUT's frame count, read as a token (docs/07 1.7).
+func _shipped_gaps(id: int) -> Array:
+	if gaps_of.has(id):
+		return gaps_of[id]
+	gaps_of[id] = []
+	var path := Ai.CMD_PATH % (id * Ai.SLOTS_PER_ID)
+	if not AI_PAST_RECORD.has(id) or not FileAccess.file_exists(path):
+		return []
+	var data := FileAccess.get_file_as_bytes(path)
+	var at := data.decode_u32(4)                       # section 0 of the chunk file
+	var n := (data.decode_u32(8) - at) / 4
+	var word := func(pc: int) -> int: return data.decode_u32(at + 4 * pc)
+	for w in AI_PAST_RECORD[id]:
+		var from := range(n).filter(func(pc: int) -> bool: return word.call(pc) >> 16 == 1 and pc + word.call(pc) == w)
+		check(w >= n and from.size() == 1, "file 0x%x: one jump to word %d of %d (from %s)" % [id, w, n, from])
+		gaps_of[id].append(AiVm.PAST_RECORD % w)
+		if from.size() == 1 and word.call(from[0] - 4) == OP_IF:
+			gaps_of[id].append("ERROR COMMAND %08x" % word.call(from[0] + 1))
+	return gaps_of[id]
 
 
 ## The fighter `mine` against Mitsurugi, both computers: as P1 in the bout's mode, as P2 in the Standard mode.

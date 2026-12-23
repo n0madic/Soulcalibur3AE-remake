@@ -797,14 +797,15 @@ another random fighter every round, `04` 2.2.1 "Olcadan's reload"); its times ar
   file) 0. In the capture the weapon is in (`+0x5354` = 5) at 10011 and the pack (`+0x5360` = 5) at 10022: the disc's times;
 * once both fighters are ready: step 2, the word 1 (or the fade in from the colour), the world runs and phase 1's frame 0 follows
   the frame after; the curtain opens over the round's intro and is gone at its frame 30 (the word -2). That frame 0 asks for the
-  command file of a side without one (`07` 1.6), ready 6 frames later.
+  command file of a side without one (`07` 1.6), in at phase 1's frame 6 (5 in the third reload: the disc's time).
 
 The callers' other next phases are 7 (the continue: `03` 2.4.1), 0x13 and 0x14 (the console's).
 Ported: `RoundFlow.reload` on the capture's times (`_loader`), `Roster.load_picks`, `viewer.gd` `_reload` (the side's model, weapon,
 pack, shadows, glow marks, camera tracks, sounds and voices anew, the curtain drawn over the bout outside the arcade too);
-`tests/test_round_reload.gd` steps the three captured reloads word by word (`SC3_RELOAD_CAPTURE`) and plays one in the viewer.
-Not ported: the shadow task's restart (nothing shows it behind the curtain), the 6 frames until the command file is ready (the
-port's is in at once).
+`tests/test_round_reload.gd` steps the three captured reloads word by word (`SC3_RELOAD_CAPTURE`) and plays two in the viewer, one of them with the computer
+as Olcadan.
+Its two exceptions to equality: polls that ran into the next frame, and the third reload's command file, a frame earlier than the
+port's 6. Not ported: the shadow task's restart (nothing shows it behind the curtain; the volumes are built anew for the pick).
 
 ### 3.4 Effect lights and light dimming (phase 6.11) [C code; B03 addresses; ported, `remake/engine/effect_lights.gd` (6.13b)]
 

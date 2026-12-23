@@ -27,6 +27,8 @@ const CMD_AT := 0x1d00000                 # the command files' buffers (the game
 const CMD_SIDE := 0x40000                 # the largest a1 command file is 0x286f0 bytes
 const CMD_PATH := "res://assets/ai/cmd_%04d.bin"
 const SLOTS_PER_ID := 8                   # the a1 slot of a resource id (docs/07 1.6)
+const FILE_FRAMES := 6                    # phase 1's frame a reloaded side's file is in (the disc's time: 6, 6 and 5 in the capture
+                                          # reload_standard1.json)
 const LAST_TYPE := 0x30                   # the side object's last control type (+0x30 + side x 4), the word two slots on cleared
 const G_PROFILE := MotionVM.G_MODE        # DAT_00419d02: the memory profile, 2 while a battle loads
 const PROFILE_LOAD := 2
@@ -49,7 +51,8 @@ var think: AiThink
 var vm: MotionVM
 var m: EeMem
 var humans := [false, false]
-var loaded := [false, false]              # the side's command file is in (else the dispatcher gives it no input)
+var loaded := [false, false]              # the side has its command file (else the dispatcher gives it no input)
+var coming := [0, 0]                      # the bytes of a side's file that `load_missing` asked for, 0 once it is in (`file_in`)
 var unknown: Dictionary:
 	get:
 		return brains.unknown
@@ -84,8 +87,8 @@ func brains_fighter(side: int) -> int:
 
 
 ## FUN_001aa788 [B03] on side `side`: its brain set up and the command file of its fighter's resource id (`file`, or CMD_PATH's)
-## loaded, the word +0x26d8 at 1.  The game's file arrives some frames later (six in the capture reload_standard1.json).
-func load_side(side: int, file := PackedByteArray()) -> void:
+## loaded, the word +0x26d8 at 1.  The set-up runs once the file has `arrived`, or at `file_in`.
+func load_side(side: int, file := PackedByteArray(), arrived := true) -> void:
 	var f := brains_fighter(side)
 	var res := m.s16(f + AiBrain.F_RESOURCE)
 	if file.is_empty() and res >= 0:
@@ -95,7 +98,8 @@ func load_side(side: int, file := PackedByteArray()) -> void:
 	m.w32(f + RoundFlow.F_AI_SET, 1)
 	loaded[side] = not file.is_empty()
 	if loaded[side]:
-		brains.load(f, CMD_AT + side * CMD_SIDE, file)
+		brains.load(f, CMD_AT + side * CMD_SIDE, file, arrived)
+		coming[side] = 0 if arrived else file.size()
 	else:
 		brains._gap("command file of resource %d" % res)
 
@@ -106,7 +110,15 @@ func load_missing() -> void:
 	for side in ([1, 0] if m.u8(brains_fighter(0) + RoundFlow.F_SIDE_KIND) == 0 else [0, 1]):
 		var f := brains_fighter(side)
 		if m.has(f + RoundFlow.F_AI_SET, 4) and m.s32(f + RoundFlow.F_AI_SET) == 0:
-			load_side(side)
+			load_side(side, PackedByteArray(), false)
+
+
+## Phase 1's frame FILE_FRAMES: the files `load_missing` asked for are in; their set-up makes the brains ready (+0x3de4).
+func file_in() -> void:
+	for side in 2:
+		if coming[side] > 0:
+			brains.setup(brains_fighter(side), coming[side])
+			coming[side] = 0
 
 
 ## sc3_phase2_fight's first tick: FUN_0019f9c0 for P1 then P2, then FUN_00242940.  The game always has both files in; a side the

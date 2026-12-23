@@ -676,7 +676,7 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   `engine/weapon_attach.gd`, `docs/formats/model.md` 5.9; `--weapon=res://assets/weapon_0371.glb`, `--p2-weapon=`, R / `/` in the select; the three missing packages
   and the four old-format ones are not offered); the select runs the game's grids, timers, side
   states and both halves (`docs/04` 2.2.2); the game has no cancel button.
-  A flow's bout writes each side's last WEAP-file index into the fighter's weapon words (`GameFlow.load_weapon_words`: 0 from the boot, 7 after a computer's
+  A flow's bout writes each side's last WEAP-file index into the fighter's weapon words (`GameFlow.load_weapon_words`: 0 from the boot, 7 after an
   Olcadan, docs/04 2.2.1), as the game's loads do, whatever weapon is drawn. `tests/test_content.gd` runs the
   fighters, arenas and each weapon of each fighter on random pads (`SC3_CONTENT=1` for all of them), lists the commands / queries without a handler (none since 2026-11-21) and
   plays the computer players with every fighter (`SC3_CONTENT_ONLY=ai`; the only AI gaps it accepts are the jumps out of the data that Yun-seong's and Li Long's command files ship with, `docs/07` 1.7).

@@ -16,7 +16,10 @@ const OLCADAN := ASSETS + "fighter_0164.glb"
 const GLOW_STAGE := ASSETS + "stage_0428.glb"        # a soft glow with an AREF: the fighters' surfaces are marked (StageGlow.marks)
 const WORD := 2                                      # the places of `_state`'s curtain word and curtain
 const CURTAIN := 4
+const FILE_IN := [8, 13]                             # ... and each side's command file in: the disc's time, a frame early in one reload
 const CURTAIN_END := 31                              # phase 1's frames until the curtain is gone (the capture's 30, and one more)
+const ACTION_TICKS := 600                            # the next round's fight, for its brain's actions
+const FIGHT_TICKS := 1500                            # at most to a fight: the load, the stage intro, the entrances and the round's
 
 var failures := 0
 var calls := []
@@ -37,6 +40,7 @@ func _initialize() -> void:
 	if FileAccess.file_exists(OLCADAN) and FileAccess.file_exists(GLOW_STAGE):
 		_draw_picks()
 		await _viewer()
+		await _computers()
 	else:
 		print("the viewer's reload skipped (run make import)")
 	BoutHarness.dispose_all()
@@ -174,8 +178,12 @@ func _command_files() -> void:
 		b.round.step()
 		if b.m.s32(P2 + RoundFlow.F_AI_SET) == 0:
 			check(b.m.s32(P2 + AiBrain.F_READY) == 0, "the brain waits")
-	check(b.m.region(at[1]) == file.call(5) and b.m.s32(P2 + RoundFlow.F_AI_SET) == 1 and b.m.s32(P2 + AiBrain.F_READY) == 1,
-			"phase 1 loads the new fighter's command file")
+	var br := AiBrain.brain(1)
+	check(b.m.region(at[1]) == file.call(5) and b.m.s32(P2 + RoundFlow.F_AI_SET) == 1, "phase 1 asks for the new fighter's command file")
+	for k in Ai.FILE_FRAMES:
+		check(_time(b) == k and b.m.s32(P2 + AiBrain.F_READY) == 0 and b.m.s32(br + AiBrain.B_SECT0_ON) == 0, "frame %d: not in yet" % k)
+		b.round.step()
+	check(b.m.s32(P2 + AiBrain.F_READY) == 1 and b.m.s32(br + AiBrain.B_SECT0_ON) == 1 and b.ai.coming == [0, 0], "in at frame 6: its brain is set up")
 	check(b.m.region(at[0]) == file.call(1) and b.m.s32(P1 + AiBrain.F_READY) == 7, "the other side's brain stays")
 	check(b.m.s32(P2 + AiBrain.F_TYPE) == Ai.TYPE_AI and b.ai.unknown.is_empty(), "still the computer's (%s)" % [b.ai.unknown])
 	b.dispose()
@@ -203,25 +211,27 @@ func _covered() -> void:
 
 
 ## What the capture holds of a frame, of the port's bout `b`: the phase, its time, the curtain's word, the world, the curtain, then
-## per side the weapon's and the pack's file in, in phase 0xa the AI's word and from the files' request on the result.
+## per side the weapon's and the pack's file in, the AI's two words (its file asked for / in) and from the files' request on the
+## result.
 func _state(b: Bout) -> Array:
 	var c := b.round.own_curtain
 	var reload := b.round.phase() == RoundFlow.NEXT_ROUND
 	var out := [b.round.phase(), _time(b), c.word if c else null, b.round.world_runs(), [c.frames, int(c.opening), c.stage] if c and c.alive else null]
 	for f in b.round.fighters:
 		out.append_array([b.m.s32(f + RoundFlow.F_WEAPON_IN) == RoundFlow.FILES_IN, b.m.s32(f + RoundFlow.F_FILES_IN) == RoundFlow.FILES_IN,
-				b.m.s32(f + RoundFlow.F_AI_SET) if reload else null, b.m.s32(f + RoundFlow.RESULT) if reload and _time(b) >= RoundFlow.RELOAD_AT else null])
+				b.m.s32(f + RoundFlow.F_AI_SET) if reload or b.ai else null, b.m.s32(f + AiBrain.F_READY) if reload or b.ai else null,
+				b.m.s32(f + RoundFlow.RESULT) if reload and _time(b) >= RoundFlow.RELOAD_AT else null])
 	return out
 
 
-## The same of the captured frame `g`.
-static func _game_state(g: Dictionary) -> Array:
+## The same of the captured frame `g`; `with_ai`: the port's bout has its brains.
+static func _game_state(g: Dictionary, with_ai: bool) -> Array:
 	var reload := int(g.phase) == RoundFlow.NEXT_ROUND
 	var out := [int(g.phase), int(g.time), int(g.word), int(g.world) != 0,
 			(g.curtain as Array).map(func(x: float) -> int: return int(x)) if g.curtain != null else null]
 	for h in g.fighters:
-		out.append_array([int(h.weapon) == RoundFlow.FILES_IN, int(h.pack) == RoundFlow.FILES_IN, int(h.ai_set) if reload else null,
-				int(h.result) if reload and int(g.time) >= RoundFlow.RELOAD_AT else null])
+		out.append_array([int(h.weapon) == RoundFlow.FILES_IN, int(h.pack) == RoundFlow.FILES_IN, int(h.ai_set) if reload or with_ai else null,
+				int(h.ai_ready) if reload or with_ai else null, int(h.result) if reload and int(g.time) >= RoundFlow.RELOAD_AT else null])
 	return out
 
 
@@ -241,6 +251,9 @@ func _capture(path: String) -> void:
 		segments += 1
 		var ids: Array = f0.fighters.map(func(f: Dictionary) -> int: return int(f.id))
 		var b := _reloading(ids[0], ids[1])
+		if FileAccess.file_exists(Ai.CMD_PATH % (5 * Ai.SLOTS_PER_ID)):
+			b.set_humans(f0.fighters.map(func(f: Dictionary) -> bool: return int(f.kind) == 0))
+			b.enable_ai([true, false])
 		var port := [_state(b)]                              # before the phase's frame 0, then after each frame
 		for k in 2 * CURTAIN_END + RoundFlow.RELOAD_IN - RoundFlow.RELOAD_CLOSED + 8:
 			b.round.step()
@@ -250,7 +263,7 @@ func _capture(path: String) -> void:
 			var g: Dictionary = frames[j]
 			if int(g.phase) != RoundFlow.NEXT_ROUND and not (int(g.phase) == 1 and int(g.time) < CURTAIN_END):
 				break
-			polls.append([int(g.frame) - int(f0.frame), _game_state(g)])
+			polls.append([int(g.frame) - int(f0.frame), _game_state(g, b.ai != null)])
 			if int(g.time) == RoundFlow.RELOAD_AT and int(g.phase) == RoundFlow.NEXT_ROUND:
 				picks += int(_same_picks(frames[j - 1], g, ids))
 		var best := [polls.size() + 1, []]
@@ -262,7 +275,7 @@ func _capture(path: String) -> void:
 				var z: Array = port[p[0] + 2 - shift]
 				if p[1] == a:
 					continue
-				torn += 1
+				torn += int(range(a.size()).any(func(w: int) -> bool: return p[1][w] != a[w] and not FILE_IN.has(w)))
 				var made: bool = p[1][CURTAIN] == null and port[maxi(p[0] - shift, 0)][CURTAIN] == null   # read before its frame made it
 				var gone: bool = a[CURTAIN] != null and z[CURTAIN] == null                                # ... or as its last one ends it
 				for w in a.size():
@@ -359,10 +372,55 @@ func _viewer() -> void:
 		check(marks > 0 and w.stage_glow.marks.all(func(e: Dictionary) -> bool: return owners.has(e.get("owner"))), "no glow mark of the old models")
 	for k in RoundFlow.INTRO + 60:
 		w._process(BoutViewer.FRAME)
+	for k in 2:
+		var res := m.s16(w.rigs[k].fm.f + MotionVM.F_RES_ID)
+		check(w.shadow_built[k][1] == res and w.shadows.res_ids[k] == res, "side %d: the shadow volumes of the pick (%s)" % [k, w.shadow_built[k]])
 	check(w.bout.round.phase() == 2 and not w.bout.round.own_curtain.alive, "the next round's fight")
 	check(w.bout.vm.unknown.is_empty(), "no unknown words in the new packs (%s)" % [w.bout.vm.unknown])
-	BoutHarness.stop_sounds(w)
-	await create_timer(0.2).timeout
+	check(await BoutHarness.drain_sounds(self, w), "the sounds let go")
+	w.queue_free()
+	BoutViewer.next_bout = null
+	await process_frame
+
+
+## A Standard bout of two Olcadans, the second one the computer's, through a reload: its side stays the computer's, on the command
+## file of its new pick, and starts actions in the next round.
+func _computers() -> void:
+	var s := BoutSetup.files(ASSETS + "stage_0102.glb", OLCADAN, "", "", OLCADAN, "", "")
+	s.flow = LegendFlow.SCENE                            # (no flow runs in the test)
+	s.mode = GameFlow.MODE_STANDARD
+	s.humans = [true, false]
+	s.run = {"battle": 1}                                # (its level comes from the battle)
+	s.draw_picks(Roster.no_picks(), scripted([1, 2, 0xb, 5]))
+	BoutViewer.next_bout = s
+	var w: BoutViewer = load("res://viewer/viewer.gd").new()
+	root.add_child(w)
+	w.set_process(false)
+	await process_frame
+	var b := w.bout
+	var fight := func() -> void:                         # to the round's fight
+		var n := 0
+		while (b.round.phase() != 2 or _time(b) < 1) and n < FIGHT_TICKS:
+			w._process(BoutViewer.FRAME)
+			n += 1
+	fight.call()
+	var file := func(k: int) -> PackedByteArray:
+		return FileAccess.get_file_as_bytes(Ai.CMD_PATH % (b.m.s16(b.round.fighters[k] + MotionVM.F_RES_ID) * Ai.SLOTS_PER_ID))
+	var first := [file.call(0), file.call(1)]
+	check(b.round.phase() == 2 and b.ai != null and b.ai.loaded == [true, true] and b.ai_side(1), "the computer's side fights")
+	b.round.set_phase(RoundFlow.NEXT_ROUND)
+	fight.call()
+	var actions := {}
+	for t in ACTION_TICKS:
+		w._process(BoutViewer.FRAME)
+		actions[b.m.s32(AiBrain.brain(1) + AiThink.B_ACTION)] = true
+	for k in 2:
+		var f: int = b.round.fighters[k]
+		check(b.m.region(Ai.CMD_AT + k * Ai.CMD_SIDE) == file.call(k) and file.call(k) != first[k], "side %d: its new pick's command file" % k)
+		check(b.m.s32(f + AiBrain.F_READY) == 1, "side %d: its brain is ready" % k)
+	check(b.m.s32(P2 + AiBrain.F_TYPE) == Ai.TYPE_AI and actions.size() >= 3, "still the computer's, its brain starts actions (%s)" % [actions.keys()])
+	check(b.ai.unknown.is_empty(), "no AI gap (%s)" % [b.ai.unknown])
+	check(await BoutHarness.drain_sounds(self, w), "the sounds let go")
 	w.queue_free()
 	BoutViewer.next_bout = null
 	await process_frame

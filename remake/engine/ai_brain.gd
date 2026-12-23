@@ -219,7 +219,7 @@ func _clear_arrays(b: int) -> void:
 ## ready flag set; without a resource id (`+0x2322` < 0) the game requests no file.  The game reads the file in whole sectors and
 ## passes the sector-rounded size on (`+0x858`).  A buffer inside a region mapped at another base would stay hidden under it
 ## (EeMem.add replaces only the same base): counted in `unknown`, no set-up.
-func load(f: int, at: int, file: PackedByteArray) -> void:
+func load(f: int, at: int, file: PackedByteArray, arrived := true) -> void:
 	var b := brain_of(f)
 	init_brain(b, f)
 	m.w32(f + F_CMD, at)
@@ -230,13 +230,15 @@ func load(f: int, at: int, file: PackedByteArray) -> void:
 		return
 	m.add(at, file)
 	m.w32(b + B_SECT0_ON, 0)              # sc3_ai_comload
-	setup(f, (file.size() + SECTOR - 1) / SECTOR * SECTOR)
+	if arrived:
+		setup(f, file.size())
 
 
-## The loader task FUN_00234df0 on status 1 (the file arrived; the arena's commit FUN_001a5ba0 has no port: the file is mapped).
+## The loader task FUN_00234df0 on status 1 (the file of `size` bytes arrived, whole sectors read; the arena's commit FUN_001a5ba0
+## has no port: the file is mapped).
 func setup(f: int, size: int) -> void:
 	var b := brain_of(f)
-	m.w32(b + B_FILE_SIZE, size & 0xffff)             # FUN_00235130
+	m.w32(b + B_FILE_SIZE, ((size + SECTOR - 1) / SECTOR * SECTOR) & 0xffff)   # FUN_00235130
 	m.w32(b + 0x860, 1)
 	bind(b, f)
 	full_reset(b)

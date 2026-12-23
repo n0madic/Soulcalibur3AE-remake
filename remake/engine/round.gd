@@ -550,7 +550,7 @@ func needs_reload(k: int) -> bool:
 ## new files are asked for (`on_reload`; FUN_001a9290) and both results cleared; with both fighters ready (sc3_fighter_ready)
 ## the word 1 opens the curtain and phase 1 begins behind it.  The game's loads take RELOAD_WEAPON / RELOAD_IN; the port's host
 ## puts the files on at once, the words that hold the fighter back (+0x5354, +0x5360, the AI's +0x3de4 / +0x26d8) follow the
-## game's times (`_loader`).  Not ported: the shadow task's restart (FUN_001fcac0, sc3_shadowrs_task_create: no volume shows
+## game's times (`_loader`; the command file's: Ai.load_missing / file_in in phase 1).  Not ported: the shadow task's restart (FUN_001fcac0, sc3_shadowrs_task_create: no volume shows
 ## behind the curtain), the next phases 7 (the continue's, GameFlow's here), 0x13 and 0x14 (the console's).  [C code + capture
 ## reload_standard1.json, tests/test_round_reload.gd]
 func reload() -> bool:
@@ -1037,6 +1037,8 @@ func intro() -> void:
 				add_round_win(f, -1)
 	elif t == 1:
 		replay.start()                                    # FUN_001b1e50
+	elif t == Ai.FILE_FRAMES and ai != null:
+		ai.file_in()                                      # ... in (the loader's task FUN_00234df0)
 	var hold := vm.gs32(G_HOLD)
 	if m.has(MotionVM.g(G_INTRO_FLAG), 4):
 		if t == 3:
