@@ -22,6 +22,9 @@ the reads is marked `ok = false`.  Blocks are stored as hex.
     python3 -I tools/camera_capture.py eyes --pads tools/pad_scenarios.json:auto_break --out work/captures/eye_mesh1.json
         (the bout read without a pause: per frame the root's eye as the frame's last tasks find it, against the drawn eye they write; a
          spark mesh leaves the shaken one in the root, docs/05 3.2 "The shake")
+    python3 -I tools/camera_capture.py replay --out work/captures/camera_replay1.json   (right after the emulator)
+        (a Standard bout won by a K.O. on one point of life: from the fight's end over the K.O. replay, phase 4, whose cameras are the views 1
+         and 5, to phase 5's `REPLAY_AFTER` frames, as --director --vsync --settle, every frame; the replay's pad: `REPLAY_PADS`)
 """
 import argparse
 import json
@@ -46,7 +49,7 @@ SHAKE_EVERY, SHAKE_AMPLITUDES = 45, (0.09, 0.06, 0.12)   # --start-shakes
 VSYNCS = 0x399590                              # A10: the VSyncs since the boot
 F_BLOCKS = {'f0': (0x0, 0x20), 'f400': (0x400, 0x420), 'f1540': (0x1540, 0x1550), 'f2300': (0x2300, 0x2600),
             'f3b30': (0x3b30, 0x3b40), 'f3d60': (0x3d60, 0x3de0), 'f4370': (0x4370, 0x44a0), 'fb90': (0xb90, 0xb94),
-            'f22c0': (0x22c0, 0x22d0)}
+            'f22c0': (0x22c0, 0x22f0)}                       # the side, .., the pad words +0x22d8 / +0x22e8 / +0x22ec
 ARRAYS, ARRAY_STRIDE, ARRAY_BYTES = 0x54d0, 0x4000, 0x40 * 24   # the current matrix array (+0xb90), slots -1 .. 22
 G_BLOCKS = {'g3995': (0x399500, 0x3995c0), 'g419d': (0x419d00, 0x419e40), 'g41a6': (0x41a640, 0x41a680),
             'g425b': (0x425b50, 0x425b60), 'g425d': (0x425d80, 0x425dc0), 'g4659': (0x465fd0, 0x4662a0), 'g5239': (0x5239f0, 0x5239f8),
@@ -55,6 +58,11 @@ G_BLOCKS = {'g3995': (0x399500, 0x3995c0), 'g419d': (0x419d00, 0x419e40), 'g41a6
 CONTACT_CODES, MESH_CODE = 0x3bc4, 3                 # fighter: its 19 contact codes; the one whose sparks start a spark mesh
 PHASE_OFF = 0x28                                     # the g419d block's battle phase, then its timer
 STEP_DELAY = 0.003
+F_LIFE = 0x3a0c
+REPLAY_PHASE, REPLAY_AFTER, REPLAY_NONE = 4, 30, 120        # replay: the frames of phase 5 to keep, with a replay before it and without
+REPLAY_FIGHT, REPLAY_DELAY = 300, 0.006                     # ... the fight frames to record before the K.O.
+# the player's pad over phase 4's time: none (view 1), then the pad camera's turns, tilts and zooms, then none again
+REPLAY_PADS = ((60, 100, 0x400), (100, 130, 0x2000), (130, 160, 0x800), (160, 190, 0x1000), (190, 220, 0x200), (220, 250, 0x100))
 GAME_VTABLE, OTHER_BYTES = 0x4b3dc8, 0x140          # A10 GameCamera vtable; the other sub-cameras keep their head only
 SLOT_TABLE, SLOT_STRIDE, SLOT_OBJ, SLOT_REC = 0x1d94, 0x340, 0x30, 0x18   # director slots: object +0x30, its record pointer +0x18
 THROW_SLOT, THROW_TYPE = 3, 12                      # --throw: the director's throw camera (slot 3 of type 12) is on
@@ -67,7 +75,7 @@ def u32(b, o=0):
 
 def capture(pine, build, frames, timeout, only_game=False, director=False, throw=False, hook=None, keep_all=False, vsync=False,
             delay=STEP_DELAY, settle=False):
-    """The frames of the capture; `hook(rec)` (optional) sees each kept record once it is stored, `keep_all` keeps the frames of a
+    """The frames of the capture; `hook(rec)` (optional) sees each kept record once it is stored and ends the capture by True, `keep_all` keeps the frames of a
     director capture where no other sub-camera has weight yet (tools/ending_capture.py), `vsync` steps on the VSync count,
     `settle` reads what the cameras step on twice (`ok` only without a change)."""
     sh = A10_SHIFT[build]
@@ -169,8 +177,8 @@ def capture(pine, build, frames, timeout, only_game=False, director=False, throw
         if 'cam' in r3:
             rec['cam'] = r3['cam'].hex()
         out.append(rec)
-        if hook:
-            hook(rec)
+        if hook and hook(rec):
+            break
     return out
 
 
@@ -253,6 +261,57 @@ def eyes(pine, build, scenario, timeout):
     return eye_rows(reads)
 
 
+def save(frames: list[dict[str, Any]], out: str) -> int:
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    with open(out, 'w') as f:
+        json.dump(frames, f)
+    print('%d frames, %d ok -> %s' % (len(frames), sum(o['ok'] for o in frames), out), file=sys.stderr)
+    return 0
+
+
+def replay_hook(pad, before: int = 0):
+    """`capture`'s hook of a K.O. replay: plays `REPLAY_PADS` (`pad(bits)` writes the player's pad) on phase 4's time and ends the
+    capture `REPLAY_AFTER` frames into phase 5; `before`: frames of a phase 5 without a replay that end it too."""
+    seen = []
+
+    def hook(rec) -> bool:
+        phase, timer = struct.unpack_from('<ii', bytes.fromhex(rec['g419d']), PHASE_OFF)
+        if phase == REPLAY_PHASE:
+            seen.append(timer)
+            pad(next((bits for lo, hi, bits in REPLAY_PADS if lo <= timer < hi), 0))
+        return phase == REPLAY_PHASE + 1 and timer >= (REPLAY_AFTER if seen else before)
+    return hook
+
+
+def replay(pine, build: str, timeout: float) -> list[dict[str, Any]]:
+    """The K.O. replay of a Standard run's first round, which the player wins on the opponent's last point of life."""
+    import legend_capture as L
+    from results_capture import Driver
+    d = Driver(pine)
+    d.start()
+    life = FIGHTERS[1] + A10_SHIFT[build] + F_LIFE
+    words = G_BLOCKS['g419d'][0] + A10_SHIFT[build]
+    t0, polls = time.time(), 0
+    while time.time() - t0 < timeout:
+        b = Batch()
+        b.add('profile', words + 2, 2)
+        b.add('phase', words + PHASE_OFF, 8)
+        b.add('life', life, 4)
+        r = b.run(pine)
+        phase, timer = struct.unpack('<ii', r['phase'])
+        fight = struct.unpack('<h', r['profile'])[0] == 1 and phase == 2
+        if struct.unpack('<h', r['profile'])[0] == 1 and phase in (3, REPLAY_PHASE):
+            break
+        if fight and timer > REPLAY_FIGHT and struct.unpack('<f', r['life'])[0] > 1.0:
+            pine.write32(life, struct.unpack('<I', struct.pack('<f', 1.0))[0])
+        polls += 1
+        d.pad(L.PAD_A | L.PAD_RIGHT if fight and polls % 6 < 3 else 0)
+        d.free()
+    d.pad(0)
+    return capture(pine, build, 1 << 30, timeout, director=True, keep_all=True, vsync=True, delay=REPLAY_DELAY, settle=True,
+                   hook=replay_hook(d.pad, REPLAY_NONE))
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -270,12 +329,23 @@ def main(argv):
     c.add_argument('--pads', metavar='FILE:NAME', help="capture that scenario's scripted bout (tools/pad_script.py), every frame")
     c.add_argument('--start-shakes', type=int, choices=(0, 1, 2), metavar='AXIS',
                    help='write a camera shake (0 across, 1 up, 2 along the view) into the state every %d frames' % SHAKE_EVERY)
+    k = sub.add_parser('replay', help='the K.O. replay of a Standard bout')
+    k.add_argument('--timeout', type=float, default=400.0)
+    k.add_argument('--build', default='B03', choices=['B03'])
+    k.add_argument('--out', required=True)
     e = sub.add_parser('eyes', help="the root's eye against the drawn one, once a frame of a scripted bout")
     e.add_argument('--pads', metavar='FILE:NAME', required=True)
     e.add_argument('--timeout', type=float, default=600.0)
     e.add_argument('--build', default='B03', choices=sorted(A10_SHIFT))
     e.add_argument('--out', required=True)
     a = ap.parse_args(argv[1:])
+    if a.cmd == 'replay':
+        from intro_capture import connect
+        pine = connect()
+        if pine is None:
+            print('no PINE', file=sys.stderr)
+            return 1
+        return save(replay(pine, a.build, a.timeout), a.out)
     pine = Pine()
     if a.cmd == 'eyes':
         import motion_capture as M
@@ -304,11 +374,7 @@ def main(argv):
     else:
         frames = capture(pine, a.build, a.frames, a.timeout, a.only_game, a.director or a.throw, a.throw, vsync=a.vsync,
                          delay=a.delay, settle=a.settle, hook=None if a.start_shakes is None else shake_hook(pine, a.build, a.start_shakes))
-    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-    with open(a.out, 'w') as f:
-        json.dump(frames, f)
-    print('%d frames, %d ok -> %s' % (len(frames), sum(o['ok'] for o in frames), a.out), file=sys.stderr)
-    return 0
+    return save(frames, a.out)
 
 
 if __name__ == '__main__':

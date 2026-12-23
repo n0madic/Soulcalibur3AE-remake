@@ -1921,13 +1921,13 @@ const RC_DIST_MIN := 2.0
 const RC_DIST_MAX := 3.19999981
 const RC_TURN_STEP := 0.0033333332        # the directions: the yaw speed +0x190 and the pitch speed +0x180 (+-1/300, at most
 const RC_TURN_CAP := 0.00533333328        # 0.00533)
-const RC_PITCH_MIN := 0.0249999985        # the pitch stops at 0.025 (down) and 0.12 (up)
-const RC_PITCH_MAX := 0.119999997
+const RC_PITCH_MIN := 0.0249999985        # the pitch stops at 0.025 (down) and 0.12 (up): set to and compared with as float32
+const RC_PITCH_MAX := 0.119999997         # (regression: compared as doubles the pitch rocked by 1/300 at either stop)
 
 
 ## Phase 4's frame 0 (B03 0x1ac4d0 ..): the throw camera over (FUN_0021ddc8); view 1, the battle's type-6 GameCamera (the
 ## battle's camera set-up FUN_0021fc78 cases 0 / 1, B03 0x21fd14: FUN_00227240(root, 1, type 6), vtable 0x4b36d8, the GameCamera's
-## but for the update's entry; checked live, `work/captures/replay_live3.json`), alone with weight 1 and reset (FUN_00226b80: its
+## but for the update's entry; checked live, `replay_live3.json`, and step by step, `work/captures/camera_replay1.json`), alone with weight 1 and reset (FUN_00226b80: its
 ## vtable +0xdc, FUN_00228810 = BoutCamera.reset; the fader +0x7c 1, the root +100 0); in the director's bout mode 4 it is turned
 ## on the `winner`'s side (FUN_0021f968 -> FUN_00228ab8: +0x278 side + 1, +0x27c the old one; FUN_0021fa48: +0x284 1;
 ## FUN_0021f7b0(1): view 1 weight 1, view 0 0; its target then sits three quarters of the way from the winner to the loser with
@@ -2217,7 +2217,7 @@ func replay_control(cam: int, pad: int) -> void:
 		m.wf(cam + 0x190, 0.0)
 	var pitch := m.f32(cam + 0x40)
 	if pad & FighterMotion.PAD_DOWN:
-		if pitch > RC_PITCH_MIN:
+		if pitch > f(RC_PITCH_MIN):
 			m.wf(cam + 0x180, maxf(f(minf(m.f32(cam + 0x180), 0.0) - RC_TURN_STEP), -RC_TURN_CAP))
 			return
 		m.wf(cam + 0x40, RC_PITCH_MIN)
@@ -2225,7 +2225,7 @@ func replay_control(cam: int, pad: int) -> void:
 		if eye_y >= RC_TOP or pad & FighterMotion.PAD_UP == 0:
 			m.wf(cam + 0x180, 0.0)
 			return
-		if pitch < RC_PITCH_MAX:
+		if pitch < f(RC_PITCH_MAX):
 			m.wf(cam + 0x180, minf(f(maxf(m.f32(cam + 0x180), 0.0) + RC_TURN_STEP), RC_TURN_CAP))
 			return
 		m.wf(cam + 0x40, RC_PITCH_MAX)

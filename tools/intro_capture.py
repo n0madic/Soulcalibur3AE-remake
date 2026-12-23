@@ -8,6 +8,7 @@ fight phase 2 has run `--fight` frames.  docs/05 3
 "great" camera from every round's phase 1 in a player's bout.
 
     python3 -I tools/intro_capture.py capture --out work/captures/intro_standard1.json [--boot 30] [--fight 90]
+        [--attract]   (the attract's next bout instead of a Standard run's first)
     python3 -I tools/intro_capture.py summary work/captures/intro_standard1.json   (runs of profile, phase, mode and weights)
 
 Start it right after the emulator (the boot wait keeps free play on).  Checked by remake/tests/test_throw_camera.gd
@@ -36,6 +37,8 @@ FRAMES = 0x398f88
 VIEWS = 0x445820 + SH
 DIRECTOR = 0x445808 + SH
 SUBCAMS = 8
+LOAD_TASK = 0x429ff4           # the battle load's task: its state word, its kind (docs/03 2.4.1 "The battle load")
+STAGE_READY = 0x41969c         # the stage's ready count
 VIEWS_ROOT = 0x10              # the views object's root (its sub-camera table at +0xf8)
 SUBCAM_TABLE = 0xf8
 WEIGHT = 0x8c
@@ -69,13 +72,16 @@ def sample(pine, last):
     b.add('g', G, 0x30)
     b.add('dir', DIRECTOR, 4)
     b.add('views', VIEWS, 0x20)
+    b.add('load', LOAD_TASK, 8)
+    b.add('stage', STAGE_READY, 4)
     r = b.run(pine)
     fr = u32(r['f'])
     if fr == last:
         return None
     g = r['g']
     rec = {'frame': fr, 'profile': struct.unpack_from('<h', g, 2)[0], 'mode': struct.unpack_from('<h', g, 0x1e)[0],
-           'phase': s32(g, 0x28), 'time': s32(g, 0x2c), 'director': s32(r['dir']), 'subs': []}
+           'phase': s32(g, 0x28), 'time': s32(g, 0x2c), 'director': s32(r['dir']), 'subs': [],
+           'load': [s32(g, 4), s32(r['load']), s32(r['load'], 4), s32(r['stage'])]}
     root = u32(r['views'], VIEWS_ROOT)
     if not _ptr(root):
         return rec
@@ -109,7 +115,8 @@ def sample(pine, last):
 
 
 def record(pine, fight, timeout):
-    """Every frame from the battle load (profile 2) until the fight phase 2's time passes `fight`."""
+    """Every frame from the battle load (profile 2) until the fight phase 2's time passes `fight`.  `load` of a frame: the load's
+    counter, its task's state word and kind, the stage's ready count (docs/03 2.4.1 "The battle load")."""
     out, last, seen_load, t0 = [], None, False, time.time()
     while time.time() - t0 < timeout:
         s = sample(pine, last)
@@ -207,6 +214,7 @@ def main(argv):
     c.add_argument('--boot', type=float, default=30.0, help='seconds to wait for the boot (0: already at the title)')
     c.add_argument('--fight', type=int, default=90, help='fight-phase frames to keep')
     c.add_argument('--timeout', type=float, default=240.0)
+    c.add_argument('--attract', action='store_true', help='the next attract bout, no pad')
     m = sub.add_parser('summary')
     m.add_argument('file')
     a = ap.parse_args(argv[1:])
@@ -219,7 +227,8 @@ def main(argv):
     if p is None:
         log.error('no PINE')
         return 1
-    Driver(p).standard(a.boot)
+    if not a.attract:
+        Driver(p).standard(a.boot)
     out = record(p, a.fight, a.timeout)
     p.close()
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)

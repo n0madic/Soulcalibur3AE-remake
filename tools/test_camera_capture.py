@@ -47,6 +47,28 @@ class PokeHook(unittest.TestCase):
         self.assertEqual(poked, [(2, 7)])                                                      # the bout's phase and its timer
 
 
+class ReplayHook(unittest.TestCase):
+    @staticmethod
+    def frame(phase, timer):
+        return {'g419d': (bytes(C.PHASE_OFF) + struct.pack('<ii', phase, timer)).hex()}
+
+    def test_the_replays_pads_and_its_end(self):
+        pads = []
+        hook = C.replay_hook(pads.append, 90)
+        first, last, bits = C.REPLAY_PADS[0]
+        for timer in (0, first - 1, first, last - 1):
+            self.assertFalse(hook(self.frame(C.REPLAY_PHASE, timer)))
+        self.assertEqual(pads, [0, 0, bits, bits])
+        self.assertFalse(hook(self.frame(C.REPLAY_PHASE + 1, C.REPLAY_AFTER - 1)))
+        self.assertTrue(hook(self.frame(C.REPLAY_PHASE + 1, C.REPLAY_AFTER)))
+        self.assertEqual(len(pads), 4)                                                         # no pad after the replay
+
+    def test_a_round_without_a_replay_ends_later(self):
+        hook = C.replay_hook(lambda bits: None, 90)
+        self.assertFalse(hook(self.frame(C.REPLAY_PHASE + 1, C.REPLAY_AFTER)))
+        self.assertTrue(hook(self.frame(C.REPLAY_PHASE + 1, 90)))
+
+
 class EyeRows(unittest.TestCase):
     @staticmethod
     def read(timer, ctx, eye=0.0, codes=(b'', b'')):

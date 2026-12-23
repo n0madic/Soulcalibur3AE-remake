@@ -35,6 +35,7 @@ const SCREEN_HALF := 224.0
 ## this (634.15 for 617.68; every save state's projection, docs/05 3.1); the same pair as GsDepth.CONTEXT_ASPECT (+0x388 / +0x38c).
 const Y_FACTOR := 1.0266667
 const GS_PIXEL_SHIFT := Vector2(0.5, 0.5)   # set_gs_fov: the GS's pixel points against Godot's pixel centres, in game pixels
+const VIEW_0 := 0xf8                    # the root's pointer to view 0, the bout's GameCamera
 const KIND_SIDE := 6                    # +0x20 = 6: the "side" variant (+0x278 = 1 / 2)
 const EYE_RISE := 0.049999997           # FUN_00132b20's eye modes other than 1 / 2: the eye's height eases up by 0.05 a frame
 
@@ -172,14 +173,21 @@ static func left_first(a: Vector3, b: Vector3, eye: Vector3) -> bool:
 	return not ((a.x - b.x) * (eye.z - b.z) - (a.z - b.z) * (eye.x - b.x) > 0.0)
 
 
-## FUN_00229090: which fighter is +0x2e8 (the left one seen from the camera root's eye).
+## FUN_00229090: which fighter is +0x2e8: the left one seen from the camera root's eye for the bout's own GameCamera, for another
+## kind (the K.O. replay's still camera) the one the bout's, view 0, has there [C capture: camera_replay1.json, the order turns with
+## view 0's five times in one replay].  Regression: the still camera kept P1 on the left, and stood on the other side of the
+## fighters for half the replay.
 func _order() -> void:
 	if m.s32(cam + 0x298) != 0:
 		m.w32(cam + 0x298, 0)
 		return
 	var left := true
-	if m.s32(cam + 0x20) == 0:
-		var root := m.u32(g(VIEWS_ROOT)) if m.has(g(VIEWS_ROOT), 4) else 0
+	var root := m.u32(g(VIEWS_ROOT)) if m.has(g(VIEWS_ROOT), 4) else 0
+	if m.s32(cam + 0x20) != 0:
+		var first := m.u32(root + VIEW_0) if root != 0 and m.has(root + VIEW_0, 4) else 0
+		if first != 0:
+			left = m.s8(m.u32(first + 0x2e8) + F_SIDE) == 0
+	else:
 		var ex := m.f32(root + 0x10) if root != 0 and m.has(root + 0x10, 12) else r(0x10)
 		var ez := m.f32(root + 0x18) if root != 0 and m.has(root + 0x18, 4) else r(0x18)
 		left = left_first(Vector3(_ff(P1, F_BODY), 0, _ff(P1, F_BODY + 8)), Vector3(_ff(P2, F_BODY), 0, _ff(P2, F_BODY + 8)),

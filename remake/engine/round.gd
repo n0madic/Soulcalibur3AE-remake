@@ -1464,7 +1464,7 @@ func ko_replay() -> void:
 		goal = 1.0 if replay_idle < REPLAY_IDLE else 0.0
 	else:
 		replay_idle = 0
-	replay_weight = EeMem.f(replay_weight + EeMem.f(EeMem.f(goal - replay_weight) * REPLAY_EASE))
+	replay_weight = StageAnim.fpu_add(replay_weight, StageAnim.chop(StageAnim.fpu_add(goal, -replay_weight) * EeMem.f(REPLAY_EASE)))
 	replay_text = t & REPLAY_TEXT != 0
 	var hold := vm.gs32(G_HOLD)
 	if vm.gs32(G_RESULT_LOCK) == 0:

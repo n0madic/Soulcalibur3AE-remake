@@ -23,7 +23,7 @@ class FakePine:
     """Answers batched READ64 requests from a sparse byte memory."""
 
     def __init__(self):
-        self.mem = bytearray(0x1000000)
+        self.mem = bytearray(0x2000000)      # the EE's 32 MiB
         self.calls = 0
 
     def put(self, addr, data):

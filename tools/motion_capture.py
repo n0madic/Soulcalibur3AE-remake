@@ -52,6 +52,14 @@ request +0x22a0 and the floor / pause words (A10 0x4e50f8 .. 0x4e5108), and per 
 `joint_layouts[frame['joints']]` (swing_capture.discover, run again when a weapon list head +0xbd4 moves; a failed walk is
 retried every JOINT_RETRY frames, its frames without `j`).
 
+A frame is read once its tick is over (`tick_done`: sc3_frame's idle wait or the VSync wait behind it), so no frame is torn; a
+capture taken so holds `whole`: true.
+
+`--exact` (B03, with --ai) adds the random generators' states each side's AI step started from (`rng1` / `rng2`: SNAP_RANGES of
+tools/pad_script.py, whose stub copies them on its way to the AI's dispatcher; `rng_ranges`), which no read between the ticks can
+tell: the idle wait draws them until the tick starts.  Like `--pads` it needs a fresh emulator: the stub goes in before the
+first bout.  A frame's `lost` holds those of the ticks before it that no read settled in (15 back at most).
+
 `--shake` adds the camera views object 0x445820 .. 0x4458f0 with its shake's state (05-rendering-audio-ui.md 3.2 "The shake").
 
 `--pads FILE:NAME[,NAME...]` (B03 only) runs scenarios of tools/pad_script.py, one attract bout each, into one capture (a set
@@ -138,6 +146,7 @@ SHAPE_CENTRES = 0x30                       # a sphere's world centre (+0x30, 16 
 F_KH11, F_PACKS = 0x4274, 0x427c          # motion table (KH11 chunk 0), clip pack per bank (id >> 12)
 VOLATILE = (0x54d0, 0x94d0, 0xd4d0)        # the matrix arrays change after the tick too (not part of the stability test)
 LOOSE = (0x399540, 0x3db600, 0x522600, LIBC_RAND)  # frame-rate / vsync counters and the random generators: other threads draw at any time
+TICK_WORDS = (0x39954c, 0x399590, 0x3db688)   # the frame state's word (its s8 at +1), the VSync counter, the idle wait's copy of it
 BANKS = 5
 MATCH = 0x400                             # bytes compared to identify a KH11 table / clip pack among the a5 files
 PAD_MARGIN = 240                          # frames captured past a scenario's longest script (the intro phase is ~120)
@@ -337,28 +346,61 @@ def view_state(pine, shift: int) -> str | None:
     return pack(r[0] + r[1] + r['eye']) if r['heads'] == heads else None
 
 
+def tick_words(b: Batch, shift: int) -> None:
+    """The words that tell a finished tick (`tick_done`), first in batch `b`: what it reads after them is that tick's."""
+    for a in TICK_WORDS:
+        b.add(('tick', a), a + shift, 4)
+
+
+def tick_done(r: dict[Any, bytes]) -> bool:
+    """Whether the tick was over when batch `r` began: sc3_frame waits for its frame time (its idle wait stored the VSync counter,
+    FUN_00155520) or for the VSync after it (the frame state below 0).  Regression: two equal reads alone let ticks through that
+    stood still between them, torn frames in the AI's captures (docs/07 1.7 "Frames read inside the tick")."""
+    state, vsync, idle = (r[('tick', a)] for a in TICK_WORDS)
+    return struct.unpack_from('<b', state, 1)[0] < 0 or idle == vsync
+
+
 def settle(pine, b: Batch, counter: int) -> dict[Any, bytes] | None:
-    """Reads batch `b` (its key 'c' = P1's counter) until two reads in a row agree with the counter still `counter`: that read,
-    or None when the next tick started first or SETTLE passed.  The second read always runs (regression: a first read slower
-    than SETTLE gave up without comparing)."""
+    """Reads batch `b` (its key 'c' = P1's counter, `tick_words` first) until the tick is over and two reads in a row agree with the
+    counter still `counter`: that read, or None when the next tick started first or SETTLE passed.  The second read always runs
+    (regression: a first read slower than SETTLE gave up without comparing)."""
     t0 = time.time()
     r1 = b.run(pine)
     while True:
         r2 = b.run(pine)
         if u32(r2['c'], 0) != counter:
             return None
-        if r2 == r1:
+        if tick_done(r1) and all(r1[k] == v for k, v in r2.items() if not isinstance(k, tuple) or k[0] != 'tick'):
             return r2
         if time.time() - t0 >= SETTLE:
             return None
         r1 = r2
 
 
+def snapshots(blocks: dict[int, bytes], counter: int) -> dict[str, str]:
+    """The `rng1` / `rng2` of the sides (0, 1) whose snapshot block holds tick `counter`."""
+    got = {k: P.snapshot(b, counter) for k, b in blocks.items()}
+    return {'rng%d' % (k + 1): pack(snap) for k, snap in got.items() if snap is not None}
+
+
+def lost_snapshots(pine: Any, kept: int, counter: int) -> dict[str, dict[str, str]]:
+    """The snapshots of the ticks between the last kept frame `kept` and `counter`, as far back as the stub's ring holds them
+    (a frame no read settled in still tells where its AI steps started): counter -> `rng1` / `rng2`."""
+    ticks = range(max(kept + 1, counter - P.SNAP_RING + 1), counter)
+    b = Batch()
+    for t in ticks:
+        for k in range(2):
+            b.add((t, k), P.snapshot_at(k, t), P.SNAP_HEAD + P.SNAP_WORDS)
+    got = b.run(pine) if ticks else {}
+    return {str(t): snaps for t in ticks if (snaps := snapshots({k: got[(t, k)] for k in range(2)}, t))}
+
+
 def capture(pine, build, frames, timeout, index, world=False, on_frame=None, ai_index: dict[str, int] | None = None,
-            joints=False, shake=False, actions: tuple[int, ...] = (), any_key=False) -> dict[str, Any]:
+            joints=False, shake=False, actions: tuple[int, ...] = (), any_key=False, exact=False) -> dict[str, Any]:
     """`on_frame(blocks)`: called with each kept frame's blocks {'p1', 'p2', 'g'} (tools/pad_script.py keeps the life scale);
     `ai_index` (a1_index): capture the AI state too (--ai); `joints`: the joint springs (--joints); `shake`: the
-    camera shake (--shake); `actions`: the AI's actions made common (--ai-actions), `any_key` under every situation (--ai-any-key)."""
+    camera shake (--shake); `actions`: the AI's actions made common (--ai-actions), `any_key` under every situation (--ai-any-key); `exact`: the generators at
+    each AI step (--exact)."""
     s = DATA_SHIFT[build]
     ai = ai_index is not None
     franges = fighter_ranges(world, ai, joints)
@@ -393,7 +435,7 @@ def capture(pine, build, frames, timeout, index, world=False, on_frame=None, ai_
             continue                                 # the walk took the frame's time
         time.sleep(STEP_DELAY)
         b = Batch()
-        b.add('c', p1 + F_COUNTER, 4)
+        tick_words(b, s)
         jaddrs = [a for side in jlays[jcur] for a in side] if joints and jcur is not None else []
         for a in jaddrs:
             b.add(('j', a), a, SW.JOINT_SIZE)
@@ -403,6 +445,10 @@ def capture(pine, build, frames, timeout, index, world=False, on_frame=None, ai_
                 (v if lo in VOLATILE else b).add((k, lo), f + lo, hi - lo)
         for lo, hi in granges:
             (v if lo in LOOSE else b).add(('g', lo), lo + s, hi - lo)
+        if exact:
+            for k in range(2):
+                b.add(('rng', k), P.snapshot_at(k, n1), P.SNAP_HEAD + P.SNAP_WORDS)
+        b.add('c', p1 + F_COUNTER, 4)                # last: the counter unmoved, all before it is one tick's
         r1 = settle(pine, b, n1)
         if r1 is None:
             unstable += 1
@@ -427,6 +473,9 @@ def capture(pine, build, frames, timeout, index, world=False, on_frame=None, ai_
         if on_frame:
             on_frame(blk)
         fr: dict[str, Any] = dict(counter=n1, set=len(sets) - 1, **{k: pack(v) for k, v in blk.items()})
+        if exact:
+            fr.update(snapshots({k: r1[('rng', k)] for k in range(2)}, n1))
+            fr['lost'] = lost_snapshots(pine, out[-1]['counter'] if out else n1, n1)
         if jaddrs:
             fr['joints'], fr['j'] = jcur, pack(b''.join(r1[('j', a)] for a in jaddrs))
         if world:
@@ -438,7 +487,8 @@ def capture(pine, build, frames, timeout, index, world=False, on_frame=None, ai_
                 fr['view'] = view
         out.append(fr)
     return dict(build=build, fighters=[p1, p2], fighter_ranges=franges, global_ranges=granges, data_shift=s,
-                tables=sets, unstable=unstable, missed=missed, frames=out,
+                tables=sets, unstable=unstable, missed=missed, frames=out, whole=True,
+                **(dict(rng_ranges=[list(r) for r in P.SNAP_RANGES]) if exact else {}),
                 **(dict(ai=dict(brain=BRAIN, brain_size=BRAIN_SIZE, index=AI_INDEX, libc_rand=LIBC_RAND)) if ai else {}),
                 **(dict(joint_layouts=jlays, joint_size=SW.JOINT_SIZE) if joints else {}))
 
@@ -591,7 +641,7 @@ def scripted_bout(pine, a, sc, index, a1=None):
                 print('poked at fight frame %d' % sc['poked'])
 
         frames = a.frames or sc.get('frames') or max(len(t) for t in sc['tables']) + PAD_MARGIN
-        cap = capture(pine, a.build, frames, a.timeout, index, a.world, keep_life, a1, a.joints, a.shake)
+        cap = capture(pine, a.build, frames, a.timeout, index, a.world, keep_life, a1, a.joints, a.shake, exact=a.exact)
         st = P.status(pine)
         cap['pads'] = [dict(scenario=sc['name'], sets=[0, len(cap['tables']) - 1], tables=sc['tables'], armed=armed, poked=sc.get('poked'), loaded=loaded,
                             slots=st['slots'], intact=st['installed'] and st['intact'] and P.check_tables(pine, sc))]
@@ -654,7 +704,7 @@ def training_capture(pine, a, index, a1) -> dict[str, Any]:
             d.free()
             n += 1
 
-        caps.append(capture(pine, a.build, frames, a.timeout, index, a.world, pads, a1))
+        caps.append(capture(pine, a.build, frames, a.timeout, index, a.world, pads, a1, exact=a.exact))
         d.pad(0)
         print('CPU %s: %d frames' % (name, len(caps[-1]['frames'])))
     return merge(caps)
@@ -746,6 +796,7 @@ def main(argv):
     c.add_argument('--ai-actions', type=lambda v: tuple(int(x, 0) for x in v.split(',')), default=(),
                    help='make these AI actions common in the loaded command files (needs --ai, B03)')
     c.add_argument('--ai-any-key', action='store_true', help='... under every situation key, not only those whose tables give them')
+    c.add_argument('--exact', action='store_true', help='also the random generators at each AI step (needs --ai, B03, a fresh emulator)')
     c.add_argument('--ability', action='store_true', help='write both fighters\' ability fields after every frame (B03)')
     c.add_argument('--standard', action='store_true', help='start a Standard run first (tools/results_capture.py) and capture its bouts')
     c.add_argument('--training', action='store_true', help='start a training bout and capture it CPU mode by CPU mode (needs --ai)')
@@ -763,6 +814,8 @@ def main(argv):
         ap.error('--ai-any-key goes with --ai-actions')
     if a.ai_actions and (not a.ai or a.build != 'B03' or a.pads or a.training):
         ap.error('--ai-actions runs on B03 with --ai, without --pads / --training')
+    if a.exact and (not a.ai or a.build != 'B03'):
+        ap.error('--exact runs on B03 with --ai')
     scs = P.load_scenarios(a.pads) if a.pads else []
     if scs and a.build != 'B03':
         ap.error('--pads patches the B03 code')
@@ -777,16 +830,18 @@ def main(argv):
         return a5_index(a.a5), (a1_index(a.a1) if a.ai else None)
 
     # the indexes take seconds: built before a run starts its first bout (with --pads once the scenarios are installed)
-    index, a1 = (None, None) if scs else indexes()
+    stub = bool(scs) or a.exact
+    index, a1 = (None, None) if stub else indexes()
     if a.standard or a.training:
         from legend_capture import connect
         pine = connect()
     else:
         pine = Pine()
     try:
-        if scs:
+        if stub:
             P.install(pine, a.timeout)               # before the a5 index (seconds): the first bout must not have run yet
             index, a1 = indexes()
+        if scs:
             cap = merge([scripted_bout(pine, a, sc, index, a1) for sc in scs])
         elif a.training:
             cap = training_capture(pine, a, index, a1)
@@ -808,7 +863,7 @@ def main(argv):
                     write_abilities(pine, ph == P.FIGHT_PHASE and phases[0] != ph)
                     phases[0] = ph
             cap = capture(pine, a.build, a.frames or DEFAULT_FRAMES, a.timeout, index, a.world, on_frame, a1, a.joints,
-                          shake=a.shake, actions=a.ai_actions, any_key=a.ai_any_key)
+                          shake=a.shake, actions=a.ai_actions, any_key=a.ai_any_key, exact=a.exact)
     finally:
         pine.close()
     save(cap, a.out)

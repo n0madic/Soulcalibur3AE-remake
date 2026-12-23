@@ -106,8 +106,11 @@ The **per-player data blocks** are 0x1e180 bytes at `0x3dd980` and `0x3fbb00` (p
 **B03 at run time** (three PCSX2x6 savestates: attract bout, menus, a game over) **[C values, L free]**: the arena base
 (`DAT_00422384`, B03 `0x421d84`) is `0x7d6800`, so the arena ends at `0x1e89000`. Other heap blocks follow up to about
 `0x1ef8000`. From there to the main stack's bottom (`0x1fbff00`) the RAM is zero in all three states except a few pages
-(`0x1f3a000`, `0x1f3e000-0x1f50000`, `0x1f5c000`, `0x1f64000`, `0x1f8e000`); the largest zero run is `0x1ef8000-0x1f3a000` (264 KiB). Nothing in the code is known to
-write there, so the remake's capture hooks use `0x1f00000..` after checking it with a canary at run time. PCSX2x6 saves 128 MiB
+(`0x1f3a000`, `0x1f3e000-0x1f50000`, `0x1f5c000`, `0x1f64000`, `0x1f8e000`); the largest zero run is `0x1ef8000-0x1f3a000` (264 KiB).
+That run is not free in every flow: a Standard and a training session with a capture hook at `0x1f05000` died on its overwritten
+code (2026-12-23) [C live; the writer is not known]. The hooks (`tools/pad_script.py`) use `0xd0000..0xf6000`, below the game's image at
+`0x100000`: `0xac000..0x100000` is zero in the 61 save states checked, and attract, Standard and training sessions ran with the hook
+there [C live]. PCSX2x6 saves 128 MiB
 of EE RAM; above 32 MiB it is zero except the last page (`0x7fff000`, GIF-like packets), so the game does not use it, but
 whether the emulator maps it for the EE is not checked.
 
@@ -512,7 +515,11 @@ intro flag off, both fighters shown, profile 1 with the counter at -1, phase 6 (
 phase 1.  In a frame the scene step runs before the task.  **Captured** (a Standard battle and an attract bout): the counter starts
 20 / 31 frames into the load and passes 0x47 and 0x5b, the word is 2 at the task's step 165 and 3 at 171 (camera slot 8's flag comes
 5 frames after the ready count goes 3 -> 5, which it does in the frame of the word 2: the stage loader runs after the loading
-task in a frame [C capture, both files; C live 2026-12-11]), phase 6 / 1 at the load's frame 172.  The stage's node-record tasks
+task in a frame [C capture, both files; C live 2026-12-11]), phase 6 / 1 at the load's frame 172.  Two later captures
+(`tools/intro_capture.py`: `intro_standard3.json`, `intro_attract1.json`, 2026-12-23; the counter from frame 16 / 51) hold every one of
+their 172 frames as the port runs them: the counter, the state word, the stage's ready count and the phase
+(`test_battle_load.gd`, `SC3_LOAD_CAPTURE`) [C capture].  A read inside the tick shows the phase time -1 and the counter one on (0 while a
+fighter is not ready): the step counts first and puts -1 back after [C code].  The stage's node-record tasks
 are born and run from step 165, the stage model is drawn (its transform stream run) from 171 (`formats/stage-geometry.md` 3.1
 "The stage's clocks in a battle load").  **The port** (`engine/battle_load.gd`, run by
 `RoundFlow.step`; the viewer starts a game-flow bout with it, but the attract's and a continue's) has its files in before the bout: the fighters are ready at
@@ -1260,7 +1267,8 @@ the frame's spare time: through an attract bout's load on 0324 and into its figh
 vsync, the states stepped with `GameRng` from one read to the next) 1500 .. 5000 Park-Miller, TT800 and taus88 draws a vsync,
 800 .. 2500 libc and MRG, and almost none on the frames the CPU is busy (0 .. 77 at the load's end). No game value drawn in a
 frame follows from the draws of the frames before; a replay needs the states read from the running game on the frame itself
-(the captures' LOOSE ranges, `SC3_FREE_AI_RNG`), and the port's draws are the game's in kind and order only.
+(`tools/motion_capture.py --exact`: a stub copies them at each side's AI step, and from them the port's computer players equal the game
+to the end of whole bouts, `07` 1.10 "The exact captures"), and the port's draws are the game's in kind and order only.
 
 **Who draws what** (A10 call sites of the generators, the remainders after a draw `divu` [C code, 2026-11-28]); the port draws
 every one from `GameRng`, the bout's one state (`BoutViewer.share_rng`) or the flow's (`GameFlow.rng`):

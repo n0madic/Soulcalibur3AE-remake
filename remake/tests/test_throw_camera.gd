@@ -270,6 +270,7 @@ func _replay_views() -> void:
 	for kv in [[BoutCamera.P1, -3.0], [BoutCamera.P2, 1.0]]:     # P1 (the winner) at x -3, P2 at x 1
 		m.wf(kv[0] + BoutCamera.F_BODY, kv[1])
 		m.wf(kv[0] + BoutCamera.F_CAM_POINT, kv[1])
+	BoutCamera.new(m, tc.d.view(0)).reset()
 	var cam := tc.replay_start(true, 0x180000, func() -> float: return 0.5, BoutCamera.P1)
 	var still := tc.d.view(ThrowCamera.STILL_VIEW)
 	check(still == 0x180000 and cam == tc.d.view(ThrowCamera.REPLAY_VIEW) and m.s32(still + 0x20) == BoutCamera.KIND_SIDE
@@ -284,6 +285,20 @@ func _replay_views() -> void:
 	var x := m.f32(still + 0x50)
 	check(absf(x - (-3.0 + 4.0 * 0.75)) < 1e-4, "view 1's target at 3/4 from the winner (x %f, midpoint -1)" % x)
 	check(m.f32(still + 0x14) >= 0.3, "view 1 keeps its eye above the GameCamera's floor (%f)" % m.f32(still + 0x14))
+	# view 1 has the bout's GameCamera's order of the fighters (regression: P1 always on the left, so with P2 there it stood on the
+	# other side; camera_replay1.json, five changes in a replay)
+	for left: int in [BoutCamera.P2, BoutCamera.P1]:
+		m.w32(tc.d.view(0) + 0x2e8, left)
+		tc.still_step()
+		check(m.u32(still + 0x2e8) == left and m.u32(still + 0x2ec) == BoutCamera.P1 + BoutCamera.P2 - left,
+				"view 1's order is view 0's (%x)" % m.u32(still + 0x2e8))
+	# at its stops the pitch stands (regression: it rocked by 1/300 a frame)
+	for stop: Array in [[0x3ccccccc, FighterMotion.PAD_DOWN], [0x3df5c28f, FighterMotion.PAD_UP]]:
+		m.w32(cam + 0x40, stop[0])
+		m.wf(cam + 0x180, 0.0)
+		m.wf(cam + 0x14, 1.0)
+		tc.replay_control(cam, stop[1])
+		check(m.f32(cam + 0x180) == 0.0 and m.u32(cam + 0x40) == stop[0], "the pitch stands at its stop %x" % stop[0])
 	var cpu := tc.replay_start(false, 0x180000, func() -> float: return 0.5, BoutCamera.P2)
 	check(m.s32(cpu + 0x148) == 0 and m.s32(tc.d.view(ThrowCamera.STILL_VIEW) + 0x278) == 2,
 			"the computer's win: view 5 without the pad, view 1 on side 1")

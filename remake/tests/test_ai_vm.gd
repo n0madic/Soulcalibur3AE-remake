@@ -46,7 +46,7 @@ const VBLANK := "vblank"                   # _full_diff's `drawn`: the tick's VS
 # DRAWN_SEARCH, or several at once (pairs up to 32 x 32 searched, or random offsets below 3000 around the one that gives the
 # game's new wait `+0x14f4`, the generators not needed then dropped: too slow to repeat here).  Standard's ticks draw 800 ..
 # 2900 words a generator around the AI's step; where several generators are listed, the offsets are one set that gives the
-# game's state, not the only one [L].  ai_cervantes 826: MT was seeded anew between the frames; the seed 823 is the one whose
+# game's state, not the only one: they are the idle wait's draws after the capture's read (docs/07 1.7).  ai_cervantes 826: MT was seeded anew between the frames; the seed 823 is the one whose
 # words frame 826 holds, 1885 draws on, and the AI's draw is its 1883rd; 1080 the same with the seed 701, 1485 draws on and
 # the 1482nd [C]; ai_rare2 972: frame 971's Park-Miller word was read after tick 972's draws (it is frame 972's, 3282 draws past
 # frame 970's), and the AI's draw is the 1700th from frame 970's word, `pm_state` [C]
@@ -82,30 +82,31 @@ const DRAWN_KNOWN := {"ai_attract3.json": {611: {"tt_int": 55}, 649: {"taus_int"
 		299: {"mt_int": 15, "taus_int": 1913}, 882: {"tt_int": 1, "taus_int": 2}, 883: {"mt_int": 6, "tt_int": 372},
 		972: {"pm_state": 1292753744, "pm_int": 1699}, 1170: {"tt_int": 15, "taus_int": 1}, 1171: {"tt_int": 229, "taus_int": 11},
 		1227: {"mt_int": 2, "tt_int": 5}}}
-# full-think frames read torn, per capture: ai_standard1 945 and 1126 were read inside the pick (the candidate list half
+# full-think frames read torn, per capture; those of the captures on disk are checked to be reads inside a tick (_inside_tick, docs/07
+# 1.7), what each holds follows from the words: ai_standard1 945 and 1126 were read inside the pick (the candidate list half
 # filtered, +0x80c 93 / 16 after FUN_00233f80 / FUN_00243140, 0 / 3 of its float draws made; frame 1127 holds the port's wait);
 # 1142 / 1143 the VM's words half written (frame 1142 read mid-tick, as in OFF_FLOORS); 5758 starts from frame 5757's taus88 words read torn (the third word one
 # step past the other two): from the consistent state it equals the game (taus word 407, pm 7); ai_training1 110 holds the pad
 # frame 111's step wrote, 367 .. 370 were read inside the tick (367: think's idle count moved but not the action's time, frame
-# 368 holds the new action the port starts; 369 / 370 from the VM's words so read) [L]
+# 368 holds the new action the port starts; 369 / 370 from the VM's words so read)
 # ai_training2 107 / 108, 195 / 196 and 207 / 208: frames read inside the tick (the action's time +0x1520 stands still, then
-# moves by 2; 107's idle count moved without it) [L]
+# moves by 2; 107's idle count moved without it)
 # ai_training3 115 / 116: 115 read inside the VM's first step (its text half written; behind 2009 TT800 draws all but the text
 # equals the game); 166 / 167: 166 read inside the tactic's start (its request word +0x15f0 and state +0x1548 are not yet those
-# of the pad 0x1040, which frame 167 holds without a press: the tick of 166 had written it) [L]
+# of the pad 0x1040, which frame 167 holds without a press: the tick of 166 had written it)
 # the scripted bouts of the special keys: frames read inside think or the update, the frame after each holding the rest
 # (ai_astaroth 183, 194, 196, 231, ai_nightmare 291, 514, 701, ai_cervantes 226, 262, 608, 913, 1052, ai_hwang 182, 248,
 # ai_xianghua 236): the action's time or its counters stand still and then move by 2, the VM's text is half written, or the
 # pad is not yet the request's (ai_nightmare 701, ai_hwang 248: all but the pad equals the game behind 17 TT800 draws);
-# ai_astaroth 196 equals the game but for the counters +0x1574 .. +0x157c behind pm 1, tt 1506 and taus 2 draws [L]
+# ai_astaroth 196 equals the game but for the counters +0x1574 .. +0x157c behind pm 1, tt 1506 and taus 2 draws
 # ai_rare1 277 / 278 (P1's VM text half written, P2's action time stands still, then moves by 2), 408 / 409 (the request +0x15f0
 # without its pad, the state +0x1548 not yet the one frame 409 holds), 1383 / 1384 (the counter +0x1594 not yet drawn: frame 1384
 # holds the port's 7 less one), 1429 / 1430 (frame 1430 holds the direction and state the port has a frame before), 1432 / 1433 (1432
-# read between two actions of one tick: the port goes on from its 0x41 to the 0x24 that frame 1433 names as the last one) [L]
+# read between two actions of one tick: the port goes on from its 0x41 to the 0x24 that frame 1433 names as the last one)
 # ai_ability3 279 / 280 (read inside the pick: the candidate list half filtered), 339 (the state +0x1524 and the pad not yet those of
-# frame 340), 430 / 431 (the action's time stands still, then moves by 2) [L]
+# frame 340), 430 / 431 (the action's time stands still, then moves by 2)
 # ai_rare2 1481 / 1482 (1481 read inside the VM's step: its text cleared, not yet written) and 3223 / 3224 (3223 read before the
-# update: the counter +0x157c stands still, then moves by 2) [L]
+# update: the counter +0x157c stands still, then moves by 2)
 const TORN_KNOWN := {"ai_standard1.json": [945, 1126, 1142, 1143, 5758], "ai_training1.json": [110, 367, 369, 370],
 		"ai_training2.json": [107, 108, 195, 196, 207, 208], "ai_training3.json": [115, 116, 166, 167],
 		"ai_astaroth.json": [183, 184, 194, 195, 196, 197, 231, 232], "ai_nightmare.json": [291, 292, 514, 515, 701, 702],
@@ -119,29 +120,31 @@ const FIGHT_PHASE := 2
 const SCRIPT_AI := 0xffff                  # pad_script.py's AI_PAD
 const DUMMY_AT := 0x50                      # the dummy object in a side object ...
 const DUMMY_POINTER := 0xc0                 # ... and the pointer to it
-# dummy frames off the game only in RANDOM GUARD's draw (D_DRAW), per capture: other code of the tick draws the same
-# generators first (thousands of draws a tick; the capture's generator block is read while it changes) [L]
+# dummy frames off the game only in RANDOM GUARD's draw (D_DRAW), per capture: the idle wait goes on drawing the generators after the
+# capture has read them (docs/07 1.7); none on an --exact capture
 const DRAW_FLOORS := {"ai_training1.json": 75, "ai_training2.json": 120, "ai_training3.json": 62}
 # steps off the game that neither a libc position nor think explains, per capture: ai_attract3 frame 2913 P1 (the side's last
-# pad and stamp equal, the fighter's pad words +0x22d8 / dc / e4 zero: cleared after the step, [H] by sc3_fighter_task_1st's input
-# gate as fighter flag 0 rises), ai_standard1 frame 1143 P2 (frame 1142 read mid-tick: its text "ATK:power=25003 yarare=45" is
+# pad and stamp equal, the fighter's pad words +0x22d8 / dc / e4 zero: read inside the next tick, whose sc3_fighter_task_1st had
+# cleared them, its input gate off), ai_standard1 frame 1143 P2 (frame 1142 read mid-tick: its text "ATK:power=25003 yarare=45" is
 # ATK's sprintf half written over ATB's), ai_training1 369 / 370 / 383 / 3479 (frames read inside the tick, as TORN_KNOWN's:
 # 382 / 3479 hold the action's time of the frame before), ai_training2 196 (read inside the tick as TORN_KNOWN's: the VM's
 # text half written), ai_attract4 44 / 47 / 50 (the frames before them were read before P2's AI step: the action's time stands
 # still, then moves by 2), ai_training3 116 (from frame 115's half-written words, TORN_KNOWN), ai_cervantes 608 / 1053 and
 # ai_nightmare 515 (the frames before them read inside the VM's step: its text half written), ai_rare1 277, 294, 1405, 1503 (both
 # sides) and 1524 (277 read inside P1's step; the frames before the others read before the step: the action's time stands still,
-# then moves by two steps), ai_rare2 191 (both sides), 200, 204 and 224 (as ai_rare1's others) and 1481 / 1482 (TORN_KNOWN's) [L]
+# then moves by two steps), ai_rare2 191 (both sides), 200, 204 and 224 (as ai_rare1's others) and 1481 / 1482 (TORN_KNOWN's)
 const OFF_FLOORS := {"ai_attract3.json": 1, "ai_standard1.json": 1, "ai_training1.json": 4, "ai_training2.json": 1,
 		"ai_attract4.json": 3, "ai_training3.json": 1, "ai_cervantes.json": 2, "ai_nightmare.json": 1, "ai_rare1.json": 6,
 		"ai_rare2.json": 7}
+const FRAME_STATE := 0x39954d              # A10 data, s8: 0xff / 0xfe once the tick is over, the VSync handler counts it to 0
+const IDLE_VSYNC := 0x3db688               # the VSync counter of the idle wait's last re-seeding (FUN_00155520)
 const LIBC_SEARCH := 4000                  # libc draws counted in a tick (other code draws ~600 .. 1300 a tick)
 # the brain words think writes before its key scan: the area values and distances, the event table, the tactic, the mood's
 # count, mood, limit, ratios, clock bounds, mean and deviation, the situation bits, the opponent's motion flags and words
 const THINK_WORDS := [0x18, 0x1c, 0x20, 0x24, 0x28, 0x160c, 0x1610, 0x1614, 0x1618, 0x161c, 0x1620, 0x1624, 0x1628, 0x162c, 0x1630, 0x1638, 0x163c, 0x16a0,
 		0x16c4, 0x171c, 0x1720, 0x1724]
 # think frames off the game, per capture: ai_rare1 1608 (frame 1607 read before think: over the polls 1606 .. 1609 the idle count
-# and the action's time move as far as the phase clock, 8, but by 2 where the clock moves by 3 and by 2 where it moves by 1); ai_rare2 200 and 224 the same (frames 199 and 223 read before think) [L]
+# and the action's time move as far as the phase clock, 8, but by 2 where the clock moves by 3 and by 2 where it moves by 1); ai_rare2 200 and 224 the same (frames 199 and 223 read before think)
 const THINK_FLOORS := {"ai_rare1.json": 1, "ai_rare2.json": 2}
 const MOOD_DRAWN := [0x28, 0x160c, 0x1618] # a new mood's drawn words: its tactic's event table, the tactic, the limit
 const TACTIC_SET := 0x16c4                 # the tactic updates FUN_00247cd0 / 7eb8 / 9c68, FUN_0024ae48 / bfa8 / cca0 / e4c8 set it too
@@ -660,21 +663,58 @@ func _step_mem(cap: Dictionary, prev: Array, cur: Array, tables: Array, files: D
 			if file.is_empty():
 				return null
 			m.add(int(c.addr), file)
-	m.w32(MotionVM.g(AiVm.VSYNC), _tick_vsync(cap, gprev, gb))
+	m.w32(MotionVM.g(AiVm.VSYNC), _tick_vsync(cap, gprev, gb) if prev.size() < 4 else gprev.decode_u32(_pos(cap.global_ranges, AiVm.VSYNC)))
 	if not m.has(AiBrain.FIGHTERS):
 		m.alloc(AiBrain.FIGHTERS, 8)
 	var ai := AiBrain.new(MotionVM.new(m))
 	ai.set_fighters(int(cap.fighters[0]), int(cap.fighters[1]))
 	var v := AiVm.new(ai)
 	# the generators as frame k left them: the AI draws before the rest of tick k + 1 (the capture holds their states after it)
-	var mp := EeMem.new()
-	gpos = 0
+	v.vm.rng.read_state(_globals_mem(cap, gprev))
+	return v
+
+
+## The captured globals `g` at their B03 addresses.
+static func _globals_mem(cap: Dictionary, g: PackedByteArray) -> EeMem:
+	var m := EeMem.new()
+	var gpos := 0
 	for r in cap.global_ranges:
 		var n := int(r[1]) - int(r[0])
-		mp.add(int(r[0]) + shift, gprev.slice(gpos, gpos + n))
+		m.add(int(r[0]) + int(cap.data_shift), g.slice(gpos, gpos + n))
 		gpos += n
-	v.vm.rng.read_state(mp)
-	return v
+	return m
+
+
+## Frame k (`prev`) as side k's AI step of the next tick found it, in a capture of motion_capture.py --exact: its globals with the
+## generators' states and the VSync counter of that step's own snapshot `snap` (`rng1` / `rng2` of frame k + 1, `rng_ranges` back
+## to back); a fourth element marks it.
+func _at_step(cap: Dictionary, prev: Array, snap: String) -> Array:
+	var words := _unz(snap)
+	var g: PackedByteArray = (prev[2] as PackedByteArray).duplicate()
+	var from := 0
+	for r in cap.rng_ranges:
+		var at := _pos(cap.global_ranges, int(r[0]) - int(cap.data_shift))
+		for o in range(0, int(r[1]) - int(r[0]), 4):
+			g.encode_u32(at + o, words.decode_u32(from + o))
+		from += int(r[1]) - int(r[0])
+	return [prev[0], prev[1], g, true]
+
+
+## Whether the globals `g` were read inside a tick: sc3_frame neither waited for its frame time (the idle wait FUN_00155520 stores
+## the VSync counter) nor for the VSync behind it (the frame state below 0).  tools/motion_capture.py keeps no such frame since
+## 2026-12-23 (`tick_done`).
+static func _inside_tick(cap: Dictionary, g: PackedByteArray) -> bool:
+	return (g.decode_s8(_pos(cap.global_ranges, FRAME_STATE)) >= 0
+			and g.decode_u32(_pos(cap.global_ranges, IDLE_VSYNC)) != g.decode_u32(_pos(cap.global_ranges, AiVm.VSYNC)))
+
+
+## The generators whose states differ.
+static func _rng_diff(port: GameRng, game: GameRng) -> PackedStringArray:
+	var out := PackedStringArray()
+	for w in ["libc", "mti", "mt", "pm", "tti", "tt", "taus", "mrg", "ai_turn", "ai_float_turn"]:
+		if port.get(w) != game.get(w):
+			out.append("generator %s off after the side before" % w)
+	return out
 
 
 ## The bytes of `size` at `a` where the two memories differ (offsets from `a`, by word).
@@ -858,9 +898,10 @@ func _tick_diff(cap: Dictionary, prev: Array, cur: Array, tables: Array, files: 
 ## frame k's brains, area copies, pad words and generators, against the game's frame k + 1.  The fighter task before the step
 ## decodes the pad word of frame k into the button words +0x22e8 / +0x22ec (FighterMotion's read_pad); the levels +0x884,
 ## +0x15fc and +0x1604 are the game's (the attract's schedule writes them outside think).  Per side {"skip": action} when an
-## action not ported ran, else {"diff", "action"}; {} when a file is missing.
+## action not ported ran, else {"diff", "action"}; {} when a file is missing.  `steps`: each side's frame k as its own step found it
+## (_at_step): the generators the first side leaves must be the ones the second starts from.
 func _full_diff(cap: Dictionary, prev: Array, cur: Array, tables: Array, files: Dictionary, a5: String,
-		sides: Array, drawn := {}) -> Dictionary:
+		sides: Array, drawn := {}, steps := []) -> Dictionary:
 	var v := _step_mem(cap, prev, cur, tables, files, a5)
 	if v == null:
 		return {}
@@ -892,6 +933,12 @@ func _full_diff(cap: Dictionary, prev: Array, cur: Array, tables: Array, files: 
 		var b := AiBrain.brain(k)
 		var f := int(cap.fighters[k])
 		var before := v.ai.unknown.duplicate()
+		var d := PackedStringArray()
+		if not steps.is_empty():
+			var own := GameRng.new()
+			own.read_state(_globals_mem(cap, steps[k][2]))
+			d = _rng_diff(v.vm.rng, own)
+			v.vm.rng.read_state(_globals_mem(cap, steps[k][2]))
 		t.step(f)
 		var skip := ""
 		for name in v.ai.unknown:
@@ -902,7 +949,6 @@ func _full_diff(cap: Dictionary, prev: Array, cur: Array, tables: Array, files: 
 			continue
 		var bat := _pos(cap.global_ranges, b - shift)
 		var now := BoutHarness.capture_fighter(cur[k], cap.fighter_ranges)
-		var d := PackedStringArray()
 		for o in range(0, AiBrain.BRAIN_SIZE, 4):
 			if v.m.u32(b + o) != gc.decode_u32(bat + o):
 				d.append("b+%x port %x game %x (was %x)" % [o, v.m.u32(b + o), gc.decode_u32(bat + o), gp.decode_u32(bat + o)])
@@ -1125,11 +1171,18 @@ func _capture(path: String) -> void:
 	var brain_at := _pos(cap.global_ranges, AiBrain.BRAINS - int(cap.data_shift))
 	var libc_at := _pos(cap.global_ranges, GameRng.AT_LIBC)
 	var shown := 0
+	var exact: bool = cap.has("rng_ranges")    # each AI step's own generators: nothing may be explained by other draws or a torn read
+	var unseen := 0                            # a thinking side without its snapshot
 	var prev := [_unz(frames[0].p1), _unz(frames[0].p2), _unz(frames[0].g)]
 	for i in range(1, frames.size()):
 		var a: Dictionary = frames[i - 1]
 		var z: Dictionary = frames[i]
 		var cur := [_unz(z.p1), _unz(z.p2), _unz(z.g)]
+		var torn := not exact and (_inside_tick(cap, prev[2]) or _inside_tick(cap, cur[2]))
+		var steps := [prev, prev]
+		for k in 2:
+			if exact and z.has("rng%d" % (k + 1)):
+				steps[k] = _at_step(cap, prev, z["rng%d" % (k + 1)])
 		# the training dummies' steps: any phase, with the status flag 0x1e; a mode change resets the dummy first
 		if int(z.counter) == int(a.counter) + 1 and int(z.set) == int(a.set):
 			for k in 2:
@@ -1139,7 +1192,7 @@ func _capture(path: String) -> void:
 				if not t in Ai.DUMMY_TYPES or cf.decode_u8(input_at) == 0:
 					continue
 				var change := pf.decode_u32(type_at) != t
-				var dd := _dummy_diff(cap, prev, cur, cap.tables[int(z.set)], files, a5, k, change)
+				var dd := _dummy_diff(cap, steps[k], cur, cap.tables[int(z.set)], files, a5, k, change)
 				if dd == PackedStringArray(["missing"]):
 					stats.missing += 1
 				elif dd == PackedStringArray(["idle"]):
@@ -1190,7 +1243,8 @@ func _capture(path: String) -> void:
 				thinks.seeded += 1
 				early[k] = false
 				continue
-			var both := _think_diff(cap, prev, cur, tables, files, a5, k)
+			unseen += int(exact and (steps[k] as Array).size() < 4)
+			var both := _think_diff(cap, steps[k], cur, tables, files, a5, k)
 			if both.is_empty():
 				thinks.missing += 1
 				continue
@@ -1202,12 +1256,14 @@ func _capture(path: String) -> void:
 			var gn := _unz(frames[i + 1].g) if follows and not d.is_empty() else PackedByteArray()
 			var cause := "" if d.is_empty() else _think_cause(gp, gc, gn, bat, d, early[k],
 					mode == AiThink.MODE_STANDARD or mode == AiThink.MODE_LEGEND)
+			if exact and cause != "tactic":
+				cause = ""
 			early[k] = cause == "early" and not early[k]
 			# words, key or action off that nothing else explains: behind other draws of one generator, or DRAWN_KNOWN's
 			var known: Dictionary = DRAWN_KNOWN.get(name, {}).get(i, {})
 			var equals := func(drawn: Dictionary) -> bool:
 				return _think_equal(_think_diff(cap, prev, cur, tables, files, a5, k, drawn))
-			if cause == "" and not _think_equal(both) and ((not known.is_empty() and equals.call(known)) or _drawn_by(equals) != ""):
+			if cause == "" and not exact and not _think_equal(both) and ((not known.is_empty() and equals.call(known)) or _drawn_by(equals) != ""):
 				thinks.behind += 1
 				checked.append(k)                       # the full step is checked behind the draws as well
 				continue
@@ -1231,6 +1287,7 @@ func _capture(path: String) -> void:
 				thinks[cause] += 1
 			else:
 				thinks.off += 1
+				check(torn, "%s frame %d P%d: think off the game on frames read whole" % [name, i, k + 1])
 				if think_shown < verbose:
 					think_shown += 1
 					print("%s frame %d P%d think: %s" % [name, i, k + 1, ", ".join(d.slice(0, 10))])
@@ -1248,7 +1305,7 @@ func _capture(path: String) -> void:
 		var whole := [false, false]                 # the side's full step gives the game's frame
 		if not thinking.is_empty() and checked == thinking:
 			var tables: Array = cap.tables[int(z.set)]
-			var res := _full_diff(cap, prev, cur, tables, files, a5, thinking)
+			var res := _full_diff(cap, steps[thinking[0]], cur, tables, files, a5, thinking, {}, steps if exact else [])
 			for k in res:
 				var r: Dictionary = res[k]
 				var late: bool = full_early[k]
@@ -1265,15 +1322,17 @@ func _capture(path: String) -> void:
 					full.equal += 1
 					whole[k] = true
 					continue
-				if i in TORN_KNOWN.get(name, []):
+				if not exact and i in TORN_KNOWN.get(name, []):
 					full.torn += 1
+					check(torn, "%s frame %d P%d: TORN_KNOWN, but read whole" % [name, i, k + 1])
 					continue
-				if _update_only(cap, prev, cur, k, r.diff, late):
+				if not exact and _update_only(cap, prev, cur, k, r.diff, late):
 					full.early += 1
 					full_early[k] = not late
+					check(torn, "%s frame %d P%d: read before the update, but whole" % [name, i, k + 1])
 					continue
 				# no pad stamp tells the tick's VSync: the capture may have read the counter in the tick's own vblank (_tick_vsync)
-				if (_pad_stamp(cap, prev[2], cur[2]) < 0
+				if (not exact and _pad_stamp(cap, prev[2], cur[2]) < 0
 						and _full_equal(_full_diff(cap, prev, cur, tables, files, a5, thinking, {VBLANK: 1}), k)):
 					full.vblank += 1
 					whole[k] = true
@@ -1281,7 +1340,7 @@ func _capture(path: String) -> void:
 				var draws: Dictionary = DRAWN_KNOWN.get(name, {}).get(i, {})
 				var known: Dictionary = {} if draws.is_empty() else _full_diff(cap, prev, cur, tables, files, a5, thinking, draws).get(k, {})
 				if ((known.has("diff") and (known.diff as PackedStringArray).is_empty())
-						or _drawn_by(func(more: Dictionary) -> bool:
+						or not exact and _drawn_by(func(more: Dictionary) -> bool:
 							return _full_equal(_full_diff(cap, prev, cur, tables, files, a5, thinking, more), k)) != ""):
 					full.drawn += 1
 					whole[k] = true
@@ -1326,14 +1385,14 @@ func _capture(path: String) -> void:
 				stats.missing += 1
 			else:
 				for k in sides:
-					var d := _step_diff(cap, prev, cur, tables, files, a5, want, k, -1)
+					var d := _step_diff(cap, steps[k], cur, tables, files, a5, want, k, -1)
 					stats.steps += 1
 					if d.is_empty():
 						stats.equal += 1
 						continue
 					# a RAND drew libc behind other code of the tick: the draw among the frame's own draws
 					var found := -1
-					if d[0] == "libc":
+					if d[0] == "libc" and not exact:
 						var total := _libc_draws(prev[2], cur[2], libc_at)
 						for n in range(1, total + 1):
 							if _step_diff(cap, prev, cur, tables, files, a5, want, k, n).is_empty():
@@ -1346,7 +1405,9 @@ func _capture(path: String) -> void:
 					var kind := "think_pad" if whole[k] else _think_kind(prev[2], cur[2], k, brain_at, want)
 					if kind != "":
 						stats[kind] += 1
-					elif shown < verbose:
+						continue
+					check(torn, "%s frame %d P%d: a step off the game on frames read whole" % [name, i, k + 1])
+					if shown < verbose:
 						shown += 1
 						print("%s frame %d P%d: %s" % [name, i, k + 1, ", ".join(d.slice(1, 11))])
 		prev = cur
@@ -1365,7 +1426,7 @@ func _capture(path: String) -> void:
 	print(("%s: think's key and action on %d of those frames, %d equal to the game, %d after an update the port skipped (6.6); "
 			+ "%d off") % [name, keyed.frames, keyed.equal, keyed.update, keyed.off])
 	print("%s: the ring-edge probes of %d frames, %d equal to the game" % [name, probes.frames, probes.equal])
-	check(probes.frames > 0 and probes.equal == probes.frames, "%s: %d of %d ring-edge probes off the game"
+	check((probes.frames > 0 or dummies.frames > 0) and probes.equal == probes.frames, "%s: %d of %d ring-edge probes off the game"
 			% [name, probes.frames - probes.equal, probes.frames])
 	var full_off: int = full.frames - full.equal - full.vblank - full.drawn - full.early - full.torn
 	print("%s: think with the ported tactics on %d frames, %d equal to the game (%d more with the VSync counter as captured), "
@@ -1384,6 +1445,9 @@ func _capture(path: String) -> void:
 		check(dummies.drawn <= int(DRAW_FLOORS.get(name, 0)), "%s: %d dummy frames off in the draw (floor %d)" % [name,
 				dummies.drawn, int(DRAW_FLOORS.get(name, 0))])
 	check(thinks.frames > 0, "%s: no think frame captured" % name)
+	if exact:
+		print("%s: every AI step from its own generators' states; %d thinking sides without them" % [name, unseen])
+		check(unseen == 0, "%s: %d thinking sides without their generators' snapshot" % [name, unseen])
 	check(thinks.off <= int(THINK_FLOORS.get(name, 0)), "%s: %d think frames off the game (floor %d)" % [name, thinks.off,
 			int(THINK_FLOORS.get(name, 0))])
 	check(keyed.frames > 0 and keyed.off == 0, "%s: %d of %d think frames with another key or action" % [name, keyed.off,

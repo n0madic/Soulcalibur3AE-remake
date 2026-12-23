@@ -771,10 +771,16 @@ func _phases() -> void:
 	check(r.skip_prompt_y() == RoundFlow.SKIP_PROMPT_Y_FROZEN, "the skip prompt lower")
 	var texts := 0
 	var weight := r.replay_weight
+	var bits := PackedInt64Array()
 	for k in 20:
 		b.step(PackedInt32Array([0, 0]), [])
 		b.world_step()
 		texts += int(r.replay_text)
+		bits.append(PackedFloat32Array([r.replay_weight]).to_byte_array().decode_u32(0))
+	# the game's words at its frames 5 .. 8 (camera_replay1.json; regression: rounded to the nearest, a last bit off)
+	var at := bits.find(0x3f1f7320)
+	check(at >= 0 and bits.slice(at, at + 4) == PackedInt64Array([0x3f1f7320, 0x3f2deea7, 0x3f3a3e0d, 0x3f44b4be]),
+			"the weight eases in the EE's arithmetic (%s)" % [Array(bits).slice(0, 8).map(func(x: int) -> String: return "%x" % x)])
 	check(texts > 0 and texts < 20, "REPLAY blinks (%d)" % texts)
 	check(r.replay_weight > weight and r.replay_weight < 1.0, "the replay camera eases in (%f)" % r.replay_weight)
 	b.step(PackedInt32Array([FighterMotion.PAD_K, 0]), [])

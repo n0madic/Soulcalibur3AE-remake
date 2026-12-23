@@ -12,6 +12,8 @@ extends SceneTree
 ## waiting stand) and FighterMotion.put (FUN_001e3818); the world flag DAT_00419d10 (RoundFlow.world_start / world_stop) through
 ## the load, phases 6 / 7 / 10 and outside the profile 1; the screen's fades in the arcade (ScreenFade on RoundFlow.screen: the
 ## load waits for the dim, FUN_001a7cc8's fade from black and the VS set-up's from the colour, docs/05 3.3).
+## With SC3_LOAD_CAPTURE (tools/intro_capture.py captures, comma-separated: a Standard run's first bout, an attract bout): the
+## task's state word, the counter, the stage's ready count and the phase after it, frame by frame.
 ## With assets/select_motions.glb (make import): the common KH11's VS poses of ids 36 / 21 (vs_load1.json's clips).
 
 const P1 := MotionVM.P1
@@ -39,6 +41,8 @@ func _initialize() -> void:
 	_vs_clips()
 	_put()
 	_world()
+	for path in OS.get_environment("SC3_LOAD_CAPTURE").split(",", false):
+		_capture(path)
 	# regression: the model-less fighters' motion starts read their absent KH11 table (EeMem: no region at 0x1000018)
 	check(EeMem.missing.is_empty(), "no read outside the memory regions: %s" % [EeMem.missing.keys().map(func(a): return "0x%x" % a)])
 	print("FAILED (%d)" % failures if failures else "OK")
@@ -217,6 +221,55 @@ func _timing() -> void:
 	check(s.m.s32(P1 + RoundFlow.F_SHOWN) == 1 and s.m.s32(P2 + RoundFlow.F_SHOWN) == 1, "shown from the first ready frame")
 	s.dispose()
 	b.dispose()
+
+
+## The load as the game ran it, beside the port's (its files are in before the bout, so its counter is the task's frame; in the
+## game it starts once both fighters are ready).  A read inside the tick finds the phase time -1 (sc3_battle_set_phase(0) of the
+## tick, not counted yet) and the counter one on: FUN_001a7e30 counts first and puts -1 back while a fighter is not ready.
+func _capture(path: String) -> void:
+	var frames: Array = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var first := -1
+	var after := -1
+	for i in frames.size():
+		if first < 0 and int(frames[i].profile) == 2 and int(frames[i].load[1]) == 1:
+			first = i
+		if first >= 0 and int(frames[i].profile) == 1:
+			after = i
+			break
+	check(first >= 0 and after > first, "%s: a load" % path.get_file())
+	if after < 0:
+		return
+	var human := int(frames[after].mode) != GameFlow.MODE_ATTRACT
+	var b := _pair(int(frames[after].mode), [human, false])
+	b.m.w8(MotionVM.g(RoundFlow.G_SPECIAL), 0 if human else GameFlow.KIND_ROTATION)
+	b.battle_load()
+	var rows := _run(b)
+	b.dispose()
+	var start := int(frames[after].frame) - LOAD_FRAMES          # the task's step 0
+	var seen := 0
+	var off := []
+	var counted := -1                                            # the frame of the counter's 0: behind its last -1
+	var inside := 0
+	for i in range(first, after):
+		if int(frames[i].load[0]) < 0:
+			counted = int(frames[i].frame) - start + 1
+	for i in range(first, after):
+		var fr: Dictionary = frames[i]
+		var n := int(fr.frame) - start
+		if n < 0 or int(fr.frame2) != int(fr.frame):
+			continue
+		seen += 1
+		var c := int(fr.load[0])
+		var mid := int(fr.time) == -1 and c >= 0
+		inside += int(mid)
+		if int(fr.load[1]) != int(rows[n][5]) or int(fr.phase) != int(rows[n][1]) or (int(fr.load[3]) == BattleLoad.STAGE_IN) != (int(rows[n][10]) == BattleLoad.STAGE_IN):
+			off.append([n, fr.load, fr.phase])
+		if c - int(mid) != maxi(n - counted, -1):
+			off.append([n, "counter", c])
+	print("%s: %d load frames (%d read inside the tick), the counter from the task's frame %d, off %s" % [path.get_file(), seen, inside,
+			counted, off.slice(0, 6)])
+	check(seen > 150 and off.is_empty(), "%s: the load's words equal the port's (%d of %d frames off)" % [path.get_file(), off.size(), seen])
+	check(int(rows[-1][1]) == int(frames[after].phase), "%s: phase %d after the load, the port's %d" % [path.get_file(), frames[after].phase, rows[-1][1]])
 
 
 ## FUN_001a7e30's flags: bVar7 (a player's bout, no lock) and bVar2 for the two sounds, bVar9 for the eyelids; the attract's kind

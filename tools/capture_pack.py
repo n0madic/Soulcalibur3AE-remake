@@ -28,7 +28,7 @@ log = logging.getLogger("capture_pack")
 
 MAGIC = b"SC3CAP1\0"
 SUFFIX = ".sc3cap"
-BLOBS = ("p1", "p2", "g", "j", "view")   # the frames' packed byte strings (motion_capture.pack)
+BLOBS = ("p1", "p2", "g", "j", "view", "rng1", "rng2")   # the frames' packed byte strings (motion_capture.pack)
 ZLIB_LEVEL = 6                      # motion_capture.pack's: the unpacked strings equal the captured ones
 HEAD = struct.Struct("<I")
 

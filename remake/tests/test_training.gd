@@ -3,7 +3,8 @@ extends SceneTree
 ## statistics block 0x4821b0, the task FUN_002fa430), its rules in remake/engine/round.gd (the carried clock, the time-up draw 0xc
 ## that ends the match, the human's record), remake/engine/bout.gd (set_match / set_training, the damage pool's hook, the run
 ## clocks of the boot) and the game flow's training game (GameFlow: its select, bout, challenge and resumption, RankTrai;
-## game/arcade.gd's results text).
+## game/arcade.gd's results text).  With SC3_TRAINING_CAPTURE (tools/motion_capture.py --ai --training, ai_exact3.json): the
+## computer's hit class in RANDOM GUARD, drawn between the human's combos alone.
 ##
 ##   godot --headless --path remake --script res://tests/test_training.gd
 
@@ -30,6 +31,10 @@ func _initialize() -> void:
 	_flow_bout()
 	_flow_challenge()
 	_flow_results()
+	if OS.get_environment("SC3_TRAINING_CAPTURE") != "":
+		_drawn_classes(OS.get_environment("SC3_TRAINING_CAPTURE"))
+	else:
+		print("capture check skipped (SC3_TRAINING_CAPTURE not set)")
 	BoutHarness.dispose_all()
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
@@ -39,6 +44,37 @@ func check(cond: bool, what: String) -> void:
 	if not cond:
 		failures += 1
 		print("FAIL: ", what)
+
+
+## FUN_002f9bf0 in the game (docs/07 1.14): the task TRAINI draws the computer's class (6 or none) at a tick's head while the
+## human's combo damage (its +0x60) is 0, so the class +0x3a64 of a tick inside a combo is never 6, and half the others' are.  The
+## damage of the combo is followed as Training does: from a tick with damage on, until a tick whose head finds the combo over.
+func _drawn_classes(path: String) -> void:
+	var cap: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var seen := {false: 0, true: 0}                  # in a combo -> ticks
+	var six := {false: 0, true: 0}                   # ... of them with class 6
+	var combo := true                                # not known yet: from the first tick whose head finds no combo on
+	var known := false
+	var last := {}
+	for fr: Dictionary in cap.frames:
+		var m := BoutHarness.frame_mem(cap, fr)
+		if m.s32(P2 + AiBrain.F_TYPE) != AiBrain.DUMMY_GUARD:
+			last = {}
+			continue
+		if last.is_empty() or int(fr.counter) != int(last.counter) + 1:
+			known = false
+		elif known:
+			seen[combo] += 1
+			six[combo] += int(m.s32(P2 + 0x3a64) == 6)
+		if not last.is_empty() and not BattleStats.combo_running(last.vm, P1):
+			combo = false
+			known = true
+		combo = combo or m.s32(P1 + BattleStats.DAMAGE_KIND) == BattleStats.KIND_FIGHT   # not a K.O.'d body's: it takes none
+		last = {"counter": fr.counter, "vm": MotionVM.new(m)}
+	print("%s: RANDOM GUARD's class 6 on %d of %d ticks between combos, %d of %d inside one" % [path.get_file(), six[false],
+			seen[false], six[true], seen[true]])
+	check(seen[true] > 50 and six[true] == 0, "no class is drawn while the combo goes on")
+	check(absf(float(six[false]) / maxi(seen[false], 1) - 0.5) < 0.1, "and one of two between them")
 
 
 ## Both fighters' slots and opponents on a bare Bout.

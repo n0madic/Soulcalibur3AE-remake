@@ -544,10 +544,24 @@ Findings:
 * **The capture reads VSync late.** It reads the counter 0 or 1 vblank after the tick: always 1 in the attract capture, mostly 0 in
   the Standard one. The tick's value is the stamp a side wrote in it.
 * **Off in the attract, frame 2913 P1.** The side's last pad and stamp equal the port's, but the fighter's `+0x22d8 / +0x22dc` are 0.
-  Something cleared them after the step. [H]: `sc3_fighter_task_1st`, which clears `+0x22dc / +0x22d8 / +0x22e4` when the control type
-  is below 2 or its input gate is off, since fighter flag 0 rises on that frame.
+  The frame was read inside the next tick: `sc3_fighter_task_1st` clears `+0x22dc / +0x22d8 / +0x22e4` when its input gate is off, and
+  the counter `+0x4388` that names the frame moves only in `sc3_fighter_task_2nd_hitreact` behind it [C code]; flag 0 rises there too.
 * **Off in the Standard bout, frame 1143 P2.** Frame 1142 was read mid-tick. Its text `ATK:power=25003 yarare=45` is ATK's `sprintf`
   half written over ATB's, so the capture's settle reads (two equal reads) can keep a torn frame.
+
+**Frames read inside the tick** [C code and data, 2026-12-23]. sc3_frame waits for its frame time (`FUN_00155520`, whose first call
+after a vsync stores the vsync counter `0x399590` [B03 `0x398f90`] into `0x3db688` [`0x3db088`]) and then for the vsync (frame state
+`0x39954d` 0xff / 0xfe). So a read lies inside a tick when that state is 0 or more and the two counters differ. On the eleven older
+captures of `--ai` on disk every frame that this section and 1.10 call torn, or read before the update, is such a read or follows one
+(`test_ai_vm.gd` checks each).
+`tools/motion_capture.py` waits for the end of the tick since (`tick_done`; its captures hold `whole`: true), and none of its frames
+is torn. The frames of an older capture that the tests name (`TORN_KNOWN`, `OFF_FLOORS`, `THINK_FLOORS`) stay as they were read.
+
+**The generators at the AI's step** [C code; C capture, 2026-12-23]. The same waiting loop draws the generators thousands of times
+until the frame's time is up (`03` 4.1 "Between frames"), so no read between two ticks tells the states a tick starts from. With
+`--exact` the tool's stub on the AI's call (`09` 9.3) copies them, `sc3_ai_rand`'s two indices and the vsync counter just before each
+side's step, for the last 16 ticks (`rng1` / `rng2` of a frame, `lost` for the ticks no read settled in). From those states every
+step of three captures equals the game, without one draw left to explain (1.10 "The exact captures").
 
 ### 1.8 Think in B03 (`sc3_ai_think` 0x22dce0 and its helpers) **[C code, B03; checked on captures, 2026-11-25]**
 
@@ -695,8 +709,8 @@ Findings:
 * **Other code draws the AI's generators first on some ticks.** The generators move by ~600 .. 3000 draws a tick [C capture]. Two of
   the five new moods in the Standard bout drew the tick's first taus88 and MT values [C capture]; the other three drew later ones [L:
   at frame 3243 the first taus88 value of the tick that gives the limit is the 230th; their limits and tactics are a mood's draws and
-  their tables their tactics']. A free-running port meets this order of consumers (`08` 5.2).
-* **The Standard capture reads some frames mid-tick** [L]: frame 2054 holds P2's idle and mood counts unchanged (2055 shows both +2),
+  their tables their tactics']. The draws before them are the idle wait's of the frame before (1.7 "The generators at the AI's step").
+* **The Standard capture reads some frames mid-tick** (1.7 "Frames read inside the tick"): frame 2054 holds P2's idle and mood counts unchanged (2055 shows both +2),
   and the frames 884, 945 and 1126 hold an action whose time has not advanced (its update had not run). The frames after them
   start a new action with the idle count at 1. This matches 1.7's torn frame 1142 and the capture's VSync read in the tick's own
   vblank.
@@ -957,13 +971,27 @@ up to about 2900 (e.g. attract 611 TT800 + 55, 1039 Park-Miller + 1361 and TT800
 Park-Miller + 1458 and TT800 + 644; training 323 TT800 + 1902). Heavy ticks draw 800 .. 2900 words of every generator around the
 AI (effects) [C capture]. A new wait `+0x14f4` often fixes one of the offsets: cos(draw) x span + base gives the game's bits at
 a single draw of one generator. Where a frame needs several generators, the offsets found (a search of pairs, or random offsets
-around the wait's) are one set that gives the game's brain and pad words, not the only one [L]. Other code of the tick draws
-these generators too (the motion scripts, effects), in an order the port does not replay in a single step [L]. A frame read
+around the wait's) are one set that gives the game's brain and pad words, not the only one. The draws are those that sc3_frame's idle
+wait still made after the capture had read the states [C capture, "The exact captures" below]. A frame read
 between think's words and the update keeps frame k's action time `+0x1520` and still count `+0x1578`, and the next frame then
 holds two updates (counted apart). Torn reads [C capture]: Standard 945 and 1126 caught the brain inside the picker (the
 candidate list half filtered), 1142 / 1143 the VM's words half written, and 5758 starts from frame 5757's taus88 state read torn
 (its third word one step past the other two); training 110 holds the pad frame 111's step wrote, 367, 369 and 370 were read
-inside the tick [L].
+inside the tick (1.7).
+
+**The exact captures** [C capture, 2026-12-23]: three captures with the generators' states at each AI step (`--exact`, 1.7). Every step
+equals the game bit for bit, with no other draw, no torn frame and no late read:
+
+| Checked | `ai_exact4.json` (attract) | `ai_exact2.json` (Standard) | `ai_exact3.json` (training) |
+|---|---|---|---|
+| Think with the tactics: equal | 4901 of 4901 | 1494 of 1494 | 836 of 836 |
+| Command steps: equal (alone, or in the whole step) | 1152 of 1152 | 280 of 280 | 223 of 223 |
+| Dummies (STAND, RANDOM GUARD): equal, the guard's draw too | - | - | 1310 of 1310 |
+| Fight tick `FUN_00242978`: equal | 2459 of 2459 | 1521 of 1521 | 2519 of 2519 |
+| Ring probes: equal | 12 of 12 | 2 of 2 | 1 of 1 |
+
+Whole bouts too: with both sides driven by the port's computer players, each step from its captured states, a free run equals the
+game to its end, every pad, action, position and hit (`08` 5.1, phase 6).
 
 ### 1.11 The guard tactics (0x22, 0x24, 0x3a), 0x44, 0x45, the ring probes and the VU trigonometry **[C code, B03; checked on captures, 2026-11-26]**
 
@@ -1412,18 +1440,21 @@ sweeps (down + A); the computer's (id 0x23) switches between the control types 2
 280). The frames of the mode changes themselves are not in the capture.
 
 * The AI side (EASY / NORMAL / HARD) stepped on 1072 frames: of 210 command steps 203 equal, 2 only after libc draws first, 1 is
-  think's work and 4 differ on frames read inside the tick [L]; think equal on 1037 of 1040 frames, none off; the tactics equal on
+  think's work and 4 differ on frames read inside the tick (1.7); think equal on 1037 of 1040 frames, none off; the tactics equal on
   1012 of 1037, 21 behind other draws and 4 torn, none off (1.10); the fight tick's words equal on all 3134 frames; the 3 ring probes
   equal.
 * The dummies stepped on 1722 frames (STAND 713, RANDOM GUARD 1009): 1647 equal the port byte for byte (the side object's dummy part and
-  the pad words); 75 differ only in the guard's draw, because other code draws the same generators thousands of times in a tick and the
-  generator block was read while it changed [L]; none differs otherwise. The game's dummy pads were 0 (1242 frames) and G (480); down + G
-  came up in `ai_training3` (below); the combo condition of the task's draw is checked from the code only.
+  the pad words); 75 differ only in the guard's draw, because the idle wait draws the generators on after the capture has read them
+  (1.7; from the states at the step itself all 1310 dummy frames of `ai_exact3` are equal) [C capture]; none differs otherwise. The game's dummy pads were 0 (1242 frames) and G (480); down + G
+  came up in `ai_training3` (below).
+* **The combo condition** of the task's draw [C capture, 2026-12-23]: in `ai_exact3`'s RANDOM GUARD the computer's class `+0x3a64` is 6 on
+  489 of 947 ticks whose head finds no combo and on none of 268 inside one (`test_training.gd`, `SC3_TRAINING_CAPTURE`). A K.O.'d
+  body's hits (damage kind 0x400, `06` 12) do not count as a combo: the class is drawn on the tick after one.
 * A second training capture (`ai_training2.json`, 2026-11-26, 3700 frames, 8 unstable; taken for the statistics, `06` 12)
   [C capture]: think equals on 1057 of 1060 frames, the other 3 (452, 455, 3488), key and action too, with one generator moved
   on first (452 `tt_int` 1, 455 `pm_int` 1, 3488 `tt_int` 3); the tactics equal on 1024 of 1060, 30 behind other draws and 6
   on frames read inside the tick, none off otherwise; one command step differs (196); the dummies equal on 1531 of 1651 frames,
-  the other 120 only in the guard's draw.  The explanations are [L]: the frames 107 / 108, 195 / 196 and 207 / 208 were read
+  the other 120 only in the guard's draw.  The frames 107 / 108, 195 / 196 and 207 / 208 were read
   inside the tick (the action's time stands still, then moves by two); 192, 677, 707, 745 and 797 equal bit for bit with the
   generators moved on first (707 `tt_int` 591; the others with offsets below 3000 in two or three generators, one set that
   gives the game's state, found at random, not the only one).
@@ -1439,7 +1470,7 @@ sweeps (down + A); the computer's (id 0x23) switches between the control types 2
   | Ring probes: equal | 29 of 29 | 4 of 4 | 4 of 4 |
   | Input flag 0x1e (6.6): equal | 9962 of 9962 | 10902 of 10902 | 7374 of 7374 |
 
-  The four command steps off start from a frame read inside the tick (`ai_attract4` 43, 46 and 49, `ai_training3` 115) [L].
+  The four command steps off start from a frame read inside the tick (`ai_attract4` 43, 46 and 49, `ai_training3` 115; 1.7).
   `ai_attract4` adds the tactics 0x22, 0x27, 0x30, 0x31 and the attack tactic 0x41 (34 frames) to those a capture ran, `ai_training3`
   0x22, 0x25, 0x34, 0x35 and 0x45 in training. Its dummies (STAND 495, RANDOM GUARD 812 frames) are equal on 1245 frames, the other 62 off only
   in the guard's draw, and down + G (pad 0x1040) came up on 28 frames.
@@ -1456,7 +1487,7 @@ sweeps (down + A); the computer's (id 0x23) switches between the control types 2
   | `ai_hwang` (A+K) | 0x42 (104) | 124 / 1 / 0 of 125 | 992 / 9 / 0 / 3 / 0 of 1004 |
 
   The fight tick's words, the ring probes (39) and think's words before the key scan are equal on every frame but those read inside
-  the tick. The three command steps off follow a frame read inside the VM's step [L]. Two of `ai_cervantes`' frames (826, 1080) need
+  the tick. The three command steps off follow a frame read inside the VM's step (1.7). Two of `ai_cervantes`' frames (826, 1080) need
   MT19937 as sc3_frame's waiting loop **seeded it anew** between the frames (`03` 4.1), not moved on: the seeds 823 and 701, read from
   the words the frame itself holds, with the AI's draw the 1883rd of 1885 and the 1482nd of 1485 [C capture]: the AI draws among a
   tick's last.
@@ -1471,7 +1502,7 @@ sweeps (down + A); the computer's (id 0x23) switches between the control types 2
   | `ai_ability3` | 0xd (464), 0xe (216), 0x26 (139) | 761 / 2 / 0 of 763 | 4824 / 46 / 5 / 5 / 0 of 4880 |
   | `ai_rare2` (`--ai-any-key`) | 0xf (1843), 0x12 (797), 0x1b (1230), 0x1c (955), 0x28 (242), 0x2a (175), 0x2f (255), 0x3c (424) | 1624 / 10 / 7 of 1641 | 6193 / 209 / 4 / 4 / 0 of 6410 |
 
-  The 13 command steps and 3 think frames (one of `ai_rare1`, two of `ai_rare2`) off follow a frame read before or inside the AI's step [L]. The ring probes
+  The 13 command steps and 3 think frames (one of `ai_rare1`, two of `ai_rare2`) off follow a frame read before or inside the AI's step (1.7). The ring probes
   (47, 6 and 154) are equal, the fight tick too. `ai_rare2`'s frame 972 shows the limit of polling: frame 971's Park-Miller word had been
   read after tick 972's draws, and from frame 970's word the AI's draw is the 1700th [C capture].
 

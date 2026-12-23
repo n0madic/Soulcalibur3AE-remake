@@ -36,7 +36,7 @@ class Machine:
         for i in range(4):
             self.mem[a + i] = v >> 8 * i & 0xff
 
-    def run(self, pc, stop, limit=200):
+    def run(self, pc, stop, limit=8000):
         """Execute from pc until a jump leaves the region; -> the target (the delay slot ran)."""
         r, nxt = self.r, None
         for _ in range(limit):
@@ -146,8 +146,10 @@ class Assembler(unittest.TestCase):
         words = P.stub_words()
         self.assertEqual(P.STUB % P.PAGE, 0)
         self.assertLessEqual(P.TABLES + 2 * P.TABLE_SIZE, P.STUB)
-        self.assertLessEqual(P.STUB + 4 * len(words), P.REGION_SIZE)
-        self.assertEqual(P.REGION_SIZE - P.STUB, P.PAGE)
+        self.assertLessEqual(P.STUB + 4 * len(words), P.SNAPS)
+        self.assertEqual(P.SNAPS - P.STUB, P.PAGE)
+        self.assertLessEqual(P.SNAP_LIST + 8 * (len(P.SNAP_RANGES) + 1), P.TABLES)
+        self.assertLessEqual(P.SNAP_HEAD + P.SNAP_WORDS, P.SNAP_SIZE)
 
 
 class Stub(unittest.TestCase):
@@ -176,6 +178,49 @@ class Stub(unittest.TestCase):
         self.assertEqual(call(sc, slot=0)['where'], B['dispatcher'])
         r = call(sc, slot=1)
         self.assertEqual((r['where'], r['a2']), (B['set_pad'], 0x0800))
+
+
+class Snapshot(unittest.TestCase):
+    """The generators' states on the way to the AI's dispatcher."""
+    COUNTER = 0x1236
+
+    def run_stub(self, slot, sc=None, **kw):
+        mem = memory(sc or scenario(['1 AI']), slot=slot, **kw)
+        put = lambda a, data: mem.update({a + i: c for i, c in enumerate(data)})  # noqa: E731
+        put(FIGHTER + P.F_COUNTER, struct.pack('<I', self.COUNTER))
+        want = b''
+        for lo, hi in P.SNAP_RANGES:
+            data = bytes((lo + 7 * i) % 251 for i in range(hi - lo))
+            put(lo, data)
+            want += data
+        m = Machine(mem)
+        m.r[P.REGS['a0']], m.r[P.REGS['a1']], m.r[P.REGS['ra']] = HISTORY, FIGHTER, RETURN
+        kept = [m.r[P.REGS[n]] for n in ('a0', 'a1', 'ra', 'sp', 's0', 'gp')]
+        where = m.run(B['region'] + P.STUB, (B['dispatcher'], B['set_pad']))
+        self.assertEqual([m.r[P.REGS[n]] for n in ('a0', 'a1', 'ra', 'sp', 's0', 'gp')], kept)
+        at = P.snapshot_at(slot, self.COUNTER)
+        return where, bytes(m.mem.get(at + i, 0) for i in range(P.SNAP_SIZE)), want
+
+    def test_each_slots_states_at_its_call(self):
+        for slot in (0, 1):
+            where, block, want = self.run_stub(slot)
+            self.assertEqual(where, B['dispatcher'])
+            self.assertEqual(P.snapshot(block, self.COUNTER), want)
+            self.assertIsNone(P.snapshot(block, self.COUNTER + P.SNAP_RING))      # the ring's next round
+
+    def test_a_scripted_frame_leaves_none(self):
+        where, block, _ = self.run_stub(0, scenario(['1 6A']))
+        self.assertEqual(where, B['set_pad'])
+        self.assertFalse(any(block))
+
+    def test_a_snapshot_read_while_it_is_written_is_none(self):
+        _, block, _ = self.run_stub(0)
+        self.assertIsNone(P.snapshot(block[:4] + struct.pack('<I', self.COUNTER - 4) + block[8:], self.COUNTER))
+
+    def test_the_ring_stays_in_the_free_region(self):
+        spots = sorted(P.snapshot_at(k, n) for k in (0, 1) for n in range(P.SNAP_RING))
+        self.assertEqual(spots, [B['region'] + P.SNAPS + i * P.SNAP_SIZE for i in range(2 * P.SNAP_RING)])
+        self.assertEqual(spots[-1] + P.SNAP_SIZE, B['region'] + P.REGION_SIZE)
 
 
 class Scenarios(unittest.TestCase):
@@ -336,7 +381,9 @@ class Scenarios(unittest.TestCase):
         self.assertEqual(struct.unpack_from('<H', img, P.TABLES + P.TABLE_SIZE)[0], 0x0040)
         bare = P.image()
         self.assertEqual(bare[P.STUB:], img[P.STUB:])
-        self.assertFalse(any(bare[P.SLOT_HEAD:P.STUB]))
+        self.assertFalse(any(bare[P.SLOT_HEAD:P.SNAP_LIST]))
+        self.assertFalse(any(bare[P.TABLES:P.STUB]))
+        self.assertFalse(any(bare[P.SNAPS:]))
 
 
 class Summary(unittest.TestCase):

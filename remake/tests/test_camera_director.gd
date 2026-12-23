@@ -9,6 +9,8 @@ extends SceneTree
 ## the record camera, stepped as STEPS says, must give the next frame's state; the steps where a new shot begins (the free
 ## mode's random draw, mode 7's start) are counted apart (the game's generators are not aligned).  The fighters' screen sides +0x22c7
 ## (MotionVM.screen_order, FUN_0022c5b0) too, on every frame of the phases 2 and 3, from the frame before's view eye.
+## With SC3_REPLAY_CAPTURE (tools/camera_capture.py replay): the K.O. replay's views 1 and 5 (ThrowCamera.replay_start ..,
+## docs/06 2 "The K.O. replay"): their first state and every step.
 
 const TOL := 1e-4
 const SHOWCASE_SLOT := 3
@@ -27,6 +29,9 @@ const UNMODELLED_CAMERA_WORDS := [0x0, 0x130, 0x134, 0x138, 0x13c, 0x140, 0x1cc]
 const F_BLOCKS := {"f0": 0x0, "f400": 0x400, "f1540": 0x1540, "f2300": 0x2300, "f3b30": 0x3b30, "f3d60": 0x3d60, "f4370": 0x4370,
 		"fb90": 0xb90, "f22c0": 0x22c0}
 const G_BLOCKS := {"g3995": 0x399500, "g419d": 0x419d00, "g5237": 0x5237b0, "g41b3": 0x41b310}
+const REPLAY_BLOCKS := {"g41a6": 0x41a640, "g425b": 0x425b50, "g425d": 0x425d80, "g4659": 0x465fd0, "g5239": 0x5239f0}   # what a GameCamera reads too
+const REPLAY_PHASE := 4
+const REPLAY_FIELDS := {0: [0x10, 0x14, 0x18], ThrowCamera.STILL_VIEW: [0x10, 0x14, 0x18, 0x278, 0x27c, 0x284], ThrowCamera.REPLAY_VIEW: [0x10, 0x14, 0x18, 0x148, 0x180, 0x190, 0x1b0]}
 
 var failures := 0
 var mode7 := {requests = 0, requests_off = 0, starts = 0, starts_ok = 0, phases = {}}   # over all the captures
@@ -46,6 +51,10 @@ func _init() -> void:
 		check(victory_starts > 0, "the captures have victory starts")
 	else:
 		print("capture test skipped (set SC3_DIRECTOR_CAPTURE)")
+	if OS.get_environment("SC3_REPLAY_CAPTURE") != "":
+		_replay_capture(JSON.parse_string(FileAccess.get_file_as_string(OS.get_environment("SC3_REPLAY_CAPTURE"))))
+	else:
+		print("replay test skipped (set SC3_REPLAY_CAPTURE)")
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
 
@@ -489,6 +498,85 @@ func _record_capture(frames: Array) -> void:
 		rec_bad += int(not ok)
 	print("victory records: %d frames, %d differ" % [recs, rec_bad])
 	check(rec_bad == 0, "the captured record is the table's at table + 0x34 id (%d of %d differ)" % [rec_bad, recs])
+
+
+## The K.O. replay (phase 4): the views' first state on the captured winner (view 5's pitch, yaw and distance come from three
+## draws: held to their ranges), then every step of view 5 under the captured pad and of view 1 on the played-back fighters.
+func _replay_capture(frames: Array) -> void:
+	var views := [0, ThrowCamera.STILL_VIEW, ThrowCamera.REPLAY_VIEW]
+	var orders := {}                                  # the fighter on the left, by view 1
+	var pairs := 0
+	var good := 0
+	var started := false
+	var moved := {}                                   # pad speeds seen: turns, tilts, zooms
+	var eased := 0
+	for i in frames.size() - 1:
+		var a: Dictionary = frames[i]
+		var b: Dictionary = frames[i + 1]
+		var ga := (a.g419d as String).hex_decode()
+		var gb := (b.g419d as String).hex_decode()
+		var t := gb.decode_s32(RoundFlow.G_PHASE_TIME - 0x419d00)
+		if gb.decode_s32(RoundFlow.G_PHASE - 0x419d00) != REPLAY_PHASE or not b.ok or t < 1:   # (-1: before the set-up)
+			continue
+		var winner: int = [BoutCamera.P1, BoutCamera.P2][maxi(gb.decode_s8(RoundFlow.G_WINNER - 0x419d00), 0)]
+		var side := 0 if winner == BoutCamera.P1 else 1
+		var five := (b.sub[str(ThrowCamera.REPLAY_VIEW)] as String).hex_decode()
+		var one := (b.sub[str(ThrowCamera.STILL_VIEW)] as String).hex_decode()
+		if not started:
+			started = true
+			check(t <= 4, "the replay's first clean frame is its frame %d" % t)
+			check(one.decode_s32(0x278) == side + 1 and one.decode_float(0x284) == 1.0, "view 1 on the winner's side (%d, %f)" % [
+					one.decode_s32(0x278), one.decode_float(0x284)])
+			check(five.decode_float(0x60) >= 2.79 and five.decode_float(0x60) <= 3.81, "view 5's distance r + 2.8 (%f)" % five.decode_float(0x60))
+			check(five.decode_float(0x40) <= ThrowCamera.REPLAY_PITCH and five.decode_float(0x40) >= ThrowCamera.REPLAY_PITCH - ThrowCamera.REPLAY_PITCH_SPAN,
+					"view 5's pitch 0.111 - 0.153 r (%f)" % five.decode_float(0x40))
+		if not a.ok or ga.decode_s32(RoundFlow.G_PHASE - 0x419d00) != REPLAY_PHASE or int(b.v) != int(a.v) + 1 or t < 2:
+			continue
+		var was := (a.sub[str(ThrowCamera.REPLAY_VIEW)] as String).hex_decode().decode_float(0x8c)
+		var weight := five.decode_float(0x8c)
+		var to := [0.0, 1.0].map(func(goal: float) -> float:
+			return StageAnim.fpu_add(was, StageAnim.chop(StageAnim.fpu_add(goal, -was) * EeMem.f(RoundFlow.REPLAY_EASE))))
+		eased += int(weight in to)
+		pairs += 1
+		for k in [0x180, 0x190, 0x1b0]:
+			moved[k] = moved.get(k, false) or five.decode_float(k) != 0.0
+		orders[one.decode_u32(0x2e8)] = true
+		var best := {}
+		for steps: String in STEPS:
+			var worlds := [b] if steps == "b" else [a, b] if steps == "ab" else [a]
+			var m := _memory(a, worlds[0])
+			for w: Dictionary in worlds:
+				_add_world(m, w)
+				for key in REPLAY_BLOCKS:
+					m.add(BoutCamera.g(int(REPLAY_BLOCKS[key])), (w[key] as String).hex_decode())
+				var tc := ThrowCamera.new(CameraDirector.new(m))
+				var first := BoutCamera.new(m, tc.d.view(0))   # view 0 goes on unseen: view 1 takes its order of the fighters
+				first.update()
+				first.eye()
+				tc.replay_frame(t, winner, winner, weight)
+				tc.replay_step(tc.d.view(ThrowCamera.REPLAY_VIEW), m.u32(winner + 0x22d8))
+				tc.still_step()
+			var errs := {}
+			for v: int in views:
+				var want := (b.sub[str(v)] as String).hex_decode()
+				if m.u32(int(a.subs[v]) + 0x2e8) != want.decode_u32(0x2e8):
+					errs["view %d's order" % v] = "%x / %x" % [want.decode_u32(0x2e8), m.u32(int(a.subs[v]) + 0x2e8)]
+				for k: int in CAM_FIELDS + REPLAY_FIELDS[v]:
+					if _off(want.decode_float(k), m.f32(int(a.subs[v]) + k), k in [0x44, 0x124]):
+						errs["view %d +%x" % [v, k]] = "%.5f / %.5f" % [want.decode_float(k), m.f32(int(a.subs[v]) + k)]
+			if best.is_empty() or errs.size() < best.size():
+				best = errs
+			if errs.is_empty():
+				good += 1
+				best = {}
+				break
+		if not best.is_empty() and pairs - good <= 6:
+			print("  replay frame %d: %s" % [t, best])
+	print("K.O. replay: %d of %d steps, the weight eased on %d, the pad's speeds seen: %s" % [good, pairs, eased, moved])
+	check(started and pairs > 100 and good == pairs, "the replay's cameras (%d of %d steps)" % [good, pairs])
+	check(orders.size() == 2, "the fighters changed sides in the replay")
+	check(eased == pairs, "the replay's weight eases by 0.15 a frame (%d of %d)" % [eased, pairs])
+	check(not moved.values().has(false) and moved.size() == 3, "the pad turned, tilted and zoomed the camera")
 
 
 ## The victory camera's start (director mode 10, ThrowCamera.victory_start): from the last frame before the mode turns 10, the

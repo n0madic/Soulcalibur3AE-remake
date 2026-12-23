@@ -47,6 +47,16 @@ class IntroCaptureTests(unittest.TestCase):
         self.assertEqual(r['subs'], [[0, SUBS[0], 0x3a0000, 0.25], [2, SUBS[2], 0x3a0002, 0.75]])
         self.assertEqual(r['frame2'], 100)
 
+    def test_sample_reads_the_battle_load(self):
+        p = FakePine()
+        battle(p, 100, 0, -1)
+        p.put(I.G + 4, struct.pack('<i', 0x47))
+        p.put(I.LOAD_TASK, struct.pack('<ii', 2, 1))
+        p.put(I.STAGE_READY, struct.pack('<i', 5))
+        r = I.sample(p, None)
+        assert r is not None
+        self.assertEqual(r['load'], [0x47, 2, 1, 5])
+
     def test_sample_skips_a_frame_already_read_and_a_missing_root(self):
         p = FakePine()
         battle(p, 100, 1, 7)

@@ -14,6 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import motion_capture as M  # noqa: E402
+import pad_script as P  # noqa: E402
 from swing_capture import BUILDS  # noqa: E402
 from test_swing_capture import FakePine  # noqa: E402
 
@@ -352,10 +353,37 @@ class Capture(unittest.TestCase):
         self.assertGreater(cap['unstable'], 0)
         self.assertGreater(p.ticks, 0)
 
+    def test_the_exact_generators_of_each_ai_step(self):
+        """--exact: the stub's snapshot of the tick, None (left out) where a side's AI did not run in it."""
+        p = FakePine()
+        words = bytes(i % 253 for i in range(P.SNAP_WORDS))
+        p.put(P.snapshot_at(1, 0), struct.pack('<2I', 0, 0) + words)
+        p.put(P.snapshot_at(0, 0), struct.pack('<2I', 4, 4) + words)          # another tick's
+        cap = M.capture(p, 'B03', 1, 5.0, {}, ai_index={}, exact=True)
+        self.assertEqual(cap['rng_ranges'], [list(r) for r in P.SNAP_RANGES])
+        self.assertNotIn('rng1', cap['frames'][0])
+        self.assertEqual(M.unpack(cap['frames'][0]['rng2']), words)
+        self.assertEqual(cap['frames'][0]['lost'], {})
+
+    def test_the_snapshots_of_the_ticks_no_read_settled_in(self):
+        p = FakePine()
+        words = bytes(i % 251 for i in range(P.SNAP_WORDS))
+        last = 40
+        for t in range(last - P.SNAP_RING + 1, last + 1):                      # the ring after tick `last`
+            p.put(P.snapshot_at(0, t), struct.pack('<2I', t, t) + words)
+        p.put(P.snapshot_at(1, last - 1), struct.pack('<2I', last - 1, last - 1) + words)
+        got = M.lost_snapshots(p, 3, last)
+        self.assertEqual([int(t) for t in got], list(range(last - P.SNAP_RING + 1, last)))
+        self.assertEqual([t for t, v in got.items() if 'rng2' in v], [str(last - 1)])
+        self.assertEqual(M.unpack(got[str(last - 1)]['rng2']), words)
+        self.assertEqual(M.lost_snapshots(p, last - 1, last), {})
+        self.assertEqual(M.lost_snapshots(p, 300, 2), {})                      # the counter started over
+
     def test_without_ai_nothing_changes(self):
         p = FakePine()
         cap = M.capture(p, 'B03', 1, 5.0, {})
         self.assertNotIn('ai', cap)
+        self.assertNotIn('rng_ranges', cap)
         self.assertNotIn('cmd', cap['tables'][0][0])
         self.assertEqual((cap['fighter_ranges'], cap['global_ranges']), (M.FIGHTER_RANGES, M.GLOBAL_RANGES))
 
@@ -391,13 +419,41 @@ class View(unittest.TestCase):
         self.assertIsNone(M.view_state(p, SHIFT))
 
 
+def tick_state(p, state, vsync, idle):
+    """The frame state's s8, the VSync counter and the idle wait's copy of it."""
+    p.put(M.TICK_WORDS[0] + SHIFT, struct.pack('<bbbb', 0, state, 0, 0))
+    p.put(M.TICK_WORDS[1] + SHIFT, struct.pack('<I', vsync))
+    p.put(M.TICK_WORDS[2] + SHIFT, struct.pack('<I', idle))
+
+
 class Settle(unittest.TestCase):
+    def test_a_tick_is_over_in_the_idle_wait_or_behind_it(self):
+        """Regression: a tick that stood still between two equal reads was kept half done (docs/07 1.7)."""
+        for state, vsync, idle, whole in ((0, 8, 7, False), (1, 9, 7, False), (0, 8, 8, True), (-2, 8, 7, True), (-1, 8, 7, True)):
+            p = FakePine()
+            tick_state(p, state, vsync, idle)
+            b = M.Batch()
+            M.tick_words(b, SHIFT)
+            b.add('w', 0xd00000, 4)
+            b.add('c', P1 + M.F_COUNTER, 4)
+            self.assertEqual(M.settle(p, b, 0) is not None, whole, (state, vsync, idle))
+
+    def test_the_tick_words_may_move_between_the_reads(self):
+        """The VSync counter and the frame state move on while a finished tick is read."""
+        p = ChangingPine(M.TICK_WORDS[1] + SHIFT, 10 ** 9)
+        tick_state(p, -2, 8, 7)
+        b = M.Batch()
+        M.tick_words(b, SHIFT)
+        b.add('c', P1 + M.F_COUNTER, 4)
+        self.assertIsNotNone(M.settle(p, b, 0))
+
     def test_settle_waits_for_two_equal_reads(self):
         """A word still changing on the first reads (the tick's last tasks) is read again until it holds still."""
         p = ChangingPine(0xd00000, 2)
         b = M.Batch()
-        b.add('c', P1 + M.F_COUNTER, 4)
+        M.tick_words(b, SHIFT)
         b.add('w', 0xd00000, 4)
+        b.add('c', P1 + M.F_COUNTER, 4)
         r = M.settle(p, b, 0)
         assert r is not None
         self.assertEqual(M.u32(r['w'], 0), 2)
@@ -405,6 +461,7 @@ class Settle(unittest.TestCase):
     def test_settle_compares_once_even_after_a_slow_first_read(self):
         """Regression: a first read slower than SETTLE gave up without a second read (every frame unstable)."""
         b = M.Batch()
+        M.tick_words(b, SHIFT)
         b.add('c', P1 + M.F_COUNTER, 4)
         clock = iter(i * 2 * M.SETTLE for i in range(100))
         with mock.patch.object(M.time, 'time', side_effect=lambda: next(clock)):
@@ -413,8 +470,9 @@ class Settle(unittest.TestCase):
     def test_settle_gives_up_when_the_word_never_holds(self):
         p = ChangingPine(0xd00000, 10 ** 9)
         b = M.Batch()
-        b.add('c', P1 + M.F_COUNTER, 4)
+        M.tick_words(b, SHIFT)
         b.add('w', 0xd00000, 4)
+        b.add('c', P1 + M.F_COUNTER, 4)
         self.assertIsNone(M.settle(p, b, 0))
         self.assertIsNone(M.settle(FakePine(), b, 1))      # the counter is not the frame's any more
 

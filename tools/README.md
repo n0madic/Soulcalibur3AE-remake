@@ -130,9 +130,14 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     run of its sets 0 / 5 / 9 with both sides driven by the ported
 #                                                     computer players: SC3_FREE=<set> SC3_FREE_AI=1 with
 #                                                     SC3_MOTION_CAPTURE on test_motion_vm.gd, the viewer assets of
-#                                                     `make import`; SC3_FREE_AI_RNG=1 starts every
-#                                                     tick from the captured generator states of the
-#                                                     frame before, a diagnostic; 08 section 5.1, phase 6)
+#                                                     `make import`; 08 section 5.1, phase 6)
+#   ... --ai --world --exact --out work/captures/ai_exact4.sc3cap   (right after the emulator: a stub on the AI's call copies the random
+#                                                     generators' states and the vsync counter at each side's step, the last 16
+#                                                     ticks of them: `rng1` / `rng2` of a frame, `lost` for ticks no read settled in;
+#                                                     from them test_ai_vm.gd needs no other draw, and SC3_FREE_AI=1 equals the
+#                                                     game to the bouts' ends: `ai_exact4` sets 4 / 9 / 13, `ai_exact3` (--training)
+#                                                     1 / 2 / 3 / 5, `ai_exact2` (--standard) 3; 07 sections 1.7, 1.10; SC3_TRAINING_CAPTURE=
+#                                                     ai_exact3 on test_training.gd: RANDOM GUARD's class, 07 section 1.14)
 #   --ai captures also hold each fighter's battle statistics +0x46c8 .. +0x4e9b: SC3_STATS_CAPTURE on
 #       remake/tests/test_battle_stats.gd, 06 section 12
 #   tools/motion_capture.py capture --a5 work/dvd/ex/a5 --a1 work/dvd/ex/a1 --ai --world --ability --frames 4000 --timeout 400 \
@@ -237,8 +242,11 @@ the `.sc3cap` ones are unpacked first, `tools/capture_pack.py unpack`).
 | `legend_screens1`, `legend_karma1`, `credit_standard2`, `intro_standard1`, `select_random1` | the same names with the other number on disk; `select_versus2` |
 | `xfade_attract3` / `5`, `camera_attract1`, `camera_director1` / `2` | `xfade_attract1`, `camera_bout2`, `camera_director3` / `4` |
 
-Without a replacement: `replay_live3` (the K.O. replay's camera), `load_attract1` / `load_standard1` / `load_probe*` (the battle load's
-tasks) and the console's `console_*`, which need its disc patched (`console_capture.py patch`).
+| `replay_live3` | `camera_replay1` (`camera_capture.py replay`; `SC3_REPLAY_CAPTURE` on `test_camera_director.gd`) |
+| `load_standard1`, `load_attract1`, `load_wait1` | `intro_standard3`, `intro_attract1` (`intro_capture.py capture`, `--attract`; `SC3_LOAD_CAPTURE` on `test_battle_load.gd`, comma-separated) |
+
+Without a replacement: `load_probe*` (the tasks alive in a battle load, read live once) and the console's `console_*`, which need the
+console game's disc, patched (`console_capture.py patch`).
 
 ## Index
 

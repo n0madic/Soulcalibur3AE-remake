@@ -241,7 +241,8 @@ The base FUN_00132b20 smooths the goals into the +0x1xx values at the
 rates and clamps the pitch; FUN_00133090 puts the eye at `target - d (sin y cos(p + 1/2), sin(p + 1/2), cos y cos(p + 1/2))`.
 
 **GameCamera** (init FUN_00228cf8, update FUN_002291d8 -> FUN_00132b20; all rates 1): it orders the fighters left / right as the
-camera root's eye sees them (FUN_00229090, FUN_0022ca98), follows each one's camera point +0x3d70 at the rates +0x2e0 / +0x2e4
+camera root's eye sees them (FUN_00229090, FUN_0022ca98; a GameCamera of another kind, `+0x20` not 0, takes the order of view 0's
+instead [C code + capture `camera_replay1.json`]), follows each one's camera point +0x3d70 at the rates +0x2e0 / +0x2e4
 (rising by 0.1 a frame while anything moves, falling by 0.0765; while the low byte of DAT_003995a0, the count of every 16th VSync, is
 0, for 256 VSyncs out of 4,096, as if something moved [C code + capture: the count equals VSync >> 4 on 52 frames of `camera_bout2.json`, and beside two standing fighters a save state has the rate 0;
 corrected 2026-12-22: the port left the count at 0, so its camera always followed at the full rate, beside standing fighters too]), aims at their midpoint (eased by +0x1e0 / +0x1e8 that grow by
@@ -286,7 +287,8 @@ FUN_0021e370, a flag-driven script) with sub-camera 5; the others hold 0. The su
 eye floor); their update FUN_001344d0 is the base FUN_00132b20, but for the K.O. replay (DAT_00419d48 = 3: FUN_001345e8 turns a view whose
 +0x148 is set by its pad block +0x1cc, `06` 2 "The K.O. replay") [C code, 2026-11-23; read as a debug free camera before].
 The battle's set-up FUN_0021fc78 also gives view 1 a GameCamera of type 6 (vtable 0x4b36d8, the side variant: the target
-three quarters of the way from the side's fighter to the other), the replay's still camera [C capture `replay_live3.json`].
+three quarters of the way from the side's fighter to the other), the replay's still camera [C capture `replay_live3.json`,
+`camera_replay1.json`: `06` 2 "The K.O. replay"].
 
 **Type 6, the showcase** (FUN_0021c868, on sub-camera 3). Object: +0 a frame counter, +0x18 / +0x1c / +0x20 the pitch / yaw
 / distance goals, +0x24 the rate, +0x28 the frame limit, +0x2c the sub-mode, +0x30..+0x38 the smoothed target. A frame (not

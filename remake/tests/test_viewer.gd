@@ -847,6 +847,7 @@ func _replay_checks() -> void:
 	var texts := 0
 	var p2_x := []
 	var star: FxStar = null                                # the stream's command 5000
+	var orders := 0                                        # ticks whose still view has the bout camera's order of the fighters
 	n = 0
 	while r.phase() == 4 and n < 1000:
 		if n == 10 and w.audio.narrator_player and w.audio.narrator_player.playing:
@@ -868,7 +869,11 @@ func _replay_checks() -> void:
 			heard = n
 		if n == 5:
 			check(w.cameras.replay_cam and w.cameras.throw_cam.d.view(ThrowCamera.REPLAY_VIEW) != 0, "views 5 and 1 drive the replay")
+		var still := w.cameras.throw_cam.d.view(ThrowCamera.STILL_VIEW)
+		if still != 0:
+			orders += 1 if m.u32(still + 0x2e8) == m.u32(w.cameras.throw_cam.d.view(0) + 0x2e8) and m.u32(still + 0x2e8) != 0 else -1000
 		n += 1
+	check(orders > 50, "the still view keeps the bout camera's left and right fighter (%d)" % orders)
 	check(r.phase() == 5 and not w.cameras.replay_cam and w.cameras.throw_cam.d.view(ThrowCamera.REPLAY_VIEW) == 0, "phase 5: the bout's cameras back")
 	if own:                                                # regression: the check ran on the tick of the request, before the viewer
 		check(voiced.size() == 1 and voiced[0][1] == 0 and voiced[0][3] == RoundFlow.REPLAY_VOICE_ENTRY and heard == voiced[0][2] + 1

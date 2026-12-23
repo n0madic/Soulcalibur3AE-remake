@@ -149,7 +149,11 @@ kk = +0x284 / 4 + 1/2 and the winner's +0x278 side choose mx = x1 + dx·kk or x1
 quarters of the way from the winner to the loser, the yaw turned 1/8 [C: `work/captures/replay_live3.json`, 0.756 at frame 191]; view 5 is a fresh
 AttentionCamera on the winner's pad (+0x148 1 for a human winner; pitch 0.111 - 0.153·r, yaw r, distance 2.8 + r with r
 random; under the pad (FUN_001345e8) eye-height mode 3 with its floor 0.5, A / B zoom within 2 .. 3.2, the directions turn it),
-and the replay weight eases (0.15 a frame) between them while the winner touches the pad. "REPLAY" blinks on the phase time's bit 3 (B03 0x1aca48 ..: FUN_00190990, the text helpers' reset: the system font's defaults
+and the replay weight eases (0.15 a frame) between them while the winner touches the pad. **Checked** [C capture, 2026-12-23]:
+`camera_replay1.json` (`tools/camera_capture.py replay`: a Standard bout won by a K.O., the pad turning, tilting and zooming) holds the
+replay's cameras; one step of the port from each frame equals the next on all 386 pairs, views 0, 1 and 5, and the weight to the bit
+(`test_camera_director.gd`, `SC3_REPLAY_CAPTURE`). View 0 goes on unseen, and view 1 takes the left and right fighter from it
+(`05` 3 "GameCamera"): they changed sides five times in that replay. "REPLAY" blinks on the phase time's bit 3 (B03 0x1aca48 ..: FUN_00190990, the text helpers' reset: the system font's defaults
 FUN_0011fc88, `#C` 0xffe0e0e0; FUN_00190a00("$m") sets font 1; FUN_00191018("REPLAY", 600, 40) draws it right-aligned on x 600 at
 y 40; FUN_001906e8 sends an ASCII text outside Japanese to the system font (FUN_0011fa78 / FUN_0011eda8), and nothing sets
 `$P`, so the pitch is the reset's fixed one [C code, 2026-11-24]); a

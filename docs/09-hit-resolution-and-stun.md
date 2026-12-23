@@ -443,7 +443,8 @@ the stage, after the load, so the bout ran the attract's own pair under the forc
 Setsuka); the tool still warns when the loaded resource words (`pads[].loaded`) are not the scenario's ids.
 
 **The hook [C code and capture]**. The CPU input step's wrapper (B03 0x237a00, `07` 3.3) calls the dispatcher B03 0x237a48 with
-`jal` at B03 0x237a30. The tool points that `jal` at a stub in EE RAM the game leaves zero (B03 0x1f00000: header, slot records and
+`jal` at B03 0x237a30. The tool points that `jal` at a stub in EE RAM the game leaves zero (B03 0xd0000, before 2026-12-23 0x1f00000,
+which the Standard and training flows overwrite, `03` 1.5: header, slot records and
 two u16 tables of 0x1000 entries; the stub at +0x5000, alone in its 4 KiB page). For each call the stub counts the slot's calls.
 It writes the table's entry through `sc3_set_fighter_pad` (B03 0x251270, the same edges and history as the AI's pad) when all of
 these hold: the battle phase (B03 0x419728) is 2, its timer (B03 0x41972c) is below the slot's script length, the controller type

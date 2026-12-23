@@ -3,16 +3,22 @@
 AI's pad with a table per fighter, frame by frame of the fight phase (docs/07-fighter-state-and-move-system.md 3.3).
 
 The bout's tick calls the CPU input step's wrapper (B03 0x237a00) for each CPU fighter; it calls the dispatcher (B03 0x237a48)
-with (history, fighter) by the `jal` at B03 0x237a30.  The patch writes a stub into free EE RAM (REGION, zero in every savestate
-read: docs/03-engine-and-game-flow.md 1.5) and points that `jal` at it.  The stub counts its calls per slot and, while the battle
+with (history, fighter) by the `jal` at B03 0x237a30.  The patch writes a stub into free EE RAM (REGION, below the game's image,
+where nothing loads: docs/03-engine-and-game-flow.md 1.5) and points that `jal` at it.  The stub counts its calls per slot and, while the battle
 phase (B03 0x419728) is 2 and its timer (B03 0x41972c) is below the slot's script length and the controller type `+0x2318` is an
 AI type (2, 0x2e..0x40), tail-calls `sc3_set_fighter_pad` (B03 0x251270) with (history, fighter, table[timer]); otherwise (and on
 the entry AI_PAD) it tail-calls the dispatcher, so the AI runs as before.  A scripted fighter's AI does not run at all (no
 brain update, no random draws, none of `sc3_ai_think`'s value edits: docs/06-combat-logic.md section 9 item 6).
 
 REGION layout: +0x00 magic `SC3P`; +0x10 + 0x10 slot: u32 length (0 = the AI), u32 calls, u32 last scripted index, u32 table
-address; +0x100 / +0x2100 the u16 tables of P1 / P2 (MAX_FRAMES entries each); +0x5000 the stub, alone in its 4 KiB page (the
-stub's stores go to the header's page, never into code).
+address; +0x40 the snapshot's ranges {u32 address, u32 words}, ended by words 0; +0x100 / +0x2100 the u16 tables of P1 / P2
+(MAX_FRAMES entries each); +0x5000 the stub, alone in its 4 KiB page (the stub's stores go to data pages, never into code);
++0x6000 the snapshots, SNAP_RING of SNAP_SIZE bytes per slot.
+
+Before it goes on to the dispatcher the stub copies the random generators' states, sc3_ai_rand's two indices and the VSync
+counter (SNAP_RANGES) into the slot's snapshot number `+0x4388 & 15`, between two stamps of that counter: the states this side's AI
+step starts from.  sc3_frame's idle wait draws them thousands of times between two ticks (docs/03 4.1 "Between frames"), so no
+read between the ticks tells them.  `snapshot` reads one.
 
 PCSX2x6 dies (SIGBUS) on a PINE write into a page its recompiler compiled, and the wrapper's page is compiled when the first bout
 runs.  So `install` patches the call once per emulator run, after the boot loaded the game and before the first bout (a P1 task
@@ -54,7 +60,7 @@ from swing_capture import read  # noqa: E402
 # B03 run-time addresses (docs/07 3.3 gives the A10 ones); the patch exists for the build the emulator runs only
 B03: dict[str, Any] = dict(
     call=0x237a30, dispatcher=0x237a48, set_pad=0x251270, phase=0x419728, timer=0x41972c, fighters=(0x3dd380, 0x3fb500),
-    mode_block=0x5231e4, region=0x1f00000, scene=0x41a708, next_scene=0x41a70c)
+    mode_block=0x5231e4, region=0xd0000, scene=0x41a708, next_scene=0x41a70c)
 TITLE_SCENE, BATTLE_SCENE = 6, 8     # the title's FUN_0019d150 picks the attract bout (ids into +0x2320) and asks for scene 8, whose
                                      # battle load reads them about 5 frames later (live, 2026-11-24)
 F_SLOT, F_TYPE, F_ID, F_HOLD, F_COUNTER = 0x22c0, 0x2318, 0x2320, 0x22d8, 0x4388
@@ -72,8 +78,16 @@ SLOT_HEAD, SLOT_SIZE = 0x10, 0x10    # per slot: length, calls, last index, tabl
 TABLES, STUB, PAGE = 0x100, 0x5000, 0x1000
 MAX_FRAMES = 0x1000
 TABLE_SIZE = 2 * MAX_FRAMES
-REGION_SIZE = STUB + PAGE
 AI_PAD = 0xffff
+# the snapshots: B03 ranges [from, to) in words: MT19937's index, taus88, the MRG and the idle wait's frame word; the states of MT19937,
+# Park-Miller and TT800 with its index; the libc seed; the AI's two generator indices; the VSync counter (engine/game_rng.gd)
+SNAP_RANGES = ((0x3db070, 0x3db0b8), (0x522018, 0x522a48), (0x4b0590, 0x4b0598), (0x44bd00, 0x44bd08), (0x398f90, 0x398f94))
+SNAP_LIST, SNAPS, SNAP_RING_BITS, SNAP_SHIFT = 0x40, STUB + PAGE, 4, 12
+SNAP_RING = 1 << SNAP_RING_BITS      # the ticks a reader may be late by, plus one
+SNAP_SIZE = 1 << SNAP_SHIFT
+SNAP_HEAD = 8                        # the two stamps: +0 written before the copy, +4 after it
+SNAP_WORDS = sum(hi - lo for lo, hi in SNAP_RANGES)
+REGION_SIZE = SNAPS + 2 * SNAP_RING * SNAP_SIZE
 WRITE_BATCH = 4096                   # PINE commands per request
 BOOT_POLL = 0.5                      # s between reads of the call word while the game boots
 ARM_POLL = 0.005                     # s between phase reads while waiting for the bout
@@ -191,6 +205,35 @@ def stub_source(b=B03):
         ('j', b['set_pad']),
         ('nop',),
         'ai:',
+        ('lb', 't1', F_SLOT, 'a1'),
+        ('lw', 't2', F_COUNTER, 'a1'),
+        ('andi', 't1', 't1', 1),
+        ('sll', 't1', 't1', SNAP_RING_BITS),
+        ('andi', 't4', 't2', SNAP_RING - 1),
+        ('addu', 't1', 't1', 't4'),
+        ('sll', 't1', 't1', SNAP_SHIFT),
+        ('lui', 't3', region >> 16),
+        ('addiu', 't5', 't3', SNAP_LIST),               # the ranges' list
+        ('addu', 't3', 't3', 't1'),
+        ('addiu', 't3', 't3', SNAPS),                   # t3 = the slot's snapshot of this counter
+        ('sw', 't2', 0, 't3'),
+        ('addiu', 't6', 't3', SNAP_HEAD),
+        'range:',
+        ('lw', 't7', 0, 't5'),
+        ('lw', 't8', 4, 't5'),
+        ('beq', 't8', 'zero', 'copied'),
+        ('addiu', 't5', 't5', 8),                       # (delay slot)
+        'word:',
+        ('lw', 't9', 0, 't7'),
+        ('addiu', 't7', 't7', 4),
+        ('sw', 't9', 0, 't6'),
+        ('addiu', 't8', 't8', -1),
+        ('bne', 't8', 'zero', 'word'),
+        ('addiu', 't6', 't6', 4),                       # (delay slot)
+        ('beq', 'zero', 'zero', 'range'),
+        ('nop',),
+        'copied:',
+        ('sw', 't2', 4, 't3'),
         ('j', b['dispatcher']),
         ('nop',),
     ]
@@ -316,6 +359,8 @@ def image(sc: dict[str, Any] | None = None, b=B03):
     """The region's bytes: the header, the stub and (with a scenario) the slots and tables."""
     out = bytearray(REGION_SIZE)
     out[:4] = MAGIC
+    for i, (lo, hi) in enumerate(SNAP_RANGES):
+        struct.pack_into('<2I', out, SNAP_LIST + 8 * i, lo, (hi - lo) // 4)
     words = stub_words(b)
     struct.pack_into('<%dI' % len(words), out, STUB, *words)
     for slot, t in enumerate(sc['tables'] if sc else []):
@@ -323,6 +368,17 @@ def image(sc: dict[str, Any] | None = None, b=B03):
         struct.pack_into('<4I', out, SLOT_HEAD + SLOT_SIZE * slot, len(t), 0, 0, b['region'] + base)
         struct.pack_into('<%dH' % len(t), out, base, *t)
     return bytes(out)
+
+
+def snapshot_at(slot: int, counter: int, b=B03) -> int:
+    """The address of the snapshot slot `slot`'s AI call writes in the tick of the fighters' counter `counter`."""
+    return b['region'] + SNAPS + (slot * SNAP_RING + (counter & SNAP_RING - 1)) * SNAP_SIZE
+
+
+def snapshot(block: bytes, counter: int) -> bytes | None:
+    """A read snapshot's words (SNAP_RANGES back to back), None when it is another tick's or was read while it was written."""
+    head, tail = struct.unpack_from('<2I', block)
+    return block[SNAP_HEAD:SNAP_HEAD + SNAP_WORDS] if head == tail == counter else None
 
 
 def stub_words(b=B03):
@@ -384,7 +440,7 @@ def status(pine, b=B03) -> dict[str, Any]:
     slots = [dict(zip(('length', 'calls', 'last', 'table'), struct.unpack_from('<4I', region, SLOT_HEAD + SLOT_SIZE * k)))
              for k in range(2)]
     want = image(None, b)
-    intact = region[:4] == MAGIC and region[STUB:] == want[STUB:]
+    intact = region[:4] == MAGIC and region[STUB:SNAPS] == want[STUB:SNAPS]
     return dict(installed=word == call_word(b['region'] + STUB), intact=intact, slots=slots)
 
 
