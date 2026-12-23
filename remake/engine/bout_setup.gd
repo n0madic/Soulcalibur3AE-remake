@@ -63,6 +63,39 @@ static func files(stage_glb: String, fighter_glb: String, motions_glb: String, w
 	return s
 
 
+## The fighter ids of both sides' files (a side without its own file stands in the other's, as the viewer has it).
+func ids() -> Array:
+	return [fighter, p2 if p2 != "" else fighter].map(func(p: String) -> int:
+		return Roster.id_of(ViewerCatalog.block_of(ViewerCatalog.slot_of(p, "fighter_"))))
+
+
+## The battle load's random fighters (Roster.load_picks) on the game's recent picks `counters` (GameFlow.pick_counters) and the
+## floats of `rand` (FUN_00154d68, MT19937): the pack and weapon files of every side on the random-fighter id's body, whatever it
+## had.  The demonstration's fighter is its own (game mode 10: FUN_001a1568 takes the id itself).  False when a pick's files are
+## missing.
+func draw_picks(counters: Array, rand: Callable) -> bool:
+	if demo >= 0:
+		return true
+	var dir := fighter.get_base_dir()
+	var own := ids()
+	if p2 == "":
+		own[1] = -1
+	var picks := Roster.load_picks(own, counters, rand, func(id: int) -> bool: return not WeaponAttach.pick_files(id, dir).has(""))
+	var ok := true
+	for s in 2:
+		if picks[s] < 0:
+			continue
+		var fs := WeaponAttach.pick_files(picks[s], dir)
+		ok = ok and not fs.has("")
+		if s == 0:
+			motions = fs[0]
+			weapon = fs[1]
+		else:
+			p2_motions = fs[0]
+			p2_weapon = fs[1]
+	return ok
+
+
 ## A copy whose arrays and dictionaries are copies too, one level deep (the handoff's old Dictionary.duplicate shared them);
 ## the flow's Training and OperatorSettings stay the same objects.
 func copy() -> BoutSetup:

@@ -24,6 +24,9 @@ func _initialize() -> void:
 		quit(0)
 		return
 	_cells(model)
+	_starts()
+	_cell_variants(SelectModel.new())
+	_parting()
 	_variants(model)
 	_weapons(SelectModel.new())
 	_roll(SelectModel.new())
@@ -93,7 +96,7 @@ func _timer() -> void:
 	bare.cursor = [Roster.GRID_START, Roster.GRID_START]
 	check(not bare.step(rand, rand_int) and bare.rolled == [{}, {}], "no fighter files: nothing to roll")
 	bare.confirm(0, rand, rand_int)
-	check(bare.confirmed[0] and bare.rolled[0].is_empty() and bare.chosen_id(0) == -1 and bare.side_files(0, rand).is_empty(),
+	check(bare.confirmed[0] and bare.rolled[0].is_empty() and bare.chosen_id(0) == -1 and bare.side_files(0).is_empty(),
 			"the RANDOM cell's confirm picks no fighter and no files")
 
 
@@ -105,7 +108,7 @@ func check(cond: bool, what: String) -> void:
 
 func _cells(model: SelectModel) -> void:
 	var cells := model.available_cells()
-	check(model.cursor == [Roster.GRID_START, Roster.GRID_START] and cells.has(Roster.GRID_START), "both cursors start on the RANDOM cell, the lookup's default")
+	check(cells.has(Roster.GRID_START), "the RANDOM cell is there")
 	check(Roster.cell_of(Roster.RANDOM_ID) < 0 or model.available(Roster.cell_of(Roster.RANDOM_ID)) == (not model.variants_of(Roster.RANDOM_ID).is_empty()),
 			"Olcadan's cell is available with his body (fighter_0164 .. 0169: run make import)")
 	check(not cells.has(4) and not cells.has(5), "the holes are never available")
@@ -205,9 +208,14 @@ func _roll(model: SelectModel) -> void:
 	var last: int = pool[pool.size() - 1]
 	var r0 := model.roll(-1, func(): return 0.0, func(): return 0)
 	check(r0.id == first and r0.k == model.variants_of(first)[0], "draw 0 is the first fighter, the first variant: %s" % [r0])
-	var r1 := model.roll(-1, func(): return 0.999, func(): return 1)
+	# regression: floor(rand x 16) stepped the variant; the game's loop calls the step with the bit 0x80, which steps nothing
+	var draws := [0]
+	var high := func() -> float:
+		draws[0] += 1
+		return 0.999
+	var r1 := model.roll(-1, high, func(): return 1)
 	var v1 := model.variants_of(last)
-	check(r1.id == last and r1.k == v1[(1 + int(0.999 * 16.0)) % v1.size()], "draw 0.999 is the last fighter, the variant rotated: %s" % [r1])
+	check(r1.id == last and r1.k == v1[1 % v1.size()] and draws[0] == 2, "draw 0.999 is the last fighter, the variant rand %% count, the steps' draw made: %s" % [r1])
 	var seq := [0.0, 0.99, 0.0]                          # the first draw is the opponent's fighter: drawn again
 	var n := [0]
 	var scripted := func():
@@ -370,59 +378,33 @@ func _stages(model: SelectModel) -> void:
 
 
 ## Regression: the random-fighter cell stood the pick's own body in; the game's bout has Olcadan's body (CHAR block 26) with the pick's
-## pack (docs/04 2.2.1: the captured id 0x25, resource id the pick).  Regression: the human's Olcadan carried weapon 7, the computer's
-## (sc3_player_set_fighter's); the select's confirm stores w = k & 1 over it (B03 0x262fc0), so he wears the pick's costume weapon.
+## pack (docs/04 2.2.1: the captured id 0x25, resource id the pick).  Regression: the select drew that pick itself, once a match, and
+## gave him the pick's costume weapon; the battle load draws it (BoutSetup.draw_picks, test_round_reload.gd) with weapon 7.
 func _random_cell(model: SelectModel, mit: int, ri: Callable) -> void:
 	var olc := Roster.cell_of(Roster.RANDOM_ID)
-	var rng := RandomNumberGenerator.new()                        # a fixed seed: pick_random never ends on a constant draw
-	rng.seed = 7
-	var rf := func(): return rng.randf()
+	var draws := [0]
+	var rf := func() -> float:
+		draws[0] += 1
+		return 0.5
+	model.stage_cell = Roster.STAGE_GRID.find(6)                  # no RANDOM stage cell: its draw is not the pick's
 	model.cursor = [olc, mit]
 	model.k = [2, 0]
 	var b := model.resolve(rf, ri)
 	var s0: Dictionary = b.sides[0]
-	check(s0.id == Roster.RANDOM_ID and Roster.RANDOM_POOL.has(s0.pick) and s0.pick != Roster.RANDOM_ID, "the side is Olcadan, the pick a pool fighter (%d)" % s0.pick)
+	check(s0.id == Roster.RANDOM_ID and s0.k == 2 and draws[0] == 0, "the side is Olcadan in the cell's variant, nothing drawn (%d)" % draws[0])
 	check(s0.fighter == model.fighter_path(Roster.RANDOM_ID, 2) and s0.fighter.ends_with("fighter_0166.glb"), "the body is Olcadan's own, variant 2: %s" % s0.fighter)
-	check(s0.k == 2 and s0.w == 0, "his variant is the cell's, his weapon k & 1 = 0 (%d)" % s0.w)
-	var pick_file := model.fighter_path(s0.pick, model.variants_of(s0.pick)[0])
-	check(s0.motions == ViewerCatalog.motions_of(pick_file, model.dir) and s0.motions != "", "he plays the pick's pack: %s" % s0.motions)
-	check(s0.weapon == WeaponAttach.path_of(s0.pick, 0, model.dir) and s0.weapon != "", "and the pick's costume weapon 0: %s" % s0.weapon)
-	check(model.counters[0][s0.pick] == 10, "the pick's counter is set (the recent-pick weight)")
-	model.k = [3, 0]
-	var odd: Dictionary = model.resolve(rf, ri).sides[0]
-	check(odd.w == 1 and odd.weapon == WeaponAttach.path_of(odd.pick, 1, model.dir), "variant 3: the pick's weapon 1 (%d, %s)" % [odd.w, odd.weapon])
-	model.cursor = [olc, mit]
-	check(model.weapon_of(0) == 1, "the select shows Olcadan's weapon as k & 1 (%d)" % model.weapon_of(0))
-	model.k = [2, 0]
-	check(b.sides[1].id == 1 and b.sides[1].pick == 1, "an ordinary side is its own pick")
+	check(s0.w == Roster.RANDOM_WEAPON and s0.motions == "" and s0.weapon == "" and SelectModel.complete(s0),
+			"weapon 7, his pack and weapon left to the battle load: %s" % [s0])
+	check(not SelectModel.complete({}) and not SelectModel.complete({"id": 1, "fighter": "f", "motions": ""}), "another side without a pack is not complete")
+	check(model.weapon_of(0) == Roster.RANDOM_WEAPON, "the select's index for him is 7 (%d)" % model.weapon_of(0))
+	check(b.sides[1].id == 1 and b.sides[1].motions != "", "an ordinary side has its own pack")
 	check(ResourceLoader.exists(b.stage), "the stage is a file: %s" % b.stage)
 	model.cursor = [olc, olc]                                     # two Olcadans on the same variant: the mirror rule gives the second another
 	model.k = [1, 1]
 	b = model.resolve(rf, ri)
 	check(b.sides[0].id == b.sides[1].id and b.sides[0].k == 1 and b.sides[1].k != 1, "the mirror match of two Olcadans: another variant (%d)" % b.sides[1].k)
-	# the pick lands on Amy (0.99 x 49 = 48) first, then on Mina: Amy's costume weapon 1 (601, Olcadan's k = 1) has a file, so she
-	# stays; an asset set without it draws again
-	var seq := [0.99, 0.0, 0.05, 0.0]
-	var n := [0]
-	var scripted := func():
-		n[0] += 1
-		return seq[mini(n[0] - 1, seq.size() - 1)]
-	check(model.pickable(0x30, 1) == (WeaponAttach.path_of(0x30, 1, model.dir) != ""), "pickable: the pack and the carried weapon's file")
-	model.cursor = [olc, mit]
-	model.counters[0].fill(0)
-	var redraw := model.resolve(scripted, ri)
-	check(redraw.sides[0].pick == (0x30 if model.pickable(0x30, 1) else 2), "a pick without the weapon file is drawn again (pick %d)" % redraw.sides[0].pick)
-	# Regression: a pick needed both costume weapon files although Olcadan carries one (k & 1).  An asset set without Amy's weapon 0
-	# (the cache stands in for the missing file) keeps her for k = 1 and draws again for k = 0.
-	model._pickable[Vector2i(0x30, 0)] = false
-	n[0] = 0
-	model.counters[0].fill(0)
-	check(model.resolve(scripted, ri).sides[0].pick == (0x30 if model.pickable(0x30, 1) else 2), "k = 1 needs only weapon 1")
-	model.k = [0, 1]
-	n[0] = 0
-	model.counters[0].fill(0)
-	check(model.resolve(scripted, ri).sides[0].pick == 2, "k = 0 needs weapon 0: drawn again")
-	model._pickable.erase(Vector2i(0x30, 0))
+	check(model.pickable(1) == not WeaponAttach.pick_files(1, model.dir).has(""), "pickable: the pack and weapon 7's file")
+	check(not SelectModel.new("res://no_assets").pickable(1), "no files, no pick")
 
 
 ## The Legend mode (docs/04 2.2.2 "The Legend mode's cell"): the one player's two picks, side 1 in its Legend record's variant.
@@ -437,7 +419,7 @@ func _legend(model: SelectModel) -> void:
 	check(model.cursor[1] == c1 and not model.confirmed[1], "a waiting side neither moves nor confirms")
 	# regression: while side 1 waited, its hidden cursor still enlarged the cell under it and its preview fighter stood there
 	model.cursor[1] = mit
-	check(model.cursor[0] != mit and not model.cursor_cells().has(mit) and model.preview_id(1) == -1 and model.preview_id(0) == model.chosen_id(0),
+	check(model.cursor[0] != mit and not model.picks(1) and model.preview_id(1) == -1 and model.preview_id(0) == model.chosen_id(0),
 			"a waiting side has no cursor on the grid and no preview")
 	model.cursor[1] = c1                                # back, so the confirm below must bring it to side 0's cell
 	model.cursor[0] = mit
@@ -449,7 +431,7 @@ func _legend(model: SelectModel) -> void:
 	var want_k: int = rec_k if model.variants_of(1).has(rec_k) else model.variants_of(1)[0]
 	check(model.cursor[1] == mit and model.k[1] == want_k and model.driven(0) == 1 and not model.waiting(1), "the second pick: side 0's cell, the record's variant (%d)" % model.k[1])
 	check(model.seconds == SelectModel.TIMER_SECONDS and model.timer_frames == 0 and model.timer_running, "and a fresh count")
-	check(model.cursor_cells().get(mit, []) == [0, 1] and model.preview_id(1) == 1, "then both cursors stand on the cell, side 1 previewed")
+	check(model.picks(1) and model.cursor == [mit, mit] and model.preview_id(1) == 1, "then both cursors stand on the cell, side 1 previewed")
 	model.variant(1, 1)
 	check(model.k[1] == want_k, "side 1 keeps the record's variant")
 	model.move(1, 1, 0)
@@ -472,7 +454,7 @@ func _legend(model: SelectModel) -> void:
 	var pick := -1
 	for r in t.records:
 		var vs := m3.variants_of(r.id)
-		if vs.size() > 1 and vs.has(r.k) and r.k != vs[0]:
+		if vs.has(1) and vs.has(r.k) and r.k != 1:
 			pick = r.id
 			break
 	if pick > 0:
@@ -480,18 +462,13 @@ func _legend(model: SelectModel) -> void:
 		m3.legend_mode(t)
 		var lk: int = m3.k[1]
 		m3.normal_mode()
-		check(lk == t.record_of(pick).k and m3.legend.is_empty() and m3.k[1] == m3.variants_of(pick)[0] and not m3.waiting(1),
-				"the Legend mode off: side 1 back in its fighter's first variant (%d -> %d)" % [lk, m3.k[1]])
-	var f := model.bout_files(1, 99, 1, func(): return 0.5)
+		check(lk == t.record_of(pick).k and m3.legend.is_empty() and m3.k[1] == 1 and not m3.waiting(1),
+				"the Legend mode off: side 1 back in its own variant (%d -> %d)" % [lk, m3.k[1]])
+	var f := model.bout_files(1, 99)
 	check(not f.is_empty() and f.k == model.variants_of(1)[0] and f.fighter != "" and f.motions != "", "a missing variant plays the fighter's first")
 	if not model.variants_of(Roster.RANDOM_ID).is_empty():
-		var o := model.bout_files(Roster.RANDOM_ID, 0, 1, func(): return 0.3)
-		check(o.pick != Roster.RANDOM_ID and o.motions != "" and o.weapon != "", "Olcadan plays a random pick's pack (%d)" % o.pick)
-		var w7 := WeaponAttach.path_of(o.pick, Roster.RANDOM_WEAPON, model.dir)
-		check(w7 == "" or o.w == Roster.RANDOM_WEAPON and o.weapon == w7, "the computer's Olcadan wears his pick's weapon 7 (%s)" % o.weapon)
-		var seq := [0.3]                                  # a constant draw would take the first pick again, its counter now 10
-		var hu := model.bout_files(Roster.RANDOM_ID, 0, 1, func(): seq[0] = fmod(seq[0] + 0.37, 1.0); return seq[0], false)
-		check(hu.w == Roster.costume_of(0) and hu.weapon == WeaponAttach.path_of(hu.pick, hu.w, model.dir), "a human's: the costume's")
+		var o := model.bout_files(Roster.RANDOM_ID, 0)
+		check(o.w == Roster.RANDOM_WEAPON and o.motions == "" and SelectModel.complete(o), "Olcadan: his body, the pick is the battle load's (%s)" % [o])
 
 
 ## The Standard mode's select (SelectModel.solo): the computer's side has no pick (state 0xd): it counts as chosen, shows no cursor
@@ -501,15 +478,15 @@ func _solo(model: SelectModel) -> void:
 	var ri := func(): return 0
 	model.solo(0)                                       # the player on side 0
 	check(model.confirmed == [false, true] and model.no_pick == [false, true], "side 1 has no pick and counts as chosen")
-	check(not model.cursor_cells().values().any(func(v): return v.has(1)) and model.preview_id(1) == -1, "no cursor, no preview")
-	check(model.side_files(1, rand).is_empty() and model.side_files(0, rand).is_empty(), "no files before the confirm")
+	check(not model.picks(1) and model.picks(0) and model.preview_id(1) == -1, "no cursor, no preview")
+	check(model.side_files(1).is_empty() and model.side_files(0).is_empty(), "no files before the confirm")
 	var mit := Roster.cell_of(1)
 	model.cursor[0] = mit
 	model.k[0] = model.variants_of(1)[0]
 	check(not model.step(rand, ri), "still choosing")
 	model.confirm(0, rand, ri)
 	check(model.both_confirmed() and not model.timer_running, "the player's confirm ends the fighter select")
-	var f := model.side_files(0, rand)
+	var f := model.side_files(0)
 	check(f.id == 1 and f.k == model.k[0] and f.fighter != "" and f.motions != "" and f.w == Roster.costume_of(f.k), "the player's files")
 	model.unconfirm()
 	check(model.confirmed == [false, true], "unconfirm keeps the side without a pick")
@@ -518,11 +495,100 @@ func _solo(model: SelectModel) -> void:
 	check(model.both_confirmed() and model.rolled[1].is_empty(), "the run-out confirms the player only")
 
 
-## The versus champion keeps its fighter: its side chosen at once on the fighter's cell and variant, the other still choosing.
+## The versus champion keeps its fighter: its side chosen at once on the cell it starts on, the other still choosing.
 func _keep(model: SelectModel) -> void:
-	check(model.keep(1, 6, 3) and model.confirmed == [false, true], "side 1 kept")
-	check(model.cursor[1] == Roster.cell_of(6) and model.k[1] == 3 and model.chosen_id(1) == 6 and model.chosen_k(1) == 3, "Xianghua 3")
-	check(not model.keep(0, 0x13, 0) and not model.confirmed[0], "a fighter without a cell is not kept")
+	model.start_at([Roster.new_start(0), {"code": 6, "k": 3}], 1)
+	model.keep(1)
+	check(model.confirmed == [false, true] and model.cursor[1] == Roster.cell_of(6) and model.k[1] == 3 and model.chosen_id(1) == 6
+			and model.chosen_k(1) == 3, "side 1 kept: Xianghua 3")
+	# a champion that had picked by RANDOM (its code 0xf0): the roulette's word 3, whose first roll is the pick
+	var m := SelectModel.new(model.dir)
+	m.start_at([{"code": Roster.GRID_RANDOM, "k": 4}, Roster.new_start(1)], 0)
+	m.keep(0)
+	check(m.confirmed == [false, false] and m.cursor[0] == Roster.GRID_START, "on the RANDOM cell not chosen yet")
+	m.step(func(): return 0.0, func(): return 2)
+	check(m.confirmed == [true, false] and m.rolled[0].get("id", -1) == m.rollable()[0] and m.timer_running,
+			"its first roll is the pick (%s)" % [m.rolled[0]])
+	check(m.take_sounds().is_empty(), "without a sound")
+
+
+## Regression: both cursors started on the RANDOM cell.  A new game's P1 starts on Zasalamel (0x24), P2 on Tira (0x23) in
+## costume B (FUN_0019e9f0; the ids of reload_standard1.json's select from its first frame), later selects where the cursors stood.
+func _starts() -> void:
+	var m := SelectModel.new()
+	check(m.cursor == [Roster.cell_of(0x24), Roster.cell_of(0x23)] and m.cursor == [0, 9] and m.k == [0, 1],
+			"a new game: Zasalamel in variant 0, Tira in 1 (%s, %s)" % [m.cursor, m.k])
+	check(m.starts() == [Roster.new_start(0), Roster.new_start(1)], "and that is what is kept (%s)" % [m.starts()])
+	m.start_at([{"code": 1, "k": 4}, {"code": 0x26, "k": 0}])
+	check(m.cursor == [Roster.cell_of(1), Roster.GRID_START] and m.k[0] == 4, "a kept cell in its variant; a code without a cell: RANDOM")
+	check(m.starts() == [{"code": 1, "k": 4}, {"code": Roster.GRID_RANDOM, "k": 0}], "kept again (%s)" % [m.starts()])
+	# sc3_scene0b_init_battle_load: two players on one cell in one variant, the one without the cabinet a variant back
+	for t in [[2, 0, [2, 1]], [2, 1, [1, 2]], [0, 0, [0, 1]], [0, 1, [1, 0]]]:
+		m = SelectModel.new()
+		m.start_at([{"code": 1, "k": t[0]}, {"code": 1, "k": t[0]}], t[1])
+		check(m.k == t[2], "variant %d twice, side %d holds the cabinet: %s" % [t[0], t[1], m.k])
+	# FUN_00264ac8: the second pick of one player goes back to its side's new start
+	m = SelectModel.new()
+	m.training_mode(0)
+	m.cursor = [Roster.cell_of(1), Roster.cell_of(2)]
+	m.k = [3, 2]
+	check(m.starts() == [{"code": 1, "k": 3}, {"code": 0x23, "k": 2}], "training: the computer's cell is Tira's again (%s)" % [m.starts()])
+
+
+## Regression: a move put the new cell in the fighter's first variant.  Every cell keeps the variant each side left it in, at first
+## 0 for P1 and 1 for P2 (FUN_0025d7c0: the cell's bytes +0x110 / +0x111).
+func _cell_variants(m: SelectModel) -> void:
+	var c0: int = m.cursor[0]
+	m.variant(0, 1)
+	m.variant(0, 1)
+	var left: int = m.k[0]
+	m.move(0, 1, 0)
+	check(m.cursor[0] != c0 and m.k[0] == 0, "P1's next cell in its own variant 0 (%d)" % m.k[0])
+	m.move(0, -1, 0)
+	check(m.cursor[0] == c0 and m.k[0] == left and left == 2, "back on the first cell: the variant it was left in (%d)" % m.k[0])
+	m.move(1, 0, 1)
+	check(m.fighter_id(1) >= 0 and m.k[1] == 1, "P2's next cell in variant 1 (%d)" % m.k[1])
+	m.cursor[1] = c0
+	m._onto_cell(1)
+	check(m.k[1] == 1 and m.k[0] == 2, "the sides' variants of one cell are their own")
+
+
+## Two sides never stand on one fighter in one variant (sc3_charselect_main's state 3, B03 0x262a3c .. 0x262d34).
+func _parting() -> void:
+	var mit := Roster.cell_of(1)
+	var d: int = Roster.GRID_NEIGHBOURS[mit][Roster.DIR_RIGHT]
+	var m := SelectModel.new()
+	m.cursor = [d, mit]
+	m.k = [0, 0]
+	m.move(0, -1, 0)
+	check(m.cursor[0] == mit and m.k == [1, 0], "a move onto the other's fighter and variant steps on (%s)" % [m.k])
+	m.take_sounds()
+	m.variant(0, -1)
+	check(m.k == [5, 0] and _sounded(m), "a step back onto the other's variant goes on back, past it (%s)" % [m.k])
+	m.variant(0, 1)
+	check(m.k == [1, 0] and _sounded(m), "and forward past it (%s)" % [m.k])
+	m._variants[1] = [0, 1]                            # two variants: the step comes back to the one it left
+	m.variant(0, 1)
+	check(m.k == [1, 0] and not _sounded(m), "nothing changed, no sound")
+	m._variants.erase(1)
+	m.confirmed[1] = true
+	m.variant(0, -1)
+	check(m.k == [5, 0], "a confirmed side's variant is taken too")
+	m = SelectModel.new()                              # the other side's roll on RANDOM is the same fighter: the roll steps back
+	m.cursor = [d, Roster.GRID_START]
+	m.rolled[1] = {"id": 1, "k": 0}
+	m.move(0, -1, 0)
+	check(m.k[0] == 0 and m.rolled[1] == {"id": 1, "k": 5}, "the roll steps back instead (%s)" % [m.rolled[1]])
+	m = SelectModel.new()
+	m.solo(0)
+	m.cursor = [d, mit]
+	m.k = [0, 0]
+	m.move(0, -1, 0)
+	check(m.k[0] == 0, "not against a side without a pick")
+
+
+func _sounded(m: SelectModel) -> bool:
+	return m.take_sounds().has(SelectModel.SOUND_VARIANT)
 
 
 ## Training's select (SelectModel.training_mode, docs/04 2.2.2 "The side states"): the player's side picks first, the computer's

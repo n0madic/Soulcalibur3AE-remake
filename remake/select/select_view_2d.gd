@@ -32,6 +32,10 @@ const THUMBS := [0x05, 0x1d, 0x12, 0x09, 0xff, 0xff, 0x0a, 0x0e, 0x11, 0x07, 0x1
 const NO_FRAME := 0xff
 const CELL_START := Vector2(320, 340)      # every cell slides from here to its place (FUN_0025d7c0: +0x174 = 30 frames)
 const ENTRY_FRAMES := 30
+const SMALL := 1                           # a fighter cell's states (`cell_state`)
+const FULL := 2
+const PULSING := 3
+const COPYING := 4
 const CELL_HALF := Vector2(29, 23)         # FUN_0025ba08: the sprite's half size
 const CELL_SMALL := Vector2(0.86206895, 0.8695652)   # state 1 (FUN_0025be98): 25 / 29 x 20 / 23
 const SHADOW_SHIFT := Vector2(5, 4)        # the shadow: x 5 px at the screen edge, out from the centre x = 320; y 4 px
@@ -249,11 +253,14 @@ var stage_side := 0
 var frame := 0                             # game frames since the select opened
 var entry := 0                             # the frame the shown cells started their slide
 var cursor_t := [0.0, CURSOR_PHASE]
-var cell_t := 0.0                          # the mirror pick's pulse (the cell's +0x2c: it runs in state 3 only)
+var cell_t := 0.0                          # the shared cell's pulse (the cell's +0x2c: it runs in state 3 only)
 var subface_t := 0.0                       # its SUBFACE copy's
-## The mirror pick's cell (FUN_0025be98): 0 none, 4 the frame that creates the SUBFACE copy (its clock the cell's + 50 mod 100;
-## no step, no pulse yet), 3 pulsing with the copy.
-var mirror_state := 0
+## The fighter cells' states (+0x169, FUN_0025be98) by grid cell, SMALL where none: 1 small, 2 full size, 4 the frame a cell both
+## cursors share creates its SUBFACE copy (the copy's clock the cell's + 50 mod 100; no step, no pulse yet), 3 pulsing with it.
+var cell_state := {}
+var cell_face := {}                        # grid cell -> the variant its face shows (+0x10a, FUN_0025bd30): the last a cursor gave it
+var _at := [-1, -1]                        # per side: the cell its cursor stood on at its last choosing frame (the cursor's +0x133)
+var _chose := [true, true]                 # per side: it chose at the last frame (its confirm's frame still sets its cell)
 var stage_loaded := false                  # the stage select's stage is in (DAT_0041969c = 5; select.gd from SelectView3D)
 var curtain := 0.0                         # the curtain task's alpha (select.gd from SelectView3D.curtain)
 var roll_ready := [true, true]             # per side: its RANDOM roll's files are in (select.gd from SelectView3D.roll_ready)
@@ -319,6 +326,7 @@ func show_stage(on: bool, side := 0) -> void:
 	if on != stage_phase:
 		stage_phase = on
 		entry = frame
+		cell_state.clear()                     # FUN_002609f0: every cell back to state 1
 	stage_side = side
 
 
@@ -328,17 +336,9 @@ func step() -> void:
 	var was: int = title.state
 	_title_step()
 	_mode_windows(was != 5 and title.state == 5)
+	_cells_step()
 	for s in 2:
 		cursor_t[s] = _pulse_step(cursor_t[s])
-	if not _mirror():
-		mirror_state = 0                       # the cell leaves state 3: its copy goes (state 5)
-	elif mirror_state == 0:
-		mirror_state = 4
-		subface_t = fmod(cell_t + SUBFACE_PHASE, PULSE_FRAMES)     # FUN_0012f688(t + 50, 100)
-	else:
-		mirror_state = 3
-		cell_t = _pulse_step(cell_t)
-		subface_t = _pulse_step(subface_t)
 	_help_step()
 	_stage_name_step()
 	queue_redraw()
@@ -453,7 +453,7 @@ func _help_kind(i: int) -> int:
 		return HELP_NONE
 	if i == 2:
 		return HELP_OPEN if stage_phase and Roster.STAGE_GRID[model.stage_cell] == Roster.GRID_RANDOM else HELP_NONE
-	if stage_phase or model.waiting(i) or model.no_pick[i] or model.fighter_id(i) >= 0:
+	if stage_phase or not model.picks(i) or model.fighter_id(i) >= 0:
 		return HELP_NONE
 	return HELP_DONE if model.confirmed[i] else HELP_OPEN
 
@@ -517,9 +517,47 @@ static func stage_name_target(cell: int, w: float) -> Vector2:
 	return Vector2(StageAnim.f32(x + STAGE_NAME_ORIGIN.x), y + (STAGE_NAME_LOW.y if y >= STAGE_NAME_LOW.x else STAGE_NAME_LOW.z))
 
 
-## Both sides confirmed the same fighter: its cell goes to state 4, then pulses (3) with the SUBFACE copy.
-func _mirror() -> bool:
-	return model != null and not stage_phase and model.both_confirmed() and model.cursor[0] == model.cursor[1]
+## The fighter cells' states (sc3_charselect_main's side state 0, on every frame of a choosing side, P1 first; FUN_0025be98 on its
+## sprite): the cell a cursor leaves goes back to small, even with the other side's confirmed cursor on it; the cell it stands on
+## is full size with its variant's face, or, with the other side's cursor on it too, pulses between P1's face and the SUBFACE copy
+## with P2's, on the clock of P1's cursor at the start.  Once both have chosen the cells stay as they are.  [C code]
+func _cells_step() -> void:
+	if model == null or stage_phase:
+		return
+	var fresh := -1
+	for s in 2:
+		if not model.picks(s):
+			_chose[s] = true
+			continue
+		if model.confirmed[s] and not _chose[s]:
+			continue
+		_chose[s] = not model.confirmed[s]
+		var c: int = model.cursor[s]
+		if _at[s] >= 0 and _at[s] != c:
+			cell_state[_at[s]] = SMALL
+		_at[s] = c
+		var shared: bool = _at[1 - s] == c and model.picks(1 - s)
+		if not shared:
+			cell_state[c] = FULL
+		elif not cell_state.get(c, SMALL) in [PULSING, COPYING]:
+			cell_state[c] = COPYING
+			cell_t = cursor_t[0]
+			subface_t = fmod(cell_t + SUBFACE_PHASE, PULSE_FRAMES)     # FUN_0012f688(t + 50, 100)
+			fresh = c
+		cell_face[c] = model.k[0] if shared else model.k[s]
+	var p := pulsing_cell()
+	if p >= 0 and p != fresh:
+		cell_state[p] = PULSING
+		cell_t = _pulse_step(cell_t)
+		subface_t = _pulse_step(subface_t)
+
+
+## The cell in state 3 or 4, -1 for none.
+func pulsing_cell() -> int:
+	for c in cell_state:
+		if cell_state[c] in [PULSING, COPYING]:
+			return c
+	return -1
 
 
 ## The pulse clocks (FUN_0025cf10 / FUN_0025be98): +1 a frame, back to 0 once past 100.
@@ -738,27 +776,24 @@ func _quad(tex: Texture2D, rect: Rect2, src: Rect2, colour: Color, flip := false
 
 func _fighters(f: int) -> void:
 	_legend_panel()
-	var cells := model.cursor_cells()           # cell -> the sides whose cursor stands on it
-	var mirror := mirror_state == 3
 	for c in Roster.GRID.size():
 		if FACES[c] == NO_FRAME:
 			continue
-		var sides: Array = cells.get(c, [])
-		var k: int = model.k[sides[0]] if not sides.is_empty() else 0
-		var tex := _face_tex(face(c, k))
-		var full := not sides.is_empty()
-		var sub := _face_tex(face(c, model.k[1])) if mirror and full else null   # FUN_0025bd30 with the second player's +0x2360
-		_cell(tex, cell_position(c, f), full, mirror and full, Roster.grid_code(c) == Roster.GRID_RANDOM, sub)
+		var state: int = cell_state.get(c, SMALL)
+		var pulsing := state == PULSING
+		var sub := _face_tex(face(c, model.k[1])) if pulsing else null   # FUN_0025bd30 with the second player's +0x2360
+		_cell(_face_tex(face(c, cell_face.get(c, 0))), cell_position(c, f), state != SMALL, pulsing,
+				Roster.grid_code(c) == Roster.GRID_RANDOM, sub)
 	if f >= ENTRY_FRAMES:
-		var shared: bool = model.cursor[0] == model.cursor[1] and not model.waiting(0) and not model.waiting(1)
+		var shared: bool = model.cursor[0] == model.cursor[1] and model.picks(0) and model.picks(1)
 		for s in 2:
-			if not model.waiting(s):
+			if model.picks(s):                 # the cursor's +0x11b: none for a side without control (Standard's computer)
 				_cursor(s, CELL_POS[model.cursor[s]], shared)
 	for win in [mode_win, prompt_win]:
 		if win != null:
 			win.draw(self, sf)
 	for s in 2:
-		if not model.waiting(s):
+		if model.picks(s):
 			_name(s)
 	for s in 2:
 		if not help_box[s].is_empty():
@@ -794,7 +829,7 @@ func _face_tex(fr: int) -> Texture2D:
 	return chrface[fr] if fr < chrface.size() else null
 
 
-## A cell: its shadow, then the face, small (state 1) or full size (2, a cursor on it), pulsing (3) when both sides chose it;
+## A cell: its shadow, then the face, small (state 1) or full size (2, a cursor on it), pulsing (3) when both cursors share it;
 ## `sub`, the SUBFACE copy's face, between the shadow and the face (depth + 0.001, the shadow's + 0.002; FUN_0025ba08 kind 2).
 func _cell(tex: Texture2D, at: Vector2, full: bool, pulsing: bool, single: bool, sub: Texture2D) -> void:
 	if tex == null:

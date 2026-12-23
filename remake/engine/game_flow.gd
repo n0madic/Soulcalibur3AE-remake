@@ -359,8 +359,15 @@ var saved := {}                            # the game a challenge interrupted (D
                                            # player}; {} when none (0xd)
 var versus := [VersusRecord.new(), VersusRecord.new()]   # each side's versus record (+0x51e8)
 var weapon_index := [0, 0]                 # each side's +0x236e: the last WEAP-file index its fighter object loaded (0 from the boot)
+var pick_counters: Array = Roster.no_picks()   # DAT_00522d20: each side's recent random fighters (Roster.load_picks): the battle
+										   # loads' and the rounds' picks count on through a game's battles; FUN_001b0de0 empties
+										   # both sides' at a join outside a game and at each attract bout's set-up (FUN_001b1700)
 var vs_offer: Array = [null, null]         # a versus loser's VERSUS CONTINUE? count (+0x39b4, FUN_001ae248), a Count or null
-var picks: Array = [{}, {}]                # the last versus select's {id, k} per side (the champion keeps its fighter)
+var picks: Array = [{}, {}]                # the last versus select's {id, k} per side
+var cursors: Array = [Roster.new_start(0), Roster.new_start(1)]   # what each side's fighter object keeps of the character select
+										   # (+0x235e / +0x2360, SelectModel.starts): the next select starts there.  Both sides'
+										   # new starts at a join outside a game (FUN_0019ea20: FUN_0019e9f0), a challenger's own
+										   # unless it takes its VERSUS CONTINUE? offer
 var stage_select_vs: bool:                 # the operator's STAGE SELECT <VS GAME> (DAT_00437f2c)
 	get:
 		return settings.stage_select_vs
@@ -796,6 +803,8 @@ func join(s: int) -> void:
 	champion = -1
 	saved = {}
 	versus[s].clear()
+	pick_counters = Roster.no_picks()
+	cursors = [Roster.new_start(0), Roster.new_start(1)]
 	_set_mode(MODE_NONE)
 	launch = {}
 	goto(MODE_SELECT)
@@ -815,6 +824,8 @@ func event_join(s: int) -> void:
 	vs_offer[o] = null
 	saved = {}
 	champion = s
+	pick_counters = Roster.no_picks()
+	cursors = [Roster.new_start(0), Roster.new_start(1)]
 	_set_mode(MODE_VERSUS)
 	_start_battle_music()
 	launch = {"kind": "select", "mode": MODE_VERSUS, "side": s}
@@ -987,25 +998,21 @@ func attract_bout() -> void:
 	goto(BATTLE)
 
 
-## The weapon words (+0x235a, +0x235c) each side's fighter carries once its files are in, for fighters of ids `ids` in the
-## variants `ks` (`humans`: picked on the select): a CHAR file with its own weapon (chunk 9, every one) makes the load copy the
-## side's `weapon_index` (+0x236e) into both words and build the weapon from the chunk (FUN_0037b208 state 0xb), and only a
-## WEAP-file load changes that index (its state 1): a computer's Olcadan loads its pick's weapon 7 (sc3_player_load_task_update:
-## FUN_001e1f90(f, 7, 1)) and draws it, a human's the select's byte k & 1 (sc3_charselect_main's FUN_001e1f90 for 0x25), whose
-## +0x235c keeps the setter's 7 (docs/04 2.2.1) [L: whether the bout's load forces 7 on it as well].  So the attract's side 1
-## carries 7 in every bout after an Olcadan stood there, and every other fighter's costume weapon with the side's index [C capture:
-## every settled bout of the motion / AI captures, docs/04 2.2.1 "Captured values"].  `loads`: a set-up's own weapon word w >= 0
-## (FUN_001afa00's; the console's demonstration passes 1, EnbuDemo.WEAPON) has the load load WEAP file w: the index becomes w.
-func load_weapon_words(ids: Array, ks: Array, humans: Array, loads := [-1, -1]) -> Array:
+## The weapon words (+0x235a, +0x235c) each side's fighter carries once its files are in, for fighters of ids `ids`: a CHAR file
+## with its own weapon (chunk 9, every one) makes the load copy the side's `weapon_index` (+0x236e) into both words and build the
+## weapon from the chunk (FUN_0037b208 state 0xb), and only a WEAP-file load changes that index (its state 1): Olcadan loads his
+## pick's weapon 7, a human's as the computer's (sc3_player_load_task_update: FUN_001e1f90(f, 7, 1)) [C code + capture
+## reload_standard1.json: both words and the index 7 in every fight of a human's Olcadan; regression: the port gave it the select's
+## k & 1].  So the attract's side 1 carries 7 in every bout after an Olcadan stood there, and every other fighter's costume weapon
+## with the side's index [C capture: every settled bout of the motion / AI captures, docs/04 2.2.1 "Captured values"].  `loads`: a
+## set-up's own weapon word w >= 0 (FUN_001afa00's; the console's demonstration passes 1, EnbuDemo.WEAPON) has the load load WEAP
+## file w: the index becomes w.
+func load_weapon_words(ids: Array, loads := [-1, -1]) -> Array:
 	var out := []
 	for s in 2:
 		if int(loads[s]) >= 0:
 			weapon_index[s] = int(loads[s])
-		elif int(ids[s]) == Roster.RANDOM_ID:
-			if humans[s]:
-				weapon_index[s] = int(ks[s]) & 1
-				out.append([weapon_index[s], Roster.RANDOM_WEAPON])
-				continue
+		elif Roster.is_random(int(ids[s])):
 			weapon_index[s] = Roster.RANDOM_WEAPON
 		out.append([weapon_index[s], weapon_index[s]])
 	return out
@@ -1015,6 +1022,7 @@ func load_weapon_words(ids: Array, ks: Array, humans: Array, loads := [-1, -1]) 
 ## float draw), costumes rand % FUN_001e8890 (min(info +0x10, 6)), P1's home stage (sc3_fighter_info(P1) +0x12, the stack
 ## argument of FUN_001b1700), battle kind 1; then the rotation steps (FUN_0019ef10).
 func rotation_bout() -> Dictionary:
+	pick_counters = Roster.no_picks()
 	var p1: int = ROTATION[clampi(rotation, 0, ROTATION.size() - 1)]
 	var p2 := _other(p1)
 	var k1 := _costume(p1)
@@ -1027,6 +1035,7 @@ func rotation_bout() -> Dictionary:
 ## FUN_0019f0e0(rank): P1 the Legend table's record of that rank (FUN_002ff7a0 / FUN_002ff970: id and variant), P2 a random
 ## other fighter with the costume laps % count, stage 0x19 (Chaos), battle kind 2.
 func boss_bout(rank: int) -> Dictionary:
+	pick_counters = Roster.no_picks()
 	var p1 := 0
 	var k1 := 0
 	if legend_table and rank >= 1 and rank <= 3:
@@ -1043,6 +1052,7 @@ func boss_bout(rank: int) -> Dictionary:
 ## The console's attract step 2 (MODE_DEMO / MODE_EXHIBITION above): the exhibition at index 0, else a demonstration; the index
 ## advances.  The exhibition's launch carries "exhibition" (the a3 scene), a demonstration's "demo" (its fighter, P1 alone).
 func console_step() -> Dictionary:
+	pick_counters = Roster.no_picks()
 	var b := {}
 	if demo_index == 0:                                   # FUN_0019c2f0(1)
 		var p1: int = EXHIBITION_SIDES[0]
@@ -1127,14 +1137,17 @@ func take_launch() -> Dictionary:
 ## The select's choices (scene 0x0b): the bout of the mode.  The Standard mode takes the player's pick (`bout.human`: {id, k, w,
 ## fighter, motions, weapon}) and starts its run (FUN_00264ac8 -> FUN_002fd9b8, the opponent, its costume and stage); the
 ## training takes both picks (`bout.sides`, the player's and the computer's that the player chose) and the stage, the player
-## against the computer with the game's Training object.  The select's exit (FUN_00264ac8) takes the slider 4 to 0 in 20 frames
-## and closes the curtain (FUN_001f1b20); the choices wait in `select_exit` until it is closed (`_select_launch`).
+## against the computer with the game's Training object.  `bout.starts`: where the cursors stood (`cursors`).  The select's exit
+## (FUN_00264ac8) takes the slider 4 to 0 in 20 frames and closes the curtain (FUN_001f1b20); the choices wait in
+## `select_exit` until it is closed (`_select_launch`).
 func select_done(bout: Dictionary) -> void:
 	if scene != LOAD or not select_exit.is_empty():
 		return
 	bgm.buses.set_slider(0.0, SoundBus.SLIDERS - 1, SELECT_OUT_FRAMES, bgm.locked())
 	curtain.start(0)                                   # DAT_0041a760 = 0, FUN_001f1b20(0x3934e0, &DAT_0041a760)
 	select_exit = bout
+	if bout.has("starts"):
+		cursors = bout.starts
 
 
 ## FUN_00264ac8's state 2: the curtain closed (FUN_001f1068() == 2, or none left).
@@ -1703,6 +1716,8 @@ func challenge(s: int) -> void:
 		bgm.buses.set123(1.0, 1.0, 1.0, bgm.locked())
 	challenger = s
 	challenge_frame = 0
+	if vs_offer[s] == null:
+		cursors[s] = Roster.new_start(s)
 	vs_offer[s] = null
 	if scene == LOAD:
 		_select_join(s)

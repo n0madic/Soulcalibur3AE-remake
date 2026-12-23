@@ -622,7 +622,7 @@ The calls (B03):
 | battle load FUN_001a7e70 (profile 2) | FUN_001a7d08 [A10 0x1a7cc8] with the jingle | the first frame while the fighters are hidden, else the counter's frame 0 (once, DAT_005231b8): if the brightness is <= 0, (0, 0, 0, 2, 0x1e), and FUN_001a5ff0 when FUN_001ead08. The load waits on FUN_001a60c8 before its counter runs |
 | battle load FUN_001a7e70 (profile 2) | (-1, -1, -1, 2, 0x3c) | the counter's frame 0: before FUN_001a7d08 when still pending, and again in the VS set-up after the director's mode 4. After FUN_001a7d08's fade the second does nothing (+0xe0 is still 0, the brightness 1) |
 | next battle FUN_001acce8 | FUN_001a6028(0x1e) | a won Standard battle, a resumed game |
-| phase 0xa, the reload FUN_001a9410 | (-1, -1, -1, 2, 0x1e) | only when FUN_001a9210 finds files to load, a fighter of the id 0x18 or 0x25 (Olcadan's new pick, `03` 2.4.1): at its end while the share is above 0. A load with the share at 0 runs the curtain FUN_001f1b20 instead |
+| phase 0xa, the reload FUN_001a9410 | (-1, -1, -1, 2, 0x1e) | only when FUN_001a9210 finds files to load, a fighter of the id 0x18 or 0x25 (Olcadan's new pick, "Phase 0xa" below): at its end while the share is above 0. A load with the share at 0 runs the curtain FUN_001f1b20 instead |
 | phase 9 FUN_001ae680 | (0, 0, 0, 1, 0x1e) | its frame 0, then `sc3_scene_goto(0x10, 0x1e)` |
 | staff roll 0x1ffd18 | (-1, -1, -1, 2, 0x3c) | its start |
 | staff roll FUN_00200338 | (0, 0, 0, 1, DAT_00398f5f = 60) | Start; also its end in mode 0 (the console) |
@@ -666,7 +666,6 @@ The port's fighters are ready at the load's frame 0, where the game's counter st
 are hidden takes FUN_001a7d08's fade and the set-up's in one frame, and the 60-frame restart from the colour does not come [L].
 
 Not ported:
-* phase 0xa's fade and curtain (the reload FUN_001a9410 is not in the port);
 * FUN_001ab3d0 kind 0's button skip and fade-out (no kind 0 caller; its white fade at the length - 120 and the a3 scenes'
   fades, command 4006, are ported: `engine/enbu_demo.gd`, `engine/ending_scene.gd`);
 * NAMCO's white fade;
@@ -746,7 +745,7 @@ sprites are the host's, `viewer/cross_fade_view.gd` `CrossFadeView`).
   (0 before the context is set up), fights included, so on every fade's frame; `test_cross_fade.gd` `_brightness`]].  None of
   the three changes a compared value.
 
-**The curtain** (2026-11-24) [C code; B03 addresses; not compared with a capture]. Class 0x4b2ff0: FUN_001f1b20(colour, &word)
+**The curtain** (2026-11-24) [C code; B03 addresses; its steps in phase 0xa equal to the capture `reload_standard1.json`, below]. Class 0x4b2ff0: FUN_001f1b20(colour, &word)
 creates it (a live one, DAT_0042b108, ends first), init FUN_001f10d0, the steps FUN_001f1230 (closing) and FUN_001f1410 (waiting,
 opening), the draw FUN_001f1678. The callers pass the runtime colour table 0x3934e0 (entry 0: black) and the word DAT_0041a760,
 which they set to 0 first.
@@ -772,7 +771,7 @@ the select's last frame and the curtain, waits until it is closed (state 2), the
 (`sc3_scene_start(8, 0)`: no dim); the battle load (FUN_001a7e70 before FUN_001a7d08) stops it, so it opens over the VS picture.
 ARENASEL's pick FUN_00306cc8 would start it (its state 3 waiting for the word -1, its set-up stopping it), but that class has no
 caller in B03 (above); the Legend run's battles take the select's curtain and the battle load's, as the Standard mode's do.
-Phase 0xa's reload starts it when the colour's share is 0, with the word -1 when nothing loads.
+Phase 0xa's reload starts it when the colour's share is 0, with the word -1 when nothing loads ("Phase 0xa" below).
 
 Ported: `remake/engine/curtain.gd` (`Curtain`), `GameFlow.curtain` stepped after the scene's update (the select's exit
 `select_done` / `select_closed`, the Legend battle load `legend_intro`),
@@ -784,6 +783,28 @@ select's 3D showed beside it at the select's exit).
 The port's select sees the curtain closed the frame after it closes, since the scene's update runs before the tasks (the
 game's task order is not read) [L]. Not ported: the context-2 rectangles, the select's last-frame sprite and FUN_001f1080's end
 (after 13 frames of DAT_00419728 in 1 .. 2).
+
+**Phase 0xa** (2026-12-23) [C code FUN_001a9410 [B03]; C capture `work/captures/reload_standard1.json` (`tools/reload_capture.py`: a
+Standard run played as Olcadan, three reloads, the battle's words, the curtain and both fighters' file words frame by frame)].
+Between two rounds the phase loads new files for a fighter that needs them (FUN_001e88c0: in the arcade Olcadan alone, who plays
+another random fighter every round, `04` 2.2.1 "Olcadan's reload"); its times are the phase's (DAT_0041972c), its step DAT_00422d6c:
+* **0**: step 0, the word DAT_0041a760 = 0 and the curtain starts closing, NOW LOADING armed (FUN_001a6860). Without a fighter to
+  load for the word is -1 and phase 1's frame 0 follows in the same frame; with a colour over the picture (share above 0) no curtain;
+* **1 .. 28**: the curtain closes over the running world (DAT_00419710 = 1);
+* the frame it is closed (the word -1), or the colour full: the world stops, both fighters' motion channels, effects and voices end,
+  both are reset (FUN_001d68f0) and the time jumps to **9998**;
+* **9999**: the picks and the files' requests, both rounds' results cleared, the reloaded side's `+0x26d8` / `+0x3de4` (its command
+  file) 0. In the capture the weapon is in (`+0x5354` = 5) at 10011 and the pack (`+0x5360` = 5) at 10022: the disc's times;
+* once both fighters are ready: step 2, the word 1 (or the fade in from the colour), the world runs and phase 1's frame 0 follows
+  the frame after; the curtain opens over the round's intro and is gone at its frame 30 (the word -2). That frame 0 asks for the
+  command file of a side without one (`07` 1.6), ready 6 frames later.
+
+The callers' other next phases are 7 (the continue: `03` 2.4.1), 0x13 and 0x14 (the console's).
+Ported: `RoundFlow.reload` on the capture's times (`_loader`), `Roster.load_picks`, `viewer.gd` `_reload` (the side's model, weapon,
+pack, shadows, glow marks, camera tracks, sounds and voices anew, the curtain drawn over the bout outside the arcade too);
+`tests/test_round_reload.gd` steps the three captured reloads word by word (`SC3_RELOAD_CAPTURE`) and plays one in the viewer.
+Not ported: the shadow task's restart (nothing shows it behind the curtain), the 6 frames until the command file is ready (the
+port's is in at once).
 
 ### 3.4 Effect lights and light dimming (phase 6.11) [C code; B03 addresses; ported, `remake/engine/effect_lights.gd` (6.13b)]
 

@@ -72,7 +72,7 @@ func _springs() -> void:
 			"the select's globals: the memory profile 0, the world stopped")
 	var d: Dictionary = view.sides[0]
 	for id in IDS:
-		var a := model.files_of(id, 0, id)
+		var a := model.files_of(id, 0)
 		if a.motions == "":
 			continue
 		view.show_side(0, id, 0, a.w, a.fighter, a.motions, a.weapon, false)

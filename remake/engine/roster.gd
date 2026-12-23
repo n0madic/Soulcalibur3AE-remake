@@ -14,6 +14,9 @@ const WEAPONS := 8
 const COSTUME_WEAPONS := 2             # w = 0 / 1 are the weapons of the two costumes (w = k & 1)
 const RANDOM_ID := 0x25               # Olcadan: the random-fighter id (FUN_001e7320, FUN_001a1568), docs/04 2.2.1
 const RANDOM_WEAPON := 7               # the weapon index sc3_player_set_fighter / FUN_001a1490 give it
+const PICK_IDS := 0xf0                 # DAT_00522d20: a side's recent picks, a byte per fighter id
+const PICK_RECENT := 10                # ... of the last pick
+const PICKS_PER_LOAD := 2              # a load picks twice for the random-fighter id (`load_picks`)
 
 ## [fighter id, KH11 slot of the row (s4), alt-voice flag (s2), variant limit (info +0x10), home stage id (docs/04 2.2)].  The
 ## names are the executable's (`name_of`: TextBank's profile names), not the sources' (docs/08 section 2).
@@ -121,6 +124,9 @@ const DIR_RIGHT := 2
 const DIR_DOWN := 3
 ## The cell the fighter-id lookup falls back to (FUN_0026a3e8's default: the index of the 0xf0 cell): the RANDOM cell.
 const GRID_START := 24
+## The cells a new game's sides start on (FUN_0019e9f0 / FUN_0019ea20 [B03]: the fighter object's cell code +0x235e = 0x24 for P1,
+## 0x23 for P2, its variant +0x2360 = the side): Zasalamel, Tira in costume B.  [C code + capture reload_standard1.json]
+const SIDE_START := [0x24, 0x23]
 
 
 
@@ -138,6 +144,11 @@ static func row_of(id: int) -> int:
 
 static func id_of(row: int) -> int:
 	return ROWS[row][COL_ID] if row >= 0 and row < ROWS.size() else -1
+
+
+## Side `s`'s start in the character select with a new game or as a challenger: {code: the cell's code, k: the variant}.
+static func new_start(s: int) -> Dictionary:
+	return {"code": SIDE_START[s], "k": s}
 
 
 ## The code of grid cell `cell` (GRID), GRID_EMPTY for a cell outside the grid.
@@ -307,23 +318,34 @@ static func pick_random(counters: PackedByteArray, rand: Callable) -> int:
 	while true:
 		var id := int(float(rand.call()) * 49.0)
 		if RANDOM_POOL.has(id) and counters[id] <= int(float(rand.call()) * 6.0):
-			counters[id] = 10
+			counters[id] = PICK_RECENT
 			return id
 	return -1
 
 
-## FUN_001e87b8: the variant a fighter gets when it would look like the other one (the same id and variant, the mirror match):
-## a random variant below the count that is not the other's; 0 for Inferno, Abyss and Night Terror.  `rand`: a Callable giving
-## non-negative ints (FUN_00154740).
-static func other_variant(id: int, other_id: int, other_k: int, rand: Callable) -> int:
-	if id == 0x13 or id == 0x26 or id == 0x27:
-		return 0
-	var n := variants(id)
-	if n <= 1:
-		return 0
-	while true:
-		var k: int = int(rand.call()) % n
-		if id != other_id or k != other_k:
-			return k
-	return 0
+## Both sides' recent picks emptied (FUN_001a1528 on each side: DAT_00522d20).
+static func no_picks() -> Array:
+	var out := []
+	for _s in 2:
+		var c := PackedByteArray()
+		c.resize(PICK_IDS)
+		out.append(c)
+	return out
 
+
+## The random fighters of a load for the sides' fighter ids `ids` (docs/04 2.2.1 "Olcadan's reload"): the load's set-up picks for
+## P1, then P2 (FUN_001a8b50, a battle's; FUN_001e27c8, a round's), then each side's loader picks again before it asks for the
+## files (sc3_player_load_task_update state 1, B03 0x1e28e0), so the first pick only marks its counter.  Returns each side's
+## fighter, -1 for a side whose fighter is its own.  `playable` (id -> bool): a pick without its files is drawn again (a partial
+## asset set; the game has them all).  [C code + capture reload_standard1.json: both picks' counters on every load]
+static func load_picks(ids: Array, counters: Array, rand: Callable, playable := Callable()) -> PackedInt32Array:
+	var out := PackedInt32Array([-1, -1])
+	for _k in PICKS_PER_LOAD:
+		for s in 2:
+			if not is_random(int(ids[s])):
+				continue
+			for _guard in 64:
+				out[s] = pick_random(counters[s], rand)
+				if not playable.is_valid() or playable.call(out[s]):
+					break
+	return out

@@ -27,7 +27,7 @@ var bout_wait := 0
 func _initialize() -> void:
 	LegendFlow.save_path = SAVE                            # read by Arcade.start's flow and quit_to_title's
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE))
-	assets = not SelectModel.new().bout_files(1, 0, 0, func() -> float: return 0.5, false).is_empty()
+	assets = not SelectModel.new().bout_files(1, 0).is_empty()
 	change_scene_to_file(ENTRY)
 
 

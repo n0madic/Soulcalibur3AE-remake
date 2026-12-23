@@ -114,20 +114,26 @@ func _ready() -> void:
 	help.add_theme_constant_override("outline_size", 6)
 	help.visible = DeviceSettings.keyboard          # it names keys: the desktops' only
 	box.add_child(help)
-	_args()
 	var gf := _flow()
-	if gf and gf.mode == GameFlow.MODE_LEGEND and model.legend.is_empty():
-		_toggle_legend()
-	if gf and gf.mode == GameFlow.MODE_STANDARD and gf.player >= 0:
-		model.solo(gf.player)                          # the computer's side picks nothing (state 0xd)
-	if gf and gf.mode == GameFlow.MODE_TRAINING and gf.player >= 0:
-		model.training_mode(gf.player)                 # the computer's side waits (state 2), then the player picks it
-	if gf and keeps_champion(gf):
-		var c: Dictionary = gf.picks[gf.champion]
-		if not c.is_empty():
-			model.keep(gf.champion, int(c.id), int(c.k))   # the champion keeps its fighter
+	if gf:
+		_take_flow(gf)
+	_args()
 	_set_view()
 	_refresh()
+
+
+## The select under the arcade's flow: the cursors where the fighter objects kept them (sc3_scene0b_init_battle_load; DAT_00419718,
+## the side holding the cabinet, is the versus champion), then the mode's sides.
+func _take_flow(gf: GameFlow) -> void:
+	model.start_at(gf.cursors, gf.champion if gf.mode == GameFlow.MODE_VERSUS else -1)
+	if gf.mode == GameFlow.MODE_LEGEND and model.legend.is_empty():
+		_toggle_legend()
+	if gf.mode == GameFlow.MODE_STANDARD and gf.player >= 0:
+		model.solo(gf.player)                          # the computer's side picks nothing (state 0xd)
+	if gf.mode == GameFlow.MODE_TRAINING and gf.player >= 0:
+		model.training_mode(gf.player)                 # the computer's side waits (state 2), then the player picks it
+	if keeps_champion(gf):
+		model.keep(gf.champion)                        # the champion keeps its cell
 
 
 ## The 3D half (SelectView3D) on the background of the select's mode (SelectView3D.background_of: the Legend mode's 0039,
@@ -503,7 +509,7 @@ func _legend_out(gf: GameFlow) -> void:
 	if _legend_begun:
 		return
 	if gf:
-		gf.select_done({"legend": true})
+		gf.select_done({"legend": true, "starts": model.starts()})
 		if not gf.select_closed():
 			return
 	_legend_begun = true
@@ -545,9 +551,9 @@ func start() -> void:
 	if model.available_cells().is_empty():
 		push_warning("no fighter files: run make import")
 		return
-	var b := model.resolve(rng.tt_float, rng.rand, rng.mt_float, rng.mrg_float)
+	var b := model.resolve(rng.tt_float, rng.rand, rng.mrg_float)
 	var sides: Array = b.sides
-	if sides[0].fighter == "" or sides[1].fighter == "" or sides[0].motions == "" or sides[1].motions == "" or b.stage == "":
+	if not SelectModel.complete(sides[0]) or not SelectModel.complete(sides[1]) or b.stage == "":
 		push_warning("no files for this choice: %s" % [b])
 		return
 	var picked := BoutSetup.files(b.stage, sides[0].fighter, sides[0].motions, sides[0].weapon, sides[1].fighter, sides[1].motions,
@@ -555,8 +561,11 @@ func start() -> void:
 	var gf := _flow()
 	if gf:
 		var humans := [true, true] if gf.mode == GameFlow.MODE_VERSUS else [gf.player == 0, gf.player == 1]
-		gf.select_done({"picked": picked, "humans": humans,
+		gf.select_done({"picked": picked, "humans": humans, "starts": model.starts(),
 			"sides": [{"id": sides[0].id, "k": sides[0].k}, {"id": sides[1].id, "k": sides[1].k}]})
+		return
+	if not picked.draw_picks(Roster.no_picks(), rng.mt_float):   # in the arcade the flow's (Arcade.bout_picked)
+		push_warning("no files for the random fighter: run make import")
 		return
 	BoutViewer.next_bout = picked
 	get_tree().change_scene_to_file(VIEWER)
@@ -566,11 +575,11 @@ func start() -> void:
 func _standard_done(gf: GameFlow) -> void:
 	if _handed_off(gf):
 		return
-	var side := model.side_files(gf.player, rng.mt_float)
-	if side.is_empty() or side.fighter == "" or side.motions == "":
+	var side := model.side_files(gf.player)
+	if not SelectModel.complete(side):
 		push_warning("no files for this choice: %s" % [side])
 		return
-	gf.select_done({"human": side})
+	gf.select_done({"human": side, "starts": model.starts()})
 
 
 func _refresh() -> void:
@@ -597,7 +606,7 @@ func _refresh() -> void:
 		if id < 0:
 			info[s].text = "P%d  RANDOM\na fighter and a variant rolled on the cell, not shown" % (s + 1)
 		elif Roster.is_random(id):
-			info[s].text = "P%d  %s  costume %d  colour %d\nhis body, a random fighter's moves + weapon 7\n(an unrepeated pick at the start)" % [
+			info[s].text = "P%d  %s  costume %d  colour %d\nhis body, a random fighter's moves + weapon 7\n(another pick every round)" % [
 					s + 1, Roster.name_of(id), Roster.costume_of(model.k[s]), Roster.colour_of(model.k[s])]
 		else:
 			info[s].text = "P%d  %s\ncostume %d  colour %d  weapon %d" % [s + 1, Roster.name_of(id), Roster.costume_of(model.k[s]),
@@ -633,7 +642,7 @@ func _show_previews() -> void:
 		var id := model.preview_id(s) if model.legend.is_empty() or s == 0 else -1
 		var kk := model.chosen_k(s)
 		var path := model.fighter_path(id, kk) if id >= 0 else ""
-		var wi := model.weapon_of(s) if model.fighter_id(s) >= 0 else Roster.costume_of(kk)
+		var wi := model.weapon_of(s) if model.fighter_id(s) >= 0 else Roster.default_weapon(id, kk)
 		view.show_side(s, id, kk, wi, path, ViewerCatalog.motions_of(path, model.dir) if path != "" else "",
 				WeaponAttach.path_of(id, wi, model.dir) if id >= 0 else "", model.confirmed[s])
 

@@ -23,6 +23,7 @@ func _initialize() -> void:
 	_texts()
 	_event_end()
 	_champion_keep_rule()
+	_cursors()
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
 
@@ -188,7 +189,7 @@ func _select_model_join() -> void:
 	m.versus_join()
 	check(m.confirmed == [false, false] and m.no_pick == [false, false] and m.second == -1, "the Standard select: both sides choose")
 	check(m.seconds == SelectModel.TIMER_SECONDS and m.timer_running, "a fresh 40 seconds")
-	check(m.cursor_cells().size() >= 1 and m.preview_id(1) == m.chosen_id(1), "the challenger's cursor and preview")
+	check(m.picks(1) and m.preview_id(1) == Roster.SIDE_START[1] and m.k[1] == 1, "the challenger's cursor and preview: Tira in costume B")
 	m = SelectModel.new()
 	m.legend_mode(LegendTable.new())
 	m.confirmed[0] = true
@@ -199,6 +200,17 @@ func _select_model_join() -> void:
 	m.training_mode(1)
 	m.versus_join()
 	check(m.second == -1 and m.driven(1) == 1 and m.driven(0) == 0, "training's: each side its own pad")
+	# FUN_00261418's control 2: the second pick had begun, so its side goes back to its new start; the player's cursor stays
+	m = SelectModel.new()
+	m.training_mode(0)
+	var rand := func() -> float: return 0.0
+	var rand_int := func() -> int: return 0
+	m.cursor = [Roster.cell_of(1), Roster.cell_of(2)]
+	m.k = [2, 3]
+	m.confirm(0, rand, rand_int)
+	m.versus_join()
+	check(m.cursor == [Roster.cell_of(1), Roster.cell_of(0x23)] and m.k == [2, 1],
+			"the computer's side, its pick begun, back on Tira (%s, %s)" % [m.cursor, m.k])
 
 
 ## select.gd takes the flow's join (no assets): the stage select ends, the training's second pick goes, state 4's wait starts over.
@@ -263,6 +275,51 @@ func _challenger_wins() -> void:
 	check(f.next_scene == GameFlow.LOAD and f.mode == GameFlow.MODE_VERSUS and f.champion == 1,
 		"then the versus (sc3_modeselect_versus_join)")
 	check(f.saved.is_empty(), "nothing interrupted")
+
+
+## What the selects keep of the cursors (+0x235e / +0x2360, GameFlow.cursors).  Regression: every select opened on the RANDOM cell.
+func _cursors() -> void:
+	var fresh := [Roster.new_start(0), Roster.new_start(1)]
+	var r := GameRng.new()
+	r.seed_all(0x55)
+	var f := GameFlow.new(r)
+	f.cursors = [{"code": 5, "k": 2}, {"code": 6, "k": 3}]
+	f.join(0)
+	check(f.cursors == fresh, "a join outside a game: both sides' new starts (%s)" % [f.cursors])
+	f = _standard()
+	f.cursors = [{"code": 1, "k": 4}, {"code": 7, "k": 2}]
+	_step(f, [0, GameFlow.PAD_START])
+	check(f.cursors == [{"code": 1, "k": 4}, Roster.new_start(1)], "a challenger's own new start, the player's cell kept (%s)" % [f.cursors])
+	_step(f, IDLE, GameFlow.CHALLENGE_FRAMES + GameFlow.FADE + 2)
+	var left := [{"code": 1, "k": 4}, {"code": 6, "k": 2}]
+	f.select_done({"picked": BoutSetup.files("x", "", ""), "humans": [true, true], "starts": left,
+			"sides": [{"id": 1, "k": 4}, {"id": 6, "k": 2}]})
+	_step(f, IDLE, Curtain.CLOSE_STEPS + 2)
+	check(f.cursors == left, "the select's cells kept (%s)" % [f.cursors])
+	f.take_launch()
+	f.bout_done({"winner": 1})
+	_step(f, IDLE, GameFlow.FADE + 1)
+	_step(f, [GameFlow.PAD_START, 0])
+	check(f.challenger == 0 and f.cursors == left, "the loser on its VERSUS CONTINUE? offer keeps its cell (%s)" % [f.cursors])
+	# select.gd starts there, the champion kept on its cell with CHARACTER CHANGE AT VS GAME off
+	_step(f, IDLE, GameFlow.JOIN_FRAMES + GameFlow.FADE + 3)
+	check(f.scene == GameFlow.LOAD and f.mode == GameFlow.MODE_VERSUS, "the versus select")
+	f.character_change_vs = false
+	load("res://select/select.gd")
+	var s := GDScript.new()
+	s.source_code = "extends \"res://select/select.gd\"\nfunc _refresh() -> void:\n\tpass\n"
+	if s.reload() != OK:
+		check(false, "the quiet subclass of select.gd compiles")
+		return
+	var sc: Control = s.new()
+	if sc.model.available_cells().size() > 3:
+		sc._take_flow(f)
+		check(sc.model.cursor == [Roster.cell_of(1), Roster.cell_of(6)] and sc.model.k == [4, 2] and sc.model.confirmed == [false, true],
+				"the select starts on the kept cells, the champion's chosen (%s, %s, %s)" % [sc.model.cursor, sc.model.k, sc.model.confirmed])
+		check(sc.model.starts() == left, "and hands them on (%s)" % [sc.model.starts()])
+	else:
+		print("the select scene's start skipped (run make import)")
+	sc.free()
 
 
 func _vs_continue() -> void:

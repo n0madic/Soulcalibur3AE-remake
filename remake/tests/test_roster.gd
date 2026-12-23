@@ -108,11 +108,6 @@ func _pick_checks() -> void:
 	counters[5] = 0
 	draws.assign([3.5 / 49.0, 0.99, 5.5 / 49.0, 0.0])    # id 3: counter 8 > draw 5: skipped; id 5: taken
 	check(Roster.pick_random(counters, rand) == 5, "a recently picked id is skipped")
-	check(Roster.other_variant(0x13, 0x13, 0, func(): return 5) == 0 and Roster.other_variant(0x26, 0x26, 0, func(): return 5) == 0, "Inferno / Abyss: 0")
-	var ints := [3, 4]
-	var rint := func(): return ints.pop_front()
-	check(Roster.other_variant(1, 1, 3, rint) == 4, "the mirror match skips the other's variant")
-	check(Roster.other_variant(1, 2, 3, func(): return 9) == 3, "another fighter: any variant (9 mod 6)")
 
 
 ## docs/data/characters.csv: [roster_idx, fighter_id, voiceA, voiceB, alt voice, weapon, motion, home stage].

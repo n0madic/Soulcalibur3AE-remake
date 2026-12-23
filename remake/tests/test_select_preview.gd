@@ -549,8 +549,8 @@ static func _facing(a: Vector3, b: Vector3, c: Vector3) -> float:
 ## read the files again on the main thread.  Each request is now fetched once and the shown preview holds its files.
 func _threaded() -> void:
 	var model := SelectModel.new()
-	var a := model.files_of(36, 0, 36)
-	var b := model.files_of(1, 0, 1)
+	var a := model.files_of(36, 0)
+	var b := model.files_of(1, 0)
 	if a.motions == "" or b.motions == "" or not ResourceLoader.exists(SelectView3D.SELECT_UI):
 		print("select preview loads skipped (run make import)")
 		return
@@ -614,7 +614,7 @@ func _threaded() -> void:
 ## fetched there; the preview stays without a rig.
 func _roll_load() -> void:
 	var model := SelectModel.new()
-	var a := model.files_of(1, 0, 1)
+	var a := model.files_of(1, 0)
 	if a.motions == "" or not ResourceLoader.exists(SelectView3D.SELECT_UI):
 		print("select roll loads skipped (run make import)")
 		return

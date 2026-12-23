@@ -24,7 +24,7 @@ var checked := 0
 
 
 func _initialize() -> void:
-	if SelectModel.new().bout_files(1, 0, 0, func() -> float: return 0.5, false).is_empty():
+	if SelectModel.new().bout_files(1, 0).is_empty():
 		print("arcade frame checks skipped (run make import)")
 		quit(0)
 		return
@@ -56,7 +56,7 @@ func _process(_delta: float) -> bool:
 			for _i in GameFlow.FADE + 1:
 				f.step(PackedInt32Array([0, 0]))
 			f.take_launch()
-			var h := SelectModel.new().bout_files(1, 0, 0, func() -> float: return 0.5, false)
+			var h := SelectModel.new().bout_files(1, 0)
 			h.id = 1
 			h.k = 0
 			h.w = 0

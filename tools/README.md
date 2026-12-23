@@ -146,6 +146,10 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #   tools/capture_pack.py pack work/captures/motion_x.json --replace     (a motion capture without loss at a quarter of its size, .sc3cap;
 #                                                     `unpack FILE.sc3cap OUT.json --sets 1,4` writes the frames of some bouts
 #                                                     alone, which the tests read as the whole capture)
+#   tools/reload_capture.py capture --out work/captures/reload_standard1.json   (right after the emulator: a Standard run played
+#                                                     as Olcadan, each opponent at one point of life: the battle's words, the
+#                                                     curtain and both fighters' file words per frame through the rounds' phase
+#                                                     0xa; `summary FILE`; replay: SC3_RELOAD_CAPTURE make test-godot)
 #   tools/ranking_capture.py capture --pages 6 --out work/captures/ranking_attract1.json   (no pad: the attract's ranking
 #                                                     scenes (0x0a), each with the rankings block and usage counts, per
 #                                                     frame the page words, the page task's frame count and the sprite

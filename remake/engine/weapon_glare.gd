@@ -923,6 +923,15 @@ func attach(parent: Node) -> void:
 	_flash_mesh = _mesh(parent, sp.get(SPRITE_STAR), FLASH_BIAS, true)
 
 
+## The meshes gone with their weapon (FUN_001e27c8 deletes the weapon's object, GlareMan under it).
+func detach() -> void:
+	for mi in [_strip_mesh, _flash_mesh]:
+		if mi:
+			(mi as MeshInstance3D).queue_free()
+	_strip_mesh = null
+	_flash_mesh = null
+
+
 ## `held`: the shifted depth held in DEPTH_FLOOR .. DEPTH_CEILING (the flash's), else unclamped through the GS's Z (the strips').
 static func _mesh(parent: Node, tex: Texture2D, bias: float, held: bool) -> MeshInstance3D:
 	var mat := ShaderMaterial.new()

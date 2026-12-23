@@ -74,7 +74,9 @@ const AI_LEVELS := [6, 4, 2, 0]            # both brains' levels, cycled every A
 const AI_LEVEL_TICKS := 300
 const AI_STANDARD_MODE := 1                # the P2 bout's game mode: the Standard mode's moods run (docs/06 9.2)
 const AI_ACTIONS_MIN := 3                  # actions each brain must start in a bout of AI_QUICK_TICKS or more
-const AI_PAST_RECORD := ["Yun-seong", 68301]   # their file's GOTO without an offset, at word 2763 (docs/07 1.7)
+# The words past section 0 a shipped command file jumps to, by its resource id (docs/07 1.7): Yun-seong's GOTO and Li Long's five
+# IFs without their offsets.
+const AI_PAST_RECORD := {0x1a: [68301], 0x1e: [76922, 77234, 77270, 77580, 77664]}
 const CMD_DIR := "res://assets/ai"
 const MITSURUGI := ["fighter_0008.glb", "motions_0608.glb"]
 const FIGHT_STAGE := "stage_0102.glb"           # the fighters' bouts stand on its collision table (the viewer's stage)
@@ -191,8 +193,7 @@ func _fighters(full: bool) -> void:
 
 
 ## Olcadan, the random-fighter id, whose body has no pack of its own (ViewerCatalog.list leaves his files out): each variant file
-## plays the side SelectModel.resolve builds for his cell (a random pick's pack and weapon 7, the pick seeded by the file) against
-## Mitsurugi.
+## plays a battle load's pick (`_olcadan_files`: his pack and weapon 7) against Mitsurugi.
 func _olcadan(full: bool, floor_table: PackedByteArray) -> void:
 	var model := SelectModel.new(ASSETS)
 	var variants := model.variants_of(Roster.RANDOM_ID)
@@ -203,16 +204,20 @@ func _olcadan(full: bool, floor_table: PackedByteArray) -> void:
 		var file := model.fighter_path(Roster.RANDOM_ID, kk).get_file()
 		if not full and kk != variants[0]:
 			continue
-		var rng := RandomNumberGenerator.new()
-		rng.seed = hash(file)
-		model.cursor = [Roster.cell_of(Roster.RANDOM_ID), Roster.cell_of(1)]
-		model.k = [kk, 0]
-		var side: Dictionary = model.resolve(rng.randf, rng.randi).sides[0]
-		check(side.motions != "" and side.weapon != "", "%s: Olcadan's side has the pick's pack and weapon 7 (%s)" % [file, side])
-		if side.motions == "" or side.weapon == "":
+		var got := _olcadan_files(file)
+		var mine: Array = got[1]
+		check(not mine.has(""), "%s: Olcadan's side has the pick's pack and weapon 7 (%s)" % [file, mine])
+		if mine.has(""):
 			continue
-		var mine := [file, (side.motions as String).get_file(), (side.weapon as String).get_file()]
-		await _fighter_bouts(mine, "Olcadan (pick %s)" % Roster.name_of(side.pick), full, floor_table)
+		await _fighter_bouts(mine, "Olcadan (pick %s)" % Roster.name_of(got[0]), full, floor_table)
+
+
+## A battle load's pick for Olcadan's body `file` (seeded by its name): [the picked fighter, [body, motions, weapon] files].
+func _olcadan_files(file: String) -> Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(file)
+	var pick := Roster.load_picks([Roster.RANDOM_ID, 1], Roster.no_picks(), rng.randf)[0]
+	return [pick, [file] + WeaponAttach.pick_files(pick, ASSETS).map(func(p: String) -> String: return p.get_file())]
 
 
 ## The bouts of fighter side `mine` ([fighter glb, motions glb(, weapon glb)]) against Mitsurugi: as P1 and as P2 for its first
@@ -262,6 +267,7 @@ func _ai(full: bool) -> void:
 		print("AI content skipped (no %s; run make import)" % CMD_DIR)
 		return
 	_command_files()
+	_past_records()
 	var floor_table := BoutHarness.stage_table(FIGHT_STAGE)
 	for p in ViewerCatalog.list(ASSETS, "fighter_"):
 		var file: String = p.get_file()
@@ -272,16 +278,11 @@ func _ai(full: bool) -> void:
 	var variants := model.variants_of(Roster.RANDOM_ID)
 	for kk in (variants if full else variants.slice(0, 1)):
 		var file := model.fighter_path(Roster.RANDOM_ID, kk).get_file()
-		var rng := RandomNumberGenerator.new()
-		rng.seed = hash(file)
-		model.cursor = [Roster.cell_of(Roster.RANDOM_ID), Roster.cell_of(1)]
-		model.k = [kk, 0]
-		var side: Dictionary = model.resolve(rng.randf, rng.randi).sides[0]
-		if side.motions == "" or side.weapon == "":
-			check(false, "%s: Olcadan's side has no pick's pack (%s)" % [file, side])
+		var got := _olcadan_files(file)
+		if got[1].has(""):
+			check(false, "%s: Olcadan's side has no pick's pack (%s)" % [file, got])
 			continue
-		await _ai_bouts([file, (side.motions as String).get_file(), (side.weapon as String).get_file()],
-				"Olcadan (pick %s)" % Roster.name_of(side.pick), full, floor_table)
+		await _ai_bouts(got[1], "Olcadan (pick %s)" % Roster.name_of(got[0]), full, floor_table)
 
 
 ## Every command file through the loader's set-up chain: the sections the brain points to lie inside the file, as do the sixteen
@@ -318,6 +319,33 @@ func _command_files() -> void:
 		check(bout.ai.brains.unknown.is_empty(), "%s: the set-up leaves no gap (%s)" % [n, bout.ai.brains.unknown])
 	print("command files: %d set up" % files.size())
 	BoutHarness.free_bout(t)
+
+
+## The gaps the two brains' command files bring themselves (AI_PAST_RECORD), Olcadan's by his pick's file.  By the resource id:
+## the check went by the fighter's name until the text bank wrote it in capitals, and knew Yun-seong's file alone.
+func _shipped_jumps(m: EeMem) -> Array:
+	var out := []
+	for f in [MotionVM.P1, MotionVM.P2]:
+		for w in AI_PAST_RECORD.get(m.s16(f + AiBrain.F_RESOURCE), []):
+			out.append(AiVm.PAST_RECORD % w)
+	return out
+
+
+## The shipped jumps stand in the files as AI_PAST_RECORD has them: a jump's offset is an INPUT token, its target the offset's pc
+## + the token, past the section (docs/07 1.7).
+func _past_records() -> void:
+	for id in AI_PAST_RECORD:
+		var path: String = Ai.CMD_PATH % (id * Ai.SLOTS_PER_ID)
+		if not FileAccess.file_exists(path):
+			continue
+		var data := FileAccess.get_file_as_bytes(path)
+		var at := data.decode_u32(4)                   # section 0 of the chunk file
+		var n := (data.decode_u32(8) - at) / 4
+		for w in AI_PAST_RECORD[id]:
+			var from := range(n).filter(func(pc: int) -> bool:
+				var tok := data.decode_u32(at + 4 * pc)
+				return tok >> 16 == 1 and pc + tok == w)
+			check(w >= n and from.size() == 1, "file 0x%x: one jump to word %d of %d (from %s)" % [id, w, n, from])
 
 
 ## The fighter `mine` against Mitsurugi, both computers: as P1 in the bout's mode, as P2 in the Standard mode.
@@ -370,8 +398,7 @@ func _ai_play(t: Array, ticks: int, who: String, side: int) -> void:
 	check(seen.size() >= 5, "%s: the fighter acted (%d motions)" % [who, seen.size()])
 	for s in 2:
 		check(actions[s].size() >= AI_ACTIONS_MIN, "%s: P%d's brain started actions (%s)" % [who, s + 1, actions[s].keys()])
-	var gaps := bout.ai.unknown.keys().filter(func(g: String) -> bool:
-		return not (who.begins_with(AI_PAST_RECORD[0]) and g == AiVm.PAST_RECORD % AI_PAST_RECORD[1]))
+	var gaps := bout.ai.unknown.keys().filter(func(g: String) -> bool: return not _shipped_jumps(m).has(g))
 	check(gaps.is_empty(), "%s: AI gaps %s" % [who, bout.ai.unknown])
 	check(EeMem.missing.is_empty(), "%s: words outside the bout's memory (pages %s)" % [who, EeMem.missing.keys()])
 	_note_unknown(bout, who)

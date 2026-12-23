@@ -173,6 +173,8 @@ var continuing := -1                   # a flow's bout after a continue: the sid
 var incumbent := -1                    # a flow's versus bout: the side holding the cabinet (BoutSetup.incumbent, Bout.set_incumbent)
 var versus_in: Array = []              # a flow's bout: each side's versus record (BoutSetup.versus, Bout.set_versus)
 var legend_hud := {}                   # a Legend bout: its HUD panel's data (BoutSetup.legend_hud, BoutHud.legend)
+var pick_counters: Array = Roster.no_picks()   # a bare bout's recent random fighters (`_picks`: a game's are GameFlow.pick_counters)
+var curtain_view: CurtainView         # phase 0xa's curtain of a bout outside the arcade (RoundFlow.own_curtain), null until one runs
 var xfade_view: CrossFadeView         # a bout outside the arcade's game: its round's cross-fade (the arcade draws GameFlow's)
 var common_kh11 := PackedByteArray()   # the common KH11 (a5/0000 chunk 0, `common_table`)
 var stage_light_table := PackedByteArray()   # the stage's light table (extras.sc3_lights), back at the load's end
@@ -692,6 +694,8 @@ func _setup_vm() -> void:
 		var vs: VoiceSeq = audio.voices[0 if bout.m.s8(fi + MotionVM.F_SLOT) == 0 else 1]
 		if vs:
 			vs.stop()
+	bout.round.on_reload = _reload
+	bout.round.on_side_sounds = func(fi: int) -> void: audio.stop_side(_side_of(fi))
 	bout.round.on_standing = func(fi: int) -> void:      # FUN_00211a70: the side's standing effects
 		if effect_lights:
 			effect_lights.forget_sides()                 # FUN_002046c8
@@ -848,12 +852,98 @@ func _side_setup(r: FighterRig) -> void:
 		fx1.fx_palettes = fxs[0].fx_palettes
 		fx1.share(bout.vm.rng)
 		fxs[1] = fx1
-	var fx: FighterFx = fxs[s]
+	_side_files(r)
+
+
+## What of a side follows its files (a load's and phase 0xa's, `_reload_side`): its effects' ids and trail springs, its sounds.
+func _side_files(r: FighterRig) -> void:
+	var fm := r.fm
+	var fx: FighterFx = fxs[r.side]
 	if fx:
 		fx.resource_id = bout.m.s16(fm.f + WeaponTable.F_LAYER_ID)
 		fx.fighter_id = bout.m.s16(fm.f + MotionVM.F_ID)
 		fx.trail_springs = WeaponTrail.bone_springs(r.extras.get("sc3_swing", {}).get("springs", []))
 	audio.side_setup(r)
+
+
+## Phase 0xa's new files (RoundFlow.on_reload): the random fighters of the marked sides drawn (Roster.load_picks, on the picks the
+## game remembers), then each side's pack and weapon put on (`_reload_side`).  A pick without its files is drawn again; without
+## any the fighter keeps the files it has.
+func _reload(sides: Array) -> void:
+	var own := [-1, -1]
+	for s in 2:
+		if sides[s]:
+			own[s] = bout.m.s16(rigs[s].fm.f + MotionVM.F_ID)
+	var dir := fighter_path.get_base_dir()
+	var picks := Roster.load_picks(own, _picks(), bout.vm.rng.mt_float,
+			func(id: int) -> bool: return not WeaponAttach.pick_files(id, dir).has(""))
+	for s in 2:
+		if picks[s] < 0:
+			continue
+		var files := WeaponAttach.pick_files(picks[s], dir)
+		if files.has(""):
+			push_warning("no files for the random fighter's pick 0x%x (make import): he keeps the last one's" % picks[s])
+			continue
+		_reload_side(s, files[0], files[1])
+
+
+## The recent random fighters of the game this bout belongs to.
+func _picks() -> Array:
+	if flow_scene != "" and GameFlow.current:
+		return GameFlow.current.pick_counters
+	return LegendFlow.picks if flow_scene != "" else pick_counters
+
+
+## Side `s`'s fighter on the pack of the motions glb `motions` and the weapon glb `weapon`, his own body (docs/04 2.2.1 "Olcadan's
+## reload"): a new model of the same character with that weapon in the old one's place (the weapon's draws, springs and lights are
+## merged into the model at its load, WeaponAttach), on the same fighter object (FighterMotion.new_files).  All of it behind the
+## closed curtain; the next phase's round set-up stands him at his start.
+func _reload_side(s: int, motions: String, weapon: String) -> void:
+	var old := rigs[s]
+	var fm := old.fm
+	var path := fighter_path if old == rig or p2_path == "" else p2_path
+	var r := FighterRig.new(path, motions, self, ik_off, weapon)
+	r.side = s
+	r.look_off = old.look_off
+	r.eyes_off = old.eyes_off
+	r.face_layers_off = old.face_layers_off
+	r.defer_helpers = old.defer_helpers
+	fm.new_files(r.kh11, r.lib)
+	fm.hit_shapes(Marshalls.base64_to_raw(str(r.extras.get("sc3_hit_shapes", ""))))
+	r.attach(fm)
+	rigs[s] = r
+	if old == rig:
+		rig = r
+		player.get_parent().remove_child(player)
+		r.node.add_child(player)
+		player.remove_animation_library(&"")
+		_load_motions()
+		clip_index = clampi(clip_index, 0, maxi(0, clips.size() - 1))
+	rigs[0].set_opponent(rigs[1])
+	rigs[1].set_opponent(rigs[0])
+	if bout.round.ending != null:                         # bank 3 is the scene's, which stays loaded
+		var ea := EndingScene.assets(ending_scene if ending_scene != 0 else exhibition)
+		if not ea.is_empty() and ea.lib != null:
+			r.set_event_clips(bout.round.ending.frames, ea.lib, ea.extras)
+	r.setup_controls({} if hands_off else FighterRig.hands_extras(), false, not mech_off)
+	_side_files(r)
+	cameras.load_sets(s)
+	r.setup_swing()
+	if stage_glow:
+		stage_glow.unmark(old.env)
+		stage_glow.unmark(old.light)
+	if not env_off:
+		_rig_env(r)
+	_rig_light(r)
+	if not glares.is_empty():
+		if glares[s]:
+			(glares[s] as WeaponGlare).detach()
+		glares[s] = WeaponGlare.of_rig(r)
+		if glares[s]:
+			(glares[s] as WeaponGlare).attach(self)
+	old.node.free()                                       # not queued: its pose callables are done with for this frame
+	_show_drawn(r.node, fm.f)
+
 
 ## The run's last battle (BoutSetup.ending: the a3 scene 0x4b / 0x4c): the scene's clips are bank 3 of both fighters (motion and pose),
 ## the ending armed on the round (RoundFlow.next_round plays it in phase 0x19 when the human wins the match) and its commands on
@@ -1005,6 +1095,7 @@ func _vm_tick() -> void:
 		bout.world_step()
 	_loading_frame()
 	_stage_clock()
+	_curtain_frame()
 	loading.tasks()
 	audio.bgm_sync()
 	var frozen := bout.round.frozen()                     # the K.O. replay: the fighters stand as recorded (host_sink)
@@ -1310,6 +1401,24 @@ func _xfade_view(x: CrossFade) -> void:
 	xfade_view.bind(x)
 
 
+## The round's own curtain (a bout outside the arcade, which draws GameFlow's): its view on the cross-fade's layer and its lines.
+func _curtain_frame() -> void:
+	var c := bout.round.own_curtain
+	if c == null:
+		return
+	if curtain_view == null:
+		var layer := CanvasLayer.new()
+		layer.layer = XFADE_LAYER
+		curtain_view = CurtainView.new()
+		layer.add_child(curtain_view)
+		add_child(layer)
+	curtain_view.curtain = c
+	curtain_view.show_frame()
+	for l in c.take_lines():
+		if audio.sound and camera and SoundSE.allowed(bout.vm):
+			audio.play_centred(audio.sound.sub0_request(l))
+
+
 ## One frame of the battle load's stage clocks and screen: the stage load's case 3 (_stage_in) when the load reaches it, the wind
 ## root's scale as the load leaves it, then the load's screen and its VS scene (BattleLoadView.frame).
 func _loading_frame() -> void:
@@ -1587,10 +1696,23 @@ func _setup_fighter_env() -> void:
 	if env_off:
 		return
 	for r in rigs:
-		r.bind_env()
+		_rig_env(r)
+
+
+func _rig_env(r: FighterRig) -> void:
+	r.bind_env()
 	if stage_glow:                                   # their passes over the glow's AREF (StageGlow.mark_env)
-		for r in rigs:
-			stage_glow.mark_env(r.env)
+		stage_glow.mark_env(r.env)
+
+
+## A fighter's lit materials: under the section-0 blends the frame background, under the stage's glow their marks.
+func _rig_light(r: FighterRig) -> void:
+	if r.bind_light():
+		r.light.background = background              # under the section-0 blends (FighterLight's mark passes)
+	elif r == rig:
+		push_warning("no lit materials: the fighter keeps the Godot sun; re-export the fighter glb")
+	if stage_glow:                                   # the fighters' blends, with a low AREF every alpha write (StageGlow.mark_model)
+		stage_glow.mark_model(r.node, r.light, r.side)
 
 
 ## The stage's lights (StageLights.load_table) for the stage (channel 0) and the fighters' lit materials; a fighter is on
@@ -1599,13 +1721,7 @@ func _setup_fighter_env() -> void:
 func _setup_lights(stage_extras: Dictionary) -> void:
 	var table: Dictionary = stage_extras.get("sc3_lights", {})
 	for r in rigs:
-		if r.bind_light():
-			r.light.background = background          # under the section-0 blends (FighterLight's mark passes)
-		elif r == rig:
-			push_warning("no lit materials: the fighter keeps the Godot sun; re-export the fighter glb")
-	if stage_glow:                                   # the fighters' blends, with a low AREF every alpha write (StageGlow.mark_model)
-		for r in rigs:
-			stage_glow.mark_model(r.node, r.light, r.side)
+		_rig_light(r)
 	if light_off or table.is_empty():
 		if not light_off:
 			push_warning("no stage lights: the stage keeps its vertex colours, the fighters a plain light; re-export the stage glb")

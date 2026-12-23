@@ -441,18 +441,20 @@ func pose() -> Callable:
 
 
 ## The face controller and eyes (extras.sc3_face_poses / sc3_face: FaceCtl in the 2ND task, FacePose), the fingers (`hands`:
-## motions/hands_0002.glb extras.sc3_hands with extras.sc3_fingers) and the weapon mechanisms (extras.sc3_mech).
+## motions/hands_0002.glb extras.sc3_hands with extras.sc3_fingers) and the weapon mechanisms (extras.sc3_mech).  A side whose
+## model was made anew (BoutViewer._reload_side) keeps its controllers: the character's files stay in the game's memory.
 func setup_controls(hands: Dictionary, with_face := true, with_mech := true) -> void:
 	var fp: Dictionary = extras.get("sc3_face_poses", {})
 	var face: Array = extras.get("sc3_face", [])
-	if with_face and not fp.is_empty():
+	if with_face and not fp.is_empty() and fm.task_2nd.face == null:
 		fm.face_ctl(fp.get("selector", []))
 	if not face.is_empty():
 		face_pose = FacePose.new(skeleton, face)
 		face_pose.poses = fp.get("poses", [])
 	var names: Array = extras.get("sc3_fingers", [])
 	if not hands.is_empty() and not names.is_empty():
-		fm.hand_ctl(hands)
+		if fm.task_2nd.hands == null:
+			fm.hand_ctl(hands)
 		for i in names.size():                         # engine bones 30..59
 			var b := skeleton.find_bone(String(names[i])) if String(names[i]) != "" else -1
 			if b >= 0:

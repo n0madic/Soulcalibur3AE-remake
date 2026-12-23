@@ -63,15 +63,15 @@ func check(cond: bool, what: String) -> void:
 
 ## The sides' weapon words after a bout's load (GameFlow.load_weapon_words, docs/04 2.2.1 "Captured values"): index 0 on both
 ## sides from the boot, whatever the costumes; a computer's Olcadan loads weapon 7 on his side, which every later fighter there
-## carries (the attract's P1); a human's Olcadan the select's k & 1 with +0x235c 7.
+## carries (the attract's P1).  Regression: a human's Olcadan carried the select's k & 1 with +0x235c 7; the load gives him his
+## pick's weapon 7 in both words, as a computer's (reload_standard1.json).
 func _weapon_words() -> void:
 	var f := _flow()
 	check(f.weapon_index == [0, 0], "the boot: index 0 on both sides")
-	check(f.load_weapon_words([1, 0x24], [1, 3], [false, false]) == [[0, 0], [0, 0]], "the fighters carry the sides' index, not k & 1")
-	check(f.load_weapon_words([Roster.RANDOM_ID, 2], [0, 0], [false, false]) == [[7, 7], [0, 0]], "a computer's Olcadan loads weapon 7")
-	check(f.load_weapon_words([3, 4], [0, 1], [false, false]) == [[7, 7], [0, 0]], "side 1 carries 7 from then on")
-	check(f.load_weapon_words([5, Roster.RANDOM_ID], [0, 3], [true, true]) == [[7, 7], [1, 7]] and f.weapon_index == [7, 1],
-			"a human's Olcadan: the select's k & 1, +0x235c the setter's 7")
+	check(f.load_weapon_words([1, 0x24]) == [[0, 0], [0, 0]], "the fighters carry the sides' index, not k & 1")
+	check(f.load_weapon_words([Roster.RANDOM_ID, 2]) == [[7, 7], [0, 0]], "Olcadan loads weapon 7")
+	check(f.load_weapon_words([3, 4]) == [[7, 7], [0, 0]], "side 1 carries 7 from then on")
+	check(f.load_weapon_words([5, Roster.RANDOM_ID]) == [[7, 7], [7, 7]] and f.weapon_index == [7, 7], "and on side 2")
 
 
 func _flow() -> GameFlow:
@@ -503,7 +503,7 @@ func _console_attract() -> void:
 	check(browsed == [[-1, 0], [0x24, 0], [0x01, 1], [-1, 1], [0x01, 1], [0x24, 0], [-1, 0], [0x01, 1], [-1, 1]],
 			"the browse (each piece with the lap its step left): forward over a lap, back over it, back from lap 0's exhibition to its last piece, then its own end: %s" % [browsed])
 	f.weapon_index = [7, 0]
-	check(f.load_weapon_words([0x24, 0x24], [0, 0], [false, false], [EnbuDemo.WEAPON, -1]) == [[1, 1], [0, 0]]
+	check(f.load_weapon_words([0x24, 0x24], [EnbuDemo.WEAPON, -1]) == [[1, 1], [0, 0]]
 			and f.weapon_index == [1, 0], "a set-up's own weapon word loads that WEAP file: the side's index")
 	for m in [GameFlow.MODE_DEMO, GameFlow.MODE_EXHIBITION]:
 		f.attract_bout()

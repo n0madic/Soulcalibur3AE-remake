@@ -90,16 +90,12 @@ func _init(kh11: Dictionary = {}, pos := Vector3.ZERO, facing := 0.0, into: Bout
 func spawn(into: Bout, slot: int, kh11: Dictionary, pos: Vector3, facing: float, own: AnimationLibrary = null,
 		common: AnimationLibrary = null) -> void:
 	bind(into, MotionVM.P1 if slot == 0 else MotionVM.P2, own, common, slot)
-	var table := Marshalls.base64_to_raw(kh11.get("table", ""))
-	m.add(KH11_AT + KH11_SIDE * side, table)
-	if table.is_empty():                           # a fighter without its KH11 data (the tests' model-less ones): read as absent
-		m.absent(KH11_AT + KH11_SIDE * side, KH11_SIDE)
+	_map_pack(kh11)
 	for t in [[COMMANDS_AT, "commands"], [REACTIONS_AT, "reactions"]]:   # shared: the first side's stay (the other's point there)
 		var raw := Marshalls.base64_to_raw(kh11.get(t[1], ""))
 		if not raw.is_empty() and not m.has(t[0], 4):
 			m.add(t[0], raw)
 	alloc_weapon(m, side)
-	vm.packs[PACK_OWN + PACK_SIDE * side] = PackedInt32Array(kh11.get("frames", []))
 	vm.packs[PACK_COMMON] = PackedInt32Array(kh11.get("common_frames", []))
 	if kh11.has("ivy_frames"):                    # one pack of the whole bout (DAT_00429d88): a side without it keeps the other's
 		vm.packs[PACK_IVY] = PackedInt32Array(kh11.ivy_frames)
@@ -118,6 +114,39 @@ func spawn(into: Bout, slot: int, kh11: Dictionary, pos: Vector3, facing: float,
 		m.w32(f + MotionVM.F_PACKS + 8, PACK_SELECT + PACK_SIDE * side)
 	vm.motion_start(0.0, f, 0, 0, -1, -1, 0, 1)
 	vm.motion_start(0.0, f, 1, -1, -1, -1, 0, 1)
+
+
+## The side's motion pack `kh11`: its KH11 table and its clips' lengths (bank 0, which is the opponent's bank 8 too).
+func _map_pack(kh11: Dictionary) -> void:
+	var table := Marshalls.base64_to_raw(kh11.get("table", ""))
+	m.add(KH11_AT + KH11_SIDE * side, table)
+	if table.is_empty():                           # a fighter without its KH11 data (the tests' model-less ones): read as absent
+		m.absent(KH11_AT + KH11_SIDE * side, KH11_SIDE)
+	vm.packs[PACK_OWN + PACK_SIDE * side] = PackedInt32Array(kh11.get("frames", []))
+
+
+## The random fighter's next files on this fighter as it stands (phase 0xa's loads, RoundFlow.reload; docs/04 2.2.1 "Olcadan's
+## reload"): the pick's resource ids (FUN_001d5fa8, +0x2326 by the pick FUN_001a1568), the weapon object anew (FUN_001e27c8,
+## which also zeroes the weapon's bone context +0xbc4 .. +0xc2f, no words of the port's), the weapon index 7 (the loader's state
+## 1; +0x235c keeps its own) and its ability block, the motion pack `kh11` (FighterRig.pack_for) with its clips `own`.  Its round
+## wins, its life and what else the object holds stay: Bout.respawn zeroes them.  [C code + capture reload_standard1.json]
+func new_files(kh11: Dictionary, own: AnimationLibrary) -> void:
+	_map_pack(kh11)
+	libs[0] = own
+	_resource(vm, f, int(kh11.get("resource_id", kh11.get("fighter_id", 0))))
+	alloc_weapon(m, side)
+	m.w16(f + 0x235a, Roster.RANDOM_WEAPON)
+	WeaponEffects.init_block(vm, f, m.s16(f + MotionVM.F_RES_ID), Roster.RANDOM_WEAPON)
+
+
+## FUN_001d5fa8 and its callers' +0x2326: the resource id `res` (the pack's and weapons' fighter) in its three words and in the
+## status value 0x1a, which command 59 compares, value 0x1c 0.  Not ported: the ids 0x28 .. 0x2a, whose +0x2324 is another's
+## (no such file in the port).  [C code]
+static func _resource(machine: MotionVM, fi: int, res: int) -> void:
+	for a in [MotionVM.F_RES_ID, WeaponTable.F_LAYER_ID, 0x2326]:
+		machine.m.w16(fi + a, res)
+	machine.set_value(fi, 0x1a, res, 4)
+	machine.set_value(fi, 0x1c, 0, 4)
 
 
 ## This object as fighter `fi` of `into` as it stands (a spawned fighter, or a loaded state's: Bout(vm)), as side `slot` (the
@@ -152,10 +181,10 @@ static func alloc_weapon(mem: EeMem, side: int) -> int:
 
 ## sc3_player_set_fighter's words for the fighter's variant and weapon: the variant k (+0x232e, at most the fighter's limit; the
 ## scripts' SUBSTATE_IS asks for its low three bits) and the weapon index w (+0x235a / +0x235c; WEAPON_IS, 216 uses in 27 packs).
-## The setter gives Olcadan 7 in both words whatever it is passed; the select's confirm then stores its own w (k & 1) in +0x235a
-## only, so a human's Olcadan carries w there and 7 in +0x235c, a computer-chosen one 7 in both (Roster.default_weapon, the w of a
-## bout without a select).  The captures and loaded states carry the game's own words; a bout built from files writes them here,
-## and a flow's bout then the side's last WEAP-file index (the pack table's `weapon_words`, GameFlow.load_weapon_words).
+## The setter gives Olcadan 7 in both words whatever it is passed; the select's confirm stores its own w (k & 1) in +0x235a, which
+## every load of his files sets back to 7 (docs/04 2.2.1 "Olcadan's reload").  The captures and loaded states carry the game's own
+## words; a bout built from files writes them here, and a flow's bout then the side's last WEAP-file index (the pack table's
+## `weapon_words`, GameFlow.load_weapon_words).
 func set_loadout(k: int, w: int) -> void:
 	var id := m.s16(f + MotionVM.F_ID)
 	m.w16(f + 0x232e, Roster.variant_word(id, k))
@@ -172,9 +201,7 @@ func _spawn(fi: int, o: int, slot: int, fid: int, res: int, pos: Vector3, facing
 	m.w32(fi + MotionVM.F_OPP, o)
 	m.w32(fi + 0x2318, 2)                          # decoded like a CPU pad (2 turn steps); Bout.player_pads makes a player
 	m.w16(fi + MotionVM.F_ID, fid)
-	m.w16(fi + MotionVM.F_RES_ID, res)                 # sc3_player_set_fighter / FUN_001d5fa8: the id's resources, +0x2324 and +0x2326 alike
-	m.w16(fi + WeaponTable.F_LAYER_ID, res)
-	m.w16(fi + 0x2326, res)
+	_resource(vm, fi, res)                             # sc3_player_set_fighter
 	m.w16(fi + 0x232a, fid)                            # the id the CHAR package and the voices come from (+0x232c): Olcadan's own
 	m.w16(fi + 0x232c, fid)
 	m.w32(fi + 0x2340, 1)

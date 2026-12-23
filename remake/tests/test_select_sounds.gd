@@ -70,7 +70,7 @@ func _voice_variant() -> void:
 		check(got == t[3], "voice_variant(0x%x, %d, shift %d) = %d (%d)" % [t[0], t[1], t[2], t[3], got])
 
 
-## A fighter cell with variants next to `from` for side `s`: the first step off the RANDOM start that lands on one.
+## A fighter cell with variants next to `from` for side `s`: the first step off the RANDOM cell that lands on one.
 func _onto_fighter(model: SelectModel, s: int) -> bool:
 	for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, -1), Vector2i(0, 1)]:
 		model.cursor[s] = Roster.GRID_START
@@ -123,7 +123,7 @@ func _variant(model: SelectModel) -> void:
 func _random_cell(model: SelectModel) -> void:
 	for s in 2:
 		model.cursor[s] = Roster.GRID_START
-		check(Roster.grid_code(Roster.GRID_START) == Roster.GRID_RANDOM, "the select starts on the RANDOM cell")
+		check(Roster.grid_code(Roster.GRID_START) == Roster.GRID_RANDOM, "the RANDOM cell")
 		model.variant(s, 1)
 		check(model.take_sounds().is_empty(), "side %d: bit 0x40 before the roll sounds nothing" % s)
 		model.arrive(s, _rand, _rand_int)
@@ -149,7 +149,7 @@ func _confirm(model: SelectModel) -> void:
 
 ## A side kept by the versus champion (its state 7 at once) and the side without a pick (0xd) sound nothing.
 func _quiet_picks(model: SelectModel) -> void:
-	model.keep(0, model.rollable()[0], 0)
+	model.keep(0)
 	model.solo(0)
 	check(model.take_sounds().is_empty(), "keep and solo sound nothing")
 
@@ -259,7 +259,7 @@ func _key(code: Key) -> InputEventKey:
 ## on from the side's voice bank (FUN_001e1680's registration on the CHAR load) past the gate, and a closed gate keys nothing.
 func _preview_voice() -> void:
 	var model := SelectModel.new()
-	var a := model.files_of(VOICE_FIGHTER, 0, VOICE_FIGHTER)
+	var a := model.files_of(VOICE_FIGHTER, 0)
 	if a.motions == "":
 		print("select preview voice: no Zasalamel (run make import)")
 		return

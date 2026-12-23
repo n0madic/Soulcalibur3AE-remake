@@ -287,7 +287,8 @@ var passes := 0
 var tint := PackedInt32Array([FULL_ALPHA, FULL_ALPHA, FULL_ALPHA, FULL_ALPHA])
 var scene_alpha := FULL_ALPHA
 var marks: Array = []                   # [{src: BaseMaterial3D (the surface's own; null over an env pass), clear, mask: the
-										#   passes (ShaderMaterial), offset, reaches: At reaches AREF}]
+										#   passes (ShaderMaterial), offset, reaches: At reaches AREF, owner: the StageTex or
+										#   FighterLight they belong to (`unmark`; none on the stage's own)}]
 var pass_nodes: Array = []              # [{nodes: the clear's and the write's instance (children of `source`), source: the mesh
 										#   node, surface, rev: its reversed indices, rev_of, built: the meshes they are of}]
 var _rd: RenderingDevice
@@ -379,7 +380,7 @@ func mark_env(tex: StageTex) -> int:
 			sm.set_shader_parameter("env_culled", e.culled)
 			sm.set_shader_parameter("own_alpha", g == null)
 			sm.set_shader_parameter("own_shift", 0 if e.get("alpha_scale", 1.0) > 1.0 else 1)   # its texture holds the GS's byte
-		marks.append({src = null, clear = pair[0], mask = pair[1], offset = Vector3.ZERO, reaches = true})
+		marks.append({src = null, clear = pair[0], mask = pair[1], offset = Vector3.ZERO, reaches = true, owner = tex})
 		for sf in e.surfaces:
 			for sm in pair:
 				SkinNormals.give(sf[0], sf[1], sm)      # the pass's own sphere map UV
@@ -408,8 +409,17 @@ func mark_model(root: Node, light: FighterLight, side: int) -> int:
 		if m.role == FighterLight.DRAW and (marks_all() or not m.kind in [FighterLight.OPAQUE, FighterLight.MASK]):
 			drawn[m.sm] = m
 	var made := {}
+	var first := marks.size()
 	_mark_model(root, drawn, made, side)
+	for i in range(first, marks.size()):
+		marks[i].owner = light
 	return made.size()
+
+
+## The marks of a model that leaves (its env passes or its light `owner`) go with it; its pass instances are its children.
+func unmark(owner: RefCounted) -> void:
+	if owner != null:
+		marks = marks.filter(func(m: Dictionary) -> bool: return m.get("owner") != owner)
 
 
 func _mark_model(node: Node, drawn: Dictionary, made: Dictionary, side: int) -> void:

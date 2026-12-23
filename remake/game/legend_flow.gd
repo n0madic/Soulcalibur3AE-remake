@@ -47,6 +47,7 @@ static var rng: GameRng
 static var out := false                   # a bout of the run is in the viewer
 static var skip_bouts := false
 static var save_path := LegendTable.SAVE_PATH
+static var picks: Array = Roster.no_picks()   # the run's recent random fighters outside the arcade (GameFlow.pick_counters)
 static var _fx := {}                      # the effect set's sprites (the LEVEL UP / CONGRATULATIONS letters on their own)
 static var _fx_loaded := false
 
@@ -104,6 +105,7 @@ static func start_run(id: int, k: int, target: int) -> void:
 	table = gf.legend_table if gf and gf.mode == GameFlow.MODE_LEGEND and gf.legend_table else load_table()
 	rng = GameRng.new()
 	rng.seed_all(Time.get_ticks_usec() & 0xfff)        # the boot's seed range (FUN_00155838)
+	picks = Roster.no_picks()
 	run = LegendRun.new(table, rng)
 	run.start(id, k, target)
 	out = false
@@ -246,11 +248,11 @@ func launch() -> void:
 		bout_done({"won": run.battle % 2 == 0, "time": 20, "life_scale": 1.0, "life": 120.0, "end": 1})
 		return
 	var model := SelectModel.new()
-	var h := model.bout_files(run.record.id, run.record.k, 0, rng.mt_float, false)   # the random fighter: FUN_001a1568 (MT19937)
-	var o := model.bout_files(run.entries[run.battle] & 0x7f, run.variants[run.battle], 1, rng.mt_float)
+	var h := model.bout_files(run.record.id, run.record.k)
+	var o := model.bout_files(run.entries[run.battle] & 0x7f, run.variants[run.battle])
 	var at := model.draw_stage(rng.mrg_float)                                        # FUN_0026aa50 (the MRG)
 	var stage := model.stage_path(at)
-	if h.is_empty() or o.is_empty() or h.motions == "" or o.motions == "" or stage == "":
+	if not SelectModel.complete(h) or not SelectModel.complete(o) or stage == "":
 		message = "No files for this bout: run make import."
 		push_warning("LegendFlow: " + message)
 		_enter(State.DONE)
@@ -291,6 +293,8 @@ func _launch_viewer(p: BoutSetup) -> void:
 	if gf:
 		gf.legend_bout(p)                              # the arcade starts the viewer (its BoutSetup.flow brings it back)
 		return
+	if not p.draw_picks(picks, rng.mt_float):         # the battle load's random fighters (in the arcade: Arcade.bout_picked)
+		push_warning("LegendFlow: no files for the random fighter (make import)")
 	BoutViewer.next_bout = p
 	get_tree().change_scene_to_file(VIEWER)
 

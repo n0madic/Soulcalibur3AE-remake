@@ -336,11 +336,11 @@ Open after phase 3, by what takes it (a phase marked [L] is a reading, not a fin
 * **A: what a bout loads** (`04-content-tables.md` 2.2 / 2.2.1, from the B03 decompile): a fighter is the triple (id, k, w), `k` the variant of its
   CHAR block (costume = k & 1, colour = k >> 1), `w` the weapon index of its WEAP group (default: the costume's); the voice flag is the text language
   (half B = +180 = English [C]: the same flag and alt-voice gate pick the streamed voice.afs language, docs/04 2.2); Abyss and Night Terror play Zasalamel's and Nightmare's KH11 packs on their own models (exported once more on them with their own weapon layers, `formats/animation.md` 2.4), and Olcadan is the
-  random-fighter id. `engine/roster.gd` (`Roster`) holds the rows, the three slot functions and the two random rules (the random pick FUN_001a1568, the
-  mirror match's variant FUN_001e87b8); `ViewerCatalog` and `tools/viewer_assets.py` follow it (`make import` copies every costume and colour, Abyss / Night Terror and Olcadan's
+  random-fighter id. `engine/roster.gd` (`Roster`) holds the rows, the three slot functions and the random fighter's pick (FUN_001a1568, two a load: `04`
+  2.2.1 "Olcadan's reload"); `ViewerCatalog` and `tools/viewer_assets.py` follow it (`make import` copies every costume and colour, Abyss / Night Terror and Olcadan's
   body: 168 fighter files).
 * **B: the smoke run** (`tests/test_content.gd`; `SC3_CONTENT=1` runs everything: every fighter file of the viewer assets against Mitsurugi on random
-  pads, all 30 roster entries (since 2026-11-21 Olcadan's six bodies too, each with the side his select cell resolves: a random pick's pack and its costume weapon k & 1), and every one of the 65 arena files with two Mitsurugi on its collision table and light table; the default run takes three
+  pads, all 30 roster entries (since 2026-11-21 Olcadan's six bodies too, each with a random pick's pack and its weapon 7, as the battle load gives him), and every one of the 65 arena files with two Mitsurugi on its collision table and light table; the default run takes three
   fighters and three arenas, about 20 s; `SC3_CONTENT_ONLY=coverage` calls every command and query the packages' scripts use, 169 of them, on a bout).
   Result: no number leaves its range, every fighter acts, the VM logs no new port gap, and since 2026-11-21 no query is without a handler (the last one, 0xfa1, is the event clock's time window, `MotionQuery._event_window`, `test_motion_vm.gd` `_event_unit`; the queries 0x3e8 / 0x3e9, first taken for the
   effect system's slots, are the fighter's cycle counters and are ported, `MotionQuery._cycle`, `test_motion_vm.gd` `_cycle_unit`). It found one defect: a fresh bout's fighters lacked the status flag 0x1f (FUN_001d68f0 sets it, no script
@@ -365,8 +365,8 @@ Open after phase 3, by what takes it (a phase marked [L] is a reading, not a fin
   their own fighter id; the donors' bones match by name: 111 of 133 / 109 of 130 nodes, the rest are spring and weapon bones); Olcadan's cell is the random pick on his own body (CHAR block 26, `fighter_0164 .. 0169`) with the pick's pack and weapon: the
   captured (computer-chosen) fighter objects hold id and CHAR source 0x25, the pick as resource id and w = 7 (20 settled states of 5 captures, `test_roster.gd` with
   `SC3_MOTION_CAPTURE`, `04` 2.2.1); `FighterRig.own_pack` / `FighterMotion._spawn` write those words, `SelectModel.resolve` builds the side, `tests/test_select_model.gd` /
-  `tests/test_select.gd` check it. A human's select gives his body the cell's variant k (0 .. 5) and the pick's costume weapon k & 1 (the confirm B03 0x262f18 .. 0x262fc0; 7 only for a computer-chosen
-  Olcadan, `04` 2.2.1, corrected 2026-11-21); a pick without both costume weapon files (only in a partial asset set) is drawn again.
+  `tests/test_select.gd` check it. A human's select gives his body the cell's variant k (0 .. 5) and the pick's weapon 7, as a computer's, and every round draws another fighter
+  (`04` 2.2.1 "Olcadan's reload", corrected 2026-12-23); a pick without its files (only in a partial asset set) is drawn again.
 * **D: costumes, colours, voice**: every variant is a glb of its own; the fighter glb of a fighter with two voice sets also keeps the other language's
   package (`extras.sc3_sound.voice_alt`, viewer `--lang=ja|en`, English by default, the streamed lines too).
 * **F: the character select** (`select/select.tscn`, state and rules in `engine/select_model.gd`, `tests/test_select_model.gd`, `tests/test_select.gd`;
@@ -495,7 +495,7 @@ Open after phase 5's loop, by what takes it ("finishing N": the finishing stage 
 | 6.5 | wired in (`engine/ai.gd`, `engine/bout.gd`): the attract's, Standard's and Legend's levels; `TempCpu` removed | `test_ai.gd`, `test_standard_run.gd` |
 | 6.6 | all 69 tactics (`ai_tactics.gd`, `ai_tactics_guard.gd`, `ai_tactics_moves.gd`, `ai_tactics_attacks.gd`, `ai_pick.gd`, `vu_trig.gd`); the captures run only some, the rest is checked from the code | `07` 1.10 .. 1.13; `test_ai_tactics.gd` |
 | 6.7 | the training's CPU modes: the levels 1 / 2 / 4, the STAND and RANDOM GUARD dummies (`ai_dummy.gd`) | `07` 1.14; `ai_training1.json` |
-| 6.8 | content (`SC3_CONTENT=1 SC3_CONTENT_ONLY=ai`): the 30 command files set up with their section and event-table pointers inside the file; every fighter and Olcadan with each pick as P1 and as P2, 2400 ticks with both brains' levels cycling 6 / 4 / 2 / 0 every 300; no number out of range and no AI gap but the data's own, Yun-seong's `GOTO` out of the record (`07` 1.7) | `test_content.gd` |
+| 6.8 | content (`SC3_CONTENT=1 SC3_CONTENT_ONLY=ai`): the 30 command files set up with their section and event-table pointers inside the file; every fighter and Olcadan with each pick as P1 and as P2, 2400 ticks with both brains' levels cycling 6 / 4 / 2 / 0 every 300; no number out of range and no AI gap but the data's own, the jumps out of the record of Yun-seong's and Li Long's files (`07` 1.7) | `test_content.gd` |
 | 6.9 | free runs with both computer players ported (`SC3_FREE=<set> SC3_FREE_AI=1`, `ai_attract3.json`) and the whole AI step on every captured frame | below |
 
 * **Step by step** (`07` 1.10): on all three captures every compared frame's whole brain and pad words equal the game's, but behind

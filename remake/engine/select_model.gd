@@ -4,11 +4,10 @@ extends RefCounted
 ## and weapon index w, the stage, and the bout they make (resolve).  The select screen (select/select.gd) is only a view of it.
 ## The weapon is the costume's (w = k & 1) until the SELECT WEAPON step picks another of the fighter's weapons (Roster.weapons_offered, docs/04 2.2.1).
 ## Rules taken from the game (docs/04 2.2.1): the files of (id, k) are Roster.char_slot's; the random-fighter id (Olcadan's cell)
-## picks a fighter at the start (Roster.pick_random) whose pack he plays with on his own body (the captured words: id and CHAR
-## source 0x25, resource id the pick) and whose weapon k & 1 he carries: the select's confirm (B03 0x262f18 .. 0x262fc0) stores
-## w = k & 1 over the 7 sc3_player_set_fighter gives him (7 only for a roulette roll of Olcadan that has not settled; a computer-chosen
-## Olcadan keeps 7); two sides on the same fighter and variant get another variant for the second
-## (Roster.other_variant).  The cells are the game's (Roster.GRID, B03 0x4d2c40: 30 cells, 10 x 3, Hwang and Li Long on it,
+## has his body alone: the battle load picks the fighter whose pack and weapon 7 he plays with (BoutSetup.draw_picks), and every
+## later round's reload another (the captured words: id and CHAR source 0x25, resource id the pick, both weapon words 7 from the
+## select's confirm on); two sides never stand on the same fighter in the same variant (`_part`).  Each side starts on its own
+## cell (`start_at`), every cell keeps the variant a side left it in (`cell_k`).  The cells are the game's (Roster.GRID, B03 0x4d2c40: 30 cells, 10 x 3, Hwang and Li Long on it,
 ## Inferno, Abyss and Night Terror not), the pad moves along its neighbour table, and the RANDOM cell (0xf0) rolls a fighter and a
 ## variant (FUN_00268728, docs/04 2.2.2).  The stage is the stage select's (states 5 / 6 of sc3_charselect_main, shown in training
 ## and in a versus game with the operator's STAGE SELECT on): a cursor on the stage grid (Roster.STAGE_GRID) along the same neighbour
@@ -29,7 +28,6 @@ extends RefCounted
 ## the viewer assets hold are offered: `dir` holds fighter_NNNN.glb (the variants), motions_NNNN.glb and stage_NNNN.glb.
 
 const SIDES := 2
-const ROLL_STEPS := 16                     # the roulette steps the variant on floor(rand x 16) times (FUN_00268728)
 const TIMER_SECONDS := 40                  # the timer's count (FUN_0025fdd8, FUN_00261418, state 5 of sc3_charselect_main)
 const TIMER_FRAMES := 60                   # frames a second (DAT_00398f5f: 60, 50 on PAL; FUN_002925b0)
 const TIMER_BLINK := 0x10                  # FUN_002925f8: with 1 .. TIMER_BLINK_FROM seconds left the digits hide while this frame bit is set
@@ -49,8 +47,11 @@ const SOUND_STAGE_CURSOR := 0x1d           # FUN_0019f4b0(+0x54): any direction 
 const STAGE_DIRECTIONS := 0x3c00           # Pad.UP | DOWN | LEFT | RIGHT: the bits the stage select's sound tests
 
 var dir: String
-var cursor := [Roster.GRID_START, Roster.GRID_START]   # per side: grid cell
-var k := [0, 0]                            # per side: variant
+var cursor := [Roster.GRID_START, Roster.GRID_START]   # per side: grid cell (`start_at`)
+var k := [0, 0]                            # per side: the variant of its cell
+var cell_k := [{}, {}]                     # per side: grid cell -> the variant it was left in (the cell's +0x110 + side), the others
+                                           # in the side's own: 0 for P1, 1 for P2 (`_cell_variant`)
+var again := [false, false]                # per side: kept on the RANDOM cell (`keep`): its next roll is its pick
 var w := [-1, -1]                          # per side: weapon index 0..7, -1 = the costume's
 var stage_cell := Roster.GRID_START        # the stage select's cursor: a stage-grid cell (its RANDOM cell at the start, state 5)
 var stage_pick := Vector2i(-1, -1)         # the RANDOM stage cell's draw (stage id, layout), made when the cursor comes onto it
@@ -58,9 +59,8 @@ var stage_pick := Vector2i(-1, -1)         # the RANDOM stage cell's draw (stage
 ## [C code: B03 references], so it outlives every select and bout; here it lives from the process start (the select scene and
 ## its model are built anew after each bout).
 static var stage_history: Array = []
-var counters: Array = [PackedByteArray(), PackedByteArray()]   # per side: the random pick's recent-use counters (0xf0 bytes)
 var _variants := {}                        # fighter id -> variants_of(id)
-var _pickable := {}                        # Vector2i(fighter id, weapon index) -> pickable(id, w)
+var _pickable := {}                        # fighter id -> pickable(id)
 var _stage_paths := {}                     # Vector2i(stage id, layout) -> stage_path()
 var seconds := TIMER_SECONDS               # the timer task's +0x60: below 0 it has run out
 var timer_frames := 0                      # +0x64: frames into the current second
@@ -79,15 +79,42 @@ var sounds: Array[int] = []                # sub-bank 0's entries asked for sinc
 
 func _init(assets_dir := "res://assets") -> void:
 	dir = assets_dir
-	for s in SIDES:
-		counters[s].resize(0xf0)
 	if stage_history.is_empty():
 		reset_stage_history()
-	var cells := available_cells()
-	if not cells.is_empty() and not available(Roster.GRID_START):
-		cursor = [cells[0], cells[0]]
+	start_at([Roster.new_start(0), Roster.new_start(1)])
 	open_stage_select()
 	start_timer()
+
+
+## The cursors at the select's start: `starts` per side {code, k}, what its fighter object holds (+0x235e, the code of the cell it
+## last stood on, and +0x2360, the variant; Roster.new_start with a new game, GameFlow.cursors), a code without a cell on the
+## RANDOM cell (FUN_0026a3e8's default); the cell takes the variant, on the RANDOM cell the side's number.  Two players on one
+## cell in one variant: the side that does not hold the cabinet (`holder`, DAT_00419718) one variant back (1 below the first).
+## A cell without its files gives way to RANDOM, then to the first there is.  [C code, sc3_scene0b_init_battle_load B03 0x265028,
+## sc3_charselect_main's set-up]
+func start_at(starts: Array, holder := -1) -> void:
+	var ks := []
+	for s in SIDES:
+		var c := Roster.GRID.find(int(starts[s].code))
+		if c < 0 or not available(c):
+			c = Roster.GRID_START
+		var cells := available_cells()
+		cursor[s] = c if available(c) or cells.is_empty() else cells[0]
+		ks.append(s if fighter_id(s) < 0 else int(starts[s].k))
+	if holder >= 0 and cursor[0] == cursor[1] and ks[0] == ks[1]:
+		ks[1 - holder] = ks[1 - holder] - 1 if ks[1 - holder] > 0 else 1
+	for s in SIDES:
+		cell_k[s][cursor[s]] = ks[s]
+		_onto_cell(s)
+
+
+## What the sides' fighter objects keep of the select (`start_at`'s `starts`, GameFlow.cursors): the cells' codes and variants; the
+## second pick of one player (training's and the Legend mode's computer) goes back to its side's new start (FUN_00264ac8).
+func starts() -> Array:
+	var out := []
+	for s in SIDES:
+		out.append({"code": Roster.SIDE_START[s] if s == second else Roster.grid_code(cursor[s]), "k": k[s]})
+	return out
 
 
 ## The random stage history as at boot: RANDOM_STAGE_HISTORY empty entries.
@@ -136,18 +163,17 @@ func fighter_id(s: int) -> int:
 	return code if code < Roster.GRID_RANDOM else -1
 
 
-## The random pick can land on fighter `id` for an Olcadan carrying weapon index `w` (the costume's, k & 1 of his variant): it has
-## a playable variant (the pack) and that weapon's file (every pool fighter's packages 0 / 1 exist, a partial asset set may lack one).
-func pickable(id: int, w: int) -> bool:
-	var key := Vector2i(id, w)
-	if not _pickable.has(key):                     # the files do not change while the model lives: looked up once
-		_pickable[key] = not variants_of(id).is_empty() and WeaponAttach.path_of(id, w, dir) != ""
-	return _pickable[key]
+## The random pick can land on fighter `id`: its pack and its weapon 7 have files (every pool fighter's exist, a partial asset
+## set may lack one).
+func pickable(id: int) -> bool:
+	if not _pickable.has(id):                      # the files do not change while the model lives: looked up once
+		_pickable[id] = not WeaponAttach.pick_files(id, dir).has("")
+	return _pickable[id]
 
 
-## Olcadan's cell has something to play: a pool fighter with the file of one of its costume weapons.
+## Olcadan's cell has something to play.
 func _pool_pickable() -> bool:
-	return Roster.RANDOM_POOL.any(func(id): return range(Roster.COSTUME_WEAPONS).any(func(j): return pickable(id, j)))
+	return Roster.RANDOM_POOL.any(pickable)
 
 
 func available_cells() -> Array:
@@ -173,7 +199,7 @@ func rollable() -> Array:
 
 
 ## Move side `s`'s cursor one step along the grid's neighbour table (dx / dy: the pad direction, one of them non-zero), on to the
-## next available cell in that direction; the variant goes back to the first the new fighter has.  A move onto another cell
+## next available cell in that direction, in the variant the side left that cell in (`_cell_variant`).  A move onto another cell
 ## sounds the side's SOUND_CURSOR (sc3_charselect_main [B03 0x2625a4]: FUN_0019f3a0(side) once the cell differs from +0x133).
 func move(s: int, dx: int, dy: int) -> void:
 	if confirmed[s] or waiting(s):
@@ -182,7 +208,8 @@ func move(s: int, dx: int, dy: int) -> void:
 	if c != cursor[s]:
 		cursor[s] = c
 		rolled[s] = {}                             # a new cell drops the RANDOM roll (select_b03.c 453 .. 466: +0xd0 .. +0xe8)
-		_first_variant(s)
+		_onto_cell(s)
+		_part(s, 1)
 		sounds.append(SOUND_CURSOR[s])
 
 
@@ -193,14 +220,53 @@ func take_sounds() -> Array[int]:
 	return out
 
 
-## Side `s`'s variant for the fighter on its cell: the first it has, on side 1 of the Legend mode the record's (if it has that one).
-func _first_variant(s: int) -> void:
+## The variant side `s` finds its cell in (the cell's byte +0x110 + side): the one it left it in, at first the side's own (FUN_0025d7c0:
+## 0 for P1, 1 for P2, the costume B of every fighter), on side 1 of the Legend mode the record's; the first the fighter has when
+## that one's file is missing.  0 on the RANDOM cell.
+func _cell_variant(s: int) -> int:
 	var id := fighter_id(s)
 	var v := variants_of(id) if id >= 0 else []
-	k[s] = v[0] if not v.is_empty() else 0
-	if s == 1 and not legend.is_empty() and v.has(legend.get(id, -1)):
-		k[s] = legend[id]
+	if v.is_empty():
+		return 0
+	var kk: int = legend[id] if s == 1 and legend.has(id) else cell_k[s].get(cursor[s], s)
+	return kk if v.has(kk) else v[0]
+
+
+## Side `s` on its cell: the cell's variant, the costume's weapon.
+func _onto_cell(s: int) -> void:
+	k[s] = _cell_variant(s)
 	w[s] = -1
+
+
+## Two sides that both pick never stand on one fighter in one variant (sc3_charselect_main's state 3 on every frame of a choosing
+## side, B03 0x262a3c .. 0x262d34): side `s`'s cell steps on, by `by`, past the other's variant, the other confirmed or not; where
+## the other side's roll on the RANDOM cell is the same fighter and variant, the roll steps back instead.  Not in the Legend mode (its cells
+## step for the human alone, FUN_0025b650) and not against a side without a pick or one that waits.  True when `s` stepped on.
+## [C code]
+func _part(s: int, by: int) -> bool:
+	var o := 1 - s
+	var id := fighter_id(s)
+	if id < 0 or not legend.is_empty() or not picks(s) or not picks(o):
+		return false
+	if cursor[o] == cursor[s] and k[o] == k[s]:
+		_step_cell(s, by)
+		return true
+	if fighter_id(o) < 0 and rolled[o].get("id", -1) == id and rolled[o].k == k[s]:
+		rolled[o].k = _step_variant(id, k[s], -1)
+	return false
+
+
+## Side `s`'s cell `by` variants on, with the costume's weapon.
+func _step_cell(s: int, by: int) -> void:
+	k[s] = _step_variant(fighter_id(s), k[s], by)
+	cell_k[s][cursor[s]] = k[s]
+	w[s] = -1
+
+
+## Fighter `id`'s variant `by` steps from `kk`, over those with a file.
+func _step_variant(id: int, kk: int, by: int) -> int:
+	var v := variants_of(id)
+	return v[posmod(maxi(v.find(kk), 0) + by, v.size())]
 
 
 ## The Legend mode (game mode 0x1b): side 1 becomes the second pick of side 0's player, its variants the records' of `table`.
@@ -211,7 +277,7 @@ func legend_mode(table: LegendTable) -> void:
 		legend[r.id] = r.k
 	second = 1
 	follow = true
-	_first_variant(1)
+	_onto_cell(1)
 
 
 ## The training (game mode 0x1a): the computer's side (the other than `player`'s) becomes the player's second pick.
@@ -222,13 +288,18 @@ func training_mode(player: int) -> void:
 	follow = false
 
 
-## The Legend mode or training off: side 1 an ordinary side again, in its fighter's first variant.
+## The Legend mode or training off: side 1 an ordinary side again, its cell in its own variant.
 func normal_mode() -> void:
 	legend = {}
 	legend_table = null
 	second = -1
 	follow = false
-	_first_variant(1)
+	_onto_cell(1)
+
+
+## Side `s` has a pick and its turn has come (the game's control byte +0x5e + side set): its cursor shows.
+func picks(s: int) -> bool:
+	return not no_pick[s] and not waiting(s)
 
 
 ## Side `s` waits for the other side's pick (the second pick before the player's side has chosen, the side state 2).
@@ -248,18 +319,9 @@ func legend_record(id: int) -> Dictionary:
 	return legend_table.record_of(id) if legend_table != null else {}
 
 
-## The cells the cursors stand on: cell -> the sides there (a waiting side and a side without a pick have no cursor on the grid).
-func cursor_cells() -> Dictionary:
-	var cells := {}
-	for s in SIDES:
-		if not waiting(s) and not no_pick[s]:
-			cells[cursor[s]] = cells.get(cursor[s], []) + [s]
-	return cells
-
-
 ## The fighter side `s`'s preview shows: the one it stands on, none (-1) while it waits or without a pick.
 func preview_id(s: int) -> int:
-	return -1 if waiting(s) or no_pick[s] else fighter_id(s)
+	return fighter_id(s) if picks(s) else -1
 
 
 ## The side the one player's keys drive (its own side, then the second pick's), else `s`.
@@ -285,7 +347,8 @@ func _walk(from: int, dx: int, dy: int, ok: Callable) -> int:
 ## 0x4 backward, wrapping at the cell's variant count); the weapon goes back to the costume's.  The step sounds SOUND_VARIANT on
 ## every fighter cell FUN_0025b650 lets step, whatever its variant count (FUN_002612a8 flags the step before it wraps, a count of
 ## 1 included); on the rolled RANDOM cell bit 0x40 sounds the side's SOUND_RANDOM_G instead (FUN_00268728's FUN_0025b618) and
-## 0x4 nothing.  [C code, B03 0x2612a8 / 0x25b650 / 0x268b70]
+## 0x4 nothing.  A step that `_part` carries on back to the variant it left sounds nothing.  [C code, B03 0x2612a8 / 0x25b650 /
+## 0x268b70, sc3_charselect_main's word uStack_13c]
 func variant(s: int, by: int) -> void:
 	var id := fighter_id(s)
 	if confirmed[s] or waiting(s):
@@ -296,17 +359,17 @@ func variant(s: int, by: int) -> void:
 		return
 	if s == 1 and not legend.is_empty():               # FUN_0025b650: in mode 0x1b only the human's object (DAT_004197d0) steps
 		return
-	sounds.append(SOUND_VARIANT)
-	var v := variants_of(id)
-	if v.size() < 2:
+	if variants_of(id).is_empty():
 		return
-	k[s] = v[posmod(maxi(v.find(k[s]), 0) + by, v.size())]
-	w[s] = -1
+	var was: int = k[s]
+	_step_cell(s, by)
+	if not _part(s, by) or k[s] != was:
+		sounds.append(SOUND_VARIANT)
 
 
-## The weapon index side `s` carries: the picked one, else the costume's (the confirm's w = k & 1, Olcadan's cell too).
+## The weapon index side `s` carries: the picked one, else the fighter's default (the costume's k & 1; Olcadan's 7).
 func weapon_of(s: int) -> int:
-	return w[s] if w[s] >= 0 else Roster.costume_of(k[s])
+	return w[s] if w[s] >= 0 else Roster.default_weapon(fighter_id(s), k[s])
 
 
 ## The weapon indices of fighter `id` the game draws from (Roster.weapons_offered) that have a glb (three packages are missing and
@@ -442,15 +505,26 @@ func stage_choice(rand: Callable) -> Vector2i:
 ## (the preview follows the cell's code 0xf0 and draws nothing); the later frames only look for the confirm.  Moving off the cell
 ## clears the flag (`move`), so every arrival rolls again.
 func arrive(s: int, rand: Callable, rand_int: Callable) -> void:
-	if confirmed[s] or waiting(s) or no_pick[s] or fighter_id(s) >= 0 or not rolled[s].is_empty():
+	if confirmed[s] or not picks(s) or fighter_id(s) >= 0 or not rolled[s].is_empty():
 		return
-	rolled[s] = roll(chosen_id(1 - s), rand, rand_int)
+	rolled[s] = roll(_rival(s), rand, rand_int)
+	if again[s]:                                       # `keep`: the roulette's roll is the pick at once, without its sound
+		again[s] = false
+		confirmed[s] = true
+		timer_running = timer_running and not both_confirmed()
+
+
+## The fighter side `s`'s roll avoids: the other side's, none while that side has no pick or waits (its object's +0x2340 is 0).
+func _rival(s: int) -> int:
+	return chosen_id(1 - s) if picks(1 - s) else -1
 
 
 ## The RANDOM cell's roulette (FUN_00268728 [B03; A10 FUN_00268d20]): a fighter drawn as floor(rand x n) among the cells' fighters
-## (again while it is the fighter `avoid`, the opponent's, when the cell has one), then a variant: rand_int % the variant count,
-## stepped on floor(rand x 16) times.  The game's draws: TT800 floats (`rand`) and libc rand (`rand_int`), in the order id,
-## variant, steps [C: A10 0x268ed8 / 0x268f70 / 0x268f94].  Returns {id, k}; {} without a fighter to roll (no fighter files).
+## (again while it is the fighter `avoid`, the opponent's, when the cell has one), then a variant: rand_int % the variant count.
+## A third draw, floor(rand x 16), counts calls of the variant step FUN_002612a8 with the pad bit 0x80 (B03 0x2689e0, its delay
+## slots' a3), which steps nothing (0x40 and 0x4 do): the draw is made, the variant stays.  The game's draws: TT800 floats
+## (`rand`) and libc rand (`rand_int`), in the order id, variant, steps [C: A10 0x268ed8 / 0x268f70 / 0x268f94].  Returns {id, k};
+## {} without a fighter to roll (no fighter files).
 func roll(avoid: int, rand: Callable, rand_int: Callable) -> Dictionary:
 	var pool := rollable()
 	if pool.is_empty():
@@ -462,21 +536,18 @@ func roll(avoid: int, rand: Callable, rand_int: Callable) -> Dictionary:
 			break
 	var v := variants_of(id)
 	var vi := int(rand_int.call()) % v.size()
-	var steps := int(float(rand.call()) * ROLL_STEPS)
-	return {"id": id, "k": v[(vi + steps) % v.size()]}
+	rand.call()                                        # the steps that step nothing
+	return {"id": id, "k": v[vi]}
 
 
-## The bout the choices make: {stage: glb path, sides: [{id, pick, k, w, fighter, motions, weapon}]}.  `id` is the fighter on the
-## model (what the RANDOM cell rolled; Olcadan's own for his cell), `pick` the fighter whose pack and weapons it plays with (the
-## same, but for Olcadan's random pick).  `rand`: floats in [0, 1) for the RANDOM cell's roulette (TT800, `roll`), `rand_int`:
-## non-negative ints (FUN_00154740, libc rand) for the roulette and the mirror match's variant, `pick_rand` the random fighter's
-## floats (FUN_001a1568: MT19937, FUN_00154d68) and `stage_rand` the RANDOM stage cell's (FUN_0026aa50: the MRG, FUN_00155298);
-## the last two default to `rand`.
-func resolve(rand: Callable, rand_int: Callable, pick_rand := Callable(), stage_rand := Callable()) -> Dictionary:
-	var pr := pick_rand if pick_rand.is_valid() else rand
+## The bout the choices make: {stage: glb path, sides: [{id, k, w, fighter, motions, weapon}]} (`files_of`).  `id` is the fighter
+## on the model (what the RANDOM cell rolled; Olcadan's own for his cell, whose pack the battle load picks).  `rand`: floats in
+## [0, 1) for the RANDOM cell's roulette (TT800, `roll`), `rand_int`: non-negative ints (FUN_00154740, libc rand) for the roulette,
+## `stage_rand` the RANDOM stage cell's floats (FUN_0026aa50: the MRG, FUN_00155298; by default `rand`).  Two sides whose cursors a
+## caller put on one variant part here (`_part` runs in the select's frames).
+func resolve(rand: Callable, rand_int: Callable, stage_rand := Callable()) -> Dictionary:
 	var sr := stage_rand if stage_rand.is_valid() else rand
 	var ids := []
-	var picks := []
 	var ks := []
 	var ws := []
 	for s in SIDES:
@@ -486,72 +557,40 @@ func resolve(rand: Callable, rand_int: Callable, pick_rand := Callable(), stage_
 			var r: Dictionary = rolled[s] if not rolled[s].is_empty() else roll(ids[0] if s == 1 else chosen_id(1), rand, rand_int)
 			id = r.id
 			kk = r.k
-		var pick := id
-		if Roster.is_random(id):
-			# the weapons this side may carry: its costume's, or both when the mirror rule below gives it another variant
-			var need: Array = range(Roster.COSTUME_WEAPONS) if s == 1 and id == ids[0] and kk == ks[0] else [Roster.costume_of(kk)]
-			var guard := 0
-			while true:                                # a picked fighter without files is drawn again
-				pick = Roster.pick_random(counters[s], pr)
-				guard += 1
-				if need.all(func(j): return pickable(pick, j)) or guard > 64:
-					break
 		ids.append(id)
-		picks.append(pick)
 		ks.append(kk)
 		ws.append(w[s])
-	if ids[0] == ids[1] and ks[0] == ks[1]:             # the mirror match: the second side takes another variant
-		var v := variants_of(ids[1])
-		var other := Roster.other_variant(ids[1], ids[0], ks[0], rand_int)
-		if not v.has(other) or other == ks[0]:
-			for kk in v:
-				if kk != ks[0]:
-					other = kk
-					break
-		ks[1] = other
+	if ids[0] == ids[1] and ks[0] == ks[1]:
+		ks[1] = _step_variant(ids[1], ks[1], 1)
 	var sides := []
 	for s in SIDES:
-		sides.append(files_of(ids[s], ks[s], picks[s], ws[s]))
+		sides.append(files_of(ids[s], ks[s], ws[s]))
 	return {"stage": stage_path(stage_choice(sr)), "sides": sides}
 
 
-## The files fighter `id` in variant `kk` plays with: {id, pick, k, w, fighter, motions, weapon}; `pick` is the fighter whose pack
-## and weapon it carries (Olcadan's random pick, else `id`), `wi` the picked weapon index (-1: the costume's, k & 1, as the confirm
-## stores it, Olcadan's always).
-func files_of(id: int, kk: int, pick: int, wi := -1) -> Dictionary:
+## The files fighter `id` in variant `kk` plays with: {id, k, w, fighter, motions, weapon}; `wi` is the picked weapon index (-1: the
+## costume's, k & 1, as the confirm stores it).  Olcadan has his body alone, weapon index 7: his `motions` and `weapon` stay ""
+## until the battle load picks a fighter (BoutSetup.draw_picks).
+func files_of(id: int, kk: int, wi := -1) -> Dictionary:
 	var path := fighter_path(id, kk)
-	var random := Roster.is_random(id)
-	if wi < 0 or random:
-		wi = Roster.costume_of(kk)
-	var pack_file := path                              # the file whose roster entry names the pack: the body, or the pick's first variant
-	if random:
-		var pv := variants_of(pick)
-		pack_file = fighter_path(pick, pv[0]) if not pv.is_empty() else ""
-	return {"id": id, "pick": pick, "k": kk, "w": wi, "fighter": path, "motions": ViewerCatalog.motions_of(pack_file, dir),
-			"weapon": WeaponAttach.path_of(pick, wi, dir)}
-
-
-## The files of fighter `id` in variant `kk` for a bout outside the select (the Legend run's opponents): a variant without a glb
-## falls back to the fighter's first, Olcadan draws his random pick (Roster.pick_random on `side`'s counters) and, as the
-## `computer`'s, wears its weapon 7 (sc3_player_load_task_update loads that WEAP file for him, GameFlow.load_weapon_words; the
-## costume's without the file).  {} without files.
-func bout_files(id: int, kk: int, side: int, rand: Callable, computer := true) -> Dictionary:
-	var v := variants_of(id)
-	if v.is_empty():
-		return {}
-	if not v.has(kk):
-		kk = v[0]
-	var pick := id
 	if Roster.is_random(id):
-		for _i in 64:
-			pick = Roster.pick_random(counters[side], rand)
-			if pickable(pick, Roster.costume_of(kk)):
-				break
-	var out := files_of(id, kk, pick)
-	if computer and Roster.is_random(id) and WeaponAttach.path_of(pick, Roster.RANDOM_WEAPON, dir) != "":
-		out.w = Roster.RANDOM_WEAPON
-		out.weapon = WeaponAttach.path_of(pick, Roster.RANDOM_WEAPON, dir)
-	return out
+		return {"id": id, "k": kk, "w": Roster.RANDOM_WEAPON, "fighter": path, "motions": "", "weapon": ""}
+	if wi < 0:
+		wi = Roster.costume_of(kk)
+	return {"id": id, "k": kk, "w": wi, "fighter": path, "motions": ViewerCatalog.motions_of(path, dir),
+			"weapon": WeaponAttach.path_of(id, wi, dir)}
+
+
+## Whether `files` (files_of's) can start a bout: a body and its pack, which the battle load picks for Olcadan.
+static func complete(files: Dictionary) -> bool:
+	return files.get("fighter", "") != "" and (files.get("motions", "") != "" or Roster.is_random(int(files.get("id", -1))))
+
+
+## The files of fighter `id` in variant `kk` for a bout outside the select (the attract's, the runs' opponents): a variant without
+## a glb falls back to the fighter's first.  {} without files.
+func bout_files(id: int, kk: int) -> Dictionary:
+	var v := variants_of(id)
+	return {} if v.is_empty() else files_of(id, kk if v.has(kk) else v[0])
 
 
 ## The timer as the select starts it (FUN_00261418, and state 5 for the stage select): 40 seconds, running.
@@ -598,13 +637,13 @@ func confirm(s: int, rand: Callable, rand_int: Callable) -> void:
 	if confirmed[s] or waiting(s):
 		return
 	if fighter_id(s) < 0 and rolled[s].is_empty():
-		rolled[s] = roll(chosen_id(1 - s), rand, rand_int)
+		rolled[s] = roll(_rival(s), rand, rand_int)
 	confirmed[s] = true
 	sounds.append(SOUND_CONFIRM[s])                    # FUN_0019f330(side): the button's or the run-out's (its 0x200) pick
 	if second >= 0 and s == 1 - second:                # the second pick: a fresh count (the Legend mode: on the player's cell)
 		if follow:
 			cursor[second] = cursor[s]
-			_first_variant(second)
+			_onto_cell(second)
 		start_timer()
 	if both_confirmed():
 		timer_running = false
@@ -642,53 +681,48 @@ func solo(s: int) -> void:
 
 ## A second player joins (FUN_00261418: a challenger's start in the select turns the game into a versus, docs/04 2.2.2 "The side
 ## states"): both sides choose again on their own pads (control 1, state 0) with a fresh 40 seconds; the one player's second pick
-## and the Legend mode end (every cell's variant for that side back to its own, `+0x110 + side` = side: the side's first variant
-## here [L]), a side without a pick gets one, a confirmed side picks again from its cursor (its fighter put back on its select
-## stand), the RANDOM rolls go.
+## and the Legend mode end, a side without a pick gets one; the cells of the side that was not a player's go back to its own
+## variant (`+0x110 + side` = side), and its cursor to its new start when the second pick had begun (control 2, FUN_0019e9f0); a
+## confirmed side picks again from its cursor (its fighter put back on its select stand), the RANDOM rolls go.
 func versus_join() -> void:
 	var was := second
+	var begun: bool = was >= 0 and confirmed[1 - was]
 	legend = {}
 	legend_table = null
 	second = -1
 	follow = false
-	if was >= 0:
-		_first_variant(was)
+	for s in SIDES:
+		if s != was and not no_pick[s]:
+			continue
+		if begun and available(Roster.cell_of(Roster.SIDE_START[s])):
+			cursor[s] = Roster.cell_of(Roster.SIDE_START[s])
+		cell_k[s] = {}
+		_onto_cell(s)
 	no_pick = [false, false]
+	again = [false, false]
 	confirmed = [false, false]
 	rolled = [{}, {}]
 	start_timer()
 
 
 ## The versus champion keeps its fighter (sc3_charselect_main's set-up with CHARACTER CHANGE AT VS GAME and EVENT MODE off: the
-## incumbent's side state 7 at once, docs/04 2.2.2 "The side states"): side `s` on fighter `id`'s cell in variant `kk`, chosen.
-## False (nothing changed) when the fighter has no cell.
-func keep(s: int, id: int, kk: int) -> bool:
-	var cell := Roster.cell_of(id)
-	if cell < 0:
-		return false
-	cursor[s] = cell
-	k[s] = kk
+## incumbent's side state 7 at once, docs/04 2.2.2 "The side states"): side `s` chosen on the cell it starts on (`start_at`); on the
+## RANDOM cell the roulette's word 3, whose first roll is the pick, so a champion picked by RANDOM plays another fighter.
+func keep(s: int) -> void:
 	rolled[s] = {}
-	confirmed[s] = true
-	return true
+	again[s] = fighter_id(s) < 0
+	confirmed[s] = not again[s]
 
 
-## The files of side `s`'s choice ({} before its confirm): its fighter and variant (the roll's on the RANDOM cell), Olcadan's
-## random pick drawn on the side's counters, its weapon index (the costume's unless SELECT WEAPON picked another).
-func side_files(s: int, rand: Callable) -> Dictionary:
+## The files of side `s`'s choice ({} before its confirm): its fighter and variant (the roll's on the RANDOM cell), its weapon
+## index (the costume's unless SELECT WEAPON picked another).
+func side_files(s: int) -> Dictionary:
 	if not confirmed[s] or no_pick[s]:
 		return {}
 	var id := chosen_id(s)
 	if id < 0:                                         # the RANDOM cell with nothing to roll
 		return {}
-	var kk := chosen_k(s)
-	var pick := id
-	if Roster.is_random(id):
-		for _i in 64:
-			pick = Roster.pick_random(counters[s], rand)
-			if pickable(pick, Roster.costume_of(kk)):
-				break
-	return files_of(id, kk, pick, w[s])
+	return files_of(id, chosen_k(s), w[s])
 
 
 ## One frame of the character select: the RANDOM rolls of the cursors that came onto the cell, the timer, then, once it has run

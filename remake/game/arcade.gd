@@ -620,8 +620,8 @@ func _bout(l: Dictionary) -> void:
 
 
 ## The viewer's bout of launch `l`: the select's ready files ("picked"), else the files of both fighters and the stage (the
-## attract bouts; a variant without a glb plays the fighter's first, Olcadan draws his pick), with the flow's mode, sides and
-## settings; null without files.
+## attract bouts; a variant without a glb plays the fighter's first), with the flow's mode, sides and settings; the battle load
+## picks Olcadan's fighter anew for every bout (BoutSetup.draw_picks on the flow's counters); null without files.
 func bout_picked(l: Dictionary) -> BoutSetup:
 	var picked: BoutSetup = l.get("picked")
 	var p: BoutSetup
@@ -640,14 +640,16 @@ func bout_picked(l: Dictionary) -> BoutSetup:
 			return null
 	else:
 		var model := SelectModel.new()
-		var rand := func() -> float: return flow.rng.mt_float()
-		var a := model.bout_files(l.p1, l.k1, 0, rand)
-		var b := model.bout_files(l.p2, l.k2, 1, rand)
+		var a := model.bout_files(l.p1, l.k1)
+		var b := model.bout_files(l.p2, l.k2)
 		var stage := model.stage_path(Vector2i(l.stage, 0))
-		if a.is_empty() or b.is_empty() or a.motions == "" or b.motions == "" or stage == "":
+		if not SelectModel.complete(a) or not SelectModel.complete(b) or stage == "":
 			push_warning("Arcade: no files for the bout %s (make import)" % [l])
 			return null
 		p = BoutSetup.files(stage, a.fighter, a.motions, a.weapon, b.fighter, b.motions, b.weapon)
+	if not p.draw_picks(flow.pick_counters, flow.rng.mt_float):
+		push_warning("Arcade: no files for the random fighter of %s (make import)" % [l])
+		return null
 	p.flow = ENTRY
 	p.mode = l.get("mode", GameFlow.MODE_NONE)
 	p.battle_kind = l.get("battle_kind", 0)
@@ -672,25 +674,20 @@ func bout_picked(l: Dictionary) -> BoutSetup:
 	p.settings = flow.settings.copy()
 	if p.versus.is_empty():                               # each side's versus record (+0x51e8: the HUD's trophy); a Legend
 		p.versus = flow.versus                            # battle's own has the human's on side 0 (LegendFlow._versus)
-	var ids := []
-	var ks := []
-	for path in [p.fighter, p.p2 if p.p2 != "" else p.fighter]:   # a demonstration's absent P2 stands in P1's files
-		ids.append(Roster.id_of(ViewerCatalog.block_of(ViewerCatalog.slot_of(path, "fighter_"))))
-		ks.append(WeaponAttach.loadout_of(path)[0])
-	p.weapon_words = flow.load_weapon_words(ids, ks, p.humans, [int(l.get("w1", -1)), int(l.get("w2", -1))])   # the sides'
-	# +0x235a / +0x235c after the load (a demonstration's set-up loads its WEAP file 1)
+	p.weapon_words = flow.load_weapon_words(p.ids(), [int(l.get("w1", -1)), int(l.get("w2", -1))])   # the sides' +0x235a /
+	# +0x235c after the load (a demonstration's set-up loads its WEAP file 1)
 	return p
 
 
 ## A Standard battle's files: the player's pick (the select's) on its side, the run's opponent in its costume (a variant without a
-## glb plays the fighter's first, Olcadan draws his pick) and the run's stage.  null without files.
+## glb plays the fighter's first) and the run's stage.  null without files.
 func _run_files(l: Dictionary) -> BoutSetup:
 	var model := SelectModel.new()
 	var hs: int = l.human_side
-	var o := model.bout_files(l.opponent, l.opponent_k, 1 - hs, func() -> float: return flow.rng.mt_float())
+	var o := model.bout_files(l.opponent, l.opponent_k)
 	var stage := model.stage_path(Vector2i(l.stage, 0))
 	var h: Dictionary = l.human
-	if o.is_empty() or o.motions == "" or stage == "" or h.get("fighter", "") == "":
+	if not SelectModel.complete(o) or stage == "" or not SelectModel.complete(h):
 		push_warning("Arcade: no files for the battle %s (make import)" % [l])
 		return null
 	var sides := [h, o] if hs == 0 else [o, h]

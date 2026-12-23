@@ -126,13 +126,12 @@ static func files(id: int, kk := 0, dir := "res://assets", sm: SelectModel = nul
 		return {}
 	if not v.has(kk):
 		kk = v[0]
-	var out := sm.files_of(id, kk, id, WEAPON)
-	var own := WeaponAttach.path_of(id, WEAPON, dir)     # files_of gives the random id its costume's weapon
-	if own != "":
-		out.w = WEAPON
-		out.weapon = own
-	elif out.weapon == "":
-		out = sm.files_of(id, kk, id)
+	var out := sm.files_of(id, kk)
+	out.w = WEAPON                                       # (files_of leaves the random id's to the battle load's pick)
+	out.weapon = WeaponAttach.path_of(id, WEAPON, dir)
+	if out.weapon == "":
+		out.w = Roster.costume_of(kk)
+		out.weapon = WeaponAttach.path_of(id, out.w, dir)
 	out.motions = pack_path(id, dir)
 	out.stage = sm.stage_path(Vector2i(stage_of(id), 0))
 	return {} if out.motions == "" or out.stage == "" else out

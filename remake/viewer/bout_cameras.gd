@@ -66,11 +66,8 @@ func setup() -> void:
 		throw_cam.d.show = bout.round.show                # the showcase's
 		throw_cam.scene_inverse = inverse
 		throw_cam.ground = func(x: float, z: float) -> float: return h.floors.floor_at(x, z, ThrowCamera.GROUND_MODE)[0]
-		for s in host.rigs.size():                       # each fighter's camera sets (KH11 chunk 2) at +0x3ddc
-			var sets := Marshalls.base64_to_raw(str(host.rigs[s].kh11.get("cameras", "")))
-			if not sets.is_empty():
-				m.add(CAMERA_SETS_AT[s], sets)
-				m.w32(host.rigs[s].fm.f + ThrowCamera.F_CAMERAS, CAMERA_SETS_AT[s])
+		for s in host.rigs.size():
+			load_sets(s)
 		bout_cam.eye()
 		CameraBlend.blend(m, DIRECTOR_AT)
 	elif showcase_request >= -1:
@@ -86,6 +83,15 @@ func setup() -> void:
 			throw_cam.scene_inverse = inverse
 		else:
 			push_warning("no a4 camera track at %s" % intro_path)
+
+
+## Side `s`'s camera sets (its pack's KH11 chunk 2) at the fighter's +0x3ddc (FUN_0021fbf0 at every load of its files).
+func load_sets(s: int) -> void:
+	var r := host.rigs[s]
+	var sets := Marshalls.base64_to_raw(str(r.kh11.get("cameras", "")))
+	if bout_cam_on and not sets.is_empty():
+		bout.m.add(CAMERA_SETS_AT[s], sets)
+		bout.m.w32(r.fm.f + ThrowCamera.F_CAMERAS, CAMERA_SETS_AT[s])
 
 
 ## One tick of the cameras after the fighters' tasks: the GameCamera, then the first camera of the chain whose phase runs (each

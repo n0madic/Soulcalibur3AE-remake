@@ -94,28 +94,50 @@ func _names() -> void:
 			"centred in its half, 8 px off the centre line")
 
 
+## The fighter cells' states.  Regression: a shared cell pulsed only once both sides had confirmed it (the game's does while they
+## choose), on a clock of its own (P1's cursor's); a cell a cursor left went back to costume A's face.
 func _subface() -> void:
 	var m := SelectModel.new()
 	var v := SelectView2D.new(m)
 	var zero := func() -> float: return 0.0
-	var zero_int := func(_n: int) -> int: return 0
-	m.cursor[0] = 3
+	var zero_int := func() -> int: return 0
+	m.cursor = [3, 6]
+	m.k = [1, 0]
+	v.cursor_t[0] = 69.0
+	v.step()
+	check(v.cell_state == {3: SelectView2D.FULL, 6: SelectView2D.FULL} and v.cell_face == {3: 1, 6: 0} and v.pulsing_cell() == -1,
+			"each cursor's cell full size in its variant's face (%s, %s)" % [v.cell_state, v.cell_face])
 	m.cursor[1] = 3
-	v.cell_t = 70.0
 	v.step()
-	check(v.mirror_state == 0 and v.cell_t == 70.0, "no mirror pick: the cell's clock stands")
-	for s in 2:
-		m.confirm(s, zero, zero_int)
+	check(v.cell_state == {3: SelectView2D.COPYING, 6: SelectView2D.SMALL} and v.cell_t == 70.0 and v.subface_t == 20.0,
+			"both on one cell: state 4 on P1's cursor's clock, the copy at (t + 50) mod 100 (%s, %f, %f)" % [v.cell_state, v.cell_t, v.subface_t])
 	v.step()
-	check(v.mirror_state == 4 and v.cell_t == 70.0 and v.subface_t == 20.0, "state 4: the copy at (t + 50) mod 100, no step")
-	v.step()
-	check(v.mirror_state == 3 and v.cell_t == 71.0 and v.subface_t == 21.0, "state 3: both clocks step")
+	check(v.cell_state[3] == SelectView2D.PULSING and v.cell_t == 71.0 and v.subface_t == 21.0, "state 3: both clocks step")
 	for _i in 30:
 		v.step()
 	check(v.cell_t == 0.0 and v.subface_t == 51.0, "the cell's clock wraps past 100 (%f, %f)" % [v.cell_t, v.subface_t])
-	m.cursor[1] = 4
+	m.confirm(0, zero, zero_int)
 	v.step()
-	check(v.mirror_state == 0 and v.cell_t == 0.0, "the cell leaves the mirror pick: the copy goes, the clock stands")
+	check(v.cell_state[3] == SelectView2D.PULSING and v.cell_face[3] == 1, "a confirm changes nothing, the face P1's")
+	m.cursor[1] = 6
+	m.k[1] = 3
+	v.step()
+	check(v.cell_state == {3: SelectView2D.SMALL, 6: SelectView2D.FULL} and v.cell_face == {3: 1, 6: 3},
+			"P2 leaves: the cell small under P1's confirmed cursor, its face kept (%s, %s)" % [v.cell_state, v.cell_face])
+	m.cursor[1] = 3
+	m.confirm(1, zero, zero_int)
+	v.step()
+	v.step()
+	check(v.cell_state[3] == SelectView2D.PULSING, "moved back and confirmed in one frame: the mirror pick pulses on")
+	v.show_stage(true)
+	check(v.cell_state.is_empty(), "the stage select puts every cell back")
+	v.free()
+	m = SelectModel.new()                              # Standard: the computer's side has no cursor on the grid
+	m.solo(0)
+	m.cursor = [3, 6]
+	v = SelectView2D.new(m)
+	v.step()
+	check(v.cell_state == {3: SelectView2D.FULL}, "a side without a pick marks no cell (%s)" % [v.cell_state])
 	var c := SelectView2D.pulse_colour(0.0, false)
 	var c1 := SelectView2D.pulse_colour(0.0, true)
 	var c2 := SelectView2D.pulse_colour(50.0, false)

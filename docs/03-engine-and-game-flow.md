@@ -661,7 +661,9 @@ cases, mode 6's computer side, and the fighter ids 0x18 / 0x25, Olcadan being th
 once.  A load closes the curtain when the colour fade's share `DAT_0041a74c` is 0 (`FUN_001f1b20`, docs/05 3.3 "The curtain"; the
 word `DAT_0041a760` -1 when nothing loads), fades in from the colour at its end while the share is above 0, recreates the shadow task, resets both fighters
 (`FUN_001d68f0`) and stops both voice channels, then waits until both fighters are ready (`sc3_fighter_ready`) and, before phase 7,
-until the entering fighters' voice data is in (`FUN_0027c8e8`).
+until the entering fighters' voice data is in (`FUN_0027c8e8`).  Between two rounds of Olcadan it runs in the port too, frame by
+frame as captured (`05` 3.3 "Phase 0xa", `04` 2.2.1 "Olcadan's reload") [C code + C capture `reload_standard1.json`, 2026-12-23];
+the continue's way to phase 7 is `GameFlow`'s: a new bout, whose load picks for Olcadan as the reload does.
 **The continue** (phase 8, `FUN_001ae378`): CONTINUE? (text `0x60000ba` = 185) and the count at (320, 300 / 360); the counter
 `+0x39c0` starts at 10 with its frame counter `+0x39c4` and the button lock `DAT_005231cc` at 0 (`FUN_001ae248`), and `FUN_001ae260`
 counts `+0x39c4` down each frame: below 0 it goes back to 90 and the count steps (so the first frame shows 9 and each number stays

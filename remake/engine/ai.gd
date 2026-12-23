@@ -73,20 +73,40 @@ func start(p1: int, p2: int, human_sides: Array, files := {}) -> void:
 	for f in [p1, p2]:
 		brains.match_reset(f)
 	for side in 2:
-		var f: int = [p1, p2][side]
-		var res := m.s16(f + AiBrain.F_RESOURCE)
-		var file: PackedByteArray = files.get(side, PackedByteArray())
-		if file.is_empty() and res >= 0:
-			var path := CMD_PATH % (res * SLOTS_PER_ID)
-			if FileAccess.file_exists(path):
-				file = FileAccess.get_file_as_bytes(path)
-		loaded[side] = not file.is_empty()
-		if not loaded[side]:
-			brains._gap("command file of resource %d" % res)
-			continue
+		load_side(side, files.get(side, PackedByteArray()))
+		if loaded[side] and not humans[side]:
+			m.w32(brains_fighter(side) + AiBrain.F_TYPE, TYPE_AI)   # FUN_001b1980: type 2 for the computer's fighters
+
+
+## Side `side`'s fighter object (the brains' table).
+func brains_fighter(side: int) -> int:
+	return m.u32(AiBrain.FIGHTERS + 4 * side)
+
+
+## FUN_001aa788 [B03] on side `side`: its brain set up and the command file of its fighter's resource id (`file`, or CMD_PATH's)
+## loaded, the word +0x26d8 at 1.  The game's file arrives some frames later (six in the capture reload_standard1.json).
+func load_side(side: int, file := PackedByteArray()) -> void:
+	var f := brains_fighter(side)
+	var res := m.s16(f + AiBrain.F_RESOURCE)
+	if file.is_empty() and res >= 0:
+		var path := CMD_PATH % (res * SLOTS_PER_ID)
+		if FileAccess.file_exists(path):
+			file = FileAccess.get_file_as_bytes(path)
+	m.w32(f + RoundFlow.F_AI_SET, 1)
+	loaded[side] = not file.is_empty()
+	if loaded[side]:
 		brains.load(f, CMD_AT + side * CMD_SIDE, file)
-		if not humans[side]:
-			m.w32(f + AiBrain.F_TYPE, TYPE_AI)       # FUN_001b1980: type 2 for the computer's fighters
+	else:
+		brains._gap("command file of resource %d" % res)
+
+
+## FUN_001aa7c8 [B03] at phase 1's frame 0: the sides whose word +0x26d8 a reload zeroed (RoundFlow.reload), P1 first unless it
+## is a player's (+0x22c6 0).  Regression: Olcadan's new fighter would be played by the command file of the round before.
+func load_missing() -> void:
+	for side in ([1, 0] if m.u8(brains_fighter(0) + RoundFlow.F_SIDE_KIND) == 0 else [0, 1]):
+		var f := brains_fighter(side)
+		if m.has(f + RoundFlow.F_AI_SET, 4) and m.s32(f + RoundFlow.F_AI_SET) == 0:
+			load_side(side)
 
 
 ## sc3_phase2_fight's first tick: FUN_0019f9c0 for P1 then P2, then FUN_00242940.  The game always has both files in; a side the

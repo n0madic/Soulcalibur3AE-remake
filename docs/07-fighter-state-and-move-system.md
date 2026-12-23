@@ -115,7 +115,9 @@ The brains are `0x44bd28 + side x 0x1ad8` (side = fighter byte `+0x22c0`; the se
 `0x452740 + side x 0xd0` (the pad history of 3.3 and the dispatcher's state), `0x4528e8 + side x 0x14` (the first word = the fighter,
 `FUN_00242800`), the move memory `0x452930` (`06` 9.4).
 
-**Who loads it.** `FUN_001aa7c8` -> `FUN_001aa788` (once per fighter, flag `+0x26d8`, buffer `+0x26dc`) -> `FUN_00236bf0` ->
+**Who loads it.** `FUN_001aa7c8` (the battle load; phase 1's frame 0 for a side phase 0xa has reloaded, whose `+0x26d8` it cleared: P1 first
+unless a player holds P1's side, `+0x22c6` = 0 [C code + C capture `reload_standard1.json`, 2026-12-23; ported `Ai.load_missing`]) ->
+`FUN_001aa788` (once per fighter, flag `+0x26d8`, buffer `+0x26dc`) -> `FUN_00236bf0` ->
 `FUN_0022d5a0` (brain init: `+0x10` = fighter, `+0x14` = opponent, clears) -> `FUN_00236d70`: `+0x3de0` = the buffer, and when the
 resource id `+0x2322` (`FUN_001d5fa8`, `04` 2.2.1) is >= 0 the task COMLOAD `sc3_ai_comload` (0x234fd8) loads the file (dongle queue or a1,
 `02` 5.1). TECLOAD `sc3_ai_tecload` (0x235158) loads the move-list text slot `id x 8 + k` with k from the language `DAT_0041983c`
@@ -453,8 +455,8 @@ short text leaves the end of the last long one: the captures show `end!\0me=  1.
   In `HURAMINGO` the `GOTO` follows nine `RAND`s (25 % three times, 30 % six times), and every path to it enters at the first of them,
   so 4.96 % of the passes through the block take it. When
   the `..BG` condition fails, the fall-through reads the `INPUT`'s frame count as a token (`ERROR COMMAND`). The port reads its own memory
-  at such a target and logs `AiVm.PAST_RECORD` with the word; the content check expects Yun-seong's word 68301 (`08` 5.1; met in a
-  bout).
+  at such a target and logs `AiVm.PAST_RECORD` with the word; the content check expects the two files' words, by the resource
+  id (`08` 5.1; met in bouts: Yun-seong's 68301, Li Long's 76922).
 
 **`+0x884`, the IF variable** is the brain's second level. `FUN_0022c918(b, level)` clamps the level to 0 .. 6, stores it in `+0x1604`
 and copies it through `FUN_002355f0` (clamped to 0 .. 12) into `+0x884`. Its writers are the full reset, the modes' level functions,

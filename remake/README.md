@@ -109,12 +109,13 @@ fighter's parchment under RankStan's stage records and count-up or RankTrai's si
 The character select (`select/select.gd`, state and rules in `engine/select_model.gd`; docs/08 phase 4): the game's own grid (`Roster.GRID`, B03 0x4d2c40:
 30 cells, 10 x 3, with Hwang and Li Long and without Inferno, Abyss and Night Terror; the holes in the top row are skipped; `docs/04-content-tables.md` 2.2.2), each
 side's cursor moving along the game's neighbour table, variant and weapon (`engine/roster.gd`: the file slots of (fighter id, k, weapon w), 2.2.1), then
-the stage select, then the bout in the viewer (Backspace there returns to the select). Both cursors start on the RANDOM cell, which
+the stage select, then the bout in the viewer (Backspace there returns to the select). P1 starts on Zasalamel and P2 on Tira in costume B, a
+later select of the game where the cursors stood; each cell keeps the variant a side left it in, and two sides never stand on one fighter in one variant. The RANDOM cell
 rolls a fighter and a variant like the game's roulette (not the opponent's fighter) as the cursor comes onto it and keeps it hidden
 (no preview, no name; the confirm turns the help box into its confirmed form); Olcadan has a cell of his own. Each side's pad moves its cursor, A / B / K confirm and G steps the variant on (Q / `,` or L1 back);
 R / `/` or R1 = weapon (the weapon is the costume's until that steps through the weapons the game
 draws from, `Roster.weapons_offered`: eight for most fighters, Amy six, only the costume weapons for Abyss, Night Terror, Hwang, Inferno and Li Long; the arcade's own human
-select has no weapon step). Same fighter and variant on both sides: the second side gets another variant (FUN_001e87b8). The stage select (the game's states 4 .. 6,
+select has no weapon step). The stage select (the game's states 4 .. 6,
 shown in training and in versus with the operator's STAGE SELECT on) is one side's cursor (P1's on its own; in versus the challenger's) on the game's stage grid (27 stages in cell order, `Roster.STAGE_GRID`) along the
 same neighbour table, starting on its RANDOM cell, which draws from the game's random stage table when the cursor arrives (a four-pick history, at most four draws,
 `SelectModel.draw_stage`); that side's directions move it, its A / B / K (or Space / Enter) = fight (from the stage select's 30th frame), Backspace = back to the fighters (the game has no cancel button). Each side confirms its fighter on its own pad (the RANDOM cell rolls its fighter then), 121 frames after both the stage select opens, and the game's 40-second timer (a fresh count for the stage select) confirms the sides still choosing when it runs out (`SelectModel.step` / `stage_step`). Over the 3D half the game's 2D half is drawn (`select/select_view_2d.gd`: the sprites of `select_ui.glb` in the game's 640 x 448 frame fitted 4:3: the background, the cells with their faces, shadows and entry slide, the cursors with their colour pulse and labels, the "SELECT CHARACTER" title, the timer, the names and the RANDOM box, the mirror pick's two costumes cross-fading (`SUBFACE`); the stage select its thumbnails; the title, the timer, the names and the RANDOM boxes' titles (the stage select's with its "?" too) in the game's system fonts, `engine/sys_font.gd` on `sys_font.glb`, docs/05 4.1; the stage name (`STGNAME`: it slides from the picking side's edge to its cell's point on the map and to the corner once the stage is in, over its dark band; none on RANDOM) and the RANDOM box's body in the second text engine's font, `engine/kanji_font.gd` on `kanji_font.glb` (a2/0017), docs/05 4.3; the RANDOM box, the mode window and the Legend prompt on the game's window class, `engine/game_window.gd`, docs/05 4.2). Behind the cells runs the game's 3D half
@@ -201,6 +202,7 @@ SC3_WIND_ROOT_CAPTURE=$PWD/work/captures/wind_attract1.json make test-godot     
 SC3_START_CAPTURE=$PWD/work/captures/start_attract1.json make test-godot       # round-1 placement (engine/start.gd) vs the game
 SC3_SOUND_CAPTURE=$PWD/work/captures/sound_state1.json make test-godot        # the buses, sliders and loops' ramp (SoundBus) vs the game
 SC3_LEGEND_SCREENS_CAPTURE=$PWD/work/captures/legend_screens1.json make test-godot   # the Legend screens (tools/legend_capture.py) vs the game
+SC3_RELOAD_CAPTURE=$PWD/work/captures/reload_standard1.json make test-godot   # Olcadan's reload between two rounds, step by step
 SC3_RANKING_CAPTURE=$PWD/work/captures/ranking_attract1.json make test-godot   # the ranking screen's sprites (tools/ranking_capture.py) vs the game
 SC3_RESULTS_CAPTURE=$PWD/work/captures/results_standard1.json make test-godot   # Standard's results RankStan (tools/results_capture.py) vs the game
 SC3_CREDIT_CAPTURE=$PWD/work/captures/credit_standard1.json make test-godot   # the credit overlay's layout word (tools/credit_capture.py) vs the game
@@ -669,16 +671,15 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   menu screens and the password / 2D code are not ported; the
   coin settings are the remake's defaults [H]; the life rates per LIFE BAR are computed from the code, not captured; only the select's
   texts follow the Japanese bank.
-* Content (docs/08 5.1, phase 4): every roster entry plays (Abyss and Night Terror with the packs of Zasalamel and Nightmare, Olcadan on his own body with a random fighter's pack and its costume weapon k & 1, the computer's with its weapon 7), in every
+* Content (docs/08 5.1, phase 4): every roster entry plays (Abyss and Night Terror with the packs of Zasalamel and Nightmare, Olcadan on his own body with a random fighter's pack and its weapon 7, another one every round behind the curtain: `docs/04` 2.2.1 "Olcadan's reload"), in every
   costume and colour, with any weapon of its group (a fighter glb is the body; `weapons/weapon_NNNN.glb`, one per WEAP package, is put on it at load time:
   `engine/weapon_attach.gd`, `docs/formats/model.md` 5.9; `--weapon=res://assets/weapon_0371.glb`, `--p2-weapon=`, R / `/` in the select; the three missing packages
-  and the four old-format ones are not offered); Olcadan's cell of the select picks a random fighter
-  (`Roster.pick_random`, FUN_001a1568) whose pack and costume weapon (k & 1, as the game's human select) he plays with; the select runs the game's grids, timers and both halves (`docs/04` 2.2.2), but its side states and the stage
-  picker's side are decoded, not ported, and there is no cancel button.
+  and the four old-format ones are not offered); the select runs the game's grids, timers, side
+  states and both halves (`docs/04` 2.2.2); the game has no cancel button.
   A flow's bout writes each side's last WEAP-file index into the fighter's weapon words (`GameFlow.load_weapon_words`: 0 from the boot, 7 after a computer's
   Olcadan, docs/04 2.2.1), as the game's loads do, whatever weapon is drawn. `tests/test_content.gd` runs the
   fighters, arenas and each weapon of each fighter on random pads (`SC3_CONTENT=1` for all of them), lists the commands / queries without a handler (none since 2026-11-21) and
-  plays the computer players with every fighter (`SC3_CONTENT_ONLY=ai`; the only AI gap it accepts is a jump out of the data that Yun-seong's command file ships with, `docs/07` 1.7).
+  plays the computer players with every fighter (`SC3_CONTENT_ONLY=ai`; the only AI gaps it accepts are the jumps out of the data that Yun-seong's and Li Long's command files ship with, `docs/07` 1.7).
 * Motion-script VM: of the effect commands the ones of 5000 .. 6015 that the packs call and 6027's tear (`engine/command_fx.gd`; the tasks equal forced captures of the game step by step, 5007 / 5009 of the scenes too, `tests/test_command_capture.gd` with `SC3_COMMAND_CAPTURE`; what they draw equals the captures' draw records, and on save states the frame's packets for 5000, 5001, 5017, 6002 and 6027 (`SC3_COMMAND_STATES`) and 5015's lens and rings; the arguments of 5019 past the size, which no script passes, are not), the floor dust, the weapon trails and the sprite system's default emitter, streaks (1006), ribbons (1018 on the 1010 point, 1020 kinds 14..16), 1018's flash and 1029's bursts are drawn, with the trails' mode-2 / 3 ribbons and the standing effects of 1032 and the fighter resets
   (the computer's Legend aura, the eye ribbons of Yoshimitsu / Night Terror / Abyss, Abyss's inhale `engine/inhale_fx.gd`; 1031 clears a side, its effect lights too) and the stun aura of the
   charge levels 1 .. 6 (`FighterFx.aura_step`, levels 1 .. 4 equal to a captured training charge, `SC3_AURA_CAPTURE`; the charge's levels and timing equal the game, `tests/test_soul_charge.gd`) (FighterFx: no

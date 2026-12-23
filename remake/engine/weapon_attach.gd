@@ -61,6 +61,13 @@ static func path_of(id: int, w: int, dir := ASSETS) -> String:
 	return p if slot >= 0 and ResourceLoader.exists(p) else ""
 
 
+## The files the random-fighter id (Olcadan) plays the pick `pick` with, on his own body: [the pick's motions glb, its weapon 7's
+## glb], "" for one that is missing (sc3_player_load_task_update: `+0x235a` = 7 and WEAP file 7 whoever chose him, docs/04 2.2.1).
+static func pick_files(pick: int, dir := ASSETS) -> Array:
+	return [ViewerCatalog.motions_of("%s/fighter_%04d.glb" % [dir, Roster.char_slot(pick, 0)], dir),
+			path_of(pick, Roster.RANDOM_WEAPON, dir)]
+
+
 ## The fighter scene `scene` (a fighter glb instance) with its default weapon; false (and a message) without the weapon file.
 static func attach_default(scene: Node, fighter_path: String) -> bool:
 	var p := default_path(fighter_path)

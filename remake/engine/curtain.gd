@@ -6,7 +6,7 @@ extends RefCounted
 ## curtain waits, closed, until its caller's word DAT_0041a760 (`word`) asks for the opening or a battle load stops it
 ## (FUN_001f1bf8, `stop`), and the bands sweep on to the right and uncover the screen.  The arcade runs it at the select's exit
 ## (FUN_00264ac8: the battle starts once it is closed), the Legend course's pick (FUN_00306cc8) and phase 0xa's loads
-## (FUN_001a9410, not in the port).  [C code; B03 addresses; not compared with a capture]
+## (FUN_001a9410, RoundFlow.reload).  [C code; B03 addresses; phase 0xa's steps equal capture reload_standard1.json]
 ##
 ## The word: the caller sets it to 0 before the start; closed, the curtain writes -1 (unless it was stopped or the word changed
 ## since the start); the caller's n > 0 opens it after n frames; open, the curtain writes -2; -999 (FUN_001f1be8) ends it.

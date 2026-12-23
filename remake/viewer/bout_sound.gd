@@ -111,6 +111,7 @@ func _side_sounds(fm: FighterMotion, s: int, node: Node3D, seq: VoiceSeq) -> voi
 		if id in SE_COMMANDS and a.size() > 1:
 			var p: AudioStreamPlayer3D = null
 			for r in sound.request(a[1], s, under, sound_state(fm.m, fm.f, s)):
+				r["side"] = s
 				p = play_sound(r, node.global_position + Vector3(0, 1.0, 0))
 			if id == 2022 and p:
 				if sound_loops[s] and sound_loops[s] != p:
@@ -118,6 +119,7 @@ func _side_sounds(fm: FighterMotion, s: int, node: Node3D, seq: VoiceSeq) -> voi
 				sound_loops[s] = p
 		elif dust_sound(a) >= 0:
 			for r in sound.request(dust_sound(a), s, under, sound_state(fm.m, fm.f, s)):
+				r["side"] = s
 				play_sound(r, node.global_position + Vector3(0, 0.5, 0))
 		elif id == VOICE_LINE and a.size() > 1:
 			voice_line(a[1], a[2] if a.size() > 2 else 0, s)
@@ -250,9 +252,10 @@ func voice_line(id: int, variant: int, s := 0) -> void:
 	if id in SoundSE.STREAMED:                                # FUN_002778a8: voice.afs (convert.py --audio), the side's
 		var cid := fm.m.s16(f + 0x2332) if fm.m.s16(f + 0x2332) != 0 else fm.m.s16(f + WeaponTable.F_LAYER_ID)
 		var sr := sound.stream_line(id, variant, cid, 1 if english else 0)
-		if not sr.is_empty() and buses():                     # stream level (FUN_00276b00 [B03], SoundBus.line_vol)
+		sr["side"] = s
+		if sr.has("stream") and buses():                      # stream level (FUN_00276b00 [B03], SoundBus.line_vol)
 			sr.out_vol = buses().line_vol(s)
-		if not sr.is_empty() and play_centred(sr) and fc and not (sr.lips as Dictionary).is_empty():
+		if sr.has("stream") and play_centred(sr) and fc and not (sr.lips as Dictionary).is_empty():
 			fc.lips_b = LipSync.new(sr.lips)
 			fc.lips_b.start(0, 0, 1.0)
 		return
@@ -273,6 +276,8 @@ func voice_line(id: int, variant: int, s := 0) -> void:
 		if rp and not req.is_empty():                     # its pick into 0x464860 .. and the record FUN_00284158
 			rp.voice(s, int(req.sub), int(req.index), pitch)
 	var keyed := not req.is_empty() and (bout == null or SoundSE.allowed(bout.vm))
+	if not req.is_empty():
+		req["side"] = s
 	var p := play_centred(req)
 	if p:
 		p.pitch_scale = pitch
@@ -326,6 +331,7 @@ func play_sound(req: Dictionary, at: Vector3, channel: AudioStreamPlayer3D = nul
 		pick.attenuation_model = AudioStreamPlayer3D.ATTENUATION_DISABLED   # its own level in 0.1 dB, on no bus, not by the
 		pick.volume_db = float(req.out_vol) / 10.0          # distance [L: CRI's one output volume a start]
 	pick.set_meta("bus", int(req.get("bus", -1)))
+	pick.set_meta("side", int(req.get("side", -1)))          # `stop_side`; -1 none's
 	set_base_db(pick, pick.volume_db)
 	pick.play()
 	return pick
@@ -464,6 +470,23 @@ func stop_sounds() -> void:
 		var face: FaceCtl = r.fm.task_2nd.face if r.fm.task_2nd else null
 		if face:
 			face.stop_lips()
+
+
+## FUN_0027c7e0(s, 2, 0) [B03]: side `s`'s sounds stopped before its files change (RoundFlow.reload): what its scripts keyed on (the
+## sound groups s + 1 / 3 / 5) and its looping sound, its line and stream, its voice sequence and its mouth.  [C code; the groups
+## as the requests of its commands: L]
+func stop_side(s: int) -> void:
+	for pl in sound_players:
+		if int((pl as AudioStreamPlayer3D).get_meta("side", -1)) == s:
+			(pl as AudioStreamPlayer3D).stop()
+	if sound_loops[s]:
+		(sound_loops[s] as AudioStreamPlayer3D).stop()
+		sound_loops[s] = null
+	if voices[s]:
+		voices[s].stop()
+	var task := host.rigs[s].fm.task_2nd
+	if task and task.face:
+		task.face.stop_lips()
 
 
 ## The narrator's channel (FUN_00277318 / FUN_00276d60 on stream channel 1): a player of its own, so a busy SE pool or an SE

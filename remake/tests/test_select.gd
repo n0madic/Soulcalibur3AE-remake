@@ -372,18 +372,18 @@ func _process(_d: float) -> bool:
 		phase = 3
 		frames = 0
 	elif phase == 3 and frames > 6:
-		# Olcadan's bout: his own body, the random pick's pack (the captured words: id 0x25, resource id the pick) and its weapon k & 1:
-		# the select's confirm stores w = k & 1 in +0x235a over the setter's 7, which stays in +0x235c (regression: 7 in both)
+		# Olcadan's bout: his own body, the random pick's pack and weapon 7 (the captured words of reload_standard1.json: id 0x25,
+		# resource id the pick, 7 in both weapon words; regression: the select's k & 1 in +0x235a)
 		var v := current_scene
 		check(v is BoutViewer and v.fighter_path.ends_with("fighter_0165.glb"), "P1 wears Olcadan's body, costume B: %s" % v.fighter_path)
 		var f1: FighterMotion = v.rigs[0].fm
 		var pick := f1.m.s16(f1.f + MotionVM.F_RES_ID)
 		check(Roster.RANDOM_POOL.has(pick) and f1.m.s16(f1.f + MotionVM.F_ID) == Roster.RANDOM_ID, "P1's id is Olcadan's, its resource id a pool fighter (%d)" % pick)
 		check(f1.m.s16(f1.f + 0x232c) == Roster.RANDOM_ID and f1.m.s16(f1.f + 0x2326) == pick, "the CHAR source is his own, the alias the pick's")
-		check(f1.m.s16(f1.f + 0x232e) == 1 and f1.m.s16(f1.f + 0x235a) == 1 and f1.m.s16(f1.f + 0x235c) == 7,
-				"his variant 1, weapon index 1 and the setter's 7 (%d / %d / %d)" % [f1.m.s16(f1.f + 0x232e), f1.m.s16(f1.f + 0x235a), f1.m.s16(f1.f + 0x235c)])
+		check(f1.m.s16(f1.f + 0x232e) == 1 and f1.m.s16(f1.f + 0x235a) == 7 and f1.m.s16(f1.f + 0x235c) == 7,
+				"his variant 1, weapon index 7 in both words (%d / %d / %d)" % [f1.m.s16(f1.f + 0x232e), f1.m.s16(f1.f + 0x235a), f1.m.s16(f1.f + 0x235c)])
 		check(v.motions_path.ends_with("motions_%04d.glb" % Roster.pack_of(Roster.row_of(pick))), "the pack is the pick's: %s" % v.motions_path)
-		check(v.weapon_path == WeaponAttach.path_of(pick, 1), "the weapon is the pick's weapon 1: %s" % v.weapon_path)
+		check(v.weapon_path == WeaponAttach.path_of(pick, Roster.RANDOM_WEAPON), "the weapon is the pick's weapon 7: %s" % v.weapon_path)
 		check(v.p2_path == chosen.p2.replace("fighter_0009", "fighter_0008") or v.rigs[1].fm.m.s16(v.rigs[1].fm.f + MotionVM.F_ID) == 1, "P2 is Mitsurugi")
 		# regression: a flow's return (the Legend run, BoutViewer._flow_return) changes the scene inside the tick loop, which
 		# removes the viewer from the tree at once; it went on ticking and drawing outside the tree (460 "!is_inside_tree()"

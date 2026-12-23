@@ -99,6 +99,10 @@ const F_ENTER := 0x231c                   # fighter: still to enter (1, or -1 on
 const F_READY := 0x3de4                   # fighter: its files are in (sc3_fighter_ready: 1); the stage intro waits for both
 const F_FILES_IN := 0x5360                # fighter: 5 once its files are in (FUN_001e1ed8 needs it)
 const FILES_IN := 5
+const FILES_WAIT_WEAPON := 7              # ... 7 while the motion pack waits for the weapon file, 1 as the files are asked for
+const FILES_ASKED := 1
+const F_WEAPON_IN := 0x5354               # fighter: 5 once its weapon file is in
+const F_AI_SET := 0x26d8                  # fighter: its brain is set up and its command file asked for (FUN_001aa788), 0 at a reload
 const F_SHOWN := 0x2334                   # fighter: FUN_001e1c20's words, the body drawn (+0x2334), the weapon (+0x2338), +0x233c
 const F_WEAPON_SHOWN := 0x2338
 const F_SHOWN_3 := 0x233c
@@ -180,7 +184,13 @@ const RETURN_DONE := 0x25c4               # fighter: value 0x28 (+0x2574 + 2 x 0
 const RETURN_NEAR := 6.0                  # he lands 6 m from the centre on his own side, the opponent 5 m on the other
 const RETURN_FAR := -5.0
 const RESTART_HOLD := 0x32                # phase 0x1d: the fight again at its frame 50
-const NEXT_ROUND := 10                    # phase 0xa (FUN_001a93d0 [B03 0x1a9410]): one tick between two rounds, then phase 1 at once
+const NEXT_ROUND := 10                    # phase 0xa (FUN_001a93d0 [B03 0x1a9410]): one tick between two rounds, then phase 1 at once,
+                                          # or the reload of a random fighter behind the curtain (`reload`):
+const RELOAD_CLOSED := 0x270e             # ... its time as the curtain has closed: 9998, and the frame after ...
+const RELOAD_AT := 9999                   # ... asks for the files, which are in after these times [C capture reload_standard1.json;
+const RELOAD_WEAPON := RELOAD_AT + 12     # the disc's: the weapon file's (+0x5354 = 5) and the motion pack's (+0x5360 = 5)]
+const RELOAD_IN := RELOAD_AT + 23
+const RELOAD_FADE := 0x1e                 # its end's fade when a colour covered the picture instead of the curtain
 const SUDDEN_TIME := 10                   # the sudden death's seconds (sc3_timer_reset)
 const SUDDEN_MODES := [1, 2, 0xd]         # the modes a draw both sides hold gives one more round (B03 0x1b0530)
 const DRAWN_MODES := [3, 0xb, 0xf, 0x19, 0x1a]   # ... and the ones that keep it a drawn match
@@ -302,6 +312,12 @@ var on_standing := Callable()             # (fighter) -> void: FUN_00211a70 [B03
 var on_voices_clear := Callable()         # (fighter) -> void: FUN_00278a68 [B03 0x2784b0], the side's voice sequences cleared
 var on_stage_setup := Callable()          # () -> void: FUN_0016f538, the breakable walls back (the host's StageWalls.reset(-1))
 var on_loops := Callable()                # () -> void: FUN_0027c690 keys the stage's loop voices on (the host's players, `loops_start`)
+var on_reload := Callable()               # (sides: Array of bool) -> void: phase 0xa's new files (`reload`): the host picks a random
+                                          # fighter for each marked side and puts his pack and weapon on the side's fighter;
+                                          # without it (a bare Bout, a captured memory) the round goes on at once
+var on_side_sounds := Callable()          # (fighter) -> void: FUN_0027c7e0(side, 2, 0), the side's sounds, voices and lips stopped
+var reloading := [false, false]           # the sides whose files phase 0xa loads (its state word DAT_00422d6c is 0 while one does)
+var own_curtain: Curtain = null           # phase 0xa's curtain outside the arcade (`curtain`)
 var on_script_reset := Callable()         # () -> void: sc3_mscript_reset [B03 0x1b70e0]'s FUN_002043f0 x 4 (EffectLights.reset_dims)
 var letterbox := false                    # phase 4: REPLAY_BANDS drawn this frame (FUN_001a1fd0)
 
@@ -341,7 +357,7 @@ func set_phase(p: int) -> void:
 		m.w32(MotionVM.g(MotionVM.G_FREEZE), 0)
 	match p:
 		1:
-			if screen == null or screen.curtain == null or screen.curtain.state() == Curtain.State.NONE:
+			if _the_curtain() == null or _the_curtain().state() == Curtain.State.NONE:
 				xfade.start()
 		2:
 			if m.has(MotionVM.g(G_SPECIAL), 1) and vm.gs8(G_SPECIAL) != 0:
@@ -461,6 +477,8 @@ func step() -> void:
 	replay_text = false
 	letterbox = false
 	load_vs = load.vs if load != null else null
+	if own_curtain != null:                             # the curtain's task runs before the battle's (the arcade's: GameFlow)
+		own_curtain.step(vm.gs32(MotionVM.G_SCENE))
 	if load != null and load.step():
 		load = null
 	while _phase_frame():
@@ -480,8 +498,7 @@ func _phase_frame() -> bool:
 	m.w32(MotionVM.g(G_PHASE_TIME), vm.gs32(G_PHASE_TIME) + 1)
 	match phase():
 		NEXT_ROUND:
-			set_phase(1)                                  # FUN_001a93d0's frame 0: nothing to load for the round, no curtain
-			return true
+			return reload()
 		6:
 			stage_intro()
 		7:
@@ -507,6 +524,100 @@ func _phase_frame() -> bool:
 	return false
 
 
+## The curtain phase 0xa closes: the game's (ScreenFade.curtain) in the arcade, else one of the round's own on the bout's
+## generators, made at the first reload (the host draws it and plays its lines).
+func curtain() -> Curtain:
+	if _the_curtain() == null:
+		own_curtain = Curtain.new(vm.rng)
+	return _the_curtain()
+
+
+## The curtain there is (`curtain` makes one), null for none.
+func _the_curtain() -> Curtain:
+	return screen.curtain if screen != null and screen.curtain != null else own_curtain
+
+
+## Whether side `k` gets new files before the next round (FUN_001e88c0 [B03]): the random-fighter id 0x25 (its other cases, the
+## id 0x18 and the console's modes 6, 0xf, 0x12 and 0x14, have no file or no way in here), with a host that can load them.
+func needs_reload(k: int) -> bool:
+	return on_reload.is_valid() and Roster.is_random(m.s16(fighters[k] + MotionVM.F_ID))
+
+
+## Phase 0xa (FUN_001a9410 [B03], docs/05 3.3 "Phase 0xa"), true once the next phase runs in the same frame.  Frame 0 without a
+## fighter to load for goes on to phase 1 at once (the curtain's word -1); else the curtain starts closing (its word 0, NOW LOADING
+## armed) unless a colour already covers the picture.  Once it is closed (or that colour full) the world stops, both fighters'
+## motion channels, effects and sounds end, both are reset and the time jumps to RELOAD_CLOSED; the frame after, the sides'
+## new files are asked for (`on_reload`; FUN_001a9290) and both results cleared; with both fighters ready (sc3_fighter_ready)
+## the word 1 opens the curtain and phase 1 begins behind it.  The game's loads take RELOAD_WEAPON / RELOAD_IN; the port's host
+## puts the files on at once, the words that hold the fighter back (+0x5354, +0x5360, the AI's +0x3de4 / +0x26d8) follow the
+## game's times (`_loader`).  Not ported: the shadow task's restart (FUN_001fcac0, sc3_shadowrs_task_create: no volume shows
+## behind the curtain), the next phases 7 (the continue's, GameFlow's here), 0x13 and 0x14 (the console's).  [C code + capture
+## reload_standard1.json, tests/test_round_reload.gd]
+func reload() -> bool:
+	var t := vm.gs32(G_PHASE_TIME)
+	if t == 0:
+		reloading = [needs_reload(0), needs_reload(1)]
+		if not reloading[0] and not reloading[1]:
+			if _the_curtain() != null:
+				_the_curtain().word = Curtain.CLOSED_WORD
+			set_phase(1)
+			return true
+		if _share() <= 0.0:
+			curtain().copy_armed = true                   # FUN_001a6860
+			curtain().start(0)
+	elif t == RELOAD_AT:
+		on_reload.call(reloading)
+		for k in 2:
+			if reloading[k]:                              # FUN_001e27c8, then the loader's state 1
+				m.w32(fighters[k] + F_WEAPON_IN, FILES_ASKED)
+				m.w32(fighters[k] + F_FILES_IN, FILES_WAIT_WEAPON)
+				m.w32(fighters[k] + F_READY, 0)
+				m.w32(fighters[k] + F_AI_SET, 0)
+			m.w32(fighters[k] + RESULT, 0)
+	if t < RELOAD_AT and (_share() >= 1.0 or curtain().state() == Curtain.State.CLOSED):
+		world_stop()
+		for f in fighters:                                # FUN_001b6d28
+			for c in 2:
+				vm.reset_channel(MotionVM.ch(f, c))
+		_clear_effects()
+		for f in fighters:
+			if on_side_sounds.is_valid():
+				on_side_sounds.call(f)
+		for f in fighters:                                # FUN_001d68f0 (the frame counters fighter_reset also zeroes: phase 1 does)
+			fighter_reset(f)
+		m.w32(MotionVM.g(G_PHASE_TIME), RELOAD_CLOSED)
+	if t > RELOAD_AT and vm.ready.call(fighters[0]) and vm.ready.call(fighters[1]):
+		reloading = [false, false]
+		if _share() > 0.0:
+			screen.start(ScreenFade.KEEP, ScreenFade.KEEP, ScreenFade.KEEP, ScreenFade.FROM_COLOR, RELOAD_FADE)
+		else:
+			curtain().word = 1
+		set_phase(1)
+		return true
+	_loader(t)
+	return false
+
+
+## The colour's share over the picture (DAT_0041a74c), 0 outside the arcade.
+func _share() -> float:
+	return screen.level if screen != null else 0.0
+
+
+## The loads' tasks of phase 0xa after the battle's (sc3_player_load_task_update [B03 0x1e28e0], the weapon's): each side's files
+## in at the captured times, then its state 3's stance (FUN_001e1ed0(f, 0)) and draw words (FUN_001e1c20(f, 1)).
+func _loader(t: int) -> void:
+	for k in 2:
+		if not reloading[k]:
+			continue
+		var f := fighters[k]
+		if t == RELOAD_WEAPON:
+			m.w32(f + F_WEAPON_IN, FILES_IN)
+		elif t == RELOAD_IN:
+			m.w32(f + F_FILES_IN, FILES_IN)
+			stance(f)
+			show(f, true)
+
+
 ## The round's links out, cut when its bout is freed (Bout.dispose): the host's callbacks, the battle load (it holds the round),
 ## the big texts' tasks (they link both ways).  Here, not in Bout: bout.gd naming BattleText (round.text) made Godot keep the
 ## scripts of the bout's cycle at exit (12 instances leaked by a script that loads Bout first).
@@ -518,6 +629,8 @@ func release() -> void:
 	on_standing = Callable()
 	on_voices_clear = Callable()
 	on_script_reset = Callable()
+	on_reload = Callable()
+	on_side_sounds = Callable()
 	on_eyelids = Callable()
 	step_fighters = Callable()
 	load = null
@@ -905,6 +1018,8 @@ static func in_demo(machine: MotionVM) -> bool:
 func intro() -> void:
 	var t := vm.gs32(G_PHASE_TIME)
 	if t == 0:
+		if ai != null:
+			ai.load_missing()                             # FUN_001aa7c8: the command file of a side phase 0xa reloaded
 		m.w16(MotionVM.g(G_ROUND_SHOWN), vm.gs32(G_ROUND))   # FUN_001aef60(1)
 		_round_setup(true)
 		for f in fighters:                                # FUN_001e1c20(f, 1): both drawn again
@@ -1741,6 +1856,11 @@ func restart_fighter(f: int) -> void:
 	for a in [0x3a20, 0x3a24, 0x3a28, 0x3a2c, 0x3a30, 0x3ae0, 0x3ae8]:
 		m.wf(f + a, 0.0)
 	m.w32(f + 0x3ad8, 0)
+	stance(f)
+
+
+## FUN_001e1ed0(f, 0) [B03]: see `restart_fighter`.
+func stance(f: int) -> void:
 	if m.s32(f + F_FILES_IN) != FILES_IN:
 		return
 	if own_kh11.has(f):
