@@ -3,8 +3,8 @@
 Godot 4.7 project of the remake (`docs/08-remake-plan.md`). Phase 1 shows one stage, one fighter (skinned, armour, weapon) and its motion
 clips at the original scale; it is the visual check of the asset pipeline (`tools/convert.py`, `tools/sc3_gltf.py`). The `__SWING`
 bones (hair, sleeves, belts, hakama, armour plates, and the tassels, ribbons and flags of the weapons) run the engine's spring physics
-(`engine/swing.gd`) in the stage's wind (`engine/wind.gd`); a fighter with one two-handed weapon keeps its hands on the clip's IK
-targets (`engine/hand_ik.gd`, docs/formats/animation.md 4), and the gloss pass of armour and blades is the stage's env shader
+(`engine/swing.gd`) in the stage's wind (`engine/wind.gd`); a fighter whose motion asks for it keeps its hands on the clip's IK
+targets, whatever the weapon (`engine/hand_ik.gd`, docs/formats/animation.md 4), and the gloss pass of armour and blades is the stage's env shader
 (`--env=off`). `engine/start.gd` is the bout start placement (stage start table and
 FUN_001aef88) the viewer stands the fighter on; `engine/stage_anim.gd` runs the stage's node streams (rocking ships, gears, clock
 hands, camera zones and fades, occluders), the instance motion, the gimmick clip players, launchers and bats, the kind-3 movers (eagles, river banks)
@@ -559,8 +559,8 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   off, on, difference x4).
 * Stage animation (`engine/stage_anim.gd`, `StageAnim`; `formats/stage-geometry.md` 3.2): every 1/59.94 s the transform stream of
   the stage's root extras (`extras.sc3_stage_anim`) runs the animation records (rotation, rocking, flicker, drifting points, timed
-  values, ticking hands, camera zones and angle fades, occluder switches), the occluder quads (the line from the camera to the
-  fighter's point 1 m up [H]) and the modifier programs, and gives each draw node (`node_NNNN`, baked at its rest matrix) the
+  values, ticking hands, camera zones and angle fades, occluder switches), the occluder quads (the lines from the camera to both
+  fighters' body points, `Bout.seen`) and the modifier programs, and gives each draw node (`node_NNNN`, baked at its rest matrix) the
   transform `rest^-1 x world` and its weight: 0 hides it, a fraction fades its blended materials [L]. `--stage-time=T` runs it T
   seconds before the first frame, `--stage-anim=off` / A shows the rest pose. Examples: the gate roof of 0102 that hid the deck
   from a high camera is hidden like in a bout (`docs/samples/remake/viewer_0008_stage0102_wide_stage_anim_off_on.png`), the

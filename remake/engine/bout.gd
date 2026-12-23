@@ -66,6 +66,7 @@ var _ready_test: HitResolve = null       # `_fighter_ready`'s before the world e
 var on_event := Callable()               # (id, args) -> void: the commands of an a3 scene's script (fighter 0; EndingScene.command)
 var pack_map := {}                        # pack address -> [side, 0 own / 1 common] for a bout over a loaded state
 var floors: StagePush = null              # a stage push already set up (a loaded state's), else made from stage_table
+var seen: Array[Vector3] = []             # this frame's points the stage's occluders keep in view (WorldStep.seen_points)
 var hits := HitLog.new()                  # the hit log: every frame's hit types and life changes (docs/09 section 9.1)
 var training: Training = null             # the training task (mode 0x1a), stepped at each frame's start
 var karma: LegendKarma = null             # KARMANBO, a Legend bout's bonus texts (`legend`), stepped at each frame's start
@@ -771,7 +772,10 @@ func world_step() -> void:
 				if not solo or s.f == human:
 					world.feet.contacts(s.f)
 					world.feet.tick(s.f)
+	seen.clear()
 	if sides.size() == 2:
+		if world_ran:
+			seen = WorldStep.seen_points(vm, round.phase(), round.fighters[0], round.fighters[1])
 		if world_ran and not solo:                      # the feet task's flags, events and statistics (also under the freeze),
 			WorldStep.feet_flags(vm, round.fighters[0], round.fighters[1])   # then
 			BattleStats.feet_events(vm, round.fighters[0], round.fighters[1])

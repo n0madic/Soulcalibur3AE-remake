@@ -1044,14 +1044,19 @@ intro scripts].
 
 **Occluder quads** `(2, p)` (FUN_00107120): `{u8, u8, u16 n; u32 quads; f32 v[n]}`, quads of 0x40 bytes (0x50 with flags `+0x40`, `+0x41` = rides the `(0xd)` pair, a fade
 band `+0x44 / +0x48`, for model version > 0x2328). For each quad: v = -1, unless the camera is behind its plane (`y <= 0` in the quad's frame)
-and the line from the camera to one of the instance's target points (up to 4, render entries of type 9: the fighters [L]) crosses the
+and the line from the camera to one of the instance's target points (up to 4, render entries of type 9: in a bout both fighters' body points, below) crosses the
 unit square (|x|, |z| <= 0.5); then v = 1, falling to 0 as the camera's `y` passes the band `+0x44 .. +0x48` (-1 .. -0.5 in old files).
 Flag 2 also caps v by the mean height `m` of the targets above the plane: 1 below 2, `3 - m` up to 3, 0 above. A flag-1 quad is a
 screen test instead: corner `p` = corner x Q x view with `w` := 0, `s = p.x vf22 + p.y vf23 + p.z vf24` (VU0 rows loaded by FUN_001086c8
 from 0x55b960.. A10 / 0x55b360.. B03, vf21 from 0x55ba20 / 0x55b420); a corner is outside by the bits `s.x, s.y, s.z, s.w < 0`,
 `p.z - vf21.z < 0` (FUN_00108628, mask 0xaa8 of two VCLIPs against `|w|` = 0); v = 0 when the four corners share a bit, else -1
 [C capture]. So geometry between the camera and the fighters is hidden (record 1, `b2` = 1) and its cut-away version shown.
-[C code; L for the role of the target points]
+[C code].
+**The target points** [C code; C capture, 2026-12-23]: the bout's feet task (FUN_001ddc58 [B03], priority 350) appends both fighters' `+0x4460`, copies of
+their body points `+0x4450` that flag 0x32 (on from a ring-out's fall, `09` 9.3) leaves at the edge; none in the phases 6 / 7 (stage intro, entrances), the demonstration's fighter's `+0x4450` alone in 0x14 / 0x15.
+No other task appends one, so the views without fighters have none.  The render context of all 62 save states of 2026-12-22 holds exactly these two pointers, and
+`+0x4460` = `+0x4450` on 6,304 of 6,308 fighter frames of `shake_slams1.json` (4 read torn).  Port: `Bout.seen` [corrected: one point, a metre over the
+first fighter, [H], so walls and railings before the second stayed: 381 of 2,601 frames of an AI bout on 0236 drew other nodes, 518 on 0660, 206 on 0428]
 
 **Export** (`a4_parse.stage_anim`, `sc3_gltf.stage_gltf`): every draw node of the draw stream (a `(1)`; 9,911 on the 65 stages,
 9,527 with draws) is a glTF node `node_NNNN` under the stage root with its geometry baked at the node's rest matrix; the root's

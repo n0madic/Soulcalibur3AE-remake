@@ -75,7 +75,7 @@ This document describes *what the engine does* so the remake can reproduce the l
   masks") [C code + picture: 0428's pair].  The GS's z formats order a page's blocks differently (block XOR 24: x XOR 32, y XOR 16 within each 64 x 64
   page), and the copy's reading as z and End's z test undo each other, so End tests each pixel against its own mask value:
   it draws where the value is below 0xffff, i.e. wherever the mask is not white.  The colour is the evaluator's smoothed shadow colour `+0x1510 + 0x10 ch` of the
-  fighters' channels 1 / 2 (masks 0x80000002 / 0x80000004; with `DAT_0042b243 & 3` = 2 / 3 (one side hidden, `+0x233c`)
+  fighters' channels 1 / 2 (masks 0x80000002 / 0x80000004; with `DAT_0042b243 & 3` = 2 / 3 (one side's `+0x233c` 0: a side without its model, as the model tasks write the word every frame whether the fighter is drawn or not, `formats/model.md` 5.10 [corrected 2026-12-23: "one side hidden"])
   channel 1's is copied to 2 / 2's to 1, and a fighter below `+0x4454` takes the other's), then mixed 3 : 1 toward the fainter
   one while the video mode `DAT_00398f60` is below 2, else toward the stronger [C code, 2026-11-27; corrected: "toward the one
   of the larger alpha"], w its alpha; `FUN_0011aa20` packs it for the sprite (each channel min(trunc(c x 255), 255), A =
@@ -308,7 +308,7 @@ Last (0x21c868 [B03 0x21c380]) it shows or hides both fighters: one whose body p
 eye is hidden through FUN_001e1c28 (`+0x2334 / +0x2338 / +0x233c` = 0), else it is shown; in phase 5 the second fighter is hidden
 whatever its place, and a drawn fighter 0x25 (Olcadan) keeps its weapon's word `+0x2338` there [C code; C capture, 2026-12-23:
 `camera_director3.json` / `camera_director4.json`, the words of both fighters on all 1,794 + 3,059 steps, 299 + 472 of them hidden; corrected:
-"not ported"]. Ported: `CameraDirector.show`. The requests come from the attract director FUN_001a7538 [B03
+"not ported"]. Ported: `CameraDirector._fighters_drawn`. The requests come from the attract director FUN_001a7538 [B03
 0x1a7578] (`09` 9.1), keyed on the phase and its frame: phase 1 frame 0 asks 5 (the arena sweep), phase 2 frame 0 -1 (the free
 shots), frame 480 6 (P2's slow turn), 720 -1, 900 7 (P1's), phase 5 frame 0 8 [C code; C capture `camera_director2.json`: the
 word follows that schedule on all 3,494 attract frames of both bouts].
@@ -547,8 +547,8 @@ scenario `wall_hit`): all 10 starts of its scripts and every one of 1,118 frames
 (`wall_hit`, `tools/camera_capture.py --pads`) and `camera_shake3.json` (shakes along the view, written into the state by `--start-shakes 2`'s words): all 175 updates equal bit for bit and, within 0.2 mm, in the 95 samples read without a change, the root's eye still (20 of them taken
 inside the second blend, the root's own eye not yet written) and the context's drawn eye the port's moved one: this frame's in 61, the one
 of the update before in 32 (the context read before its blend), 2 after a skipped frame or on a moving camera not to be told.  Since 2026-12-23 the scripts' own shakes along the view and the slams' too:
-`camera_shake4.json` .. `camera_shake6.json` (the scenarios `guard_along`, `slam_front`, `slam_back`) and `camera_shake7.json` / `camera_shake7b.json`
-(`auto_break`), every update equal but for five samples whose shake's start fell between two reads, and `shake_slams1.json` (a motion capture of the slams and the guard): 36 of 36 starts and 3,120 of 3,121 frames' state equal, 19 of them read before the frame's update, the last in the middle
+`camera_shake4.json` .. `camera_shake6.json` (runs of the scenarios `guard_along`, `slam_front` and `slam_back`) and `camera_shake7.json` /
+`camera_shake7b.json` (`auto_break`), every update equal but for five samples whose shake's start fell between two reads, and `shake_slams1.json` (a motion capture of the slams and the guard): 36 of 36 starts and 3,120 of 3,121 frames' state equal, 19 of them read before the frame's update, the last in the middle
 of it.  `tests/test_camera_shake.gd` (`SC3_SHAKE_CAPTURE`; `SC3_SHAKE_EYES` the guard breaks of `eye_mesh1.json`, `tools/camera_capture.py eyes`).
 
 Ported: `remake/engine/throw_camera.gd` (`ThrowCamera`: the throw slot, the fader, the fade tasks, the MotionCamera; checked on

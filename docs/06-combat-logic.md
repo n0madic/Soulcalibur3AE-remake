@@ -1244,10 +1244,14 @@ frame (`FUN_001ffab0`).
 | 0xd | Auto-Throw Escape | the feet task | its flag 0x54 fell in this frame and it has the move bit 0x2000 |
 | 0xe | Ring Out Prevention | the stage push (8.0.2) | the first stop at a ring-out wall with `+0x23c5` 1 |
 
-**The feet task** (B03 `FUN_001ddc58`, A10 0x1ddc78, outside the phases 0x14 / 0x15, neither fighter held) first applies both fighters' deferred
+**The feet task** (B03 `FUN_001ddc58`, A10 0x1ddc78) starts with the points the stage's occluders keep in view: each fighter's `+0x4460` takes its body
+point `+0x4450` unless flag 0x32 is on, and both go to the frame's draw list (FUN_00107928, type 9; `formats/stage-geometry.md` 3.2 "Occluder quads";
+none in the phases 6 / 7, in 0x14 / 0x15 the demonstration's fighter's `+0x4450` alone) [C code; C capture, 2026-12-23; port: `WorldStep.seen_points`].
+Outside the phases 0x14 / 0x15, with neither fighter held, it then applies both fighters' deferred
 opponent flags (FUN_001b3a28), then gives each attacking fighter (flag 0x1b) its opponent's attack's contact frames, `+0x3b8a .. +0x3b90` into its own
 `+0x3a40 .. +0x3a46`, the words of the queries 0x4b .. 0x4f and 0xbba .. 0xbbc (-1 while the other does not attack) [C code; C capture, 2026-12-23:
-`shake_slams1.json`, equal on all 1,435 frames under flag 0x1b, no deferred flag pending on any of 6,308; port: `WorldStep.feet_flags`]; then it raises 0xd, then for each side that
+`shake_slams1.json`, equal on all 1,435 frames under flag 0x1b, no deferred flag pending on any of 6,308; port: `WorldStep.feet_flags`]; the byte DAT_00419719 [B03] (-1 from FUN_001b1168 [B03]) takes who
+was hit first, 1 the first fighter, 0 the second, 2 both (flag 0xe), for which no reader was found [C code; not ported]; then it raises 0xd, then for each side that
 dealt fight damage to a defender that took it cleanly (`FUN_002fc498`: flag 0xe without 0xf, no impact on either, without flag
 0x14, the attacker without 0x1c, no wall hit, not guard broken) turns the defender's pending 7 and the attacker's pending 6 into
 events; then comes `FUN_002fbe50`.  **Readers**: `FUN_002fc160` (the COUNTER bit with event 6), `FUN_002fb6d0` (event 0xc makes the

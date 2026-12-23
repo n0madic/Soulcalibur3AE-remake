@@ -26,6 +26,7 @@ func _initialize() -> void:
 	_side_flags_test()
 	_last_stance_test()
 	_feet_flags_test()
+	_seen_points_test()
 	_ivy_bank_test()
 	for p in ["fighter_0008.glb", "motions_0608.glb", "fighter_0014.glb", "motions_0610.glb", "motions_0000.glb"]:
 		if not ResourceLoader.exists(ASSETS + p):
@@ -1143,6 +1144,30 @@ func _last_stance_test() -> void:
 		for k in [[3, 5, 1.03], [4, 5, 1.05], [3, 6, 1.24], [4, 6, 1.26], [4, 8, 1.2], [8, 8, 1.2]]:
 			var got: float = ratio.call(k[0], k[1]) / ratio.call(k[0], 0)
 			check(absf(got - k[2]) < 1e-5, "P%d class %d after stance %d: x %f (%f)" % [s + 1, k[0], k[1], got, k[2]])
+	b.dispose()
+
+
+## The points the stage's occluders keep in view (WorldStep.seen_points): both body points through +0x4460, which flag 0x32 holds;
+## none in the phases 6 / 7; the demonstration's fighter's own body point.
+func _seen_points_test() -> void:
+	var b := _bare_bout()
+	var m := b.m
+	var fs := [MotionVM.P1, MotionVM.P2]
+	var at := [Vector3(1, 2, 3), Vector3(4, 5, 6)]
+	var put := func(by: Vector3) -> void:
+		for s in 2:
+			m.put_v3(fs[s] + 0x4450, at[s] + by)
+	var seen := func(phase: int) -> Array: return WorldStep.seen_points(b.vm, phase, fs[0], fs[1])
+	put.call(Vector3.ZERO)
+	check(seen.call(2) == at, "the fight: both body points (%s)" % [seen.call(2)])
+	m.w8(fs[1] + WorldStep.F_SEEN_HELD, 1)
+	put.call(Vector3.ONE)
+	check(seen.call(2) == [at[0] + Vector3.ONE, at[1]], "flag 0x32 holds P2's point (%s)" % [seen.call(2)])
+	m.w8(fs[1] + WorldStep.F_SEEN_HELD, 0)
+	for phase in [6, 7]:
+		check(seen.call(phase).is_empty(), "phase %d: none" % phase)
+	m.w32(MotionVM.g(MotionVM.G_HUMAN), fs[1])
+	check(seen.call(0x14) == [at[1] + Vector3.ONE], "the demonstration: its fighter's (%s)" % [seen.call(0x14)])
 	b.dispose()
 
 

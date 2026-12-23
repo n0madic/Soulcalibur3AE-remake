@@ -393,11 +393,11 @@ Typical patterns (fighter Mitsurugi):
 | 53 | 0x35 | `OPP_HIT_CLASS_IS` | [c1, c2...] | opponent hit-strength class (+0x3a68) in the list, or >= 2 without arguments | C | 68 |
 | 73 | 0x49 | `CONTACT_VALUE_3B8A` | [v] | recorded contact value +0x3b8a: no arg = >= 0 flag, with arg == v (guard-impact timing data) | L | 864 |
 | 74 | 0x4a | `CONTACT_VALUE_3B8C` | [v] | same for +0x3b8c | L | 888 |
-| 75 | 0x4b | `CONTACT_VALUE_3A40` | [v] | same for +0x3a40 | L | 1108 |
-| 76 | 0x4c | `CONTACT_VALUE_3A42` | [v] | same for +0x3a42 | L | 1216 |
+| 75 | 0x4b | `CONTACT_VALUE_3A40` | [v] | same for +0x3a40, the opponent's +0x3b8a while this fighter attacks (`06-combat-logic.md` 12.1 "The feet task") | L | 1108 |
+| 76 | 0x4c | `CONTACT_VALUE_3A42` | [v] | same for +0x3a42, the opponent's +0x3b8c then | L | 1216 |
 | 78 | 0x4e | `CONTACT_DELTA` | [v] | +0x3a42 - +0x3b8a (> 0 or == v) | L | 270 |
-| 3002 | 0xbba | `CONTACT_VALUE_3A44` | [v] | recorded contact value +0x3a44 | L | 1 |
-| 3003 | 0xbbb | `CONTACT_VALUE_3A46` | [v] | recorded contact value +0x3a46 | L | 79 |
+| 3002 | 0xbba | `CONTACT_VALUE_3A44` | [v] | recorded contact value +0x3a44, the opponent's +0x3b8e then (query 0x4b) | L | 1 |
+| 3003 | 0xbbb | `CONTACT_VALUE_3A46` | [v] | recorded contact value +0x3a46, the opponent's +0x3b90 then (query 0x4b) | L | 79 |
 | 3005 | 0xbbd | `ATTACK_DAMAGE_AT_LEAST` | damage | damage of the attack that hit (record +0x3b50 +0x3a, else *(+0x3b54)) >= value [corrected: at least] | C | 3 |
 
 ### geometry
@@ -1015,7 +1015,7 @@ sixths; replay kind: the K.O. replay's record):
 | 1, 9 | FUN_00212490 [0x212978] | at most n calls a dispatch (n by the frame load FUN_00213ba0: >= 1 -> 1, >= 0.9 -> 2, >= 0.8 -> 3, else 4; the load is the last frame's GS / DMA time x 16.67, FUN_00148818, not modelled: the port takes 4 [L]); in a combo (`+0x237e`, `+0x3a58 >= 2`) only the first.  Weak (`+0x3a68 < 2` and `+0x3d6c == 0`): kind 0; strong: shock wave FUN_002ab300, kind 1 (HIT COLOR NORMAL, `DAT_0055b766` [0x55bd66] == 0, the operator setting `OperatorSettings.G_HIT_COLOUR`) or 9 (MILD), sound 0x30.  Both, every call: a class-0xd burst of 2 particles (in a combo 1 while `+0x3a58 < 4`, none from 4), colour 0xd (weak) / 0xc (strong).  Sparks, lights, wave and the sound only on the first call.  Fighter id 0x31: also the spark mesh (bone set `0x43f2c0[c]`, life 60, sound 0xf2) | weak 0x5284a0 (0.65, 1, 1, 1); strong 0x5284b0 (0.015, 1, 1, 1) / MILD 0x5284c0 (4.3, 1, 1, 1) | 0 |
 | 2 | FUN_00212c48 [0x213130] | reversed; kind 3 | 0x528460 (3.8, .75, .765, 1) | 1 |
 | 4 | FUN_00212d68 [0x213250] | reversed; class 6 x 1, class 7 x 16 | 0x528470 (0, 0, 1, 1) | 4 |
-| 3 | FUN_00212ed0 [0x2133b8] | reversed; spark mesh FUN_002a5740; class 0x34 x 1, 0x35 x 16 | 0x528480 (4.8, .75, .765, 1) | 5 |
+| 3 (a guard broken by Auto-Break, `+0x272c` [C capture, 2026-12-23]) | FUN_00212ed0 [0x2133b8] | reversed; spark mesh FUN_002a5740; class 0x34 x 1, 0x35 x 16 | 0x528480 (4.8, .75, .765, 1) | 5 |
 | 5 | FUN_00213068 [0x213550] | kind 3 | 0x528490 (3, 1, 1, 1) | 6 |
 | 6, 7 | FUN_00212978 [0x212e60] (extra argument v = the opponent's `+0x2594`) | v 0: nothing.  Colour 9 (light 0x5284d0, reversed) when `v - 0x31 > 0x25` unsigned, else 10 (0x5284e0); sound 0x1c, burst scale 0.7222.  v in {0x1d, 0x22, 0x25..0x30, 0x41, 0x46}: colour 11 (light 0x5284f0), scale 0.9, sound 0x1d and the side's dim flash (below: 12, 20, 100, 0.7, 1.0).  Then class 0x26 x 2, 0x25 x 3 (that colour and scale), 0xb x 3, 5 x 16 | 0x5284d0 (2.5, 1, 1, 1), 0x5284e0 (3, 1, 1, 1), 0x5284f0 (0, 1, 1, 1); kind 1 (flicker) | 2 |
 

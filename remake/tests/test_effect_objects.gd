@@ -269,7 +269,8 @@ func _draw() -> void:
 	parent.free()
 
 
-## A wave the camera does not see draws no surface (regression: its sprite got an empty one, an engine error a frame).
+## A wave the camera does not see draws no surface (regression: its sprite got an empty one, an engine error a
+## frame: the count is 0 then too, tools/godot_tests.py fails the test on the ERROR line).
 func _draw_off_the_frame() -> void:
 	var eo := EffectObjects.new()
 	var host := StageFx.new({})

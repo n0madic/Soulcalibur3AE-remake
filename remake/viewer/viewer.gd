@@ -54,7 +54,7 @@ const XFADE_LAYER := 2               # the cross-fade's canvas layer: over hud_l
 ## order for the transparent layers, which Godot would otherwise sort by distance (sky planes over the asteroids of 0428).  The
 ## nodes sort by their origins (the rest world's; a moving node's own), so the distance moves a node's key by far less than this.
 const DRAW_ORDER_STEP := 1.0e4
-const OCC_TARGET_HEIGHT := 1.0          # m above the fighter's point: the occluder target (render entries of type 9) [H]
+const OCC_TARGET_HEIGHT := 1.0          # m above the fighter's point: the occluder target of a viewer without a bout [port convention]
 
 ## The bout the viewer's next load runs (null: the command line's alone): a scene's handoff (the select's files, a game's bout,
 ## a Legend battle) or a stage / fighter switch, which reloads the scene (every system is built in _ready) with the choice and
@@ -1941,8 +1941,7 @@ func _stage_frame(dt: float, present := true) -> void:
 	if tasks:
 		stage_fx.lightning_step(camera.global_position, stage_anim)   # writes the weight words this frame's node programs read
 		stage_anim.wind = wind.far if wind else Vector3.ZERO
-		stage_anim.step(dt, camera.global_transform, camera.get_frustum(), [_fighter_point() + Vector3(0, OCC_TARGET_HEIGHT, 0)],
-				drawn)
+		stage_anim.step(dt, camera.global_transform, camera.get_frustum(), _occluder_targets(), drawn)
 	if present and drawn:
 		stage_anim.apply()
 	if drawn:
@@ -2057,6 +2056,11 @@ func _fighter_point() -> Vector3:
 	if rig.motion_node:
 		return Vector3(rig.motion_node.global_position.x, fighter_pos.y, rig.motion_node.global_position.z)
 	return fighter_pos
+
+
+## The points the stage's occluders keep in view: the bout's (Bout.seen), both fighters' in the fight.
+func _occluder_targets() -> Array:
+	return bout.seen if bout and vm_on else [_fighter_point() + Vector3(0, OCC_TARGET_HEIGHT, 0)]
 
 
 ## The command line's fighter's root slot (root_motion; the springs' floor and ring-edge level under it, _floor).

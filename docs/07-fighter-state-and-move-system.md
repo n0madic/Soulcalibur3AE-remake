@@ -223,7 +223,7 @@ Other per-fighter inits: `FUN_00231700(f)` (`FUN_0022d5a0`, `FUN_00236f90` /
 `FUN_00237088` on the history, `FUN_00242800`), `FUN_002317c0(side)` (`FUN_0022d6d0` + `FUN_00242800` on `DAT_0041ad10[side]`),
 `FUN_00231828(side)` (the mood seeding `FUN_0022d8a8` + `FUN_00242800`).
 
-**Where it runs in the frame.** The bout's feet task `FUN_001ddc58` (priority 0x15e, after the world step) calls, in order: both fighters' deferred
+**Where it runs in the frame.** The bout's feet task `FUN_001ddc58` (priority 0x15e, after the world step) calls, in order: the points the stage's occluders keep in view, both fighters' deferred
 opponent flags and an attacker's copy of the other's contact frames (`06` 12.1 "The feet task"), the statistics `FUN_002fbe50`, the feet `FUN_001bcec8` / `FUN_00281778`, then - only when `DAT_00419838` is 0, the count `+0x28` is above 2
 and `sc3_fighter_ready(f, 1)` holds for both fighters - `FUN_001a4210` when the mode is 0x14 (dead in the arcade), then, unless
 `DAT_00419702` is 2, `FUN_00237a00(f)` for each fighter whose `+0x238e` (status flag 0x1e) is set, then the life bars `FUN_002dfca0`.
@@ -1734,7 +1734,7 @@ fighters' motion state, the globals and the random generators every frame of an 
 with frame k + 1's inputs and compares. Two captures (8,663 steps, 31 bouts of 14 fighters): on the steps without a hit or round event the channel 0 motion id differs in 1 of
 5,146 and 1 of 3,321 steps, the script registers in 0 (P1) / 3 (P2) of 2.2 M words, the event queues in 2, the channels' frames in 3..6 per 1,000; the positions (root motion from the
 clips' root tracks) within 1 mm in about 78 % of the steps (the rest: the hit pass's push and the inertia damping of FUN_001de698, which this VM-only step does not run; the world step is ported (`engine/world_step.gd`, `engine/ground_pass.gd`) and checked with `SC3_WORLD=1`). Not reproduced on their own:
-flags 0x7 / 0x2a / 0x2f and values 0xd / 0x11 (collision, AI and hit pass), the attack class after the window (the hit pass resets it). The look of FUN_001e50b8 (targets,
+flags 0x7 / 0x2a / 0x2f and values 0xd / 0x11 (collision, AI and hit pass; 0x2f was the port's own misread pause word, fixed 2026-12-23, above), the attack class after the window (the hit pass resets it). The look of FUN_001e50b8 (targets,
 switches, flags 0x17 / 0x18; `formats/animation.md` 2.3) is ported: on `motion_attract3.json` P1's targets +0x44f0 / +0x44c0 match in all but 2 of 3,388 steps and flag
 0x17 in all but 9; P2 reads P1's matrices of the same frame (P1's pose is evaluated in its own task before P2's), which the capture holds only partly (77 % of P2's steps
 match). The loaded model's parts +0x3d90 / +0x3db4 / +0x3db8 (outside the captured ranges) are set to 1 by the check. The pose the layers give is checked separately

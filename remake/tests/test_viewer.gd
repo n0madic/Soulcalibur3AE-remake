@@ -910,6 +910,9 @@ func _present_checks() -> void:
 	var vm0 := w.vm_frames
 	w._process(FRAME * BoutViewer.MAX_TICKS)
 	check(w.vm_frames - vm0 == BoutViewer.MAX_TICKS, "the frame ran %d ticks" % (w.vm_frames - vm0))
+	# the stage's occluders keep both fighters' body points in view (regression: one point, a metre over the command line's fighter)
+	var bodies := [MotionVM.P1, MotionVM.P2].map(func(f: int) -> Vector3: return w.bout.m.v3(f + 0x4450))
+	check(w.stage_anim.targets == bodies and bodies[0] != bodies[1], "the occluders' targets %s: both fighters' body points %s" % [w.stage_anim.targets, bodies])
 	# the helper bones: none left due, and posing them again from the last pose changes nothing
 	var none_due := func() -> bool: return w.rigs.size() == 2 and w.rigs.all(func(r: FighterRig) -> bool: return not r.helpers_due)
 	check(none_due.call(), "the frame's last pose has its helper bones")

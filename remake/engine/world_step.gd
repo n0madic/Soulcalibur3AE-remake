@@ -344,6 +344,30 @@ static func opp_flags(on: MotionVM, f: int) -> void:
 			mem.w8(o + 0x24c8 + i, 0)
 
 
+const F_SEEN := 0x4460                    # the point of the fighter the stage's occluders keep in view (vec4)
+const F_SEEN_HELD := 0x23a2               # flag 0x32: the point stays where it is
+const NO_SEEN_PHASES := [6, 7]            # the stage intro and the entrances hand over none
+const DEMO_PHASES := [0x14, 0x15]         # the demonstration: its one fighter's body point
+
+
+## The very start of the feet task FUN_001ddc78 [B03 0x1ddc58], held fighters included: the points it hands to the frame's draw
+## list (FUN_00107928, entries of type 9), between which and the camera the stage's occluder quads hide the stage
+## (StageAnim.targets): both fighters' +0x4460 = their body points +0x4450, left alone under flag 0x32 [C code; C capture: the
+## two pointers in the render context of 62 save states, +0x4460 on 6304 of 6308 frames of shake_slams1.json, 4 read torn].
+static func seen_points(on: MotionVM, phase: int, f1: int, f2: int) -> Array[Vector3]:
+	var mem := on.m
+	if phase in NO_SEEN_PHASES:
+		return []
+	if phase in DEMO_PHASES:
+		return [mem.v3(on.gs32(MotionVM.G_HUMAN) + 0x4450)]
+	var out: Array[Vector3] = []
+	for f: int in [f1, f2]:
+		if mem.u8(f + F_SEEN_HELD) == 0:
+			mem.copy(f + F_SEEN, f + 0x4450, 16)
+		out.append(mem.v3(f + F_SEEN))
+	return out
+
+
 ## The head of the feet task FUN_001ddc78 [B03 0x1ddc58] (neither fighter held): the flags each 2ND task set on its opponent
 ## take effect in this frame, not in the next one; then an attacking fighter (flag 0x1b) takes the contact frames of its
 ## opponent's attack (+0x3b8a .. +0x3b90, -1 without one) into +0x3a40 .. +0x3a46, the words the queries 0x4b .. 0x4f and
