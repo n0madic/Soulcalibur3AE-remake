@@ -2218,6 +2218,49 @@
     "1 6G",
     "79 5"
    ]
+  },
+  "combo_restart": {
+   "note": "a combo that starts over within one frame: P1's 4B stuns, P2 begins to shake it off 40 frames later, and P1's 6K hits on the very frame P2's script asks for the guard again (found on the port): the statistics' event bit 0x20000 (docs/06 12)",
+   "stage": 23,
+   "place": {
+    "p1": [
+     0.6,
+     0.0
+    ],
+    "p2": [
+     -0.6,
+     0.0
+    ]
+   },
+   "fighters": [
+    1,
+    1
+   ],
+   "costumes": [
+    0,
+    1
+   ],
+   "p1": [
+    "20 5",
+    "1 4B",
+    "27 5",
+    "3 B",
+    "32 5",
+    "1 6K",
+    "120 5"
+   ],
+   "p2": [
+    "91 5",
+    "1 2",
+    "1 4",
+    "1 2",
+    "1 6",
+    "1 2",
+    "1 4",
+    "1 2",
+    "1 6",
+    "105 5"
+   ]
   }
  }
 }

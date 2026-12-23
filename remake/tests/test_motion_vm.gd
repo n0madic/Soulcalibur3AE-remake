@@ -1384,7 +1384,7 @@ func _director_unit() -> void:
 
 
 ## INERTIA_FROM_DISPLACEMENT (command 57): the inertia is 2 cm a frame x scale along the last frames' move over the floor
-## (+0x44a0), whatever its height.  Regression: divided by the move's length in space, a fall over the edge lost its speed (0.3 mm
+## (+0x44a0), whatever its height.  Regression: divided by the move's length in space, a fall over the edge lost its speed (0.6 mm
 ## for the 6 mm of stats_pads1.json, set 1 frame 702, whose words these are).
 func _displacement_unit() -> void:
 	var vm := _vm()
@@ -2618,7 +2618,7 @@ var hit_ev := {game = 0, game_clean = 0, equal = 0, equal_clean = 0, port_only =
 ## short of touching, the capture check's band, docs/09 9.1) and, in motion_world2, the port's own early contact (5:320).  motion_pads1 holds the scripted bouts of tools/pad_scenarios.json
 ## (docs/09 9.2); motion_pads3 its wall and ring-out bouts (`place`, stage D).
 const HIT_FLOORS := {"motion_world2.json": 68, "motion_world4.json": 152, "motion_pads1.json": 67, "motion_pads3.json": 23,
-		"shake_slams1.json": 23, "stats_pads1.json": 49, "stats_slams1.json": 26, "stats_just1.json": 5}
+		"shake_slams1.json": 23, "stats_pads1.json": 49, "stats_slams1.json": 26, "stats_just1.json": 5, "stats_restart1.json": 4}
 var hits_shown := 0
 var hits_verbose := OS.get_environment("SC3_HITS_VERBOSE").to_int()   # list this many differing hit events
 
@@ -3409,8 +3409,9 @@ const FREE_FLOORS := {"motion_world2.json": {15: [735, 910, 159], 5: [205, 202, 
 		# impacts, wall_hit, juggle_down, counter_trade, throws with the statistics: set 1 falls over the edge, command 57's speed
 		# along the floor (8 cm off before)
 		"stats_pads1.json": {0: WHOLE, 1: WHOLE, 2: WHOLE, 3: WHOLE, 4: WHOLE},
-		# slam_front, slam_back, guard_along (set 2, auto_break: FREE_FROM_FLOORS), and just_impact
-		"stats_slams1.json": {0: WHOLE, 1: WHOLE, 3: WHOLE}, "stats_just1.json": {0: WHOLE}}
+		# slam_front, slam_back, guard_along (set 2, auto_break: FREE_FROM_FLOORS), just_impact and combo_restart
+		"stats_slams1.json": {0: WHOLE, 1: WHOLE, 3: WHOLE}, "stats_just1.json": {0: WHOLE},
+		"stats_restart1.json": {0: WHOLE}}
 ## capture file -> set -> [SC3_FREE_FROM, positions within 1 cm, motion ids, the hit log]: a late stretch run from that phase time
 ## (2026-12-11).  timeup_taps1.json (tools/pad_scenarios.json `timeup_dash_repeat`): P1 taps a dash into the time up; the motion
 ## ids follow the game through the whole round-end hold to phase 5's start (261 frames, where the run ends), the positions part
@@ -3835,7 +3836,8 @@ func _read_press(by_counter: Dictionary, c: int, k: int, last: int, franges: Arr
 ## buttons and the direction nibble decoded) of the first captured frame from `c` on; -1 when it does not reach back to it (the
 ## history cleared since, MotionVM.clear_history).  The AI's step writes the words +0x22d8 and +0x22e8 themselves after the task;
 ## with a cleared history +0x22d8 still stands for the pad read when its direction is the one decoded, and the frame before's word
-## is lost or has another one (it was read before the AI wrote it: ai_attract4.json set 0, frame 166).
+## is lost or has another one (it was read before the AI wrote it: ai_attract4.json set 0, frame 166), or when the guard is held in
+## the frame (flag 1) and the frame before's word lacks G (stats_restart1.json frame 362, the AI's first pad after the script).
 const HISTORY_BUTTONS := {1: 0x200, 2: 0x100, 4: 0x80, 8: 0x40, 0x10: 0x8000}
 
 
@@ -3849,10 +3851,13 @@ func _read_pad(by_counter: Dictionary, c: int, k: int, last: int, franges: Array
 	if _cap_u32(blob, franges, 0x2a90) <= at - c:
 		var own := _cap_u32(blob, franges, 0x22d8)
 		var dir := _cap_u32(blob, franges, 0x22f8)
-		var before := -1                                # the direction of the frame before's pad word (-1: the frame lost)
-		if by_counter.has(c - 1):
-			before = (_cap_u32(_unz(by_counter[c - 1]["p%d" % (k + 1)]), franges, 0x22d8) & 0x3c00) >> 10
-		return own if at == c and before != dir and dir == (own & 0x3c00) >> 10 else -1
+		if at != c or dir != (own & 0x3c00) >> 10:
+			return -1
+		if not by_counter.has(c - 1):
+			return own
+		var before := _cap_u32(_unz(by_counter[c - 1]["p%d" % (k + 1)]), franges, 0x22d8)
+		var guards := own & ~before & FighterMotion.PAD_G != 0 and _cap_u32(blob, franges, 0x2370) >> 8 & 0xff != 0
+		return own if guards or (before & 0x3c00) >> 10 != dir else -1
 	var e := 0x2a94 + 0xc * posmod(_cap_u32(blob, franges, 0x2a8c) - (at - c), 0x140)
 	var pad := (_cap_u32(blob, franges, e + 8) >> 16) << 10
 	for b in HISTORY_BUTTONS:

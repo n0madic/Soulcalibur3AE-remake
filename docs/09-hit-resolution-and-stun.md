@@ -584,18 +584,21 @@ free run on the captured pads alone gives the game's positions, motion ids, live
   generators; 503 frames of set 4 needed it.
 * A frame's body spheres that were read a frame late are left out, told by the previous centres they hold (`_late_body`; `ai_standard2` frame 1781).
 
-**Ten scripted bouts with the battle statistics, equal to their ends** (2026-12-23) [C capture]: `--ai --world --pads`, so that the frames hold the statistics too (`06` 12):
+**Eleven scripted bouts with the battle statistics, equal to their ends** (2026-12-23) [C capture]: `--ai --world --pads`, so that the frames hold the statistics too (`06` 12):
 
 | Capture | Sets | Scenarios | Compared frames | Hits |
 |---|---|---|---|---|
 | `stats_pads1` | 0 .. 4 | `impacts`, `wall_hit`, `juggle_down`, `counter_trade`, `throws` | 4,821 | 56 |
 | `stats_slams1` | 0 .. 3 | `slam_front`, `slam_back`, `auto_break` (from fight frame 4, after its poke: `SC3_FREE_FROM=4`), `guard_along` | 2,562 | 26 |
 | `stats_just1` | 0 | `just_impact`: 6G pressed on the one frame that gives a Just Impact (10 frames after Mitsurugi's A, 14 after his B, 11 after his K at 1.2 m), which a search on the port named beforehand; the game gives all three | 433 | 5 |
+| `stats_restart1` | 0 | `combo_restart`: 4B stuns, P2 begins to shake it off 40 frames later, and 6K hits on the frame P2's script asks for the guard again (a search on the port again) | 288 | 4 |
 
 * **What they found in the port**: command 57 (`INERTIA_FROM_DISPLACEMENT`) divided by the move's length in space where the code takes it over the floor (FUN_001030f8, x and z), so a
-  body that falls over the edge lost its speed: 0.3 mm a frame for 6 mm at frame 702 of `stats_pads1` set 1, up to 8 cm off afterwards (`_displacement_unit`).
-* **The one-step check** on the arrays the poses wrote (`SC3_WORLD_POSES`) gives all 50, 26 and 5 hits; on `stats_pads1` one position of 5,883 steps differs by more than 1 mm, the round's first frame.
-  Two faults of the check went with it: the steps of a set's second round took the first round's poses, and the look had no camera to turn to (now the drawn view's eye).
+  body that falls over the edge lost its speed: 0.6 mm a frame for 6 mm at frame 702 of `stats_pads1` set 1, up to 8 cm off afterwards (`_displacement_unit`).
+* **The one-step check** on the arrays the poses wrote (`SC3_WORLD_POSES`) gives all 50, 26, 5 and 4 hits; on `stats_pads1` one position of 5,883 steps differs by more than 1 mm, the round's first frame,
+  and none on the others (`stats_slams1` with `SC3_FREE_FROM=4`, so that set 2 is posed too).
+  Three faults of the check went with it: the steps of a set's second round took the first round's poses, the look had no camera to turn to (now the drawn view's eye), and
+  a guard the AI pressed after the poll had read the frame was lost when the move it started emptied the input history (`_read_pad`).
 
 ## 10. Still open
 
