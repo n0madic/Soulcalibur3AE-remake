@@ -287,8 +287,8 @@ channel 1, all equal. Findings of the port:
   and the next update asks again; +0xc cleared, or changed from the last update's (+0xb), ends it (FUN_001441b8: the task's
   state 4, +0x18 0) and a changed one asks again; the list's reset FUN_00144a58 ends every list light's [C code, B03 0x144228 /
   0x144118 / 0x1441b8 / 0x144a58]. In a battle load the stage's table comes after STG_MDL in the stage load's case-3 frame and
-  its faders in the same frame (0324: six, its spots and directional lights of type 1; 0344: one) [C live 2026-12-11,
-  `load_probe0324.json` / `load_probe0344.json`]. The port: `StageLights._fader_own` in the list's walk, `stage_model` held off
+  its faders in the same frame (0324: six, its spots and directional lights of type 1; 0344: one) [C capture 2026-12-23,
+  `load_tasks0324.json` / `load_tasks0344.json`]. The port: `StageLights._fader_own` in the list's walk, `stage_model` held off
   by a flow bout's viewer until its stage load (`BoutViewer._stage_in`); the faders draw from the port's generators (the game's
   churn between frames leaves no value to match, `03` 4.1 "Between frames"); `tests/test_stage_lights.gd` `_fader_unit`. Kind 6 (FUN_00143160) adds the camera's pitch / yaw (render context +0x5d0 /
   +0x5d4, turns; bytes +0x4c / +0x4d of the light) or the evaluator's +0x5f0 / +0x5f4 to its rest angles. FUN_001447e8 updates

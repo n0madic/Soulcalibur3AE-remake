@@ -58,7 +58,8 @@ capture taken so holds `whole`: true.
 `--exact` (B03, with --ai) adds the random generators' states each side's AI step started from (`rng1` / `rng2`: SNAP_RANGES of
 tools/pad_script.py, whose stub copies them on its way to the AI's dispatcher; `rng_ranges`), which no read between the ticks can
 tell: the idle wait draws them until the tick starts.  Like `--pads` it needs a fresh emulator: the stub goes in before the
-first bout.  A frame's `lost` holds those of the ticks before it that no read settled in (15 back at most).
+first bout.  A frame's `lost` holds those of the ticks before it that no read settled in (31 back at most) and both fighters' pad
+words of these ticks (`pad1` / `pad2`): what a player pressed in them.
 
 `--shake` adds the camera views object 0x445820 .. 0x4458f0 with its shake's state (05-rendering-audio-ui.md 3.2 "The shake").
 
@@ -309,21 +310,21 @@ def shapes(pine, fighter):
     return out
 
 
-def shape_state(pine, bout, p1, counter):
+def shape_state(pine, bout, p1, counter, shift):
     """(act, body) of the frame just read: `act` = the words +0xc..+0xf (u16 active, u8 type, u8 layer) of every shape of both
     fighters' lists +0x210 (in the set's order), as hex per fighter (06-combat-logic.md 8.0.5: the activity changes per motion);
     `body` = the 32 bytes at +0x30 of every shape of the lists +0x200 (the world centre and the previous one the shape update
     keeps): only the body push updates these, so they hold the spheres as it saw them, before its shift and the leg IK
-    (docs/08 5.1, the ankles' push at set 15 frame 253).  None when the next tick started meanwhile."""
+    (docs/08 5.1, the ankles' push at set 15 frame 253).  None when the next tick started meanwhile (regression: the counter
+    alone, which moves in the middle of a tick, let the next push's spheres through, one frame in three bouts)."""
     b = Batch()
     for k, t in enumerate(bout):
         for i, (a, _) in enumerate(t['shapes'].get('0x%x' % LISTS[1], [])):
             b.add((k, i), a + 0xc, 4)
         for i, (a, _) in enumerate(t['shapes'].get('0x%x' % LISTS[0], [])):
             b.add((k, 'b', i), a + SHAPE_CENTRES, 0x20)
-    b.add('c', p1 + F_COUNTER, 4)
-    r = b.run(pine)
-    if u32(r['c'], 0) != counter:
+    r = idle_read(pine, b, p1, counter, shift)
+    if r is None:
         return None
     act = [b''.join(r[(k, i)] for i in range(len(t['shapes'].get('0x%x' % LISTS[1], [])))).hex() for k, t in enumerate(bout)]
     body = [b''.join(r[(k, 'b', i)] for i in range(len(t['shapes'].get('0x%x' % LISTS[0], [])))).hex() for k, t in enumerate(bout)]
@@ -347,17 +348,28 @@ def view_state(pine, shift: int) -> str | None:
 
 
 def tick_words(b: Batch, shift: int) -> None:
-    """The words that tell a finished tick (`tick_done`), first in batch `b`: what it reads after them is that tick's."""
+    """The words that tell a finished tick (`tick_done`), added to batch `b`."""
     for a in TICK_WORDS:
         b.add(('tick', a), a + shift, 4)
 
 
 def tick_done(r: dict[Any, bytes]) -> bool:
-    """Whether the tick was over when batch `r` began: sc3_frame waits for its frame time (its idle wait stored the VSync counter,
-    FUN_00155520) or for the VSync after it (the frame state below 0).  Regression: two equal reads alone let ticks through that
-    stood still between them, torn frames in the AI's captures (docs/07 1.7 "Frames read inside the tick")."""
+    """Whether the tick was over when batch `r` read its `tick_words`: sc3_frame waits for its frame time (its idle wait stored the VSync counter,
+    FUN_00155520) or for the VSync after it (the frame state below 0).  The next tick begins in that second wait (its first step
+    counts the VSync counter on) and has moved the wind root when the VSync comes, but never a fighter's words (0 of 1173 ticks of a
+    bout): tools/intro_capture.py `tick_end` is for the rest.  Regression: two equal reads alone let ticks through that stood still
+    between them, torn frames in the AI's captures (docs/07 1.7 "Frames read inside the tick")."""
     state, vsync, idle = (r[('tick', a)] for a in TICK_WORDS)
     return struct.unpack_from('<b', state, 1)[0] < 0 or idle == vsync
+
+
+def idle_read(pine, b: Batch, p1: int, counter: int, shift: int) -> dict[Any, bytes] | None:
+    """Batch `b` read once, None unless the tick `counter` was over and the next one not begun when its last word was read: what the
+    idle wait changes itself (the generators) or no second read confirms."""
+    tick_words(b, shift)
+    b.add('c', p1 + F_COUNTER, 4)
+    r = b.run(pine)
+    return r if tick_done(r) and u32(r['c'], 0) == counter else None
 
 
 def settle(pine, b: Batch, counter: int) -> dict[Any, bytes] | None:
@@ -384,15 +396,23 @@ def snapshots(blocks: dict[int, bytes], counter: int) -> dict[str, str]:
 
 
 def lost_snapshots(pine: Any, kept: int, counter: int) -> dict[str, dict[str, str]]:
-    """The snapshots of the ticks between the last kept frame `kept` and `counter`, as far back as the stub's ring holds them
-    (a frame no read settled in still tells where its AI steps started): counter -> `rng1` / `rng2`."""
+    """What the stubs kept of the ticks between the last kept frame `kept` and `counter`, as far back as their rings go (a frame no
+    read settled in still tells where its AI steps started and what was pressed): counter -> `rng1` / `rng2`, `pad1` / `pad2` (the
+    words +0x22d8 .. +0x22e7 as the first task read them, hex)."""
     ticks = range(max(kept + 1, counter - P.SNAP_RING + 1), counter)
     b = Batch()
     for t in ticks:
         for k in range(2):
             b.add((t, k), P.snapshot_at(k, t), P.SNAP_HEAD + P.SNAP_WORDS)
+            b.add((t, k, 'pad'), P.pads_at(k, t), P.PAD_SIZE)
     got = b.run(pine) if ticks else {}
-    return {str(t): snaps for t in ticks if (snaps := snapshots({k: got[(t, k)] for k in range(2)}, t))}
+    out = {}
+    for t in ticks:
+        pads = {'pad%d' % (k + 1): P.pad_record(got[(t, k, 'pad')], t) for k in range(2)}
+        kept_words = snapshots({k: got[(t, k)] for k in range(2)}, t) | {name: w.hex() for name, w in pads.items() if w is not None}
+        if kept_words:
+            out[str(t)] = kept_words
+    return out
 
 
 def capture(pine, build, frames, timeout, index, world=False, on_frame=None, ai_index: dict[str, int] | None = None,
@@ -453,7 +473,11 @@ def capture(pine, build, frames, timeout, index, world=False, on_frame=None, ai_
         if r1 is None:
             unstable += 1
             continue
-        r1.update(v.run(pine))
+        rest = idle_read(pine, v, p1, n1, s)
+        if rest is None:
+            unstable += 1
+            continue
+        r1.update(rest)
         blk = {k: b''.join(r1[(k, lo)] for lo, _ in (granges if k == 'g' else franges)) for k in ('p1', 'p2', 'g')}
         now = tuple(r1[(k, 0x4250)][F_KH11 - 0x4250:F_PACKS - 0x4250 + 4 * BANKS] + r1[(k, 0x22c0)][0x60:0x64]
                     for k in ('p1', 'p2'))
@@ -470,6 +494,8 @@ def capture(pine, build, frames, timeout, index, world=False, on_frame=None, ai_
                 c = t['cmd']
                 if actions and gword(fb, franges, F_READY) and c['exact'] and c['a1'] == own and 'patch' not in c:
                     c['patch'] = write_patch(pine, c['addr'], action_patch(read(pine, c['addr'], c['size']), actions, any_key))
+        shapes_now = shape_state(pine, sets[-1], p1, n1, s) if world else None   # before the slow work below
+        view = view_state(pine, s) if world else None
         if on_frame:
             on_frame(blk)
         fr: dict[str, Any] = dict(counter=n1, set=len(sets) - 1, **{k: pack(v) for k, v in blk.items()})
@@ -478,13 +504,10 @@ def capture(pine, build, frames, timeout, index, world=False, on_frame=None, ai_
             fr['lost'] = lost_snapshots(pine, out[-1]['counter'] if out else n1, n1)
         if jaddrs:
             fr['joints'], fr['j'] = jcur, pack(b''.join(r1[('j', a)] for a in jaddrs))
-        if world:
-            got = shape_state(pine, sets[-1], p1, n1)
-            if got is not None:
-                fr['act'], fr['body'] = got
-            view = view_state(pine, s)
-            if view is not None:
-                fr['view'] = view
+        if shapes_now is not None:
+            fr['act'], fr['body'] = shapes_now
+        if view is not None:
+            fr['view'] = view
         out.append(fr)
     return dict(build=build, fighters=[p1, p2], fighter_ranges=franges, global_ranges=granges, data_shift=s,
                 tables=sets, unstable=unstable, missed=missed, frames=out, whole=True,

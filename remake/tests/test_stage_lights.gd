@@ -506,8 +506,8 @@ static func _wrap(x: float) -> float:
 
 ## FUN_00144228's faders (StageLights._fader_own, FUN_00144118 / FUN_001441b8): a light of the list +0x40 whose +0xc is 1 gets
 ## one while STG_MDL lives (`stage_model`), none outside the list or of another type; +0xc cleared or changed ends it.
-## Regression: every light of the pool with +0xc = 1 got a fader at once, also outside the list and before STG_MDL (C live
-## 2026-12-11, load_probe0324.json: the six LigtCtrl tasks (vtable 0x4b1500) appear in the stage load's frame, after STG_MDL).
+## Regression: every light of the pool with +0xc = 1 got a fader at once, also outside the list and before STG_MDL (C capture,
+## load_tasks0324.json: the six LigtCtrl tasks (vtable 0x4b1500) appear in the stage load's frame, after STG_MDL).
 func _fader_unit() -> void:
 	var t := PackedByteArray()
 	t.resize(0x50 + 0xb0 * 2)

@@ -3284,6 +3284,14 @@ static func _take_class(vm: MotionVM, f: int, game: int) -> bool:
 	return false
 
 
+## The first captured frame behind the lost frame `c`; empty when none follows.
+static func _next_frame(by_counter: Dictionary, c: int, last: int) -> Dictionary:
+	for at in range(c + 1, last + 1):
+		if by_counter.has(at):
+			return by_counter[at]
+	return {}
+
+
 ## The class of the hit that side `k` took in the lost frames around `c` (its life fell between the captured ones), as the next
 ## captured frame records it (+0x3a68, HitLog's `cls`); 0 without one.
 static func _lost_class(by_counter: Dictionary, c: int, k: int, franges: Array) -> int:
@@ -3434,6 +3442,21 @@ class ExactAi extends Ai:
 		super(f)
 
 
+## counter -> [P1's, P2's] [held, pressed] pad words (+0x22d8, +0x22dc) of the ticks no read settled in, as their first task read them
+## (`lost` of --exact captures since `ai_exact6`; a side without a record holds null).
+static func _lost_pads(frames: Array) -> Dictionary:
+	var out := {}
+	for fr in frames:
+		for t: String in fr.get("lost", {}):
+			var row: Dictionary = fr.lost[t]
+			out[int(t)] = ["pad1", "pad2"].map(func(key: String) -> Variant:
+				if not row.has(key):
+					return null
+				var words: PackedByteArray = str(row[key]).hex_decode()
+				return [words.decode_u32(0), words.decode_u32(4)])
+	return out
+
+
 ## The snapshots of a stretch of frames, those of the ticks no read settled in too (`lost`), as ExactAi.snaps.
 static func _snapshots(frames: Array, ranges: Array) -> Dictionary:
 	var out := {}
@@ -3459,15 +3482,18 @@ static func _snapshots(frames: Array, ranges: Array) -> Dictionary:
 
 ## capture file -> set -> [AI pads, positions within 1 cm, motion ids, the hit log]: the frames an SC3_FREE_AI run follows from
 ## the frame after the fight's first tick.  On the captures of --exact (2026-12-23) both computer players' bouts follow the game
-## to their ends: every pad, every action, every hit.  Not ai_exact3's sets 0 (more ticks lost in a row than the stub's ring holds)
-## and 4 (the player's press fell into lost frames, and the hit cleared the input history behind it).  The captures without
+## to their ends: every pad, every action, every hit.  ai_exact6 holds all six CPU modes of the training, ai_exact3 four of them (its
+## sets 0 and 4 lost ticks that its stub did not keep: a longer gap than its ring, a player's press).  Set 4 of ai_exact6, 1333 ticks of
+## RANDOM GUARD, follows to its end too; one knock-back is 0.2 mm off (the pose runs in the engine's floats: 0.01 mm gathered over 660
+## ticks crosses a threshold of the stage push, P2 between P1 and a wall; from phase time 900 on every hit is equal).  The captures without
 ## the snapshots leave the game early (sets 5 and 10 of ai_attract3, ai_attract4's three): the port cannot know how often the
 ## idle wait drew the generators between two ticks.  docs/08 5.1, phase 6.
 const FREE_AI_FLOORS := {"ai_attract3.json": {5: [29, 30, 30, 62], 10: [2, 4, 3, 33], 15: [25, 25, 25, 25]},
 		"ai_attract4.json": {0: [6, 10, 10, 21], 5: [34, 35, 35, 63], 9: [31, 32, 32, 83]},
 		"ai_exact2.json": {3: AI_WHOLE},      # two rounds of a Standard run: SC3_FREE_ROUND=2 (or none) and 5
 		"ai_exact3.json": {1: AI_WHOLE, 2: AI_WHOLE, 3: AI_WHOLE, 5: AI_WHOLE},     # the training's CPU modes, both dummies among them
-		"ai_exact4.json": {4: AI_WHOLE, 9: AI_WHOLE, 13: AI_WHOLE}}                 # the attract
+		"ai_exact4.json": {4: AI_WHOLE, 9: AI_WHOLE, 13: AI_WHOLE},                 # the attract
+		"ai_exact6.json": {0: AI_WHOLE, 1: AI_WHOLE, 2: AI_WHOLE, 3: AI_WHOLE, 4: [ENDLESS, ENDLESS, ENDLESS, 1029], 5: AI_WHOLE}}
 ## The frames a capture's sets follow the game from their fight phase (2026-11-01): capture file -> set -> [positions within
 ## 1 cm, motion ids, the hit log]; the hit log differs first after the positions in all four.  Stage D1: set 15's motion ids
 ## 248 -> 569 (the layer yaw +0x9c of pose_yaw), the hit logs of sets 10 / 23 90 -> 167 and 128 -> 176 (the hit counters' reset).
@@ -3662,6 +3688,7 @@ func _free_run() -> void:
 	var last := int(frames[-1].counter)
 	if free_frames > 0:
 		last = mini(last, first + free_frames)
+	var lost_pads := _lost_pads(frames)
 	var pads := PackedInt32Array([vm.m.u32(MotionVM.P1 + 0x22d8), vm.m.u32(MotionVM.P2 + 0x22d8)])
 	for k in 2:                                    # the held word of the frame before, for the first step's presses and releases
 		if ai_run and not bout.ai.humans[k]:
@@ -3691,13 +3718,17 @@ func _free_run() -> void:
 		for k in 2:                                    # the frame before lost, or read before its AI ran: the pad out of the history
 			if ai_run and not bout.ai.humans[k]:
 				continue
-			var read := _read_pad(by_counter, c, k, last, franges)
-			if read >= 0 and (read & 0x3c00 != pads[k] & 0x3c00 or MotionVM.pad_buttons(read) != MotionVM.pad_buttons(pads[k])):
+			var kept: Variant = lost_pads.get(c, [null, null])[k]
+			var read: int = kept[0] if kept != null else _read_pad(by_counter, c, k, last, franges)
+			if kept != null:
 				pads[k] = read
-			var press := _read_press(by_counter, c, k, last, franges)
+			elif read >= 0 and (read & 0x3c00 != pads[k] & 0x3c00 or MotionVM.pad_buttons(read) != MotionVM.pad_buttons(pads[k])):
+				pads[k] = read
+			var press: int = kept[1] if kept != null else _read_press(by_counter, c, k, last, franges)
 			if press >= 0:                              # set_pad's presses are the bits its last word lacks
 				var fm: FighterMotion = bout.sides[k]
 				fm._last_pad = (pads[k] & ~press) | (fm._last_pad & ~pads[k])
+		var falls := [MotionVM.P1, MotionVM.P2].map(func(f: int) -> int: return vm.m.u16(MotionVM.ch(f, 1) + NEXT_MOTION))
 		bout.step(pads, [rigs[0].pose, rigs[1].pose])
 		if world_poses != "":                          # the arrays the world step finds (_capture_on_poses)
 			posed_arrays[[set_id, stretch, c]] = [_current_array(vm, MotionVM.P1), _current_array(vm, MotionVM.P2),
@@ -3711,6 +3742,10 @@ func _free_run() -> void:
 			for k in 2:
 				var lost := _lost_class(by_counter, c, k, franges)
 				classes_drawn += int(lost > 0 and _take_class(vm, [MotionVM.P1, MotionVM.P2][k], lost))
+				var f: int = [MotionVM.P1, MotionVM.P2][k]
+				var after := _next_frame(by_counter, c, last)
+				if vm.m.u16(MotionVM.ch(f, 1) + NEXT_MOTION) != falls[k] and not after.is_empty():      # ... and a fall drawn in it
+					falls_drawn += int(_take_fall(vm, f, _cap_u32(_unz(after["p%d" % (k + 1)]), franges, MotionVM.ch(0, 1) + NEXT_MOTION - 2) >> 16))
 		bout.world_step()
 		for k in 2:
 			(rigs[k] as FighterRig).apply_world_slots(bout.world)

@@ -643,10 +643,10 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   task's sounds (entry 0 of the winner's own bank in versus, else the system sound YOU WIN 0x16 / YOU LOSE 0x17, `BattleText`'s `ResultTask`) and its texts (`BattleText`, `docs/05` 4.5). The K.O. replay (`engine/ko_replay.gd`) records and plays in the Standard battles but the bosses', as the
   game (not in the attract bout); its letterbox, narrator line, the narrator task's second sound (entry 1 of the winner's own bank, CHAR chunk 2) and effect clears run; its BGM fade and sliders run (`RoundFlow.SLIDER_REPLAY`); its event stream runs (`KoReplay`: the mirrored commands, the hit sparks, the sound state of 2000, the voice lines' picks, the flags of 2008 / 2018 .. 2021, the step dust and the wall cracks and breaks, with the hit test and the ground words on the restored matrices; the viewer's voice records join the frame recorded last [L]; `docs/06` 2 "The replay's event stream"). Night Terror's ring-out return (phases 0x1c / 0x1d) runs and equals the game's flight
   (`work/captures/nt_ring_vm2.json`, `tests/test_ko_replay.gd`, `docs/06-combat-logic.md` 2). Against the game (`SC3_FREE`, `tests/test_motion_vm.gd`: the captured
-  pads into a free-running bout) 31 rounds of seven captures (scripted, attract, training, Standard) follow the game to their ends, positions,
+  pads into a free-running bout) 42 rounds of eleven captures (scripted, attract, training, Standard) follow the game to their ends, positions,
   motions, lives and hits (`docs/09-hit-resolution-and-stun.md` 9.3). With `SC3_FREE_AI=1`
   the port's computer players drive their fighters instead of the captured pads; on the captures that hold the random generators at each
-  AI step (`ai_exact2` .. `4`) they follow the game to the bouts' ends too. Without those states they part early: the game draws the
+  AI step (`ai_exact2` .. `4`, `ai_exact6`) they follow the game to the bouts' ends too. Without those states they part early: the game draws the
   generators on while it waits for the next frame (`docs/08` 5.1, phase 6).
 * Legend (`--legend=STR,DEX,VIT,LUC[:STR,DEX,VIT,LUC]`, the first stats this fighter's as the human, the second the other's as the
   computer, default the same): the bout half of the mode runs (`engine/legend.gd`, `engine/battle_rules.gd`, `Bout.legend`; game mode 0x1b, one round,

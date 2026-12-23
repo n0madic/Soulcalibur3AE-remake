@@ -148,8 +148,8 @@ objects' smokes; `05` 5.3); the select's background (0038 / 0040: a lens flare, 
 
 **The stage's clocks in a battle load** [C code, A10 FUN_001e9d38 / FUN_001e9b28 / FUN_00115b08 / FUN_00128500 (B03 0x1e9850 /
 0x1e9640 / = / =; addresses here A10, B03 in brackets where they differ); C live 2026-12-11, six attract loads read through PINE
-every vsync on B03 (stage ids 25, 24, 20), and two loads forced to stage id 4 (a4 0074: `work/captures/mover_load0074.json`,
-`stream_load0074.json`, probes beside them); corrected 2026-12-11: the port ran them
+every vsync on B03 (stage ids 25, 24, 20), and two loads forced to stage id 4 (a4 0074); its mover and wind again frame by
+frame between the ticks, C capture 2026-12-23, `work/captures/load_tasks0074.json` of `tools/intro_capture.py --tasks`; corrected 2026-12-11: the port ran them
 from the load's first frame]: the stage load task's case 3 (`03` 2.4.1 "The battle load") runs in
 the frame the loading task's word goes 2 (its step 165; the loader's state 3 -> 5 in that frame: `load_attract1.json`,
 `load_standard1.json` and the live loads) and makes STG_MDL (`sc3_task_create(.., flags 0xe, prio 0, "STG_MDL", update
@@ -185,16 +185,32 @@ the tasks (StageFx with the lightning, StageAnim's movers / instance motion / gi
 `StageSound.step`, the grass, cascade, water and breath objects) from `BattleLoad.stage_in` (`_stage_in`, which also makes the
 MeteoSun and LgtLight there), the model's draw (`StageAnim.step(.., drawn)`'s stream `_run_stream`, `apply`, StageTex, the
 StageShade / StageGlow copies) from `BattleLoad.stage_shown`; the fighters' parts in `_stage_frame` (their UV, the step dust and
-grass blades, the wall-hit dust) and the buses run on; `tests/test_stage_clock.gd`, whose 0074 mover equals the game's t bit
-for bit and its target to 3 places after the stage load's frame and the fight's first.  The wind: the game has one root
-(`model.md` 5.6), made by the battle load's VS set-up when there is none (scale 0.2, no emitter) and rebuilt from the stage's
-type-5 record in the case-3 frame (FUN_001f09e0 [B03 0x1f04f8] -> FUN_001f00d8: the root's kill and rebuild commands, FUN_001eff10:
-WindPara, then the Ring), scale 1.0 at the load's end [C code; C live 2026-12-11, PINE every vsync of two attract loads:
-`load_probe0344.json`, no root before the VS set-up, Para (vtable 0x4b2b28) and Ring (0x4b2af0) in the case-3 frame;
-`load_probe0324.json`, the previous bout's emitters replaced in that frame].  The port: a flow bout blows the arcade's root
-(`GameFlow.wind_root`) as the scene before left it until `_stage_in` rebuilds it from the record (`BoutViewer._wind_in`), the load
-writing its scale from the VS set-up on (`BattleLoad.wind`, UNWRITTEN before); `test_stage_clock.gd` `_wind_root`.  Left at the
-viewer's set-up: the stage objects' constructors draw their random numbers from their own generators there, not from the shared
+grass blades, the wall-hit dust) and the buses run on; `tests/test_stage_clock.gd`, whose 0074 mover equals the game's t and place
+bit for bit on the 170 frames of `load_tasks0074.json` (`SC3_LOAD_CAPTURE`).
+
+*The wind*: the game has one root (`model.md` 5.6), made by the battle load's VS set-up when there is none (scale 0.2, no
+emitter) and rebuilt from the stage's type-5 record.  The record's task only queues the root's kill and rebuild commands in the
+case-3 frame (FUN_001f09e0 [B03 0x1f04f8] -> FUN_001f00d8 -> B03 0x1ef700, the queue `+0x58` / `+0xd8` / `+0xdc`); the root's next update
+(B03 0x1ef750) carries them out (FUN_001eff10: WindPara, then the Ring), so the scene before's emitters blow through step 165 and
+the stage's come at 166; scale 1.0 at the load's end [C code; C capture 2026-12-23, three attract loads frame by frame between the
+ticks: `load_tasks0074.json`, no root before the VS set-up; `load_tasks0324.json` / `load_tasks0344.json`, the emitters of the
+bout before; Para (vtable 0x4b2b28) and Ring (0x4b2af0) a frame after the stage's tasks on all three; the scale equal to the
+port's on every frame, `test_battle_load.gd` with `SC3_LOAD_CAPTURE`; corrected 2026-12-24: "in the case-3 frame"].  The port: a
+flow bout blows the arcade's root (`GameFlow.wind_root`) as the scene before left it until the record's queued commands run
+(`BoutViewer._wind_in`, `StageWind.queue` / `flush`), the load writing its scale from the VS set-up on (`BattleLoad.wind`,
+UNWRITTEN before); `test_stage_clock.gd` `_wind_root`.
+
+*What waits for the stage shown* (step 171): besides the draws, the updates that test their task's own 0x800 and return at once
+[C code, B03; 2026-12-24]: the meteor's (0x16b710: it stands), MeteoSun's AMBIENT copies' (0x16a978: their lights are on no
+channel; `load_tasks0324.json`: the two copy tasks there from step 166 with the flags 0x800, their lights (kind 5) on the lists of
+channel 0 and of 1 / 2 from step 171 with the flags 0 [C capture]), the two point lights of 0236's clip player (0x1652a8, with the dark
+copies 0x165780 they make) and the instance motion's hand-over of the lights' scene matrices (0x162cc8: the context's `+0x41c`,
+`+0x414`, `+0x418`; the motion itself runs).  MeteoSun's own update (0x16ac80) has no such test.  The port: `StageFx.hidden`,
+`StageLights.meteo_step(.., hidden)`, `BoutViewer._light_frame`; `tests/test_meteor_load.gd`.  The port makes the copies in the
+stage load's frame, one before the game's; on no channel yet, they change nothing there [L: why the game's first MeteoSun update makes
+none is not read].
+
+Left at the viewer's set-up: the stage objects' constructors draw their random numbers from their own generators there, not from the shared
 ones at case 3 (`BoutViewer.share_rng`); the game's churn between frames (`03` 4.1 "Between frames") leaves no value at case 3 to
 match, "Random numbers" below.
 
@@ -1240,7 +1256,12 @@ the constructors make their tasks with 0x300 (types 4, 14, 21, 22, 25, 68), 0x30
 13, 18, 19, 27, 29, 32..43, 64, 65; types 2, 16 and 23 are thunks) [C code, the table B03 0x3dc868], and on two loads every task
 under STG_MDL with a draw type carried 0x200: on 0324 the lens flare's sprites (0x302 x 13, 0x306) and the snow's draw child
 (0x305 under the 0x380 task SnowM makes), on 0344 the rain and the wave sheets (0xb09, their children 0xb89: 0x800 STG_MDL's
-then) [C live 2026-12-11, `load_probe0324.json` / `load_probe0344.json`, every task under STG_MDL at the loading word 3].  How
+then) [C capture 2026-12-23, `load_tasks0324.json` / `load_tasks0344.json`, every task under STG_MDL on every frame of two loads,
+`tools/test_intro_capture.py` with `SC3_LOAD_TASKS`].  One exception, not seen: the rain (vtable 0x4bbcf8, its splashes 0x4bbd28)
+and the snow's draw child (0x4bbb18) write their flags afresh in their init (FUN_002ec080: 0x309), after the scheduler copied the
+parent's 0x800, so in the case-3 frame alone their draw runs under the VS picture [C code, C capture].  Nothing of it shows: with the
+rain's 0x200 cleared in RAM, so that it drew on for the next frames too, a save state's picture held none of the drops that stood
+in the VS camera's view (0344) [C state, 2026-12-23; the snow L, the same path].  How
 the tasks without a draw type (the managers with flags 0, the lightning behind the thunks of types 2 / 23) put out what they
 draw is not read [L: from the stage shown as well].  The port: StageFx's meshes hang under one node and its flares' sprites on a CanvasLayer, both
 hidden from a flow bout's load start to the stage shown (`BoutViewer._fx_drawn`; the VS draw mode's cull mask hides the meshes

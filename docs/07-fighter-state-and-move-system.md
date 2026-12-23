@@ -551,7 +551,12 @@ Findings:
 
 **Frames read inside the tick** [C code and data, 2026-12-23]. sc3_frame waits for its frame time (`FUN_00155520`, whose first call
 after a vsync stores the vsync counter `0x399590` [B03 `0x398f90`] into `0x3db688` [`0x3db088`]) and then for the vsync (frame state
-`0x39954d` 0xff / 0xfe). So a read lies inside a tick when that state is 0 or more and the two counters differ. On the eleven older
+`0x39954d` 0xff / 0xfe). So a read lies inside a tick when that state is 0 or more and the two counters differ. The frame counter
+`0x399588` [`0x398f88`] rises in the VSync interrupt, the vsync counter in the next tick's first step (FUN_0012fd70 [B03]), and that tick
+begins before the interrupt, a median of 9.9 ms before it (up to 18.5), while the state is still below 0; by the interrupt it has
+moved the wind root, but never a fighter's words (pads, places, matrix arrays, `+0x4388`: 0 of the 1,173 ticks of an attract bout)
+[C live, 2026-12-23]. A capture of fighters may so take the state below 0 for the tick's end; `tools/intro_capture.py`, which reads the
+stage's tasks and the wind root, waits for the end itself (`tick_end`). On the eleven older
 captures of `--ai` on disk every frame that this section and 1.10 call torn, or read before the update, is such a read or follows one
 (`test_ai_vm.gd` checks each).
 `tools/motion_capture.py` waits for the end of the tick since (`tick_done`; its captures hold `whole`: true), and none of its frames
@@ -560,8 +565,10 @@ is torn. The frames of an older capture that the tests name (`TORN_KNOWN`, `OFF_
 **The generators at the AI's step** [C code; C capture, 2026-12-23]. The same waiting loop draws the generators thousands of times
 until the frame's time is up (`03` 4.1 "Between frames"), so no read between two ticks tells the states a tick starts from. With
 `--exact` the tool's stub on the AI's call (`09` 9.3) copies them, `sc3_ai_rand`'s two indices and the vsync counter just before each
-side's step, for the last 16 ticks (`rng1` / `rng2` of a frame, `lost` for the ticks no read settled in). From those states every
-step of three captures equals the game, without one draw left to explain (1.10 "The exact captures").
+side's step, for the last 32 ticks (`rng1` / `rng2` of a frame, `lost` for the ticks no read settled in, with both fighters' pad words
+`pad1` / `pad2` of a second stub). From those states every step of four captures equals the game, without one draw left to explain
+(1.10 "The exact captures"). The words that the tick itself rewrites (the matrix arrays, the generators, the hit shapes) are read
+between two ticks too: a frame whose read ran into the next tick is dropped (`idle_read`).
 
 ### 1.8 Think in B03 (`sc3_ai_think` 0x22dce0 and its helpers) **[C code, B03; checked on captures, 2026-11-25]**
 
@@ -979,7 +986,7 @@ candidate list half filtered), 1142 / 1143 the VM's words half written, and 5758
 (its third word one step past the other two); training 110 holds the pad frame 111's step wrote, 367, 369 and 370 were read
 inside the tick (1.7).
 
-**The exact captures** [C capture, 2026-12-23]: three captures with the generators' states at each AI step (`--exact`, 1.7). Every step
+**The exact captures** [C capture, 2026-12-23]: four captures with the generators' states at each AI step (`--exact`, 1.7). Every step
 equals the game bit for bit, with no other draw, no torn frame and no late read:
 
 | Checked | `ai_exact4.json` (attract) | `ai_exact2.json` (Standard) | `ai_exact3.json` (training) |
@@ -989,6 +996,9 @@ equals the game bit for bit, with no other draw, no torn frame and no late read:
 | Dummies (STAND, RANDOM GUARD): equal, the guard's draw too | - | - | 1310 of 1310 |
 | Fight tick `FUN_00242978`: equal | 2459 of 2459 | 1521 of 1521 | 2519 of 2519 |
 | Ring probes: equal | 12 of 12 | 2 of 2 | 1 of 1 |
+
+The fourth, `ai_exact6.json` (training again, with every tick's pads), on its own: 99 of 99 command steps, 680 of 680 thinks with the
+tactics, 1,014 of 1,014 dummy frames and 1,879 of 1,879 fight ticks.
 
 Whole bouts too: with both sides driven by the port's computer players, each step from its captured states, a free run equals the
 game to its end, every pad, action, position and hit (`08` 5.1, phase 6).

@@ -1451,10 +1451,16 @@ func _stage_clock() -> void:
 ## The stage's effect objects drawn or not: sc3_task_run skips the draw of a task with both 0x200 and 0x800, and STG_MDL, whose
 ## children they are, passes its 0x800 to them until its model is shown (BattleLoad.stage_shown, step 171); every one of them
 ## that draws through the draw-type table carries 0x200 (0x302, 0x305, 0x306, 0xb09, 0xb89 read live), so they update from the
-## stage load's case 3 and draw from the stage shown [C code, B03 0x128500; C live 2026-12-11, `load_probe0324.json` /
-## `load_probe0344.json`].  The VS draw mode's cull mask hides the 3D ones anyway; the flares' sprites (a CanvasLayer) it does not.
+## stage load's case 3 and draw from the stage shown [C code, B03 0x128500; C capture, `load_tasks0324.json` /
+## `load_tasks0344.json`; the rain and the snow run their draw once at case 3 already, which the game's picture does not show].
+## The VS draw mode's cull mask hides the 3D ones anyway; the flares' sprites (a CanvasLayer) it does not.  Of the updates only
+## those that test the flag themselves wait too: the meteor's and MeteoSun's copies' (`StageFx.hidden`), 0236's lights'
+## (`StageAnim`) and the instance motion's hand-over of the lights' scene matrices (_light_frame) [C code, B03 0x16b710 /
+## 0x16a978 / 0x1652a8 / 0x162cc8].
 ## Regression: the lens flare's sprites could show over the load's VS picture from the stage load on.
 func _fx_drawn(on: bool) -> void:
+	if stage_fx:
+		stage_fx.hidden = not on
 	if stage_fx_node:
 		stage_fx_node.visible = on
 	if stage_fx and stage_fx.layer:
@@ -1481,9 +1487,10 @@ func _stage_in() -> void:
 ## FUN_001f09e0, the stage's type-5 record among the node-record tasks of its stage load: the root's emitters killed and the
 ## record's WindPara and a WindRing made, drawing from the bout's generators; a stage without a record leaves the root as the
 ## scene before left it [C code, B03 0x1f04f8 -> 0x1f00d8 / 0x1eff10; docs/formats/model.md 5.6 "One root for the whole game"].
+## The commands wait for the root's next update (StageWind.queue), a frame after the stage load's.
 func _wind_in() -> void:
 	if wind and not wind_record.is_empty():
-		wind.rebuild(wind_record, false, game_mode)
+		wind.queue(wind_record, false, game_mode)
 
 
 ## The FighterFx of fighter `fi` (MotionVM.P1 / P2), null for another or without one.
@@ -1782,7 +1789,7 @@ func _light_frame(present := true) -> void:
 	lights.cam_pos = Vector4(eye.x, eye.y, eye.z, 1)
 	lights.cam_yaw = 0.75 - atan2(fwd.z, fwd.x) / TAU     # render context +0x5d4 [C capture]
 	lights.cam_pitch = asin(clampf(-fwd.y, -1.0, 1.0)) / TAU  # +0x5d0 [C capture]
-	if stage_anim and not stage_anim.motions.is_empty():
+	if stage_anim and not stage_anim.motions.is_empty() and not stream_waiting:   # FUN_00162cc8: a hidden task hands none over
 		lights.set_scene(stage_anim.scene_motion(), stage_anim.scene_inverse())
 	var lit: Array[FighterRig] = [rig]
 	for r in rigs:

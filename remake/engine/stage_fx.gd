@@ -1884,6 +1884,9 @@ var meteors: Array = []                 # type 22 (FUN_0016b710): [{points, thre
 ## (FUN_001e97a0), so the meteor and its MeteoSun do not exist before it and never see the VS set-up's table [C code].  The host
 ## sets it with the load and calls `stage_in` then; the viewer alone has them from its start.
 var waiting := false
+## The stage's tasks carry 0x800, hidden: from the stage load to the stage shown (BattleLoad.stage_shown), STG_MDL's flag that
+## sc3_task_run hands its children.  They are not drawn (BoutViewer._fx_drawn), and the meteor's update returns at once.
+var hidden := false
 var model_words: Array = []             # the model's weight-word table (a4_parse.model_tables): address per index
 var model_mats: Array = []              # the model's world-matrix table
 
@@ -2185,23 +2188,25 @@ func stage_in() -> void:
 ## FUN_0016b710 (one frame of the viewer's fixed step: DAT_00399570 = 1), then MeteoSun.  The meteor is the translation of the model
 ## table's world matrix 0 (the stage animation flies it); heading and elevation are those of its previous position (turns).
 ## The strike's sound 0xce sounds at (-12, -0.5, -14) (DAT_004c02a0) through FUN_0027c460 (`sounds`); the stage sound slots
-## 2 / 3 it moves (the meteor's flight x 0.018, random points) belong to the stage's looped sounds, which are not ported.
+## 2 / 3 it moves (the meteor's flight x 0.018, random points) belong to the stage's looped sounds.  A hidden task's update (its
+## flag 0x800, `hidden`) returns at once: the meteor stands until the stage is shown; MeteoSun's has no such test.
 func _meteor_step(m: Dictionary, anim: StageAnim) -> void:
 	if waiting:
 		return
-	var k := int(model_mats[0]) if not model_mats.is_empty() else 0
-	var pos: Variant = (anim.world[k] as Transform3D).origin if k != 0 and anim and anim.world.has(k) else null
-	meteor_update(m, pos)
-	if stage_sound and pos != null:
-		stage_sound.meteor_slots(pos, LGT_DT)
-	if m.get("struck", false):
-		m.struck = false
-		sounds.append([METEOR_SOUND, METEOR_SOUND_POINT])
+	if not hidden:
+		var k := int(model_mats[0]) if not model_mats.is_empty() else 0
+		var pos: Variant = (anim.world[k] as Transform3D).origin if k != 0 and anim and anim.world.has(k) else null
+		meteor_update(m, pos)
+		if stage_sound and pos != null:
+			stage_sound.meteor_slots(pos, LGT_DT)
+		if m.get("struck", false):
+			m.struck = false
+			sounds.append([METEOR_SOUND, METEOR_SOUND_POINT])
 	if lights:                                      # MeteoSun's task runs after the meteor's and sees this frame [C capture]
 		if not m.sun:
 			m.sun = true
 			lights.meteo_create(m)
-		lights.meteo_step(m)
+		lights.meteo_step(m, hidden)
 
 
 ## FUN_0016b710 on the meteor's world position `pos` (null: no matrix table, only the flash and the level run); `frames` =

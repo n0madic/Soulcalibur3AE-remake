@@ -12,17 +12,22 @@ brain update, no random draws, none of `sc3_ai_think`'s value edits: docs/06-com
 
 REGION layout: +0x00 magic `SC3P`; +0x10 + 0x10 slot: u32 length (0 = the AI), u32 calls, u32 last scripted index, u32 table
 address; +0x40 the snapshot's ranges {u32 address, u32 words}, ended by words 0; +0x100 / +0x2100 the u16 tables of P1 / P2
-(MAX_FRAMES entries each); +0x5000 the stub, alone in its 4 KiB page (the stub's stores go to data pages, never into code);
+(MAX_FRAMES entries each); +0x4100 the pad records, SNAP_RING of PAD_SIZE bytes per slot; +0x5000 the stub and +0x5800 the pads' stub,
+alone in their 4 KiB page (the stubs' stores go to data pages, never into code);
 +0x6000 the snapshots, SNAP_RING of SNAP_SIZE bytes per slot.
 
 Before it goes on to the dispatcher the stub copies the random generators' states, sc3_ai_rand's two indices and the VSync
-counter (SNAP_RANGES) into the slot's snapshot number `+0x4388 & 15`, between two stamps of that counter: the states this side's AI
+counter (SNAP_RANGES) into the slot's snapshot number `+0x4388 & 31`, between two stamps of that counter: the states this side's AI
 step starts from.  sc3_frame's idle wait draws them thousands of times between two ticks (docs/03 4.1 "Between frames"), so no
 read between the ticks tells them.  `snapshot` reads one.
 
+The second stub stands on the first task's call of sc3_fighter_read_pad (the `jal` at B03 0x1d77e8), which runs in every tick for both
+fighters, the AI's step or not: it keeps the pad words that call leaves, so a player's press in a tick no read settled in is known
+(`pad_record`).
+
 PCSX2x6 dies (SIGBUS) on a PINE write into a page its recompiler compiled, and the wrapper's page is compiled when the first bout
-runs.  So `install` patches the call once per emulator run, after the boot loaded the game and before the first bout (a P1 task
-counter or battle phase other than 0 refuses it), and the call stays patched until the emulator quits; `load` writes a
+runs.  So `install` patches the calls once per emulator run, after the boot loaded the game and before the first bout (a P1 task
+counter or battle phase other than 0 refuses it), and they stay patched until the emulator quits; `load` writes a
 scenario's tables and lengths (data pages only), `clear` sets the lengths to 0 (every call goes on to the dispatcher: the game's
 behaviour, one jump later).
 
@@ -59,8 +64,8 @@ from swing_capture import read  # noqa: E402
 
 # B03 run-time addresses (docs/07 3.3 gives the A10 ones); the patch exists for the build the emulator runs only
 B03: dict[str, Any] = dict(
-    call=0x237a30, dispatcher=0x237a48, set_pad=0x251270, phase=0x419728, timer=0x41972c, fighters=(0x3dd380, 0x3fb500),
-    mode_block=0x5231e4, region=0xd0000, scene=0x41a708, next_scene=0x41a70c)
+    call=0x237a30, dispatcher=0x237a48, pad_call=0x1d77e8, read_pad=0x1d8060, set_pad=0x251270, phase=0x419728, timer=0x41972c, fighters=(0x3dd380, 0x3fb500),
+    mode_block=0x5231e4, region=0xb0000, scene=0x41a708, next_scene=0x41a70c)
 TITLE_SCENE, BATTLE_SCENE = 6, 8     # the title's FUN_0019d150 picks the attract bout (ids into +0x2320) and asks for scene 8, whose
                                      # battle load reads them about 5 frames later (live, 2026-11-24)
 F_SLOT, F_TYPE, F_ID, F_HOLD, F_COUNTER = 0x22c0, 0x2318, 0x2320, 0x22d8, 0x4388
@@ -82,12 +87,15 @@ AI_PAD = 0xffff
 # the snapshots: B03 ranges [from, to) in words: MT19937's index, taus88, the MRG and the idle wait's frame word; the states of MT19937,
 # Park-Miller and TT800 with its index; the libc seed; the AI's two generator indices; the VSync counter (engine/game_rng.gd)
 SNAP_RANGES = ((0x3db070, 0x3db0b8), (0x522018, 0x522a48), (0x4b0590, 0x4b0598), (0x44bd00, 0x44bd08), (0x398f90, 0x398f94))
-SNAP_LIST, SNAPS, SNAP_RING_BITS, SNAP_SHIFT = 0x40, STUB + PAGE, 4, 12
+SNAP_LIST, SNAPS, SNAP_RING_BITS, SNAP_SHIFT = 0x40, STUB + PAGE, 5, 12
 SNAP_RING = 1 << SNAP_RING_BITS      # the ticks a reader may be late by, plus one
 SNAP_SIZE = 1 << SNAP_SHIFT
 SNAP_HEAD = 8                        # the two stamps: +0 written before the copy, +4 after it
 SNAP_WORDS = sum(hi - lo for lo, hi in SNAP_RANGES)
 REGION_SIZE = SNAPS + 2 * SNAP_RING * SNAP_SIZE
+# the pad records: stamp, the words +0x22d8 .. +0x22e7 (hold, press, -, release), stamp
+PADS, PAD_STUB, PAD_SHIFT, PAD_WORDS = TABLES + 2 * TABLE_SIZE, STUB + 0x800, 5, 4
+PAD_SIZE = 1 << PAD_SHIFT
 WRITE_BATCH = 4096                   # PINE commands per request
 BOOT_POLL = 0.5                      # s between reads of the call word while the game boots
 ARM_POLL = 0.005                     # s between phase reads while waiting for the bout
@@ -239,8 +247,44 @@ def stub_source(b=B03):
     ]
 
 
+def pad_source(b=B03):
+    """The second stub, on the first task's call of sc3_fighter_read_pad (a0 = fighter): the call, then the pad words it left into the
+    slot's record.  The counter +0x4388 moves later in the tick, so the stamp is the tick before's."""
+    return [
+        ('addiu', 'sp', 'sp', -0x20),
+        ('sw', 'ra', 0x10, 'sp'),
+        ('sw', 'a0', 0x14, 'sp'),
+        ('jal', b['read_pad']),
+        ('nop',),
+        ('lw', 'a0', 0x14, 'sp'),
+        ('lw', 'ra', 0x10, 'sp'),
+        ('addiu', 'sp', 'sp', 0x20),
+        ('lb', 't1', F_SLOT, 'a0'),
+        ('lw', 't2', F_COUNTER, 'a0'),
+        ('andi', 't1', 't1', 1),
+        ('sll', 't1', 't1', SNAP_RING_BITS),
+        ('andi', 't4', 't2', SNAP_RING - 1),
+        ('addu', 't1', 't1', 't4'),
+        ('sll', 't1', 't1', PAD_SHIFT),
+        ('lui', 't3', b['region'] >> 16),
+        ('addu', 't3', 't3', 't1'),
+        ('sw', 't2', PADS, 't3'),
+        *(op for i in range(PAD_WORDS) for op in (('lw', 't9', F_HOLD + 4 * i, 'a0'), ('sw', 't9', PADS + 4 + 4 * i, 't3'))),
+        ('sw', 't2', PADS + 4 + 4 * PAD_WORDS, 't3'),
+        ('jr', 'ra'),
+        ('nop',),
+    ]
+
+
 def call_word(target):
+    """The `jal target` of either patched call."""
     return encode('jal', [target], B03['call'])
+
+
+def calls(b=B03) -> list[tuple[int, int, int]]:
+    """The patched calls: (address, the game's word, ours)."""
+    return [(b['call'], call_word(b['dispatcher']), call_word(b['region'] + STUB)),
+            (b['pad_call'], call_word(b['read_pad']), call_word(b['region'] + PAD_STUB))]
 
 
 # --- scenarios ------------------------------------------------------------------------------------------------------------
@@ -363,6 +407,8 @@ def image(sc: dict[str, Any] | None = None, b=B03):
         struct.pack_into('<2I', out, SNAP_LIST + 8 * i, lo, (hi - lo) // 4)
     words = stub_words(b)
     struct.pack_into('<%dI' % len(words), out, STUB, *words)
+    pads = assemble(pad_source(b), b['region'] + PAD_STUB)[0]
+    struct.pack_into('<%dI' % len(pads), out, PAD_STUB, *pads)
     for slot, t in enumerate(sc['tables'] if sc else []):
         base = TABLES + slot * TABLE_SIZE
         struct.pack_into('<4I', out, SLOT_HEAD + SLOT_SIZE * slot, len(t), 0, 0, b['region'] + base)
@@ -379,6 +425,17 @@ def snapshot(block: bytes, counter: int) -> bytes | None:
     """A read snapshot's words (SNAP_RANGES back to back), None when it is another tick's or was read while it was written."""
     head, tail = struct.unpack_from('<2I', block)
     return block[SNAP_HEAD:SNAP_HEAD + SNAP_WORDS] if head == tail == counter else None
+
+
+def pads_at(slot: int, tick: int, b=B03) -> int:
+    """The address of slot `slot`'s pad record of the tick that ends with the fighters' counter `tick`."""
+    return b['region'] + PADS + (slot * SNAP_RING + (tick - 1 & SNAP_RING - 1)) * PAD_SIZE
+
+
+def pad_record(block: bytes, tick: int) -> bytes | None:
+    """A read record's pad words, None when it is another tick's or was read while it was written."""
+    head, tail = (struct.unpack_from('<I', block, o)[0] for o in (0, 4 + 4 * PAD_WORDS))
+    return block[4:4 + 4 * PAD_WORDS] if head == tail == tick - 1 else None
 
 
 def stub_words(b=B03):
@@ -399,26 +456,28 @@ def boot_word(pine, b=B03) -> int:
 
 
 def install(pine, timeout, b=B03):
-    """The stub, then the call word, before the first bout (see above).  Waits up to `timeout` for the game code (the boot
+    """The stubs, then the call words, before the first bout (see above).  Waits up to `timeout` for the game code (the boot
     loads it late).  -> False if this tool's stub is in place already."""
-    original, ours = call_word(b['dispatcher']), call_word(b['region'] + STUB)
     t0 = time.time()
     while (word := boot_word(pine, b)) == 0 and time.time() - t0 < timeout:
         time.sleep(BOOT_POLL)
     region = read(pine, b['region'], REGION_SIZE)
-    if word == ours and region[:4] == MAGIC:
+    words = [struct.unpack('<I', read(pine, at, 4))[0] if word else 0 for at, _, _ in calls(b)]
+    if words == [ours for _, _, ours in calls(b)] and region[:4] == MAGIC:
         return False
     if word == 0:
         raise PadScriptError('the game code is not loaded at %#x after %g s: raise --timeout' % (b['call'], timeout))
-    if word != original:
-        raise PadScriptError('the call at %#x is %#010x, not jal %#x: another build or patch' % (b['call'], word, b['dispatcher']))
+    for word, (at, original, _) in zip(words, calls(b)):
+        if word != original:
+            raise PadScriptError('the call at %#x is %#010x, not %#010x: another build or patch' % (at, word, original))
     if any(region):
         raise PadScriptError('the region %#x..%#x is not free' % (b['region'], b['region'] + REGION_SIZE))
     if bout_started(pine, b):
         raise PadScriptError('a bout ran already: its code is compiled and PCSX2 dies on a PINE write into it; restart the '
                              'emulator and install before the first bout')
     write_bytes(pine, b['region'], image(None, b))
-    pine.write32(b['call'], ours)
+    for at, _, ours in calls(b):
+        pine.write32(at, ours)
     return True
 
 
@@ -435,13 +494,13 @@ def clear(pine, b=B03):
 
 def status(pine, b=B03) -> dict[str, Any]:
     """{installed, intact (header and stub as written), slots: [{length, calls, last, table}]}."""
-    word = struct.unpack('<I', read(pine, b['call'], 4))[0]
+    installed = all(struct.unpack('<I', read(pine, at, 4))[0] == ours for at, _, ours in calls(b))
     region = read(pine, b['region'], REGION_SIZE)
     slots = [dict(zip(('length', 'calls', 'last', 'table'), struct.unpack_from('<4I', region, SLOT_HEAD + SLOT_SIZE * k)))
              for k in range(2)]
     want = image(None, b)
     intact = region[:4] == MAGIC and region[STUB:SNAPS] == want[STUB:SNAPS]
-    return dict(installed=word == call_word(b['region'] + STUB), intact=intact, slots=slots)
+    return dict(installed=installed, intact=intact, slots=slots)
 
 
 def check_tables(pine, sc, b=B03):

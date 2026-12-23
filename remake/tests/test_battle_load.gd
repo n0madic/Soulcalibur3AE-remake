@@ -13,7 +13,8 @@ extends SceneTree
 ## the load, phases 6 / 7 / 10 and outside the profile 1; the screen's fades in the arcade (ScreenFade on RoundFlow.screen: the
 ## load waits for the dim, FUN_001a7cc8's fade from black and the VS set-up's from the colour, docs/05 3.3).
 ## With SC3_LOAD_CAPTURE (tools/intro_capture.py captures, comma-separated: a Standard run's first bout, an attract bout): the
-## task's state word, the counter, the stage's ready count and the phase after it, frame by frame.
+## task's state word, the counter, the stage's ready count and the phase after it, frame by frame; with `--tasks` captures
+## (load_tasks0344.json, load_tasks0324.json, load_tasks0074.json) the wind root's scale too.
 ## With assets/select_motions.glb (make import): the common KH11's VS poses of ids 36 / 21 (vs_load1.json's clips).
 
 const P1 := MotionVM.P1
@@ -145,7 +146,7 @@ func _frame(b: Bout) -> void:
 
 ## The load's frames until it ends (at most `limit`): per frame [the load still running after it, phase, phase time, profile,
 ## counter, task state word, own_sound, the system sounds keyed on (RoundFlow.system_ids), eyelid calls, the HUD flag, the stage
-## loader's state].
+## loader's state, the wind root's scale the load leaves].
 func _run(b: Bout, limit := 400) -> Array:
 	var r := b.round
 	var eyes := []
@@ -157,7 +158,7 @@ func _run(b: Bout, limit := 400) -> Array:
 		var vm := b.vm
 		out.append([r.loading(), r.phase(), vm.gs32(RoundFlow.G_PHASE_TIME), vm.gs16(BattleLoad.G_PROFILE),
 				vm.gs32(BattleLoad.G_COUNTER), vm.gs32(BattleLoad.G_TASK), r.own_sound, r.system_ids(), eyes.duplicate(),
-				vm.gs16(RoundFlow.G_HUD), vm.gs32(BattleLoad.G_STAGE_LOAD)])
+				vm.gs16(RoundFlow.G_HUD), vm.gs32(BattleLoad.G_STAGE_LOAD), r.load.wind if r.load else BattleLoad.RUN_WIND])
 		if not r.loading():
 			break
 	return out
@@ -246,6 +247,8 @@ func _capture(path: String) -> void:
 	var rows := _run(b)
 	b.dispose()
 	var start := int(frames[after].frame) - LOAD_FRAMES          # the task's step 0
+	if frames[after].get("whole", false):                        # the load's last tick lasts two counts of the frame counter, and a
+		start = int(frames[after - 1].frame) + 1 - LOAD_FRAMES     # record read between two ticks alone sees the second only
 	var seen := 0
 	var off := []
 	var counted := -1                                            # the frame of the counter's 0: behind its last -1
@@ -260,16 +263,33 @@ func _capture(path: String) -> void:
 			continue
 		seen += 1
 		var c := int(fr.load[0])
+		if _late(frames, i):
+			n -= 1
 		var mid := int(fr.time) == -1 and c >= 0
 		inside += int(mid)
 		if int(fr.load[1]) != int(rows[n][5]) or int(fr.phase) != int(rows[n][1]) or (int(fr.load[3]) == BattleLoad.STAGE_IN) != (int(rows[n][10]) == BattleLoad.STAGE_IN):
 			off.append([n, fr.load, fr.phase])
 		if c - int(mid) != maxi(n - counted, -1):
 			off.append([n, "counter", c])
+		# --tasks: the wind root's scale, the scene before's (or no root) until the VS set-up at the counter's 0
+		if fr.has("wind") and fr.wind_whole and n >= counted and (fr.wind == null or absf(float(fr.wind[0]) - float(rows[n][11])) > 1e-6):
+			off.append([n, "wind", fr.wind[0] if fr.wind else null, rows[n][11]])
+	if frames[after].has("wind"):
+		check(absf(float(frames[after].wind[0]) - BattleLoad.RUN_WIND) < 1e-6, "%s: the wind's scale 1 behind the load" % path.get_file())
 	print("%s: %d load frames (%d read inside the tick), the counter from the task's frame %d, off %s" % [path.get_file(), seen, inside,
 			counted, off.slice(0, 6)])
 	check(seen > 150 and off.is_empty(), "%s: the load's words equal the port's (%d of %d frames off)" % [path.get_file(), off.size(), seen])
 	check(int(rows[-1][1]) == int(frames[after].phase), "%s: phase %d after the load, the port's %d" % [path.get_file(), frames[after].phase, rows[-1][1]])
+
+
+## Whether record `i` still shows the step before its count of the frame counter (the VSync interrupt's, FUN_0012cfd0): a step that
+## ran over its VSync (the VS set-up of load_tasks0074.json) is read behind it, its count skipped, and the next step runs in what is
+## left of this count, so the load's counter, one a step, is two on at the next record.
+static func _late(frames: Array, i: int) -> bool:
+	if i < 1 or i + 1 >= frames.size():
+		return false
+	return int(frames[i].frame) - int(frames[i - 1].frame) == 2 and int(frames[i + 1].frame) - int(frames[i].frame) == 1 \
+			and int(frames[i].load[0]) >= 0 and int(frames[i + 1].load[0]) - int(frames[i].load[0]) == 2
 
 
 ## FUN_001a7e30's flags: bVar7 (a player's bout, no lock) and bVar2 for the two sounds, bVar9 for the eyelids; the attract's kind

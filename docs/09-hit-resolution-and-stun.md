@@ -443,7 +443,7 @@ the stage, after the load, so the bout ran the attract's own pair under the forc
 Setsuka); the tool still warns when the loaded resource words (`pads[].loaded`) are not the scenario's ids.
 
 **The hook [C code and capture]**. The CPU input step's wrapper (B03 0x237a00, `07` 3.3) calls the dispatcher B03 0x237a48 with
-`jal` at B03 0x237a30. The tool points that `jal` at a stub in EE RAM the game leaves zero (B03 0xd0000, before 2026-12-23 0x1f00000,
+`jal` at B03 0x237a30. The tool points that `jal` at a stub in EE RAM the game leaves zero (B03 0xb0000, before 2026-12-23 0x1f00000,
 which the Standard and training flows overwrite, `03` 1.5: header, slot records and
 two u16 tables of 0x1000 entries; the stub at +0x5000, alone in its 4 KiB page). For each call the stub counts the slot's calls.
 It writes the table's entry through `sc3_set_fighter_pad` (B03 0x251270, the same edges and history as the AI's pad) when all of
@@ -453,6 +453,11 @@ before. A scripted fighter's AI does not run at all: no brain update, no random 
 (`06` 9 item 6). Frame 0 of a script is the first frame of the fight phase: the table index is the phase timer. In
 `motion_pads1` every captured frame of every script has the pad word `+0x22d8` equal to the table's entry at the captured timer
 (6032 frames on each side). A frame with `+0x238e` = 0 gets no input step and no pad (`07` 3.3).
+With `--exact` a second stub stands on the pad's read, the `jal` at B03 0x1d77e8 to `sc3_fighter_read_pad` (0x1d8060) in
+`sc3_fighter_task_1st`, which runs every tick for both fighters: it makes the call, then copies the words `+0x22d8 .. +0x22e4` (held,
+pressed, repeated, released) with the tick into a ring of 32. The first stub alone misses ticks: the AI step is not called while its
+fighter lies on the floor (motions 0x2001 / 0x9d), and a player's press cannot be told from the held words of the ticks around it
+[C code; C live, 2026-12-23].
 
 **The emulator's constraint [C]**. PCSX2x6 dies with SIGBUS (exit 138) on a PINE write into a page its recompiler has compiled.
 The wrapper's page is compiled when the first bout runs. So the `jal` is patched once per emulator run, after the boot loaded the

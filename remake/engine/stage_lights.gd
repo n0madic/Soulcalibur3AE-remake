@@ -764,7 +764,9 @@ func _meteo_held(li: int) -> bool:
 ## a light searches (FUN_0016ab78, saving the light's colour and angles), a held one is only checked (FUN_0016ac50), so a light
 ## lost this frame is searched for the next.  Without both lights the task ends its children, not itself (FUN_00129118(task, 0):
 ## the copies' exit FUN_0016a948 takes their lights off the list) and still runs the light it holds and the factor [C code].
-func meteo_step(m: Dictionary) -> void:
+## `hidden`: the tasks carry 0x800 (a battle load before its stage is shown), and FUN_0016a978 returns at once: the copies are
+## there, on no channel [C code; C capture `load_tasks0324.json`: the copies' lights join the lists at step 171].
+func meteo_step(m: Dictionary, hidden := false) -> void:
 	if meteo.is_empty():
 		return
 	var masks := [BG_MASK, 0x80000002]
@@ -808,6 +810,8 @@ func meteo_step(m: Dictionary) -> void:
 		for c in CHANNELS:
 			if BG_MASK & (1 << c):
 				sf(ev, 0x10c + 4 * c, float(meteo.blocks[0][0xe]) + 1.0)
+	if hidden:
+		return
 	for cp: Copy in meteo.copies:                                 # FUN_0016a978: back on its channels whenever it is off them
 		if cp.gen != generation:
 			cp.li = add_light(cp.obj, cp.mask)

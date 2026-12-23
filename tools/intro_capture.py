@@ -9,10 +9,19 @@ fight phase 2 has run `--fight` frames.  docs/05 3
 
     python3 -I tools/intro_capture.py capture --out work/captures/intro_standard1.json [--boot 30] [--fight 90]
         [--attract]   (the attract's next bout instead of a Standard run's first)
+        [--attract --force STAGE]   (that bout on another stage id, tools/stage_capture.py: 18 = a4/0324, 19 = 0344,
+                       4 = 0074)
+        [--tasks]     (each record also holds `tasks`: the stage model's task STG_MDL and every task under it, [address, parent,
+                       flags, state, vtable]; `lights`: the kinds of the light objects of the channels 0 .. 2 with their fader words
+                       +0xc / +0x18; `wind`: the wind root's scale and its emitters [address, vtable];
+                       `movers`: the registered kind-3 movers' [t, segment, the target's x, y, z]; `whole`: the frame's tick
+                       was over when the first of these words was read and the next one not begun at the last; `wind_whole`: the
+                       same for `wind` alone, which is read first)
     python3 -I tools/intro_capture.py summary work/captures/intro_standard1.json   (runs of profile, phase, mode and weights)
 
 Start it right after the emulator (the boot wait keeps free play on).  Checked by remake/tests/test_throw_camera.gd
-(SC3_INTRO_CAPTURE = the capture's absolute path).
+(SC3_INTRO_CAPTURE = the capture's absolute path), test_battle_load.gd and test_stage_clock.gd (SC3_LOAD_CAPTURE), the captures of
+--tasks by tools/test_intro_capture.py too (SC3_LOAD_TASKS).
 """
 import argparse
 import json
@@ -23,8 +32,12 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from light_capture import LIGHT_SIZE, NODE_LIGHT, NODE_NEXT, NODE_SIZE, TASK_VTABLE  # noqa: E402
+from motion_capture import TICK_WORDS, tick_done, tick_words  # noqa: E402
 from pine_dump import WRITE32, Pine  # noqa: E402
+from stage_capture import BUILDS as STAGE, MOVER_ENTRY, force_stage  # noqa: E402
 from swing_capture import Batch, read  # noqa: E402
+from wind_capture import BUILDS as WIND, E_NEXT, E_VTABLE, MAX_EMITTERS, R_LIST, R_SCALE  # noqa: E402
 
 log = logging.getLogger('intro_capture')
 
@@ -50,6 +63,15 @@ CAM3 = 3                         # the great camera's sub-camera (ThrowCamera.OR
 CAM_FIELDS, CAM_SIZE = 0x40, 0x24  # pitch, yaw, roll, -, target x / y / z, -, distance
 SLOT3 = 0x443a70 + SH + 0x1d70 + 4 * 3   # the director's slot pointers (ThrowCamera.slot_object(3))
 SLOT_SIZE = 0x50
+TASK_MANAGER = 0x39840c          # sc3_task_run's argument: its list's first node, its pool (B03 0x129438)
+M_HEAD, M_POOL = 0x10, 0x1c
+POOL_NODES, POOL_STEP = 0x200, 400
+T_NEXT, T_PARENT, T_FLAGS, T_STATE = 0x0, 0x8, 0xc, 0xe    # a task's node (docs/03 2.1); its vtable at TASK_VTABLE
+STAGE_MODEL = 0x4196b4           # the stage model's task STG_MDL
+LIGHT_LISTS = 0x39bb70 + SH      # the light list object: its channels' first nodes
+LIGHT_CHANNELS = 3               # the background, P1, P2
+MAX_LIGHTS, MAX_MOVERS = 64, 32
+L_KIND, L_OWNER, L_FADER = 0x35, 0xc, 0x18   # a light object's kind, its fader's type and task (FUN_00144228)
 VTABLES = {0x4b3dc8 + SH: 'Game', 0x4b3a08 + SH: 'Motion', 0x4b35e8: 'Stare'}   # B03 sub-camera classes
 
 
@@ -114,16 +136,139 @@ def sample(pine, last):
     return rec
 
 
-def record(pine, fight, timeout):
+def stage_tasks(pine):
+    """STG_MDL and the tasks under it, in the scheduler's order: [[address, parent, flags, state, vtable]]; [] without a stage."""
+    b = Batch()
+    b.add('mgr', TASK_MANAGER, 4)
+    b.add('stage', STAGE_MODEL, 4)
+    r = b.run(pine)
+    mgr, stage = u32(r['mgr']), u32(r['stage'])
+    if not _ptr(mgr) or not _ptr(stage):
+        return []
+    head = read(pine, mgr, M_POOL + 4)
+    pool = u32(head, M_POOL)
+    b = Batch()
+    for i in range(POOL_NODES):
+        b.add(('n', i), pool + POOL_STEP * i, 0x10)
+        b.add(('v', i), pool + POOL_STEP * i + TASK_VTABLE, 4)
+    r = b.run(pine)
+    out, under, node = [], {stage}, u32(head, M_HEAD)
+    for _ in range(POOL_NODES):
+        i, off = divmod(node - pool, POOL_STEP)
+        if off or not 0 <= i < POOL_NODES:
+            break
+        n = r[('n', i)]
+        parent = u32(n, T_PARENT)
+        if node == stage or parent in under:
+            under.add(node)
+            out.append([node, parent, struct.unpack_from('<H', n, T_FLAGS)[0], n[T_STATE], u32(r[('v', i)])])
+        node = u32(n, T_NEXT)
+    return out
+
+
+def channel_lights(pine):
+    """The light objects of the channels 0 .. 2 in their lists' order: [[[address, kind, fader type, fader task]] per channel]."""
+    lists = u32(read(pine, LIGHT_LISTS, 4))
+    if not _ptr(lists):
+        return []
+    heads = read(pine, lists, 4 * LIGHT_CHANNELS)
+    out = []
+    for ch in range(LIGHT_CHANNELS):
+        node, items = u32(heads, 4 * ch), []
+        while _ptr(node) and len(items) < MAX_LIGHTS:
+            nb = read(pine, node, NODE_SIZE)
+            light = u32(nb, NODE_LIGHT)
+            if _ptr(light):
+                lb = read(pine, light, LIGHT_SIZE)
+                items.append([light, lb[L_KIND], lb[L_OWNER], u32(lb, L_FADER)])
+            node = u32(nb, NODE_NEXT)
+        out.append(items)
+    return out
+
+
+def wind_root(pine):
+    """[the wind root's scale, [[address, vtable] of its emitters]], or None without a root."""
+    root = u32(read(pine, WIND['B03']['root'], 4))
+    if not _ptr(root):
+        return None
+    raw = read(pine, root, R_SCALE + 4)
+    node, items = u32(raw, R_LIST), []
+    while _ptr(node) and len(items) < MAX_EMITTERS:
+        e = read(pine, node, max(E_NEXT, E_VTABLE) + 4)
+        items.append([node, u32(e, E_VTABLE)])
+        node = u32(e, E_NEXT)
+    return [struct.unpack_from('<f', raw, R_SCALE)[0], items]
+
+
+def tick_over(pine):
+    """Whether the game waits for its next frame: nothing of the scene moves."""
+    b = Batch()
+    tick_words(b, SH)
+    return tick_done(b.run(pine))
+
+
+def tick_end(pine):
+    """Waits for the end of the tick that runs; its VSync count, which the next tick's first step counts on (FUN_0012fd70) before the
+    VSync itself comes.  The end: the idle wait has stored the count, or (a tick with no time left) the frame state goes below 0
+    while the count is still the one it ran at.  Regression: the state alone took the next tick's start for the wait, and the
+    wind root was read between its two new emitters (load_tasks0074.json)."""
+    ran = None
+    while True:
+        b = Batch()
+        tick_words(b, SH)
+        r = b.run(pine)
+        state, vsync, idle = (r[('tick', a)] for a in TICK_WORDS)
+        if struct.unpack_from('<b', state, 1)[0] >= 0:
+            ran = vsync
+        if idle == vsync or ran == vsync and struct.unpack_from('<b', state, 1)[0] < 0:
+            return vsync
+
+
+def scene_sample(pine):
+    """One record between two ticks with the stage's tasks, the lights and the wind root, which the next tick moves first."""
+    count = tick_end(pine)
+    wind = wind_root(pine)
+    calm = read(pine, TICK_WORDS[1] + SH, 4) == count
+    s = sample(pine, None)
+    s.update(tasks=stage_tasks(pine), lights=channel_lights(pine), wind=wind, wind_whole=calm, movers=stage_movers(pine))
+    s['whole'] = tick_over(pine)
+    s['frame2'] = u32(read(pine, FRAMES, 4))
+    s['whole'] = s['whole'] and s['frame2'] == s['frame']
+    return s
+
+
+def stage_movers(pine):
+    """[[t, segment, the target's place x, y, z]] of the registered kind-3 movers (FUN_00162608's table: docs/formats/stage-geometry.md
+    3.1 "Kind-3 movers"): entry {record, path, previous path, u16 segment, u16 loops, f32 t, ..}, record +0xc the target matrix."""
+    count = u32(read(pine, STAGE['B03']['movers_n'], 4))
+    if not 0 < count <= MAX_MOVERS:
+        return []
+    table = read(pine, STAGE['B03']['movers'], MOVER_ENTRY * count)
+    out = []
+    for i in range(count):
+        e = MOVER_ENTRY * i
+        rec = u32(table, e)
+        if not _ptr(rec):
+            continue
+        target = u32(read(pine, rec + 0xc, 4))
+        place = struct.unpack('<3f', read(pine, target + 0x30, 12)) if _ptr(target) else (0.0, 0.0, 0.0)
+        out.append([struct.unpack_from('<f', table, e + 0x10)[0], struct.unpack_from('<H', table, e + 0xc)[0], *place])
+    return out
+
+
+def record(pine, fight, timeout, tasks=False):
     """Every frame from the battle load (profile 2) until the fight phase 2's time passes `fight`.  `load` of a frame: the load's
-    counter, its task's state word and kind, the stage's ready count (docs/03 2.4.1 "The battle load")."""
+    counter, its task's state word and kind, the stage's ready count (docs/03 2.4.1 "The battle load").  With `tasks` the stage's
+    tasks, the lights and the wind root too."""
     out, last, seen_load, t0 = [], None, False, time.time()
     while time.time() - t0 < timeout:
         s = sample(pine, last)
         if s is None:
             continue
-        last = s['frame']
         seen_load = seen_load or s['profile'] == 2
+        if seen_load and tasks:
+            s = scene_sample(pine)
+        last = s['frame']
         if seen_load:
             out.append(s)
         if seen_load and s['phase'] == 2 and s['time'] > fight:
@@ -215,6 +360,8 @@ def main(argv):
     c.add_argument('--fight', type=int, default=90, help='fight-phase frames to keep')
     c.add_argument('--timeout', type=float, default=240.0)
     c.add_argument('--attract', action='store_true', help='the next attract bout, no pad')
+    c.add_argument('--force', type=int, help='with --attract: the next attract bout on this stage id')
+    c.add_argument('--tasks', action='store_true', help='also the stage\'s tasks, the lights and the wind root of each frame')
     m = sub.add_parser('summary')
     m.add_argument('file')
     a = ap.parse_args(argv[1:])
@@ -229,7 +376,9 @@ def main(argv):
         return 1
     if not a.attract:
         Driver(p).standard(a.boot)
-    out = record(p, a.fight, a.timeout)
+    elif a.force is not None:
+        log.info('attract bout: stage %d -> %d', force_stage(p, 'B03', a.force, a.timeout), a.force)
+    out = record(p, a.fight, a.timeout, a.tasks)
     p.close()
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     with open(a.out, 'w') as f:

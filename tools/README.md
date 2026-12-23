@@ -132,11 +132,12 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     SC3_MOTION_CAPTURE on test_motion_vm.gd, the viewer assets of
 #                                                     `make import`; 08 section 5.1, phase 6)
 #   ... --ai --world --exact --out work/captures/ai_exact4.sc3cap   (right after the emulator: a stub on the AI's call copies the random
-#                                                     generators' states and the vsync counter at each side's step, the last 16
-#                                                     ticks of them: `rng1` / `rng2` of a frame, `lost` for ticks no read settled in;
+#                                                     generators' states and the vsync counter at each side's step, the last 32
+#                                                     ticks of them: `rng1` / `rng2` of a frame, `lost` for ticks no read settled in,
+#                                                     with both pads `pad1` / `pad2` of a stub on the pad's read;
 #                                                     from them test_ai_vm.gd needs no other draw, and SC3_FREE_AI=1 equals the
-#                                                     game to the bouts' ends: `ai_exact4` sets 4 / 9 / 13, `ai_exact3` (--training)
-#                                                     1 / 2 / 3 / 5, `ai_exact2` (--standard) 3; 07 sections 1.7, 1.10; SC3_TRAINING_CAPTURE=
+#                                                     game to the bouts' ends: `ai_exact4` sets 4 / 9 / 13, `ai_exact6` (--training)
+#                                                     0 .. 5, `ai_exact3` 1 / 2 / 3 / 5, `ai_exact2` (--standard) 3; 07 sections 1.7, 1.10; SC3_TRAINING_CAPTURE=
 #                                                     ai_exact3 on test_training.gd: RANDOM GUARD's class, 07 section 1.14)
 #   --ai captures also hold each fighter's battle statistics +0x46c8 .. +0x4e9b: SC3_STATS_CAPTURE on
 #       remake/tests/test_battle_stats.gd, 06 section 12
@@ -241,12 +242,13 @@ the `.sc3cap` ones are unpacked first, `tools/capture_pack.py unpack`).
 | `light_attract7` .. `9` (the later attract stages, the strong hit's light) | `light_attract6` (the first attract bout) |
 | `legend_screens1`, `legend_karma1`, `credit_standard2`, `intro_standard1`, `select_random1` | the same names with the other number on disk; `select_versus2` |
 | `xfade_attract3` / `5`, `camera_attract1`, `camera_director1` / `2` | `xfade_attract1`, `camera_bout2`, `camera_director3` / `4` |
-
 | `replay_live3` | `camera_replay1` (`camera_capture.py replay`; `SC3_REPLAY_CAPTURE` on `test_camera_director.gd`) |
 | `load_standard1`, `load_attract1`, `load_wait1` | `intro_standard3`, `intro_attract1` (`intro_capture.py capture`, `--attract`; `SC3_LOAD_CAPTURE` on `test_battle_load.gd`, comma-separated) |
+| `load_probe0324` / `0344`, `mover_load0074` / `stream_load0074` | `load_tasks0324`, `load_tasks0344`, `load_tasks0074` (`intro_capture.py capture --attract --force 18` / `19` / `4 --tasks`; `SC3_LOAD_TASKS` on `test_intro_capture.py`, `SC3_LOAD_CAPTURE` on `test_battle_load.gd` and, 0074's mover, `test_stage_clock.gd`) |
 
-Without a replacement: `load_probe*` (the tasks alive in a battle load, read live once) and the console's `console_*`, which need the
-console game's disc, patched (`console_capture.py patch`).
+Read by no check: single live probes and pictures whose result the docs state and a test holds as numbers (`vs_load1`, `vs_tasks1`,
+`vs_shots1`, `vs_states1`, `credit_attract3`, `credit_shots2` / `3`, `xfade_pictures3` / `4`, `stage_tex_95`; `swing_p1`, the other side of
+`swing_p2`).  Without a replacement: the console's `console_*`, which need the console game's disc, patched (`console_capture.py patch`).
 
 ## Index
 

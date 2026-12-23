@@ -129,6 +129,7 @@ var far := Vector3.ZERO                 # +0x100: this frame's wind at the defau
 var gusts: Array = []                   # Gust, oldest first
 var blasts: Array = []                  # Blast, oldest first
 var rng: GameRng
+var queued := []                        # the record's commands of `queue`: [extras, special, mode], [] none
 
 
 ## extras: the stage glb's `sc3_wind` ({dir, strength, period}) or {} for none.  special: the override of FUN_001f09e0 when
@@ -155,7 +156,8 @@ static func new_root(seed_value := 0) -> StageWind:
 ## commands for its next update, FUN_001f0148 (+0x50 = 0, every child task killed: the Para, the Ring, the gusts and blasts)
 ## and FUN_001f03f8 (once the list is empty: a WindPara of the record, +0xe0 = -1 < 1, and a WindRing).  The scale (+0x54), the
 ## switch and the generators stay.  The new emitters' outputs start at 0, so the update after the record sums nothing either
-## way.  `special` / `mode`: as `_init`.  [C code, A10 0x1f05c0 / 0x1f0148 / 0x1f03f8]
+## way: a view's stage calls this at once, a bout's load goes through `queue`.  `special` / `mode`: as `_init`.
+## [C code, A10 0x1f05c0 / 0x1f0148 / 0x1f03f8]
 func rebuild(extras: Dictionary, special := false, mode := -1) -> void:
 	gusts.clear()
 	blasts.clear()
@@ -171,6 +173,22 @@ func rebuild(extras: Dictionary, special := false, mode := -1) -> void:
 		para = make_para(compressed(strength, mode), a.x, a.y, period, special, rng)
 	var az := para.az0 if para else rng.pm_float()
 	ring = make_ring(RING_STRENGTH, RING_EL, az * (rng.taus_float() - 0.5) * 0.049999997, rng)
+
+
+## A record in a running battle load: its commands wait in the root's queue (B03 0x1ef700: +0x58, +0xd8, +0xdc) for the root's next
+## update (`flush`, B03 0x1ef750), the frame after the stage load's; the emitters of the scene before blow through the load's own
+## frame [C code; C capture `load_tasks0074.json` / `load_tasks0324.json` / `load_tasks0344.json`: the stage at step 165, its
+## emitters at 166].
+func queue(extras: Dictionary, special := false, mode := -1) -> void:
+	queued = [extras, special, mode]
+
+
+## The queued record's commands, at the start of the root's update.
+func flush() -> void:
+	if not queued.is_empty():
+		var q := queued
+		queued = []
+		rebuild(q[0], q[1], q[2])
 
 
 ## The host's generator from now on (the game's one state of each generator: the bout's or the flow's).
@@ -274,6 +292,7 @@ static func direction(el: float, az: float) -> Vector3:
 ## `level` (DAT_00425d98[side], 0..3, the previous frame's value; 0 while no collision table is loaded: FUN_001bca48 returns DAT_00425b59).  The root sums the emitters' outputs before their own updates run
 ## (children follow their parent in the task list, sc3_task_create).  Both fighters': `fighters_step`.
 func step(pos := FAR_POINT, level := 0) -> Vector3:
+	flush()
 	var w := sample(pos, level)
 	far = sample(FAR_POINT)
 	if para:
@@ -291,6 +310,7 @@ func step(pos := FAR_POINT, level := 0) -> Vector3:
 
 ## The root's frame for both fighters: the wind at each point of `at` with that side's ring-edge level, then the step.
 func fighters_step(at: Array, levels: Array) -> Array[Vector3]:
+	flush()
 	var out: Array[Vector3] = [sample(at[0], levels[0]), sample(at[1], levels[1])]
 	step()
 	return out

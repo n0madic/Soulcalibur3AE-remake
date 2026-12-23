@@ -994,8 +994,8 @@ turns).
   fighter loop's pointer starts at `DAT_0041b30c` and steps before its first fighter, so the fighters are `DAT_0041b310[0, 1]`:
   the select's previews too (`../04-content-tables.md` 2.2.2 "The previews' 2ND task").  The remake keeps the arcade's root in
   `GameFlow.wind_root` (`StageWind.new_root`, `rebuild`; the views' `StageRun` share it, `SelectView3D` sets
-  `StageWind.SCALE_SELECT`; a flow bout blows it as the scene before left it until its stage load's case 3 rebuilds it from the
-  stage's record, `BoutViewer._wind_in`, and writes its scale from the VS set-up on, `stage-geometry.md` 3.1 "The stage's clocks
+  `StageWind.SCALE_SELECT`; a flow bout blows it as the scene before left it until the commands its stage load's case 3 queues
+  rebuild it from the stage's record a frame later, `BoutViewer._wind_in`, `StageWind.queue`, and writes its scale from the VS set-up on, `stage-geometry.md` 3.1 "The stage's clocks
   in a battle load" [C live 2026-12-11]).
   The emitters are child tasks of the root and
   `sc3_task_create` links a child after its parent, so the root sums the outputs of the previous frame before the emitters

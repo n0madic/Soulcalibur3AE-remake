@@ -108,7 +108,7 @@ The **per-player data blocks** are 0x1e180 bytes at `0x3dd980` and `0x3fbb00` (p
 `0x1ef8000`. From there to the main stack's bottom (`0x1fbff00`) the RAM is zero in all three states except a few pages
 (`0x1f3a000`, `0x1f3e000-0x1f50000`, `0x1f5c000`, `0x1f64000`, `0x1f8e000`); the largest zero run is `0x1ef8000-0x1f3a000` (264 KiB).
 That run is not free in every flow: a Standard and a training session with a capture hook at `0x1f05000` died on its overwritten
-code (2026-12-23) [C live; the writer is not known]. The hooks (`tools/pad_script.py`) use `0xd0000..0xf6000`, below the game's image at
+code (2026-12-23) [C live; the writer is not known]. The hooks (`tools/pad_script.py`) use `0xb0000..0xf6000`, below the game's image at
 `0x100000`: `0xac000..0x100000` is zero in the 61 save states checked, and attract, Standard and training sessions ran with the hook
 there [C live]. PCSX2x6 saves 128 MiB
 of EE RAM; above 32 MiB it is zero except the last page (`0x7fff000`, GIF-like packets), so the game does not use it, but
@@ -599,8 +599,8 @@ with phase 6 [C code; ported, `05` 5.1].  **The port** (`BattleLoad._vs_setup` /
 = `FUN_001e3818`, `RoundFlow.match_reset` / `restart_fighter`, `ThrowCamera.vs_start`; the viewer's `BattleLoadView.vs_scene`: the fighters
 alone on their render layer before the picture on a quad behind them, the stage, its filter and haze hidden, the VS light table of
 `screens.glb` (`extras.sc3_lights`) from the set-up to the stage load (`BattleLoad.stage_in`, `BoutViewer._stage_in`: the stage's
-table, its meteors and LgtLight made then), the stage's table again at the end [C live 2026-12-11, PINE every vsync of two attract
-loads, `load_probe0344.json` / `load_probe0324.json`: the fighters' channels hold the VS table (channel 1 / 2: AMBIENT, CONSTANT,
+table, its meteors and LgtLight made then), the stage's table again at the end [C capture 2026-12-23, two attract
+loads frame by frame, `load_tasks0344.json` / `load_tasks0324.json`: the fighters' channels hold the VS table (channel 1 / 2: AMBIENT, CONSTANT,
 two directional and four spots, A-SPEC; no light of type 1) from the set-up until the case-3 frame, when the lists are reset and
 filled with the stage's, which they keep to the load's end and into the fight]; `LoadScreen` draws only the bars outside the 4:3 frame and NOW
 LOADING; 2026-11-24) [C on `test_battle_load.gd` / `test_throw_camera.gd`; the VS poses with `select_motions.glb`].  Not ported:

@@ -377,6 +377,17 @@ class Capture(unittest.TestCase):
         self.assertEqual([t for t, v in got.items() if 'rng2' in v], [str(last - 1)])
         self.assertEqual(M.unpack(got[str(last - 1)]['rng2']), words)
         self.assertEqual(M.lost_snapshots(p, last - 1, last), {})
+
+    def test_the_pads_of_the_ticks_no_read_settled_in(self):
+        """Regression: a player's press in a lost tick was guessed; the AI's step, which keeps the generators, does not run while its
+        fighter lies on the floor (`ai_exact6` sets 3 and 4)."""
+        p = FakePine()
+        words = struct.pack('<4I', 0x400, 0x400, 0, 0x200)
+        for t in (7, 8):
+            p.put(P.pads_at(0, t), struct.pack('<I', t - 1) + words + struct.pack('<I', t - 1))
+        p.put(P.pads_at(1, 8), struct.pack('<I', 6) + words + struct.pack('<I', 7))       # read while it was written
+        self.assertEqual(M.lost_snapshots(p, 6, 9), {'7': {'pad1': words.hex()}, '8': {'pad1': words.hex()}})
+        p = FakePine()
         self.assertEqual(M.lost_snapshots(p, 300, 2), {})                      # the counter started over
 
     def test_without_ai_nothing_changes(self):
@@ -475,6 +486,49 @@ class Settle(unittest.TestCase):
         b.add('c', P1 + M.F_COUNTER, 4)
         self.assertIsNone(M.settle(p, b, 0))
         self.assertIsNone(M.settle(FakePine(), b, 1))      # the counter is not the frame's any more
+
+
+class StartingPine(FakePine):
+    """The next tick starts when a read reaches `addr`: the VSync counter goes on, the frame state is 0, the fighters' counters still
+    stand (they move in the middle of the tick)."""
+
+    def __init__(self, addr):
+        super().__init__()
+        self.addr = addr
+
+    def call(self, payload):
+        out = bytearray()
+        for i in range(0, len(payload), 5):
+            a = struct.unpack_from('<I', payload, i + 1)[0]
+            out += super().call(payload[i:i + 5])
+            if a == self.addr & ~7:
+                tick_state(self, 0, 8, 7)
+        return bytes(out)
+
+
+class IdleRead(unittest.TestCase):
+    """Regression: what is read once behind the settled blocks (the matrix arrays, the body spheres) was kept when the next tick had
+    begun, as long as the fighters' counters had not moved."""
+    SPHERE = 0xd00000
+
+    def test_a_tick_that_began_during_the_read_drops_it(self):
+        b = M.Batch()
+        b.add('w', self.SPHERE, 4)
+        self.assertIsNone(M.idle_read(StartingPine(self.SPHERE), b, P1, 0, SHIFT))
+        b = M.Batch()
+        b.add('w', self.SPHERE, 4)
+        self.assertIsNotNone(M.idle_read(FakePine(), b, P1, 0, SHIFT))
+        self.assertIsNone(M.idle_read(FakePine(), b, P1, 1, SHIFT))
+
+    def test_the_body_spheres_of_the_next_tick_are_none(self):
+        bout = [{'shapes': {'0x%x' % M.LISTS[0]: [[self.SPHERE, '']], '0x%x' % M.LISTS[1]: []}}] * 2
+        self.assertIsNone(M.shape_state(StartingPine(self.SPHERE + M.SHAPE_CENTRES), bout, P1, 0, SHIFT))
+        self.assertEqual(M.shape_state(FakePine(), bout, P1, 0, SHIFT), (['', ''], ['00' * 0x20] * 2))
+
+    def test_the_matrix_arrays_of_the_next_tick_drop_the_frame(self):
+        cap = M.capture(StartingPine(P1 + M.VOLATILE[0]), 'B03', 1, 0.3, {}, world=True)
+        self.assertEqual(cap['frames'], [])
+        self.assertGreater(cap['unstable'], 0)
 
 
 class ChangingPine(FakePine):

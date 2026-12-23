@@ -54,6 +54,8 @@ func _run() -> void:
 			await _process_frame(at)
 		if FileAccess.file_exists(STAGE_MOVER):
 			await _mover_clock()
+			for path in OS.get_environment("SC3_LOAD_CAPTURE").split(",", false):
+				await _mover_capture(path)
 		else:
 			print("mover check skipped (run make import)")
 		await _wind_root()
@@ -209,6 +211,37 @@ func _mover_clock() -> void:
 	await process_frame
 
 
+## SC3_LOAD_CAPTURE's load on 0074 (load_tasks0074.json): the mover's t and target place on every captured frame from the stage
+## load's on, by the updates it has had: t = (k + 2) / 240 after the k-th.
+func _mover_capture(path: String) -> void:
+	var game := {}
+	for fr in JSON.parse_string(FileAccess.get_file_as_string(path)):
+		if fr.has("movers") and fr.movers.size() == 1 and int(fr.movers[0][1]) == 0:
+			game[roundi(float(fr.movers[0][0]) * 240.0) - 2] = fr.movers[0]
+	if game.is_empty():
+		return
+	var w := _viewer(STAGE_MOVER)
+	var n := 0
+	while w.bout.round.load and not w.bout.round.load.stage_in() and n < LOAD_FRAMES:
+		_frame(w)
+		n += 1
+	var off := []
+	for k in int(game.keys().max()) + 1:
+		if k > 0:
+			_frame(w)
+		if not game.has(k) or w.stage_anim.movers.is_empty():
+			continue
+		var mv: Dictionary = w.stage_anim.movers[0]
+		var pos: Vector3 = (w.stage_anim.mem.get(int(mv.target), Transform3D.IDENTITY) as Transform3D).origin
+		if StageAnim.f32(float(game[k][0])) != float(mv.t) or pos != Vector3(game[k][2], game[k][3], game[k][4]):
+			off.append([k, mv.t, pos, game[k]])
+	print("%s: the mover on %d frames, off %d %s" % [path.get_file(), game.size(), off.size(), off.slice(0, 3)])
+	check(w.stage_anim.movers.size() == 1 and game.size() > 100 and off.is_empty(), "%s: 0074's mover equals the game's" % path.get_file())
+	check(await BoutHarness.drain_sounds(self, w), "%s: the bout's sounds let go" % path.get_file())
+	w.queue_free()
+	await process_frame
+
+
 func _check_mover(w: BoutViewer, i: int, at: String) -> void:
 	var mv: Dictionary = w.stage_anim.movers[0]
 	var pos: Vector3 = (w.stage_anim.mem.get(int(mv.target), Transform3D.IDENTITY) as Transform3D).origin
@@ -247,10 +280,11 @@ func _intro_eyes(stage: String) -> void:
 
 ## The arcade's one wind root through a flow bout's load: the bout blows the root the scene before left (its emitters and its
 ## scale) until its VS set-up writes the scale 0.2 and its stage load's case 3 runs the stage's type-5 record (FUN_001f09e0: the
-## emitters killed, the record's WindPara and a WindRing made); the load's end writes 1 [C code, B03 0x1a7e70 / 0x1f04f8 /
-## 0x1eff10; docs/formats/model.md 5.6 "One root for the whole game"].
-## Regression: a flow bout built a root of its own from the record at its set-up, 165 frames ahead of the game's, and the next
-## scenes saw the select's or the title's emitters instead of the bout's.
+## emitters killed, the record's WindPara and a WindRing made, all in the root's next update, StageWind.queue); the load's end
+## writes 1 [C code, B03 0x1a7e70 / 0x1f04f8 / 0x1eff10 / 0x1ef750; docs/formats/model.md 5.6 "One root for the whole game"].
+## Regression: the record rebuilt the root in the stage load's own frame, one before the game's; and a flow bout built a root of
+## its own from the record at its set-up, 165 frames ahead of the game's, and the next scenes saw the select's or the title's
+## emitters instead of the bout's.
 func _wind_root() -> void:
 	var gf := GameFlow.new()
 	GameFlow.current = gf
@@ -271,10 +305,13 @@ func _wind_root() -> void:
 			kept = kept and gf.wind_root.para == before
 			scale_ok = scale_ok and gf.wind_root.scale == (BattleLoad.VS_WIND if r.load.posed else StageWind.SCALE_NEW)
 	check(kept, "the root keeps the scene before's emitters to the stage load")
+	check(r.load and r.load.stage_in() and gf.wind_root.para == before, "and through the stage load's own frame %d" % n)
+	_frame(w)
+	n += 1
 	check(scale_ok, "the scene before's scale to the VS set-up, then 0.2")
 	var want := StageWind.compressed(float(w.wind_record.get("strength", 0.0)), w.game_mode)
 	check(gf.wind_root.para != before and gf.wind_root.para != null and gf.wind_root.para.strength == want
-			and gf.wind_root.ring != null, "the stage load's frame %d: the stage's record rebuilt the root" % n)
+			and gf.wind_root.ring != null, "the frame after, %d: the stage's record rebuilt the root" % n)
 	while r.loading() and n < LOAD_FRAMES:
 		_frame(w)
 		n += 1

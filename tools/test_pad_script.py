@@ -52,10 +52,14 @@ class Machine:
                     r[rd] = (r[rs] + r[rt]) & 0xffffffff
                 elif fn == 0x2b:
                     r[rd] = int(r[rs] < r[rt])
+                elif fn == 0x08:
+                    target = r[rs]
                 else:
                     raise AssertionError('special %#x' % fn)
             elif op in (2, 3):
                 target = (pc + 4) & 0xf0000000 | (w & 0x3ffffff) << 2
+                if op == 3:
+                    r[31] = pc + 8
             elif op in (4, 5):
                 if (r[rs] == r[rt]) == (op == 4):
                     target = pc + 4 + (simm << 2)
@@ -223,6 +227,48 @@ class Snapshot(unittest.TestCase):
         self.assertEqual(spots[-1] + P.SNAP_SIZE, B['region'] + P.REGION_SIZE)
 
 
+class Pads(unittest.TestCase):
+    """The second stub: the pad words sc3_fighter_read_pad leaves, kept in every tick."""
+    COUNTER, SP, BACK = 0x123f, 0x1fbf000, 0x1d77f0
+    WORDS = struct.pack('<4I', 0x400, 0x200, 0x10, 0x40)
+
+    def run_stub(self, slot):
+        mem = memory(scenario(), slot=slot)
+        mem.update({FIGHTER + P.F_COUNTER + i: c for i, c in enumerate(struct.pack('<I', self.COUNTER))})
+        m = Machine(mem)
+        m.r[P.REGS['a0']], m.r[P.REGS['a1']], m.r[P.REGS['ra']], m.r[P.REGS['sp']] = FIGHTER, 0, self.BACK, self.SP
+        self.assertEqual(m.run(B['region'] + P.PAD_STUB, (B['read_pad'],)), B['read_pad'])
+        self.assertEqual((m.r[P.REGS['a0']], m.r[P.REGS['a1']]), (FIGHTER, 0))
+        self.assertEqual(m.r[P.REGS['sp']] % 16, 0)
+        m.mem.update({FIGHTER + P.F_HOLD + i: c for i, c in enumerate(self.WORDS)})    # what the call does, and its temporaries
+        for n in ('a0', 'a1', 't0', 't1', 't2', 't3'):
+            m.r[P.REGS[n]] = 0xdead
+        self.assertEqual(m.run(m.r[P.REGS['ra']], (self.BACK,)), self.BACK)
+        self.assertEqual(m.r[P.REGS['sp']], self.SP)
+        return m.mem
+
+    def test_each_slots_words_of_the_tick(self):
+        for slot in (0, 1):
+            mem, tick = self.run_stub(slot), self.COUNTER + 1
+            block = lambda t: bytes(mem.get(P.pads_at(slot, t) + i, 0) for i in range(P.PAD_SIZE))  # noqa: E731, B023
+            self.assertEqual(P.pad_record(block(tick), tick), self.WORDS)
+            self.assertIsNone(P.pad_record(block(tick + P.SNAP_RING), tick + P.SNAP_RING))
+            self.assertIsNone(P.pad_record(block(tick - 1), tick - 1))
+
+    def test_the_records_and_the_stub_keep_to_their_places(self):
+        spots = sorted(P.pads_at(k, n) for k in (0, 1) for n in range(P.SNAP_RING))
+        self.assertEqual(spots[0], B['region'] + P.TABLES + 2 * P.TABLE_SIZE)
+        self.assertEqual(len(set(spots)), 2 * P.SNAP_RING)
+        self.assertLessEqual(spots[-1] + P.PAD_SIZE, B['region'] + P.STUB)
+        self.assertLessEqual(P.STUB + 4 * len(P.stub_words()), P.PAD_STUB)
+        self.assertLessEqual(P.PAD_STUB + 4 * len(P.assemble(P.pad_source(), 0)[0]), P.SNAPS)
+        self.assertLessEqual(4 + 4 * P.PAD_WORDS + 4, P.PAD_SIZE)
+
+    def test_the_calls_are_the_images(self):
+        """Words of the B03 image: the wrapper's call of the dispatcher and the first task's of sc3_fighter_read_pad."""
+        self.assertEqual([(at, word) for at, word, _ in P.calls()], [(0x237a30, 0x0c08de92), (0x1d77e8, 0x0c076018)])
+
+
 class Scenarios(unittest.TestCase):
     def test_pad_words(self):
         cases = {'5': 0, '': 0, '6A': 0x0600, '2B+K': 0x1120, '7': 0x2800, 'G': 0x0040, 'a+b': 0x0300, 'AI': P.AI_PAD,
@@ -373,7 +419,8 @@ class Scenarios(unittest.TestCase):
         sc = scenario(['2 6A'], ['1 G'])
         img = P.image(sc)
         self.assertEqual(len(img), P.REGION_SIZE)
-        self.assertLessEqual(B['region'] + P.REGION_SIZE, 0x1f3a000)      # the free block (docs/03 1.5)
+        self.assertGreaterEqual(B['region'], 0xac000)                     # the free block (docs/03 1.5)
+        self.assertLessEqual(B['region'] + P.REGION_SIZE, 0x100000)
         self.assertEqual(img[:4], P.MAGIC)
         self.assertEqual(struct.unpack_from('<4I', img, P.SLOT_HEAD), (2, 0, 0, B['region'] + P.TABLES))
         self.assertEqual(struct.unpack_from('<4I', img, P.SLOT_HEAD + P.SLOT_SIZE), (1, 0, 0, B['region'] + P.TABLES + P.TABLE_SIZE))
