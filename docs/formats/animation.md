@@ -328,7 +328,8 @@ last stored frame to the first). Fades come from two sources, both motion-script
   weight (`PoseBlend.run`); the weapon slots are placed before it (2.3).
 
 **The root slot (1)** [C code; C on the captures]: its channel (type 0x13, FUN_001c39c8) gives a translation and a yaw. The yaw goes
-to the layer's `+0x9c` (DAT_00426aa0; stored for every layer with a slot mask, also one whose clip has no root slot, which keeps the global as it was; `MotionVM.pose_yaw` since 2026-11-01, command 13 FACE(-1) reads it, `motion-commands.md`): root motion (FUN_001df050) moves it, and the translation's ground travel, into the fighter's
+to the layer's `+0x9c` (DAT_00426aa0 as this layer's own sampling left it, **before** the blend with the layers under it [corrected 2026-12-23: the port kept the blended yaw, and a
+fighter thrown down turned on the ground while the throw's clip faded, `motion_pads4.json` set 3]; stored for every layer with a slot mask, also one whose clip has no root slot, which keeps the global as it was; `MotionVM.pose_yaw` since 2026-11-01, command 13 FACE(-1) reads it, `motion-commands.md`): root motion (FUN_001df050) moves it, and the translation's ground travel, into the fighter's
 facing and position; that translation is turned by `yaw(base + layer +0x98)` before (FUN_001c39c8). The root's own rotation is `yaw(layer +0x94 + base)`, base = the clip header's `+0x10 & 0xf000` / 65536 (half
 a turn on the throws' victim clips); the evaluator multiplies it into the root's two children, slots 2 (`mune1`) and 14 (`koshi`),
 before the layer is blended, and resets the root to no rotation. **The pose root yaw** [C code; C on a PINE trace of 8000 fighter

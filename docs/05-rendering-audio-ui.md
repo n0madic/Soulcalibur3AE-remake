@@ -569,7 +569,7 @@ the slots, cameras and fighters read twice, a frame kept only when nothing chang
 their own frame's update: the next pair then holds two updates, the first of them on the first sample's fighters
 (`test_camera_director.gd` `STEPS`), and mixed reads. The viewer's `--camera=bout` runs the bout's cameras as mode 4 sets them (`ThrowCamera.setup_bout`, the MotionCamera at
 weight 0)
-through the blend, the VM's command 47 starts the throw camera, the fighter's camera sets come from `extras.sc3_kh11.cameras`
+through the blend, the VM's command 47 of either fighter starts the throw camera (P1's task first; P1's alone until 2026-12-23), each fighter's camera sets come from `extras.sc3_kh11.cameras`
 and the MotionCamera's eye keeps above the stage floor under it (FUN_0022acb0: FUN_001c28d8 in mode 1, ring-out skipped and water
 taken, at least 0, on the stage's collision table, `ThrowCamera.GROUND_MODE`; `stage-geometry.md` 6); the VM ticks the
 frame counter DAT_00399590 the track advances by (`docs/samples/remake/viewer_0008_stage0102_throw_camera_0xd1_frames_24_60.png`:
@@ -622,7 +622,7 @@ The calls (B03):
 | battle load FUN_001a7e70 (profile 2) | FUN_001a7d08 [A10 0x1a7cc8] with the jingle | the first frame while the fighters are hidden, else the counter's frame 0 (once, DAT_005231b8): if the brightness is <= 0, (0, 0, 0, 2, 0x1e), and FUN_001a5ff0 when FUN_001ead08. The load waits on FUN_001a60c8 before its counter runs |
 | battle load FUN_001a7e70 (profile 2) | (-1, -1, -1, 2, 0x3c) | the counter's frame 0: before FUN_001a7d08 when still pending, and again in the VS set-up after the director's mode 4. After FUN_001a7d08's fade the second does nothing (+0xe0 is still 0, the brightness 1) |
 | next battle FUN_001acce8 | FUN_001a6028(0x1e) | a won Standard battle, a resumed game |
-| phase 0xa, the reload FUN_001a9410 | (-1, -1, -1, 2, 0x1e) | at its end while the share is above 0. A load with the share at 0 runs the curtain FUN_001f1b20 instead |
+| phase 0xa, the reload FUN_001a9410 | (-1, -1, -1, 2, 0x1e) | only when FUN_001a9210 finds files to load, a fighter of the id 0x18 or 0x25 (Olcadan's new pick, `03` 2.4.1): at its end while the share is above 0. A load with the share at 0 runs the curtain FUN_001f1b20 instead |
 | phase 9 FUN_001ae680 | (0, 0, 0, 1, 0x1e) | its frame 0, then `sc3_scene_goto(0x10, 0x1e)` |
 | staff roll 0x1ffd18 | (-1, -1, -1, 2, 0x3c) | its start |
 | staff roll FUN_00200338 | (0, 0, 0, 1, DAT_00398f5f = 60) | Start; also its end in mode 0 (the console) |
@@ -981,7 +981,11 @@ type 0, layout 0** (the character select's windows) builds:
   `+0x1e4` B), the text (`+0x214`), the state (`+0x144`, `+0x8c`) and the drawn width (`+0x184`, `+0xdc`).
 * **the panel** WinFrP (`FUN_002d17f8`, vtable 0x4ba830): the colours `+0x50` (A) and `+0xc0` (B), `+0x60` the ALPHA, `+0xf0`
   a pulse clock from 600.  Style 3's colours default to (0, 0, 0, 0.6725) both (style 1's B: (0, 0, 0.5, 0.6725)).  Its open /
-  close (`FUN_002d0e40` / `FUN_002d0e90`) play SE 0xe / 0xf when `+0xa8` bit 0 is set (the block's `+0x84` = 2 leaves it off).
+  close (`FUN_002d0e40` / `FUN_002d0e90`) play SE 0xe / 0xf when `+0xa8` bit 0 is set (the block's `+0x84` = 1 or 3; the default 2 leaves it off) and
+  the animation kind is not 0.  An opening plays 0xe **twice in its first frame**: the frame's open reaches the panel, whose own state 0 opens it again.
+  The windows that set it [C code, 2026-12-23; ported: `GameWindow.panel_sound`, `take_sounds`]: Legend's summary hint (FUN_002be280), its result message
+  (FUN_002bf490), the change screen's question (FUN_002c3300) and help (FUN_002c3668); its info window (FUN_002c3710) is not reached, FUN_002b47b0 and
+  FUN_002b49b8 have no caller.
 * **the text** WinTex (`FUN_002d4f00`, vtable 0x4b9938): `+0xc4` the text, `+0xc0` its length, `+0xc2` its lines, `+0xc8` /
   `+0xcc` the scale, `+0xd4` the font, `+0xd5` the pitch, `+0xd6` / `+0xd7` the centring, `+0x80` the top margin (12), `+0x84`
   the line gap (4), `+0xa4` the fit flag, `+0xa0` the colour switch (0: 0xffe0e0e0, else 0xff1999ff).
@@ -1858,12 +1862,18 @@ which only the sound tables' init FUN_002790a8 writes, with 0 [C code]. FUN_0025
 (both sides), `FUN_0019f4e8` 0x10 (both sides), `FUN_0019f580` 5 (a refusal); `FUN_0019f400` (2) and `FUN_0019f478` (0x1f / 0x20)
 have no caller. The character and stage selects' sites are `04` 2.2.2 "The sounds" (ported); the wrappers' other callers
 (0x1945b8, 0x196318, 0x199f80, 0x19ea20, 0x1a2750, 0x293630, 0x2b4da8, 0x2b7a48, 0x2c0660, 0x2c3c68, 0x2c4540, 0x2c4a20, 0x2d7828,
-0x2fa430, 0x304c08, 0x305418, 0x305798) include the name entries, the mode select's cursor and Legend's screens above; not each
-was mapped to its screen [open]. 0x254108 / 0x2541f0 are the menu
+0x2fa430, 0x304c08, 0x305418, 0x305798) are mapped below. 0x254108 / 0x2541f0 are the menu
 system's opening (`FUN_00254108` from 0x1999d0 / 0x199bc0 and the select's unreached 0x2619c4, `FUN_002541f0` from 0x307f70 ..
-0x307fe8): entry 0xe. The remaining call sites (0x18cbe4 in the motion commands sc3_cmd_exec, n not a constant there,
-0x1fde50, 0x255480 .. 0x255758, 0x2719c8, 0x27a760, 0x2a4680, 0x2d0e40 .. 0x2d0ee0, 0x302300, 0x37c730) were not mapped to their
-screens [open].
+0x307fe8): entry 0xe.
+
+**Every call site of sub-bank 0** [C code, 2026-12-23; closes the open list]: heard in the arcade: entry 0, FUN_0019f310(0) from FUN_0019ea20 (a player's
+Start: join, challenge, continue; the mode select's commit; the other side in EVENT MODE); 7 / 0xa, FUN_0019f3a0 (the mode select's cursor, the
+training's CPU mode change, always 7); 0x1e, FUN_002719c8 from the I/O board's poll FUN_001542e0, once a coin while DAT_00457338 [B03] is set; the windows' 0xe /
+0xf (4.2: 0x2d0e40 .. 0x2d0ee0); the name entries, Legend's screens and the results (0x293630, 0x1a2750, 0x2b7a48, 0x2c0660 .. 0x2c4a20, 0x2fa430, above).
+Ported all (`GameFlow` START_SOUND and the coin, `Training.moves` -> `BoutSound.round_sounds`, `GameWindow.take_sounds`).  Never heard: 0x18cbe4 is the
+motion command 2002 (FUN_0027c310(0, id)), which no script calls; 0x1fde50, 0x1f6b40 / 0x1f6e30, 0x2d7828, 0x302300, 0x255480 .. 0x255758, 0x199f80,
+0x37c730, 0x2a4680, 0x304c08 / 0x305418 / 0x305798 and FUN_0019f5a0 / FUN_0019f5d8 are not reached; 0x1945b8 / 0x196318 belong to game mode 0x12.
+
 
 **The fighter's own bank** [C code, 2026-11-23; ported]: `FUN_0027d1b0(delay, fighter, entry)` is `FUN_00275860(0x45f678, 0, 6 + (fighter
 +0x22c0 & 1), entry, delay, 0, 0)`: a key-on of entry `entry` of bank 0's sub-bank 6 + the fighter's slot (CHAR chunk 2, the first

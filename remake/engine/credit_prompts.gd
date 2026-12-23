@@ -290,7 +290,7 @@ static func rule(f: GameFlow, s: int) -> Rule:
 
 ## bVar10 (the scenes 7 / 8 / 0xb of a player's battle): the round end, K.O. replay and match end once the result code is a loss
 ## (4, not in versus or Legend), a clear or later (5 .. 9, 0xb and on); phase 8 for the side that does not continue; the phases
-## 9, 0x13 and 0x19.  (Phase 0xa reads the phase after it, DAT_0041a0d0: the port's rounds never take phase 0xa.)
+## 9, 0x13 and 0x19.  (Phase 0xa reads the phase after it, DAT_0041a0d0: the port's is always phase 1, which does not wait.)
 static func _waits(f: GameFlow, s: int) -> bool:
 	if f.scene not in BATTLE_SCENES or f.kind != 0:
 		return false

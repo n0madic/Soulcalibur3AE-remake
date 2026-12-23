@@ -63,6 +63,7 @@ var round: RoundFlow                      # the battle phases: clock, round end,
 var director: AttractDirector             # the attract demo's life rules (docs/09 9.1); idle unless DAT_00419d1c is 1 .. 2
 var _poses: Array = []                   # the pose callables of this tick's step (`_step_fighters`)
 var _ready_test: HitResolve = null       # `_fighter_ready`'s before the world exists
+var on_attack := Callable()              # (fighter, attack record): an active window opens, its gust (FUN_001e8190)
 var on_event := Callable()               # (id, args) -> void: the commands of an a3 scene's script (fighter 0; EndingScene.command)
 var pack_map := {}                        # pack address -> [side, 0 own / 1 common] for a bout over a loaded state
 var floors: StagePush = null              # a stage push already set up (a loaded state's), else made from stage_table
@@ -149,6 +150,8 @@ func _callables() -> void:
 		CameraShake.command(m, fi, id, args)              # either side's, a scene's too: one shake for the bout
 		var s = side_of(fi)
 		if s != null:
+			if id == -3 and on_attack.is_valid():
+				on_attack.call(fi, args[0])
 			if id == -3 and s.task_2nd != null:
 				s.task_2nd.window_damage(fi, args[0])
 			s.effects.append([fi, id, args, s.times(fi), posed])
@@ -158,6 +161,7 @@ func _callables() -> void:
 		var lib := _lib(pack)
 		var nm := FighterPose.clip_key(lib, idx)
 		return FighterPose.root_at(lib.get_animation(nm), frames) if lib != null and lib.has_animation(nm) else Vector3.ZERO
+	vm.ready = _fighter_ready
 	vm.root_yaw = func(pack: int, idx: int, frames: float) -> float:
 		var lib := _lib(pack)
 		var nm := FighterPose.clip_key(lib, idx)
@@ -177,6 +181,7 @@ func dispose() -> void:
 	vm.on_effect = Callable()
 	vm.on_mirror = Callable()
 	vm.root_sample = Callable()
+	vm.ready = Callable()
 	vm.root_yaw = Callable()
 	vm.root_base = Callable()
 	on_event = Callable()
@@ -356,6 +361,7 @@ func _step_fighters() -> void:
 			continue
 		if frozen:                                      # the K.O. replay's freeze: the 1ST task's weight share alone
 			vm.weight_share(s.f)
+			vm.last_stance(s.f)
 			continue
 		vm.fighter_step(s.f, round.takes_input(s.f, _fighter_ready))
 		if s.side < _poses.size() and _poses[s.side] is Callable and (_poses[s.side] as Callable).is_valid():
@@ -558,9 +564,12 @@ func battle_load() -> void:
 
 
 ## The incumbent DAT_00419dd4: the player who holds the cabinet (FUN_001ad178: the versus winner), side `side`'s fighter, 0 for
-## none.  `set_humans` sets it with one player; with two (versus) the flow knows it (GameFlow.player).  After `set_humans`.
+## none, and its side DAT_00419d18 (the join FUN_0019ea20 [B03], FUN_001ad178).  `set_humans` sets both with one player; with two
+## (versus) the flow knows them (GameFlow.player).  After `set_humans`.
 func set_incumbent(side: int) -> void:
 	m.w32(MotionVM.g(MotionVM.G_INCUMBENT), round.fighters[side] if side == 0 or side == 1 else 0)
+	if side == 0 or side == 1:
+		m.w8(MotionVM.g(G_PLAYER_SIDE), side)
 
 
 ## The flow's versus records (VersusRecord, one a side, null for none) into the fighters' memory (+0x51e8): the HUD's trophy
@@ -812,6 +821,7 @@ func _world() -> void:
 			world.stage.load_table(stage_table, FighterMotion.STAGE_TABLE_AT)
 	floors.on_effect = stage_events
 	vm.point_ground = floors.point_on_ground
+	vm.floor_height = floors.height_at                 # query 0x1e: a bone's height over the stage's floor
 	world.ground = GroundPass.new(vm, floors)
 	if not legs_on:
 		world.ground.legs = null

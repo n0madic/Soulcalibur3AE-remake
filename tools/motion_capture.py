@@ -14,8 +14,9 @@ next tick starts (the matrices, the vsync counters and the random states are rea
 2026-11-25 the tool read twice after a fixed 3 ms (~80..98 % of the frames kept); that day the emulator ran its ticks in bursts
 (median 6.5 ms apart at ~53 frames/s) and the fixed wait kept 118 of 300 frames, the settle loop 299 of 300 (median 1.8 ms after
 the 1 ms wait).  Each fighter / the globals are one byte string with the ranges back to back, zlib + base64.  Once per bout (other fighter ids or tables): the KH11 motion table of each fighter (+0x4274) and the
-clip packs of the four banks (+0x427c + 4 bank; 1..3 = a5/0000's pack in a bout) are matched against the a5 files (`--a5`;
-with `--world` each frame also keeps `act`: the activity words +0xc of the hit shapes, and `body`: the world centres of the body
+clip packs of the five banks (+0x427c + 4 bank; 1..3 = a5/0000's pack in a bout, 4 = a5/0003's, Ivy's) are matched against the a5 files (`--a5`;
+with `--world` each frame also keeps `view`: the render context's two view matrices (the swap buffers' +0x40: the current one
+first, `view_state`) and its eye +0x480, which turn a launched body with the stick (FUN_001e6e10), and `act`: the activity words +0xc of the hit shapes, and `body`: the world centres of the body
 spheres (+0x30 of the list +0x200's shapes, as the body push left them), read right after the frame;
 frame `set` indexes `tables`), so the check (remake/tests/test_motion_vm.gd) loads the same data from the DVD.  B03 data =
 A10 data - 0x600 (docs/10-b03-differences.md).
@@ -56,6 +57,9 @@ stub's counters); the summary compares the scripted sides' hold words with the t
         [--force STAGE [--layout N]] [--pads tools/pad_scenarios.json:NAME[,NAME...]] [--world] [--ai --a1 work/dvd/ex/a1]
         [--joints] [--standard | --training]
     python3 -I tools/motion_capture.py summary work/captures/motion_attract.json
+
+An `--out` that ends in `.sc3cap` is written packed (tools/capture_pack.py, about a quarter of the json; `unpack` gives the json the
+tests read); `summary` reads both.
 """
 import argparse
 import base64
@@ -70,6 +74,7 @@ from collections import Counter
 from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import capture_pack  # noqa: E402
 from chunks import split  # noqa: E402
 import pad_script as P  # noqa: E402
 from pine_dump import Pine  # noqa: E402
@@ -98,6 +103,9 @@ JOINT_FIGHTER = [(0x0bc0, 0x0bf0), (0x22a0, 0x22c0)]
 JOINT_GLOBAL = [(0x4e50f8, 0x4e5108)]
 # --shake: the camera views object with its shake (+0x70 .. +0xcb, FUN_00227bd0; 05-rendering-audio-ui.md 3.2 "The shake")
 SHAKE_GLOBAL = [(0x445820, 0x4458f0)]
+# --world, the frame's `view`: the render context *(A10 0x398a08), its swap buffers +0x440 (current) / +0x444 (the frame before's;
+# FUN_0012a090 [B03]), the view matrix at each one's +0x40, the eye +0x480
+G_CONTEXT, CTX_BUFFERS, BUFFER_VIEW, CTX_EYE = 0x398a08, 0x440, 0x40, 0x480
 F_WEAPON_LIST = SW.F_CTX + SW.CTX_WEAPON_CHAINS          # the weapon chain list's head (the joint springs hang there)
 JOINT_RETRY = 30                                         # frames between two walks of a list that failed
 LIBC_RAND = 0x4b0b90
@@ -112,7 +120,7 @@ SHAPE_CENTRES = 0x30                       # a sphere's world centre (+0x30, 16 
 F_KH11, F_PACKS = 0x4274, 0x427c          # motion table (KH11 chunk 0), clip pack per bank (id >> 12)
 VOLATILE = (0x54d0, 0x94d0, 0xd4d0)        # the matrix arrays change after the tick too (not part of the stability test)
 LOOSE = (0x399540, 0x3db600, 0x522600, LIBC_RAND)  # frame-rate / vsync counters and the random generators: other threads draw at any time
-BANKS = 4
+BANKS = 5
 MATCH = 0x400                             # bytes compared to identify a KH11 table / clip pack among the a5 files
 PAD_MARGIN = 240                          # frames captured past a scenario's longest script (the intro phase is ~120)
 DEFAULT_FRAMES = 600
@@ -241,6 +249,22 @@ def shape_state(pine, bout, p1, counter):
     return act, body
 
 
+def view_state(pine, shift: int) -> str | None:
+    """The render context's current view matrix, the other buffer's and the eye (64 + 64 + 16 bytes, packed); None when the buffers
+    swapped while they were read."""
+    ctx = u32(read(pine, G_CONTEXT + shift, 4), 0)
+    if not ctx:
+        return None
+    heads = read(pine, ctx + CTX_BUFFERS, 8)
+    b = Batch()
+    for i in range(2):
+        b.add(i, u32(heads, 4 * i) + BUFFER_VIEW, 64)
+    b.add('eye', ctx + CTX_EYE, 16)
+    b.add('heads', ctx + CTX_BUFFERS, 8)
+    r = b.run(pine)
+    return pack(r[0] + r[1] + r['eye']) if r['heads'] == heads else None
+
+
 def settle(pine, b: Batch, counter: int) -> dict[Any, bytes] | None:
     """Reads batch `b` (its key 'c' = P1's counter) until two reads in a row agree with the counter still `counter`: that read,
     or None when the next tick started first or SETTLE passed.  The second read always runs (regression: a first read slower
@@ -334,6 +358,9 @@ def capture(pine, build, frames, timeout, index, world=False, on_frame=None, ai_
             got = shape_state(pine, sets[-1], p1, n1)
             if got is not None:
                 fr['act'], fr['body'] = got
+            view = view_state(pine, s)
+            if view is not None:
+                fr['view'] = view
         out.append(fr)
     return dict(build=build, fighters=[p1, p2], fighter_ranges=franges, global_ranges=granges, data_shift=s,
                 tables=sets, unstable=unstable, missed=missed, frames=out,
@@ -614,6 +641,24 @@ def summary(cap):
             print(line)
 
 
+def load(path: str) -> dict[str, Any]:
+    """A capture, json or packed."""
+    if path.endswith(capture_pack.SUFFIX):
+        with open(path, 'rb') as f:
+            return capture_pack.read(f)
+    with open(path) as f:
+        return json.load(f)
+
+
+def save(cap: dict[str, Any], path: str) -> None:
+    if path.endswith(capture_pack.SUFFIX):
+        with open(path, 'wb') as f:
+            f.write(capture_pack.dumps(cap))
+        return
+    with open(path, 'w') as f:
+        json.dump(cap, f)
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -639,8 +684,7 @@ def main(argv):
     s.add_argument('path')
     a = ap.parse_args(argv[1:])
     if a.cmd == 'summary':
-        with open(a.path) as f:
-            summary(json.load(f))
+        summary(load(a.path))
         return 0
     if a.ai and not a.a1:
         ap.error('--ai needs --a1')
@@ -681,8 +725,7 @@ def main(argv):
                           shake=a.shake)
     finally:
         pine.close()
-    with open(a.out, 'w') as f:
-        json.dump(cap, f)
+    save(cap, a.out)
     summary(cap)
     return 0
 

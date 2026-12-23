@@ -8,7 +8,7 @@ This document is incremental: sections marked *(draft)* are partial.
 * Logic runs per video frame; all durations are in "ticks" of 1/59.94 s (`DAT_00399570` = tick multiplier 1.0 at 60 Hz, 1.1988 at 50 Hz, set up at 0x12d1d8).
   Gravity constant per tick `DAT_0039957c = 9.8 * dt = 0.1634968` (m/s^2 times frame time, PAL 0.196).
 * Round timer clock struct `0x419d88`: `{ticks_per_second (0x3c), h, m, s(@0x419d94 = seconds shown), ticks, overflow, elapsed...}`; `sc3_clock_sub(clock, step)` (0x1ea810) subtracts `step` ticks per frame
-  (step 1 in timed rounds, 0 when the round time setting is negative = infinite) and returns 1 when the clock passes zero; `sc3_timer_reset(seconds)` (0x1b0c80) loads it (`DAT_0041a6b4` = round time limit in seconds, negative = no limit; 10 s for the special mode flagged by `DAT_0041a6f4`).
+  (step 1 in timed rounds, 0 when the round time setting is negative = infinite) and returns 1 when the clock passes zero; `sc3_timer_reset(seconds)` (0x1b0c80) loads it (`DAT_0041a6b4` = round time limit in seconds, negative = no limit; 10 s in the sudden death, `DAT_0041a6f4`, 2.1).
   Limits come from the operator settings block at `0x437ef8..0x437f30` (strings "ROUND TIME <STANDARD>/<VS GAME>/<TRAINING>", "LIFE BAR", "FIGHT COUNT", "DIFFICULTY LEVEL" at 0x4d53b0-0x4d5500): `DAT_00437f14/f28` = round time, `DAT_00437f18/f30 * 0.01` = the life-bar factor: FUN_001a0828 sets each fighter's maximum life
   to `factor x 240` (FUN_001ea9c0, 3.1), so the damage scale `fighter+0x3a04` is `1 / factor` **[C]**.
 
@@ -17,8 +17,8 @@ Ported in `remake/engine/round.gd` (`RoundFlow`, 2026-10-30): the intro (length,
 the round-end decision of 2.1 without the operator / training paths with the winner / loser DAT_00419d1a / 1b (the one side
 that took the round, else -1), phase 3's hold (90, 120 after a ring out, 180 with a winner), phase 5's length (FUN_001ad970:
 160 frames without a winner, 355 with one, 445 with DAT_00419d1c), its end for the standard scene (the match at FIGHT COUNT
-(2) rounds, else phase 10's next round: FUN_001e3d88 / FUN_001d6918 (2.2 "The fighter's reset"), the life reset, the stance)
-and FightStart's placement; round time ROUND TIME (40 s; operator defaults, `04` 5); the victory scene of FUN_001ad970
+(2) rounds, else phase 10 and phase 1's frame 0, the next round's set-up FUN_001b1128: FUN_001e3d88 / FUN_001d6918 (2.2 "The
+fighter's reset"), the results cleared, the life reset, the stance) and FightStart's placement; round time ROUND TIME (40 s; operator defaults, `04` 5); the victory scene of FUN_001ad970
 (2.1 "The victory scene": the scene's side FUN_001e6540: motion 0x1000 with its variant +0x4270; the opponent hidden and
 FUN_001e65a0: motion 0x2000; channel 1 stopped; the victory camera's record), the result code at the decision and the button
 skip FUN_001b0ac0 (from phase 5's frame 10) [C code]. The K.O. replay (phase 4) does not run in the bout's scene 9 [C code, see
@@ -38,7 +38,7 @@ Phase change: `sc3_battle_set_phase(phase, arg, flag)` (0x1a8d60) sets `DAT_0041
 | 8 | 0x1ae338 | CONTINUE? countdown 10 .. 0 (90 frames a step); a start with a credit continues, the end goes to phase 9 [C, `03` 2.4.1] |
 | 9 | 0x1ae640 | GAME OVER: a 30-frame fade, then scene 0x10 [C, `03` 2.4.1] |
 | 0x22, 0x23 | 0x1aa590 [B03 0x1aa5d0] | frame 0 starts the K.O. text (`05` 4.5); no arcade caller found [L] |
-| 10 | 0x1a93d0 | reload: loads files when a fighter needs new ones, then goes to the phase its caller passed (between rounds, after a continue) [C, `03` 2.4.1] |
+| 10 | 0x1a93d0 | reload: loads files when a fighter needs new ones (behind the fade or the curtain, the world stopped), then goes to the phase its caller passed (between rounds, after a continue) [C, `03` 2.4.1]. Between two rounds nothing is to load: one tick at time -1, then its frame 0 sets phase 1 and returns 1, so phase 1's frame 0 runs in the same head and the world never stops [C code + capture, 2026-12-23] |
 | 0x13,0x14,0x17,0x18 | 0x1ae7b8, 0x1ab390, 0x1ae7c0, 0x1aed78 | 0x14: the demonstration of game mode 10 (one fighter's kata; the console's attract sends it there, no arcade path does: `03` 2.3 "The demonstration on the console") [C code + console capture]; the others demo / scripted events / loading [L] |
 Scene id `DAT_00419d1e` selects the game mode (1,2,0xd standard-like, 3, 4..0x1b others; `0xb` event mode, `0x12`,`0x14`,`0x1a`,`0x1b` special) and parametrises timers and rules (0x1a0828..: round time / life settings per scene, see 0x1a0a14 table).
 
@@ -55,7 +55,18 @@ elif R0==4 and R1==4:  # time up
      if P1.life*P1.scale == P2.life*P2.scale: round_result = 0x0C (draw)
      else: round_result = 4 (TIME UP, loser = lower life*scale)
 ```
-(Scene 7 ignores ring-out results; scenes 0x12/0x14 use `DAT_00419d4a=4` in some conditions.) Then `0x1a8d60(3,...)` enters phase 3. The score fields updated afterwards: `fighter+0x39c8` rounds won (`sc3_add_round_win` 0x1e5d48: `+=n`, calls HUD), `+0x39cc` rounds needed to win the match (`DAT_00419d..` per mode), tie-break/sudden death handled by `DAT_0041a6c4` counters in scene 0xe/0x1a.
+(Scene 7 ignores ring-out results; scenes 0x12/0x14 use `DAT_00419d4a=4` in some conditions.) Then `0x1a8d60(3,...)` enters phase 3. The score fields updated afterwards: `fighter+0x39c8` rounds won (`sc3_add_round_win` 0x1e5d48: `+=n`, calls HUD), `+0x39cc` rounds needed to win the match (`DAT_00419d..` per mode).
+The end of the function (0x1b0434 .. 0x1b0710; B03 0x1b0474 .. 0x1b0750, read in the machine code, 2026-12-23) [C code], ported in `RoundFlow._decide_match`:
+* **The round's sides** `DAT_00419d1a` / `1b`: the side whose opponent kept a result; when neither did (the training's time up) winner side 1, loser 0, so
+  phase 3 holds 180 frames there too; after a draw that leaves one side at its needed wins that side, after any other draw none (-1).
+* **Sudden death**, `DAT_0041a6f4` [B03 0x41a0f4]: a draw that brings both sides to their needed wins in the modes 1, 2 and 0xd sets it the first time: no
+  winner, no match code, so phase 5 goes on to one more round. Its phase 1 takes a round off both sides' wins at frame 0 and calls SUDDEN DEATH (`05` 4.5),
+  the clock has 10 s, every hit's and throw's ratio is x 4 (3.3). A second draw is decided: in versus the incumbent's side (`DAT_00419d18`) loses; in the other
+  modes, and in Legend at the first such draw, the human wins (the computer when the human's `+0x3a04` is 0); the loser gives one round back. The modes 3,
+  0xb, 0xf, 0x19 and 0x1a keep the drawn match.
+* **The result's kind**: when the match ends in the modes 1, 2, 4, 0xd and 0x1b, `FUN_001af8d8` [B03 0x1af918] turns the results 0xa / 0xb / 0xc into 1 / 3 / 4.
+* **The round number** `DAT_0041a6c8` counts up here, whenever a result was set (not in the attract's early return); its copy `DAT_00419d22`, which the round
+  call and the MODE DATA records read, follows at phase 1's frame 0 (`FUN_001aef20` [B03 0x1aef60]). So phase 5 already stands on the next round's number.
 HUD strings used: `TIME'S UP!!`, `DOUBLE K.O.!!`, `DOUBLE RING OUT!!`, `RING OUT!!` (0x41d666-0x41d711 and localisations at 0x4209ac..).
 
 **Phases 2 and 3 in detail** (2026-10-30, A10 decompile) [C code]: the fight handler FUN_001aae10 skips everything while
@@ -330,7 +341,7 @@ later round), FUN_001aa100, FUN_001ad970 (one side at a time) and FUN_001ae338, 
 S = stage start record (0x423020 + 0x14 * index): {f32 angle (turns), cx, cz, rx, rz}; index = stage id (DAT_00419c8c),
     stage 16 (Grand Labyrinth) layouts 1 / 2 -> rows 0x26 / 0x27
 if round == 1 (DAT_0041a6c8) or game mode 7 / 8:   o = (0, 0); a = S.angle         (mode 0x12 with FUN_00198e40: a = +-0.25, fixed set-up)
-else:  o = previous midpoint of the fighters (DAT_0041a650 / 658, saved from DAT_0041a640 / 648) - (cx, cz),
+else:  o = kept midpoint of the fighters (DAT_0041a650 / 658, copied from DAT_0041a640 / 648 on frame 0 of the phases 3 and 0x1c) - (cx, cz),
        clamped into the ellipse (rx, rz) (rz <= 0: the circle rx);  a = 0
 a += (o != 0) ? 0.5 - atan2(o.x, o.z) : 0.5
 d  = 1.7 (half distance; 1.36 when the battle kind DAT_00419d1c is 1 or 2; distance argument 0 / 1 / 2 / 3 -> 0.48 / 0.8 / 1.5 / 2.5)
@@ -343,6 +354,10 @@ for side s in (P1 = -1, P2 = +1), i = 0 / 1:
              + 0.5 when the side's training option 0x4f is set (start with the back turned) [L]
     FUN_001e3330: the put FUN_001e3188 [A10 0x1e3670] and the facing FUN_001e3250
 ```
+
+**The kept midpoint** [C code, 2026-12-23; ported: `RoundFlow.keep_midpoint`, `_place`]: the copy is made when a round is decided, so a later round, the
+victory scene (the round's number is counted at the decision, 2.1, so after round 1 too; capture `ai_standard2.json`: phase 5's first places equal round 2's) and
+Night Terror's restart stand around the place where the fight ended, not where the fighters moved after it; the port took the midpoint at the moment of the placement, and round 1's victory scene stood around it too.
 
 The flags' clear in the placement itself [C code, B03 FUN_001aefc8, 2026-11-26] matters where no phase 4 / 5 runs between two
 rounds (training): with flag 0x32 of a ring out left on, the stance's script takes its ring-edge branch on the round's first
@@ -385,7 +400,7 @@ Damage application (`0x1e59c8`, `sc3_apply_damage_pool(fighter, percent, mode)`)
 ```
 amount = min(pool(+0x3a20), pool_total(+0x3a24) * percent/100)
 life  -= amount * damage_scale(+0x3a04)          # damage_scale = 240 / maximum life = 100 / life-bar option % (1.0 normally)
-pool  -= amount;  applied_total(+0x3a2c) += amount;  gauge(+0x3a30) = min(1, gauge + percent/100)
+pool  -= amount;  applied_total(+0x3a2c) += amount;  share(+0x3a30) = min(1, percent/100)
 fighter.hud_events(+0x3a1c) |= 1 << (opponent.hit_class == 3 ? 2 : opponent.hit_class == 0 ? 3 : 1)    # HUD event bits 1..3, 6 = heal (0x40)
                                                  # (0 at each frame's head, FUN_001eadc8; bit 0 = the ring out, 05 4.4)
 ```
@@ -413,7 +428,7 @@ The attacker's current *attack data record* (0x58 bytes, `defender+0x3b50` point
 
 ### 3.3 Damage ratio `fighter+0x3a70` **[L]** (in `sc3_fighter_update_2nd` 0x1dacc0, defender = `f`, attacker = `o`)
 ```
-r = 1.0 (x4.0 when DAT_0041a6f4, a bonus-mode flag)
+r = 1.0 (x4.0 when DAT_0041a6f4, the sudden death, 2.1)
 if f.hit_strength_class (+0x3a68) == 0: r = 0
 elif f.u16[0x25b4]==0:                      # normal hit
     class 3,8: r *= T4ab8[ last_motion_class[slot] ]      class 4: r *= T4ae0[...]       class 5,default: r *= T4a70[class]       class 6: r *= T4a70[6]       class 7: unchanged
@@ -448,6 +463,9 @@ Hit strength classes `f+0x3a68` come from `sc3_hit_class` (0x1daac0): 0 invulner
 | 0x4c4b08 | **combo damage decay by hit number**: 1.0, 1.0, 0.7, 0.49, 0.34, 0.24, 0.24 ... (0.24 floor from the 6th hit) |
 | 0x4270f0 | 6 x 32-byte hit-side rows (B03 0x426af0, the same bytes): 32 bearing buckets -> side class (0 front, 1 right, 2 left, 3 back); row = character info +0x24 (+0x26 with flag 0x13 / 0x22), 8.0.9 |
 
+The float tables hold cut decimals, not the nearest floats: 1.2 is 0x3f999999, 1.05 0x3f866666, 1.24 0x3f9eb851 [C data]; the ratio's products (mul.s) round toward
+zero as well, the share percent / 100 (div.s) to the nearest.  Port: `HitReact` (`_mul`), equal bit for bit to the captured ratios and pools (`motion_pads4.json`).
+
 ## 4. Hit resolution and guard *(superseded by `09-hit-resolution-and-stun.md`: complete hit-type table, stun clock, knock-back, reaction table; kept as the first draft)*
 ### 4.1 Contact pass `sc3_hit_resolve_contacts` (0x1da030) **[L]**
 Called from `sc3_hit_class_task` path of the 2ND task. It reads the defender's contact list (`fighter+0x3df0`, u64 mask per contact, count at `+0x3ffc`, produced by the collision pass `0x1cb1e8`), the attacker record `defender+0x3b50` and decides per contact a code stored in `+0x3bc4+i`:
@@ -480,7 +498,8 @@ One global task `sc3_world_step` (0x1dccb0, runs once per frame after both 1ST t
    `+0x2340`; 0x15e `FUN_001ddc78`, the feet `FUN_001bcef0` once its count `+0x28` is above 2, and the HUD's life bars), each of which ends
    itself on a run that finds the flag 0; `FUN_001ddbb0` [B03 0x1ddb90] clears it.  The battle load's set-up `FUN_001a8b10` stops the world,
    `FUN_001b1128(1)` (phase 7's and phase 1's frame 0, through `FUN_001aef60(1)`) starts it in the memory profile 1, `FUN_001b1128` outside
-   the profile 1 and phase 10 (`FUN_001a93d0`) stop it, phase 0x1d starts it: no world step runs in the load and the stage intro (phase 6)
+   the profile 1 and phase 10 (`FUN_001a93d0`) when it loads files stop it, phase 0x1d starts it: between two rounds without a load it runs on [C code +
+   capture `ai_standard2.json`: the flag 1 on every frame of phases 5, 10 and 1]; no world step runs in the load and the stage intro (phase 6)
    [C capture `vs_load1.json`: the flag 0 from the load to phase 6, the VS stands unmoved].  The port: `RoundFlow.world_start` /
    `world_stop` / `world_feet`, gating `Bout.world_step` (2026-11-24);
 2. `0x1b8950(...)` **body vs body** test/push-out on the two fighters' body shape lists -> `uVar11`; `0x1bfaa0` -> `0x1c0128` **wall / floor / opponent push** (fighter-vs-stage using the triangle grid of section 5, fighter-vs-fighter separation). Its two outputs set fighter flag `0x26` and value `0x11` = **wall hit** (`0x1b3870(f,0x26,hit,8)`, `0x1b3cd8(f,0x11,hit,8)`) and trigger the wall-hit damage `sc3_apply_damage_pool(f, 100, 0)` with a camera shake across the view (`0x227a68`, 0.2 m to the side's hand, decay 0.9; `05-rendering-audio-ui.md` 3.2 "The shake"), all of it only under battle rule 6, which no arcade mode sets [C code: DAT_004659d0's bit test before the branch]; a re-trigger lockout of `ticks_per_second/10` ticks (6 frames) is applied (`DAT_003e2044`);
@@ -548,7 +567,9 @@ Skeleton/bone matrices (`model+0x80`, 0x40 bytes per bone) are produced by `0x1c
   FUN_00103190), unless either is over the void (flag 0x32, `+0x23a2`) or battle rule 0x4f is on for either side, a fighter farther
   than that moves toward the other by the overshoot x s1² / (s1² + s2²), s the x z length of `+0x44b0` (FUN_001030f8, at least
   0.0001); the world step FUN_001dccb0 runs the follow, then FUN_001e6158, then the leash, each for P1 then P2, in the throw's branch
-  too [C code]. The distance: 8.0 from the match reset FUN_001b0e20 [B03 0x1b0e60] (and FUN_00304520), or with rule 0x4a on either
+  too [C code]. The sums of the integration FUN_001e4090, the follow, the leash, the root motion and the lerp are the EE's `add.s` / `mul.s`, which round toward
+  zero: 7 m from the origin a sum loses up to half a micrometre a frame, 1 mm in 1,500 frames, and always toward the origin [C machine code + capture
+  `ai_standard2.json`, 2026-12-23; port: `StageAnim.fpu_add` / `chop`, `_rounding_unit`].  The distance: 8.0 from the match reset FUN_001b0e20 [B03 0x1b0e60] (and FUN_00304520), or with rule 0x4a on either
   side the value of P1's side's rule 0x4a [C code; 8 m in the captures]. Ported 2026-11-24 (`WorldStep.leash`,
   `RoundFlow.leash_reset`; `test_motion_vm.gd` `_leash_unit`; Night Terror's flight above) [corrected 2026-11-24: the port had the
   leash in 3D and called neither it nor FUN_001e6158 from the world step, and set no distance]. FUN_001dcc38 adds an external drift
@@ -666,28 +687,36 @@ Ported: `StagePush.reset_side` (from `FighterMotion.put` and `RoundFlow.ko_repla
 a bout) (`test_ko_replay.gd`).
 
 ### 8.0.6 Legs after the ground pass (2026-10-18) **[C code; C against the game 2026-10-19]**
+**The damping before it** [C code; C capture, 2026-12-23]: FUN_001de698 [B03 0x1de678] reads the airborne flag 0x20 (`+0x2390`) once more at its
+damping (x 0.8545 on the ground), after the same pass has set or cleared it: the frame that lifts a fighter more than 0.2 m over the floor keeps
+the whole inertia, the frame that puts it back damps it.  The port used the flag of the pass's start, so a body knocked off the ground flew with
+0.85 of the hit's speed (`motion_joints8.json` set 1; `GroundPass.ground`, `_damping_unit`).
+
 FUN_001de698 ends with FUN_001de258 and FUN_001c76a8 on the current array (the pose object fighter +0x1180: leg chains 6 / 7 at
 +0xc30 + 0x30 ch = {ankle 17 / 21, knee 16 / 20, hip 15 / 19, knee bends forward}, target +0x10, weight +0x20, the same table
-DAT_004c3400 as the hand chains 0 / 1):
+DAT_004c3400 as the hand chains 0 / 1; **the hand chains 4 / 5** {hand 9 / 13, elbow 8 / 12, shoulder 7 / 11}, not flipped, B03 0x4c2e00):
 * **Foot plant** (FUN_001de258, a loaded model, on the ground): the foot that moved more since last frame (+0x4590 / +0x45a0) is
   the stepping one; a foot whose sole (FUN_001c89a0: the lower of two sole points of the ankle, over the floor + the slope +0x200c)
   touches holds a plant weight `+0x461c / +0x462c` = 0.99 that falls by 0.19 a frame (0.08 below 0, down to -1) while flag 0x2376
   is set; the chain's target follows the ankle by (1 - w), so a planted foot stays where it touched; a negative weight slides the
   ankle with half the root's eased move. Airborne the chain weights decay by 0.82 a frame (or the plants restart at the ankles).
+  A hit that knocks a fighter off the ground (FUN_001de628 [B03 0x1de608], `HitReact`) writes the places of its hands and ankles as the
+  targets of the chains 4 .. 7 with the weight 1, so for some 20 frames all four limbs trail toward the spot where the hit found them.
 * **FUN_001c76a8** [B03 0x1c7680; B03's FUN_001de678 skips it once rung out, flag 0x33, `10` G2]: the weapon slots go into their
   table parents' frames, a positive height correction lifts all 32 slots (so a weapon on a parent rises once more along the
   parent's y axis), and after the legs below they go back on their parents, then the pose blend (`engine/pose_blend.gd`, `formats/animation.md` 2.2
   "The weapons in the leg pass", 2.3) [C code; C capture 2026-12-07]; each foot's target height is its height over slot 0 plus a
   smoothed floor (its own, or toward the root's floor less 0.34 / 0.98 of the leg when the foot and the knee stand over a 0.4 m
   drop); the upper body (slots 2 .. 13) leans about the root toward a head point over a drop (at most 22.5 / 17.5 degrees); the leg
-  chains are solved (FUN_001c5900, `HandIK.solve`); the ankles keep their pitch over the floor or turn onto it under the sole
+  chains are solved (FUN_001c5900, `HandIK.solve`), the hand chains 4 / 5 before them; the ankles keep their pitch over the floor or turn onto it under the sole
   point (`(0.129, -0.132) x` the hip scale), clamped to -0.21 .. -0.0435 turns, smoothed by 1/4; the toes are placed again under
   the ankles (a quarter turn, offset `(0.096, -0.132)`) and pitch up within -0.44 .. -0.25 turns when their tip (0.13) is under
   the floor.
 Ported (`remake/engine/leg_ik.gd`, `LegIK`, called by `GroundPass`, not for a rung-out fighter since 2026-12-07; the viewer
 writes slots 2 .. 31 back to the skeleton (2 .. 22 until 2026-12-07: the weapons stayed where the pose put them),
 `--legs=off`; `docs/samples/remake/viewer_0008_legs_ik_on_off.png`) for both fighters of the bout (each has a skeleton since
-the stand-in opponent was replaced, so `GroundPass` no longer leaves one out). The array it starts from already holds the legs turned with `koshi` by the look, the
+the stand-in opponent was replaced, so `GroundPass` no longer leaves one out). The hand chains 4 / 5 are ported since 2026-12-23 (before, the arms of a
+launched fighter, motion 0x9d, went off; `_hands_unit`). The array it starts from already holds the legs turned with `koshi` by the look, the
 ankles pulled back by the evaluator's own chains (`formats/animation.md` 2.3) [corrected 2026-12-23: "before the solve the leg chains turn with `koshi`"].
 **Verified (2026-10-19) [C]** on `motion_world3.json` (the chains, plants and contact block captured, `tools/motion_capture.py`):
 `test_fighter_pose.gd` with `SC3_POSE_LEGS=1` puts our pose into the game's current array, takes the state the pass carries from
@@ -874,8 +903,10 @@ Not ported: the slope descent `+0x4198` (with DAT_0041a7f4, logged). The legs af
 (FUN_001d72b0, B03 0x1d7288, after the pad and the floor cache, before FUN_001e7b20 and the relation) ends the airborne state flag
 0x15 (`+0x2385`). It lies behind the task's early returns [C code, B03 0x1d7288]: in the select's scene (DAT_0041ad08
 [0x41a708] = 0xb) the task steps the flags and the motions and returns before it, and it returns as well while
-`sc3_fighter_ready(f, 1)` fails or the memory profile DAT_00419d02 [0x419702] is 3 (mode 0x12's, `03` 2.4.1 "The memory profile"); the port's
-`MotionVM.fighter_step` has neither gate (its select previews run the whole step under the scene word 8): open. With the flag set, `+0x4484 + +0x4474 <= 0` and (B03, `10` G1) flag 0x32 not 1, it walks the probe list
+`sc3_fighter_ready(f, 1)` fails or the memory profile DAT_00419d02 [0x419702] is 3 (mode 0x12's, `03` 2.4.1 "The memory profile"); a fighter held by the
+pause controller (`+0x22c4`) leaves the task right after its input flag 0x1e. Ported 2026-12-23: `MotionVM.fighter_step`, the select's part `_select_step` (flag
+deltas, both channels, the blend channels, the speed scale, the movement, the pose step), `MotionVM.ready`; the select's previews run under the scene
+word 0xb (`_step_gates_unit`). With the flag set, `+0x4484 + +0x4474 <= 0` and (B03, `10` G1) flag 0x32 not 1, it walks the probe list
 DAT_00429ac8 [B03] = 5, 1, 0x15, 0x11, -1 through FUN_001c9770 [B03 0x1c9748] (B03 0x1d79a0 .. 0x1d79b0: a0 = fighter + 0x1f30,
 a1 = the list's word; the touching words of contact entries 4, 3, 2, 1 that this pass wrote, the same test as query 0x57); the
 first that touches lands the fighter: `+0x4424` takes the ground height `+0x4374`
@@ -898,7 +929,9 @@ which adds the push to x / z) then:
 * decays the push by `+0x3af4`;
 * by value 0xd: 1 -> 2 once `+0x3ac0` reached the row's frame count and `+0x3ab4` x the row's rise factor exceeds the y speed
   `+0x4474`; 2 -> 3 at the first impulse that moves; 3 tilts the anchor matrix `+0x43e0` (set by command 56, `formats/motion-commands.md` 3; FUN_001e6e10: Euler (x, y) of the table
-  DAT_0042a218 by the hit direction `+0x22f8 & 0xf`, about the placement slot under the scene matrix `*(DAT_00398a08 + 0x44c)`) and
+  DAT_0042a218 by the stick `+0x22f8 & 0xf`, about the axes of **the drawn view** `*(DAT_00398a08 + 0x44c)`, the render context's view matrix as the
+  frame before's camera left it: the player rolls a launched body on the screen [corrected 2026-12-23: "the scene matrix", which the port
+  took for the identity]; port: `MotionVM.view`, `knockback_turn`) and
   pushes; 5 / 7 push with the hit's impulse `+0x2304` until one moves (-> 6 / 8, the index kept in `+0x3adc`) or the frames run out;
 * counts `+0x3ac0 / +0x3ac4` while flag `0x237e`.
 
@@ -910,6 +943,12 @@ kinds 1..3), `+0x6c` rise (kind 1: 0.59), `+0x70` cap (kind 2: 0.01, kind 3: 0.0
 x index` (running on into the next kind's row). Ported (`MotionVM.knockback`); on `motion_world1.json` the push and the factors match
 the game on every clean step but one. The start is the hit reaction's `HitReact._knockback` (`remake/engine/hit_react.gd`,
 FUN_001e6f20), run in the viewer's bout.
+* **The hit's spin** [C code; C capture, 2026-12-23]: FUN_001e8388 [B03 0x1e7ea0] leaves a knockback group's speed / 100 in `+0x3afc` and an axis in
+  `+0x3b00`: (the hit height's direction, table B03 0x429d00, in the attacker's placement) x (the attacker's facing).  The table's entries without
+  a direction hold (0, 1e-6), not 0, so the axis keeps a length of 1e-6 and the speed stays (only below 1e-7 both are cleared).  FUN_001e4090
+  [B03 0x1e3ba8] then turns the anchor matrix `+0x43e0` by speed / 72 turns a frame about the axis, in the placement's frame, and fades the speed by
+  0.985; flag 0x47 (`+0x23b7`) drops the anchor `+0x20a4` instead.  In `motion_joints8.json` set 1 the captured anchor turns by exactly this on each of the
+  14 frames before the stick moves (0.000 degrees off).  Port: `MotionVM._spin` (`_spin_unit`); before, a launched body did not turn over.
 * The camera's midpoint `DAT_0041a640`, distance `DAT_0041a660`, yaw `DAT_00419dd8` and its smoothed `DAT_00419ddc` (rate limited to
   1/36 turn a frame, scaled by both fighters' `+0x1cac` / `+0x2c` factors) close the step.
 
@@ -1216,7 +1255,8 @@ The one-step check of the motion VM (`test_motion_vm.gd`, `SC3_WORLD=1 SC3_REACT
 are P1's record `+0x20` and `+0x24` (3 each), all on steps that are not clean (the same steps' value 0xa differs); the hit log is
 equal on 70 / 70 events.  The rest is checked from the code (`tests/test_battle_stats.gd`).
 On `ai_ability2.json` / `ai_ability3.json` (12.1) the ported `FUN_002fbe50` gives the next block on all 2431 and 1915 checked
-frames, on a training capture of every CPU mode (`ai_training2.json`) on all 3688; the four captures' event bits together
+frames, on a training capture of every CPU mode (`ai_training2.json`) on all 3688, on `ai_attract4`, `ai_standard2` and
+`ai_training3` (2026-12-23) on all 4276, 5049 and 3687; the first four captures' event bits together
 are 0x6fb9 [C capture], not seen: 2, 4, 0x40, 0x1000, 0x20000 [C code].  Left out are the pairs with a new bout's first tick
 read inside it (one in `ai_ability2.json`, two in `ai_ability3.json`): the capture read the fighters inside tick 1, after its
 motion update and before its statistics update, so the block still holds the previous bout's counters (the clip time is 1.0 as
@@ -1251,7 +1291,8 @@ Outside the phases 0x14 / 0x15, with neither fighter held, it then applies both 
 opponent flags (FUN_001b3a28), then gives each attacking fighter (flag 0x1b) its opponent's attack's contact frames, `+0x3b8a .. +0x3b90` into its own
 `+0x3a40 .. +0x3a46`, the words of the queries 0x4b .. 0x4f and 0xbba .. 0xbbc (-1 while the other does not attack) [C code; C capture, 2026-12-23:
 `shake_slams1.json`, equal on all 1,435 frames under flag 0x1b, no deferred flag pending on any of 6,308; port: `WorldStep.feet_flags`]; the byte DAT_00419719 [B03] (-1 from FUN_001b1168 [B03]) takes who
-was hit first, 1 the first fighter, 0 the second, 2 both (flag 0xe), for which no reader was found [C code; not ported]; then it raises 0xd, then for each side that
+was hit first, 1 the first fighter, 0 the second, 2 both (flag 0xe).  Nothing in B03 reads it: its only references are those two writers
+(FUN_001b1168, FUN_001ddc58), so it is not ported [C code, 2026-12-23]; then it raises 0xd, then for each side that
 dealt fight damage to a defender that took it cleanly (`FUN_002fc498`: flag 0xe without 0xf, no impact on either, without flag
 0x14, the attacker without 0x1c, no wall hit, not guard broken) turns the defender's pending 7 and the attacker's pending 6 into
 events; then comes `FUN_002fbe50`.  **Readers**: `FUN_002fc160` (the COUNTER bit with event 6), `FUN_002fb6d0` (event 0xc makes the

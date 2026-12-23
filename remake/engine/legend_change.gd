@@ -159,6 +159,8 @@ func step(p: int, held := 0) -> void:
 		var snd: int = w.step(p)
 		if snd >= 0:
 			_sub0_sound(snd)
+		for n in w.take_sounds():
+			_sub0_sound(n)
 	_closing = _closing.filter(func(w: GameWindow) -> bool: return not w.dead and w.state() != GameWindow.HIDDEN)
 	if clock:
 		clock.step()
@@ -404,6 +406,7 @@ func set_state(s: int) -> void:
 		UP_POINTS, DOWN_POINTS:                        # FUN_002c3598 (slot 0), FUN_002c3668
 			help = GameWindow.around_text(HELP_AT, _named(RAISE_HELP if s == UP_POINTS else LOWER_HELP), SysFont.shared(),
 					SysFont.MEDIUM, true, GameWindow.ANIM_HEIGHT, GameWindow.STYLE_FRAMED, true)
+			help.panel_sound = true
 			if clock:
 				clock.set_seconds(POINTS_SECONDS)
 				clock.paused = false
@@ -412,6 +415,7 @@ func set_state(s: int) -> void:
 		UP_NOTE, DOWN_NOTE:
 			info = GameWindow.around_text(NOTE_AT, LegendResult._text(NOTES[s]), SysFont.shared(), SysFont.MEDIUM, true,
 					GameWindow.ANIM_HEIGHT, GameWindow.STYLE_FRAMED, true)
+			info.panel_sound = true
 		END:
 			if list:
 				list.active = false
@@ -433,6 +437,7 @@ func _question() -> GameWindow:
 	w.set_text(header, SysFont.MEDIUM, true, true, false)
 	w.set_list(items)
 	w.cursor_sound = true
+	w.panel_sound = true
 	w.active = true
 	w.set_code(NEUTRAL, GameWindow.CODE_BAR)
 	w.set_cursor(NEUTRAL)

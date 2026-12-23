@@ -609,6 +609,25 @@ func _menu() -> void:
 			moves.append(i)
 	var lines := h.take_sounds().filter(func(v: Vector3i) -> bool: return v.x == BattleText.SOUND_SUB0 and v.y == GameFlow.MENU_SOUND)
 	check(moves == [0, 20, 32, 44] and lines.size() == 4, "held right: moves on frames 0, 20, 32, 44 with a line each (%s, %d)" % [moves, lines.size()])
+	# regression: Start (FUN_0019ea20's FUN_0019f310(0)), the mode select's commit and a coin (FUN_002719c8) were silent
+	var starts := func(g: GameFlow, n: int) -> int: return g.take_sounds().count(Vector3i(BattleText.SOUND_SUB0, n, 0))
+	var j := _flow()
+	_until_open(j, GameFlow.TITLE)
+	j.take_sounds()
+	j.step(PackedInt32Array(IDLE), PackedInt32Array([2, 0]))
+	check(starts.call(j, SoundSE.SUB0_UNGATED) == 2, "a coin sound for each coin")
+	_press(j, 0, GameFlow.PAD_START)
+	check(starts.call(j, GameFlow.START_SOUND) == 1, "a join's Start sounds sub-bank 0's entry 0")
+	_until(j, GameFlow.MODE_SELECT)
+	while j.frame < GameFlow.MENU_COMMIT:
+		j.step(PackedInt32Array(IDLE))
+	j.take_sounds()
+	_press(j, 0, GameFlow.PAD_A)
+	check(j.mode == GameFlow.MENU[j.menu] and starts.call(j, GameFlow.START_SOUND) == 1, "the mode select's commit too")
+	_until(j, GameFlow.LOAD)
+	j.take_sounds()
+	j.challenge(1)
+	check(starts.call(j, GameFlow.START_SOUND) == 1, "and a challenger's Start")
 	h.menu_seconds = -1
 	var still := h.menu
 	_press(h, 0, GameFlow.PAD_LEFT)

@@ -406,7 +406,7 @@ Typical patterns (fighter Mitsurugi):
 |---:|---:|---|---|---|---|---:|
 | 19 | 0x13 | `OPP_BEARING_IN_ARC` | from_deg, to_deg | bearing to the opponent (+0x3b34, turns) lies in the arc [from, to] with wrap-around | C | 7762 |
 | 20 | 0x14 | `DISTANCE_IN` | min_mm, max_mm | distance to the opponent (+0x3b30) within [min, max]/1000 (0x7fff = open) | C | 2929 |
-| 30 | 0x1e | `GROUND_DISTANCE_BELOW` | bone, [margin/1000] | false while rising (inertia Y + script Y > 0); true when the bone is below ground by more than margin (0x1b6858) | L | 5973 |
+| 30 | 0x1e | `GROUND_DISTANCE_BELOW` | bone, [margin/1000] | false while rising (inertia Y + script Y > 0); true when the height of the bone over the floor (mode 0, FUN_001c28d8) is below -margin (0x1b6858; one height a bone and frame, +0x4018) | C | 5973 |
 | 66 | 0x42 | `REL_BEARING_IN_ARC` | from, to | relative bearing +0x3b38 in arc (see 19) | C | 2042 |
 | 68 | 0x44 | `BODY_X_TILT_IS` | v | fighter+0x43a8 == v: the quarter class 0..3 of the pitch of slot 2's x axis (FUN_001d95f0 in the 2ND task, hysteresis 3/16 / 1/16 turn) | C | 1863 |
 | 69 | 0x45 | `BODY_Z_TILT_IS` | v | fighter+0x43aa == v: the quarter class 4..7 of the negated pitch of slot 2's z axis (FUN_001d95f0) | C | 3834 |

@@ -235,6 +235,20 @@ func _lists() -> void:
 		for i in 4:
 			ys.append(w.item_y(i, real))
 		check(ys == [224.0, 264.0, 304.0, 344.0], "the medium font: RankKaBa's rows 224 + 40 i (%s)" % [ys])
+	# the panel's sounds (+0xa8 & 1; regression: the port played none): the opening's twice in its first frame, the close's once
+	for on in [false, true]:
+		for kind in [GameWindow.ANIM_HEIGHT, GameWindow.ANIM_FULL]:
+			var s := GameWindow.new(Rect2(0, 0, 200, 60), [GameWindow.UNSET, GameWindow.UNSET], kind)
+			s.panel_sound = on
+			var heard: bool = on and kind != GameWindow.ANIM_FULL
+			s.step()
+			check(Array(s.take_sounds()) == ([GameWindow.SOUND_OPEN, GameWindow.SOUND_OPEN] if heard else []), "the opening's sounds (flag %s, anim %d)" % [on, kind])
+			for i in 9:
+				s.step()
+			check(s.take_sounds().is_empty(), "none while it stands")
+			s.close_kill()
+			s.step()
+			check(Array(s.take_sounds()) == ([GameWindow.SOUND_CLOSE] if heard else []), "the close's (flag %s, anim %d)" % [on, kind])
 	# the cursor
 	w.cursor_sound = true
 	for i in 9:

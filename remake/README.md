@@ -372,7 +372,8 @@ pad word), the pause menu and DEVICE OPTIONS by touches and saves each screen). 
   button) under the life bars. The
   size is a share of the screen's short side (at most 7 mm a unit on a phone), the display's safe area (notches, punch holes,
   the home indicator) kept clear; the safe area is read again twice a second, as a phone turned by 180 degrees keeps its size
-  but moves its cutout to the other side.
+  but moves its cutout to the other side.  A window that does not cover the screen (split screen, a pop-up) needs no more: on Android and iOS
+  Godot 4.7 gives the safe area and the screen's size of its own view (read from the engine's source, tried full screen only).
 * Where nobody plays (the logos, the title, the attract, rankings, the staff roll) and in a bout's cut scenes that only Start
   skips (the stage intro, the entrances, the ending: `Arcade.touch_playback`) only START and the pause button show; the K.O.
   replay keeps them all (its K turns the camera).
@@ -625,7 +626,7 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   95 % of the blocks.  The faint VS picture in an attract
   intro's black bands (`work/captures/credit_shots3/demo_intro.png`) is the battle load's 60-frame cross-fade, not the glow, and is
   drawn (`docs/05` 3.3 "Status of the open parts" (3)).
-* Stage wind: bout scale; the attack gusts use the decoded attack data of the shown clip, not the VM's attack class; the stage-event blasts (`WindLBom`, `add_blast`) start with the wall hit (FUN_002806c0, at most once per 60 frames); the wind's battle rules 4 and 0x47 (the training / dummy option table of QUERY 0x77, `docs/formats/model.md` 5.6) are not modelled, the arcade sets neither; the wind draws the game's generators in the game's mix (TT800, taus88, Park-Miller, MRG,
+* Stage wind: bout scale, each fighter at its own point; a bout's attack gusts come from either fighter's attack window, without a bout from the shown clip's attack; the stage-event blasts (`WindLBom`, `add_blast`) start with the wall hit (FUN_002806c0, at most once per 60 frames); the wind's battle rules 4 and 0x47 (the training / dummy option table of QUERY 0x77, `docs/formats/model.md` 5.6) are not modelled, the arcade sets neither; the wind draws the game's generators in the game's mix (TT800, taus88, Park-Miller, MRG,
   MT19937, `docs/formats/model.md` 5.6) on the bout's or the flow's state, so its draws follow the game's while every other drawer does (not
   checked against a live game).
 * Bout: the AI (`engine/ai.gd`) drives the computer's sides of the arcade's bouts, all 69 tactics ported: the actions 1 .. 0x1d
@@ -639,10 +640,9 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   director mode 10, `ThrowCamera.victory_start`, on a record by the result code; mode 0xb without a winner) and its result
   task's sounds (entry 0 of the winner's own bank in versus, else the system sound YOU WIN 0x16 / YOU LOSE 0x17, `BattleText`'s `ResultTask`) and its texts (`BattleText`, `docs/05` 4.5). The K.O. replay (`engine/ko_replay.gd`) records and plays in the Standard battles but the bosses', as the
   game (not in the attract bout); its letterbox, narrator line, the narrator task's second sound (entry 1 of the winner's own bank, CHAR chunk 2) and effect clears run; its BGM fade and sliders run (`RoundFlow.SLIDER_REPLAY`); its event stream runs (`KoReplay`: the mirrored commands, the hit sparks, the sound state of 2000, the voice lines' picks, the flags of 2008 / 2018 .. 2021, the step dust and the wall cracks and breaks, with the hit test and the ground words on the restored matrices; the viewer's voice records join the frame recorded last [L]; `docs/06` 2 "The replay's event stream"). Night Terror's ring-out return (phases 0x1c / 0x1d) runs and equals the game's flight
-  (`work/captures/nt_ring_vm2.json`, `tests/test_ko_replay.gd`, `docs/06-combat-logic.md` 2). Against the game (`SC3_FREE`, `tests/test_motion_vm.gd`: the attract's AI
-  pads into a free-running bout, `motion_world2.json` and `motion_world4.json`) every position stays within 1 cm for 82 .. 735 frames
-  and every motion for 202 .. 693 (set 15's for its whole run); the first differences are listed in `docs/08-remake-plan.md` 5.1 (a root drift in a stance, a
-  reaction slide, a motion choice) and the open items after phase 3 in its stage E. With `SC3_FREE_AI=1` (`ai_attract3.json`)
+  (`work/captures/nt_ring_vm2.json`, `tests/test_ko_replay.gd`, `docs/06-combat-logic.md` 2). Against the game (`SC3_FREE`, `tests/test_motion_vm.gd`: the captured
+  pads into a free-running bout) 31 rounds of seven captures (scripted, attract, training, Standard) follow the game to their ends, positions,
+  motions, lives and hits (`docs/09-hit-resolution-and-stun.md` 9.3). With `SC3_FREE_AI=1` (`ai_attract3.json`)
   the port's computer players drive both fighters instead of the captured pads; they follow the game's until the shared random
   generators, which other code draws too, part (`docs/08` 5.1, phase 6).
 * Legend (`--legend=STR,DEX,VIT,LUC[:STR,DEX,VIT,LUC]`, the first stats this fighter's as the human, the second the other's as the

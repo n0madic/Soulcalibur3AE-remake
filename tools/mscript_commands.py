@@ -295,7 +295,7 @@ QUERIES = {
         '0 runs it at once; ported (`MotionQuery.LANGUAGE`)', 'C'),
     28: ('flags', 'OPP_FLAG_SET', 'index', 'opp.flag[index]', 'C'),
     29: ('flags', 'OPP_FLAG_CLEAR', 'index', '!opp.flag[index]', 'C'),
-    30: ('geometry', 'GROUND_DISTANCE_BELOW', 'bone, [margin/1000]', 'false while rising (inertia Y + script Y > 0); true when the bone is below ground by more than margin (0x1b6858)', 'L'),
+    30: ('geometry', 'GROUND_DISTANCE_BELOW', 'bone, [margin/1000]', 'false while rising (inertia Y + script Y > 0); true when the height of the bone over the floor (mode 0, FUN_001c28d8) is below -margin (0x1b6858; one height a bone and frame, +0x4018)', 'C'),
     31: ('anim', 'MOTION_RESTARTED', '-', 'channel +0x1e: the motion was started again while it ran', 'C'),
     32: ('input', 'BUTTONS_HELD_FOR', 'pattern, frames', 'buttons held (+0x22e8) match `pattern` for `frames` consecutive frames', 'C'),
     34: ('flags', 'VALUE_IS', 'index, v', 'self.value[index] (u16 at +0x2574+2*index) == v', 'C'),

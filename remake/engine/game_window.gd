@@ -52,6 +52,8 @@ const BAR_DIM := 0.333                     # D: the colour x this (0x3eaa7ef9, a
 const BAR_DIM_ALPHA := 0.875
 const BAR_SAT := Vector2(0.66, 0.33)       # the centre's saturation (of the colour), the side middles' (of D)
 const GS_ALPHA := 255.0 / 128.0            # FUN_00125128 / FUN_00124d88 scale the colours by 255, alpha too (GS 0x80 = 1)
+const SOUND_OPEN := 0xe                    # FUN_002d0e40 / FUN_002d0e90: the panel's open and close (`panel_sound`)
+const SOUND_CLOSE := 0xf
 const SOUND_CURSOR := 1                    # FUN_003879e8 / FUN_00387ac0: FUN_0027c310(0, 1) when the flags +0xa8 have 2
 ## The item codes (+0x110 .., vtable +0x224; FUN_002d54a0's switch, the cursor's row / the others): 0 highlight + bar / grey,
 ## 1 the same while the vsync count has 2 / grey, 2 bar / grey, 3 and 4 dark + bar / dark, 5 highlight / grey, 6 grey, 7
@@ -121,6 +123,12 @@ var codes := PackedInt32Array()
 var cursor := 0
 var active := false
 var cursor_sound := false
+## The panel's open and close sounds (+0xa8 & 1, block +0x84 1 or 3; the default 2 leaves them off) and the ones asked for since
+## the last `take_sounds`: SOUND_OPEN by each run of the panel's open FUN_002d0e40, SOUND_CLOSE by its close FUN_002d0e90 (with
+## kill FUN_002d0ee0), none for a window of the anim kind 0.  An opening asks twice in its first frame: the frame's open reaches
+## the panel, then the panel's own state 0 opens it again.  [C code]
+var panel_sound := false
+var _sounds := PackedInt32Array()
 var item_gap := ITEM_GAP
 var bar_t := BAR_FRAMES
 var _kill := false
@@ -383,14 +391,33 @@ static func cursor_bar(r: Rect2, t: float, colour := BAR_COLOUR) -> Dictionary:
 ## vtable +0x2c (FUN_00389220): the frame and the panel open, the text waits for the frame.
 func open() -> void:
 	frame.state = OPENING
-	panel.state = OPENING
+	_open_panel()
 	label.state = CLOSING
+
+
+## The panel's vtable +0x2c (FUN_002d0e40): its state 0 and the opening's sound.
+func _open_panel() -> void:
+	panel.state = OPENING
+	_panel_sound(SOUND_OPEN)
+
+
+func _panel_sound(n: int) -> void:
+	if panel_sound and anim != ANIM_FULL:
+		_sounds.append(n)
+
+
+## The open and close sounds (sub-bank 0's entries) asked for since the last call.
+func take_sounds() -> PackedInt32Array:
+	var out := _sounds
+	_sounds = PackedInt32Array()
+	return out
 
 
 ## vtable +0x34 (FUN_00389310): all three close.
 func close() -> void:
 	frame.state = CLOSING
 	panel.state = CLOSING
+	_panel_sound(SOUND_CLOSE)
 	label.state = CLOSING
 
 
@@ -439,6 +466,8 @@ func _base(o: Dictionary, is_frame: bool) -> void:
 		0:                                     # FUN_002d07a0: its own open, then the timer
 			if is_frame:
 				open()
+			else:
+				_open_panel()
 			o.t = OPEN_FRAMES
 			o.state = 1
 			_show(o, is_frame, true)

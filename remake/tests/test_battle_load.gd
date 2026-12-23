@@ -201,7 +201,7 @@ func _timing() -> void:
 	check(not last[0] and last[1] == 6 and last[2] == 0 and last[3] == 1 and last[4] == -1 and last[5] == 0,
 			"frame %d: phase 6's frame 0, profile 1, counter -1, no task (%s)" % [LOAD_FRAMES, last.slice(0, 6)])
 	check(vm.gs32(BattleLoad.G_TASK_KIND) == BattleLoad.KIND_NONE, "the task's exit: kind -1")
-	check(b.m.s32(P1 + RoundFlow.F_SHOWN) == 0 and b.round.setup_pending, "phase 6's frame 0 hides the fighters; round 1 to set up")
+	check(b.m.s32(P1 + RoundFlow.F_SHOWN) == 0, "phase 6's frame 0 hides the fighters")
 	check(vm.gs8(RoundFlow.G_NO_HUMAN_START) == vm.gs8(RoundFlow.G_NO_HUMAN), "the battle start copies DAT_00419d12")
 	check(_events(rows, 7, []) == [[8, [BattleLoad.SYSTEM_SOUND]]], "0x1c at the counter's frame 8 (%s)" % [_events(rows, 7, [])])
 	check(_events(rows, 6, RoundFlow.NO_OWN_SOUND) == [[0x47, Vector2i(0, BattleLoad.VOICE_ENTRY)]],
@@ -661,10 +661,11 @@ func _world() -> void:
 	check(feet == [false, false, false, true, true], "the feet task's first three runs hold the feet: %s" % [feet])
 	_frame(b)
 	check(m.f32(mass) != 123.0, "the world step runs from phase 7's next frame")
-	r._load_next()
-	check(not r.world_runs() and r.phase() == 1, "phase 10 stops the world")
+	r.set_phase(RoundFlow.NEXT_ROUND)
+	var age := r.world_age
+	check(r.world_runs() and age > 0, "the world runs through phase 10")
 	_frame(b)
-	check(r.world_runs() and r.world_age == 0, "phase 1's frame 0 starts it again")
+	check(r.phase() == 1 and r.world_runs() and r.world_age >= age, "phase 1's frame 0 does not start it anew")
 	m.w16(MotionVM.g(BattleLoad.G_PROFILE), BattleLoad.PROFILE_LOAD)
 	r.match_reset()
 	check(not r.world_runs(), "the round set-up outside the profile 1 stops the world")

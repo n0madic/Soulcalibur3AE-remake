@@ -272,7 +272,7 @@ static func direction(el: float, az: float) -> Vector3:
 
 ## One frame of WindRoot: the wind at `pos` (the fighter position, fighter + 0x4450) of a fighter whose ring-edge level is
 ## `level` (DAT_00425d98[side], 0..3, the previous frame's value; 0 while no collision table is loaded: FUN_001bca48 returns DAT_00425b59).  The root sums the emitters' outputs before their own updates run
-## (children follow their parent in the task list, sc3_task_create).
+## (children follow their parent in the task list, sc3_task_create).  Both fighters': `fighters_step`.
 func step(pos := FAR_POINT, level := 0) -> Vector3:
 	var w := sample(pos, level)
 	far = sample(FAR_POINT)
@@ -287,6 +287,13 @@ func step(pos := FAR_POINT, level := 0) -> Vector3:
 	gusts = gusts.filter(func(g: Gust) -> bool: return not g.dead)
 	blasts = blasts.filter(func(b: Blast) -> bool: return not b.dead)
 	return w
+
+
+## The root's frame for both fighters: the wind at each point of `at` with that side's ring-edge level, then the step.
+func fighters_step(at: Array, levels: Array) -> Array[Vector3]:
+	var out: Array[Vector3] = [sample(at[0], levels[0]), sample(at[1], levels[1])]
+	step()
+	return out
 
 
 ## The emitters' sum at `pos` without stepping them (FUN_001efee0, the query of the stage effects; level 0 there).
@@ -542,7 +549,7 @@ static func _sample(m: Transform3D, local: Variant) -> Vector3:
 ## FUN_001e8190 (attacks; skipped while the wind is off): strength from the largest of three attack-record values
 ## (+0x08, +0x0e, +0x26) + 100, at most 300, / 15; it lives 6 frames per unit of strength; noise around the direction of the
 ## attack (+0x34 & 0xf, table 0x42a280) turned by the facing (fighter + 0x43d4, turns); vertical preset when the fighter state
-## +0x3b68 is 2.  `origin`: the origin FUN_001b6770's flags select (matrix slots 1, 9, 13, 17, 21, 23, 24 = the root block and the
+## +0x3b68 is 2 (the VM's bouts: BoutViewer._attack_opens, either fighter's attack).  `origin`: the origin FUN_001b6770's flags select (matrix slots 1, 9, 13, 17, 21, 23, 24 = the root block and the
 ## bones te_r 7, te_l 11, ashi_r 15, ashi_l 19, buki_1 21, buki_2 22).  The gust moves
 ## horizontally along the facing: move elevation 0, move azimuth = the facing (the register the code does not set explicitly
 ## still holds it: 29 of 29 captured attack gusts, model.md 5.6).

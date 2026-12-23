@@ -366,7 +366,6 @@ func _end() -> void:
 	else:
 		round.set_phase(1)                              # the attract's bouts (load_attract1.json): FUN_001aeef8, the match
 		round.match_reset()                             # reset, then phase 1
-		round.setup_pending = true
 
 
 ## FUN_001f1bf8 (the curtain opens) and FUN_001a7cc8(loud): its fade (ScreenFade.load_in, the arcade's screen) and its music.

@@ -107,7 +107,8 @@ var swing_on := true
 var swing_acc := 0.0
 var wind: StageWind                 # a flow's bout: the arcade's one root (GameFlow.wind_root), else the stage's own
 var wind_record := {}               # the stage's wind record (sc3_wind; {} none), which rebuilds a flow's root at its stage load
-var wind_now := Vector3.ZERO
+var winds: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]   # by bout side: the wind of this frame at each fighter (+0xc40)
+var wind_frames := []               # the VM ticks' `winds` the springs have not taken yet (_vm_tick, _swing_frame)
 var wind_off := false
 var enbu_id := -1                   # resource fighter id of the EnbuWind sample points, -1 = off
 var enbu_prev := {}
@@ -230,7 +231,7 @@ var forced_values := {}             # --value=I,V (repeatable): status value I h
 var expression_id := -1             # --expression=N: FUN_001d40b8(f, N, by command) at the start
 var hitbones_on := true             # --push=off: no world step (Bout.world_step: push, hits, 2ND tasks, round)
 var legs_off := false               # --legs=off: no foot plant / leg IK of the ground pass (LegIK)
-var ring_level := 0                 # the fighter's level (0x425d98[side]): set by the polygon under it unless that says keep (15)
+var ring_levels := [0, 0]           # without a bout (which keeps DAT_00425d98): by side, set by the polygon under it unless 15 (keep)
 var swing_resets := 0
 var stage_smokes := 0               # the gimmick objects' smokes handed to FighterFx (_stage_smokes)
 var stage_setups := 0               # the rounds' stage set-ups (RoundFlow.on_stage_setup)
@@ -646,6 +647,7 @@ func _setup_vm() -> void:
 	bout.set_settings(bout_settings(settings, audio.english))    # the boot's copy FUN_00203b18 (the voice flag query 0x5b reads)
 	bout.stage_table = collision_table
 	bout.stage_events = _stage_event
+	bout.on_attack = _attack_opens
 	bout.legs_on = not legs_off
 	var other := _other_rig()
 	rigs.assign([rig, other] if side == 0 else [other, rig])
@@ -670,7 +672,6 @@ func _setup_vm() -> void:
 	bout.round.on_stage_setup = func() -> void:          # FUN_0016f538: the broken walls back; the ring-edge level 0 (FUN_001bcb90)
 		if stage_anim and stage_anim.walls:
 			stage_anim.walls.reset(-1)
-		ring_level = 0
 		stage_setups += 1
 	bout.round.on_effects_clear = func(fi: int) -> void:  # FUN_00210690: a side's effect groups, or 0 the shared ones
 		if effect_lights:
@@ -909,18 +910,14 @@ func _result() -> Dictionary:
 		"ending": bout.round.ending != null and bout.round.ending.started}
 
 
-## RoundFlow's placement: round `r` (FUN_001aef88: round 1 at the stage start, later around the last midpoint; -1 the victory
-## scene of the round just over), each side at its start on the highest floor, facing the other.
+## RoundFlow's placement: round `r` (FUN_001aef88: round 1 at the stage start, later ones around the kept midpoint `mid`), each
+## side at its start on the highest floor, facing the other.
 func _place_round(r: int, mid: Vector2) -> void:
 	var sp := start_placement(0)
 	var row: int = sp.row
 	if row < 0 and not sp.known:
 		return
 	var first := r == 1
-	if r < 0:
-		var a := rigs[0].fm.position()
-		var b := rigs[1].fm.position()
-		mid = Vector2(a.x + b.x, a.z + b.z) * 0.5
 	var pl: Array = FightStart.place(row, first, mid, -1, -1, battle_kind in [1, 2])
 	for k in 2:
 		var e: Dictionary = pl[k]
@@ -989,6 +986,12 @@ func _vm_tick() -> void:
 	if bout.round.sounds_stop:                            # last frame's K.O. replay end, before this frame's sounds
 		audio.stop_sounds()
 		audio.keyons()                                    # FUN_0027ce18 keys its system sound 0x35 on after the stops
+	if wind:                                              # the WindRoot's task, before the fighters' (their points and levels
+		var blown := _wind_root()                         # of the frame before)
+		if swing_on:
+			wind_frames.append(blown)
+	if camera != null:
+		bout.vm.view = StageTex.engine_view(camera.global_transform)   # the frame before's: the camera steps after the fighters
 	bout.step(pads, poses)
 	if flow_scene != "" and (bout.round.match_over or bout.director.over):
 		_flow_return()
@@ -1575,7 +1578,7 @@ func _hud_clips(title: String) -> void:
 	hud.text = title + "%s  (%d/%d)  t=%.2f s   root motion: %s   springs: %s   wind: %s   stage: %s   [Left/Right] clip  [R] root motion  [F] springs  [W] wind  [A] stage  [G] ruler  [Space] pause" % [
 		cur, clip_index + 1, clips.size(), player.current_animation_position, "on" if root_motion else "off",
 		("on" if swing_on else "off") if rig.swing else "-",
-		("%.1f cm/frame%s" % [wind_now.length() * 100.0, "" if enbu_id < 0 else ", %d gusts" % wind.gusts.size()]
+		("%.1f cm/frame%s" % [winds[side].length() * 100.0, "" if enbu_id < 0 else ", %d gusts" % wind.gusts.size()]
 			if wind.enabled else "off") if wind.para else "-", "on" if stage_anim_on else "off"]
 
 
@@ -1820,7 +1823,7 @@ func start_floor(p: Vector3) -> float:
 
 ## FUN_001c28d8 in mode 0 on the collision table (StagePush.floor_at): the first floor polygon of the (x, z) cell's list,
 ## skipping ring-out and water, -40 without one.  Every viewer caller asks mode 0: the snow and rain (FUN_002e73c8 /
-## FUN_002ec960), the stage grass (FUN_002f7698) and the springs (FUN_001cb1e8, _floor / _floor_under).
+## FUN_002ec960), the stage grass (FUN_002f7698) and the springs (FUN_001cb1e8, _floor_under).
 func _floor_height(x: float, z: float) -> float:
 	return floors.floor_at(x, z)[0]
 
@@ -1830,27 +1833,57 @@ func _stage_id(path: String) -> int:
 	return FightStart.stage_of_path(path).x
 
 
-## The springs' floor under the root p (sc3_collision_pass: FUN_001c28d8 mode 0 at matrix slot 1's x / z, _floor_height), and
-## the fighter's ring-edge level from the polygons under it (FUN_001bcbf0, StagePush.ring_level_at; RING_KEEP keeps it).
-func _floor(p: Vector3) -> float:
+## Bout side s's ring-edge level from the polygons under its root p (FUN_001bcbf0, StagePush.ring_level_at; RING_KEEP keeps it).
+func _ring_level(s: int, p: Vector3) -> void:
 	var lv := floors.ring_level_at(p.x, p.z)
 	if lv != StagePush.RING_KEEP:
-		ring_level = lv
-	return _floor_height(p.x, p.z)
+		ring_levels[s] = lv
 
 
-## One spring frame of both fighters (the command line's fighter first): the ring-edge level under the command line's
-## fighter (_floor), its sample bones' gusts, the stage wind at its point, then each fighter's springs in that wind.  The 2nd
+## FUN_001efc38: the wind at both fighters, each at its own point (+0x4450) and ring-edge level, by bout side; the emitters step.
+## A bout's are the memory's, of the frame before; without one the drawn fighters'.
+func _wind_root() -> Array[Vector3]:
+	if bout == null or not vm_on:
+		return wind.fighters_step(_side_points(), ring_levels)
+	var m := bout.m
+	var loaded := m.has(MotionVM.g(StagePush.LOADED_TABLE)) and m.u8(MotionVM.g(StagePush.LOADED_TABLE)) != 0
+	var levels := [0, 0]
+	var at := []
+	for s in 2:
+		at.append(m.v3(rigs[s].fm.f + 0x4450))
+		if loaded:
+			levels[s] = m.s32(BoutCamera.g(BoutCamera.RING_LEVEL) + 4 * s)
+	return wind.fighters_step(at, levels)
+
+
+## The bout's attack gusts (FUN_001e8190, from FUN_001b5ed0): the frame the active window of fighter `f`'s attack record `rec`
+## opens, at the matrix slot of its hit zones (the pose of the frame before), either fighter's.
+func _attack_opens(f: int, rec: int) -> void:
+	if wind == null or not attacks_on:
+		return
+	var m := bout.m
+	var row := f + WorldStep.ARRAYS + m.s32(f + 0xb90) * WorldStep.ARRAY_STRIDE + StageWind.attack_slot(m.u32(rec)) * WorldStep.SLOT
+	if wind.attack_gust([m.s16(rec + 8), m.s16(rec + 0xe), m.s16(rec + 0x26)], m.u16(rec + 0x34), m.f32(f + MotionVM.F_FACING),
+			m.v3(row + 0x30), m.s32(f + 0x3b68) == 2):
+		attack_gusts += 1
+
+
+## One spring frame of both fighters (the command line's fighter first), each in the wind at its own point: the bout's tick has
+## run the WindRoot (_wind_root); without one the root runs here, after the ring-edge levels and the shown clip's gust.  The 2nd
 ## task's reset requests (FighterMotion.take_spring_reset: the round starts, the K.O. replay's, the ending's cuts): the states
 ## zeroed and 10 passes this frame.
-## TODO: each fighter's wind and ring-edge level at its own point (fighter + 0x4450); the other fighter takes this one's.
 func _swing_frame() -> void:
-	_floor(_root_point())
 	if enbu_id >= 0:
 		_enbu()
-	if attacks_on:
-		_attack_gust()
-	wind_now = wind.step(_fighter_point(), ring_level)
+	if vm_on and bout:
+		if not wind_frames.is_empty():
+			winds.assign(wind_frames.pop_front())
+	else:
+		_ring_level(side, _root_point())
+		_ring_level(1 - side, p2_point)
+		if attacks_on:
+			_attack_gust()
+		winds.assign(_wind_root())
 	var order := _spring_order()
 	var resets := []
 	for r in order:
@@ -1863,15 +1896,16 @@ func _swing_frame() -> void:
 				order[i].swing.reset()
 		return
 	for i in order.size():
-		order[i].swing_frame(wind_now, _floor_under, resets[i])
+		order[i].swing_frame(winds[order[i].side], _floor_under, resets[i])
 
 
-## The floor under the other fighter's root for its springs (_floor_height).
+## The floor under a fighter's root p for its springs (sc3_collision_pass: FUN_001c28d8 mode 0 at slot 1's x / z, _floor_height).
 func _floor_under(p: Vector3) -> float:
 	return _floor_height(p.x, p.z)
 
 
-## FUN_001b5ed0: the attack of the clip's first motion with one blows its gust on the frame its active window opens.
+## Without a bout: the attack of the clip's first motion with one blows its gust on the frame its active window opens
+## (FUN_001b5ed0; the bout's: _attack_opens).
 func _attack_gust() -> void:
 	var list: Array = rig.attacks.get(_clip_name(), [])
 	var f := int(_clip_time() * TICKS + 1e-4)
@@ -2063,7 +2097,7 @@ func _occluder_targets() -> Array:
 	return bout.seen if bout and vm_on else [_fighter_point() + Vector3(0, OCC_TARGET_HEIGHT, 0)]
 
 
-## The command line's fighter's root slot (root_motion; the springs' floor and ring-edge level under it, _floor).
+## The command line's fighter's root slot (root_motion; the ring-edge level under it without a bout).
 func _root_point() -> Vector3:
 	return rig.motion_node.global_position if rig.motion_node else fighter_pos
 
@@ -2089,12 +2123,11 @@ func _enbu() -> void:
 
 ## Both fighters' springs settled from their poses, the command line's fighter's first (the start, a clip jump, F).
 func _swing_settle() -> void:
-	_floor(_root_point())
 	for r in _spring_order():
-		r.swing_frame(wind_now, _floor_under, true)
+		r.swing_frame(winds[r.side], _floor_under, true)
 
 
-## The fighters in their springs' order: the command line's first, whose point gives the wind and the ring-edge level.
+## The fighters in their springs' order: the command line's first.
 func _spring_order() -> Array[FighterRig]:
 	var order: Array[FighterRig] = [rig]
 	for r in rigs:

@@ -72,7 +72,7 @@ static func start_row(id: int, layout := 0) -> int:
 
 ## Engine atan2 in turns (FUN_00100c28(y, x)).
 static func atan2_turns(y: float, x: float) -> float:
-	return atan2(y, x) / TAU
+	return VuTrig.atan_t(EeMem.f(y), EeMem.f(x))
 
 
 ## Start placement of both sides (FUN_001aef88): [{pos, facing}, {pos, facing}] for P1 and P2, pos.y = 0 (put on the floor

@@ -268,6 +268,37 @@ class Capture(unittest.TestCase):
         self.assertEqual((cap['fighter_ranges'], cap['global_ranges']), (M.FIGHTER_RANGES, M.GLOBAL_RANGES))
 
 
+class View(unittest.TestCase):
+    """--world: the drawn view of a frame (`view`): the context's current buffer first, then the one before, then the eye."""
+    CTX, BUFS = 0xe00000, (0xe10000, 0xe10200)
+
+    def world(self) -> FakePine:
+        p = FakePine()
+        p.put(M.G_CONTEXT + SHIFT, struct.pack('<I', self.CTX))
+        p.put(self.CTX + M.CTX_BUFFERS, struct.pack('<2I', *self.BUFS))
+        for i, b in enumerate(self.BUFS):
+            p.put(b + M.BUFFER_VIEW, struct.pack('<16f', *[16.0 * i + k for k in range(16)]))
+        p.put(self.CTX + M.CTX_EYE, struct.pack('<4f', 1, 2, 3, 1))
+        return p
+
+    def test_the_current_view_the_one_before_and_the_eye(self):
+        got = struct.unpack('<36f', M.unpack(M.view_state(self.world(), SHIFT)))
+        self.assertEqual(got, tuple(float(k) for k in range(32)) + (1, 2, 3, 1))
+
+    def test_no_context_or_buffers_that_swap_give_none(self):
+        self.assertIsNone(M.view_state(FakePine(), SHIFT))
+        p = self.world()
+        call, order = p.call, list(self.BUFS)
+
+        def swapping(payload):                                    # a frame ends after every read
+            out = call(payload)
+            order.reverse()
+            p.put(self.CTX + M.CTX_BUFFERS, struct.pack('<2I', *order))
+            return out
+        p.call = swapping
+        self.assertIsNone(M.view_state(p, SHIFT))
+
+
 class Settle(unittest.TestCase):
     def test_settle_waits_for_two_equal_reads(self):
         """A word still changing on the first reads (the tick's last tasks) is read again until it holds still."""

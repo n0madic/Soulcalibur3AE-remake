@@ -292,7 +292,7 @@ The select builds its cells from **30 records of 12 bytes at B03 0x4d2c40** (`FU
   `FUN_00269818` -> `FUN_0025b5b0(side, pad, 1)`), a cell without its stage 5 (0x26438c), the run-out's 0x200 the same.  A side
   kept by the versus champion or without a pick sounds nothing.  Not reached: the select's menu (`FUN_00254108` -> 0xe at
   0x2619c4, `+0x84` written only by an unreferenced setter).  Silent: the timer task (`FUN_00292540` / `FUN_002925b0` /
-  `FUN_002925f8`), the mode window and the help box (the window class's open / close sounds 0xe / 0xf need its `+0x84` != 2, and
+  `FUN_002925f8`), the mode window and the help box (the window class's open / close sounds 0xe / 0xf need its `+0x84` = 1 or 3, `05` 4.2, and
   `FUN_002c72e0`'s default 2 is kept), and the narrator (no `FUN_00276d60` call; the names are spoken in the battle's phase 6).
   **The previews speak**: the CHAR load registers the fighter's voice package in every scene but mode 0x17 (`FUN_001e1680`, CHAR
   chunk 8, `FUN_001dff60`), and the confirm clip 4k + 5 of the common KH11 asks for one line by command 2001 about 45 frames in:

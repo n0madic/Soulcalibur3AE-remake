@@ -28,17 +28,20 @@ const G_KB := 0x41a664                  # DAT_0041a664: the knockback / juggle r
 const RECORD := 0x3b50
 const TABLE := 0x3c18                   # the reaction table (KH11 common chunk 3)
 const ENTRY := 0x34
-## The ratio tables (0x4c4a70 ..; the EE image, identical in B03).
-const CLASS_RATIO: Array[float] = [0.0, 1.0, 1.0, 1.0, 1.0, 1.15, 1.2, 1.2, 1.4]
-const SIDE_RATIO: Array[float] = [1.0, 1.05, 1.05, 1.1]
-const COMBO_SIDE_RATIO: Array[float] = [1.0, 1.03, 1.03, 1.05]
-const STANCE_RATIO: Array[float] = [1.0, 1.0, 1.03, 1.03, 1.03, 1.03, 1.24, 1.24, 1.2]
-const AIR_RATIO: Array[float] = [1.0, 1.0, 1.05, 1.05, 1.05, 1.05, 1.26, 1.26, 1.2]
-const DECAY: Array[float] = [1.0, 1.0, 0.7, 0.49, 0.34, 0.24, 0.24, 0.24, 0.24, 0.24, 0.24, 0.24]   # DAT_004c4b08 (A10)
+## The ratio tables (0x4c4a70 ..; the EE image, identical in B03): the game's compiler cut its decimals, so 1.2
+## is 0x3f999999, one unit under the nearest (`_mul` takes them as single floats).
+const CLASS_RATIO: Array[float] = [0.0, 1.0, 1.0, 1.0, 1.0, 1.14999998, 1.19999993, 1.19999993, 1.39999998]
+const SIDE_RATIO: Array[float] = [1.0, 1.04999995, 1.04999995, 1.0999999]
+const COMBO_SIDE_RATIO: Array[float] = [1.0, 1.02999997, 1.02999997, 1.04999995]
+const STANCE_RATIO: Array[float] = [1.0, 1.0, 1.02999997, 1.02999997, 1.02999997, 1.02999997, 1.23999989, 1.23999989, 1.19999993]
+const AIR_RATIO: Array[float] = [1.0, 1.0, 1.04999995, 1.04999995, 1.04999995, 1.04999995, 1.25999999, 1.25999999, 1.19999993]
+const DECAY: Array[float] = [1.0, 1.0, 0.699999988, 0.48999998, 0.339999974, 0.239999995, 0.239999995, 0.239999995, 0.239999995, 0.239999995, 0.239999995, 0.239999995]   # DAT_004c4b08 (A10)
 ## DAT_0042a300: the hit-height direction (x, y) by height & 0xf (FUN_001e8388).
-const HEIGHT_DIR := [Vector2(0, 0), Vector2(-1, 0), Vector2(1, 0), Vector2(0, 0), Vector2(0, -1), Vector2(-1, -1),
-		Vector2(1, -1), Vector2(0, 0), Vector2(0, 1), Vector2(-1, 1), Vector2(1, 1), Vector2(0, 0), Vector2(0, 0), Vector2(0, 0),
-		Vector2(0, 0), Vector2(0, 0)]
+const HEIGHT_NONE := Vector2(0, 9.99999997e-07)     # the table's entries without a direction: a hair up, so `_direction` keeps an axis
+const HEIGHT_DIR := [HEIGHT_NONE, Vector2(-1, 0), Vector2(1, 0), HEIGHT_NONE, Vector2(0, -1), Vector2(-1, -1),
+		Vector2(1, -1), HEIGHT_NONE, Vector2(0, 1), Vector2(-1, 1), Vector2(1, 1), HEIGHT_NONE, HEIGHT_NONE, HEIGHT_NONE,
+		HEIGHT_NONE, HEIGHT_NONE]
+const SPIN := 0x3afc                      # fighter: a hit's spin (speed, then its axis, `_direction`; MotionVM._spin runs it)
 const BODY_SLOTS := [9, 13, 17, 21]    # 0x4c4b68: FUN_001de628's slots (copied to +0x1e70 + 0x30 k)
 const NONE := -1
 const HEAVY_DAMAGE_POOL := 2400.0        # sc3_apply_damage_pool's amount under battle rule 0x59 (BattleRules.POOL_FULL)
@@ -224,10 +227,10 @@ func body_classes(f: int) -> void:
 func _pitch(f: int, row: int) -> float:
 	var x := m.f32(row)
 	var z := m.f32(row + 8)
-	var l := sqrt(x * x + z * z)
+	var l := EeMem.f(sqrt(StageAnim.fpu_add(StageAnim.chop(z * z), StageAnim.chop(x * x))))
 	if m.u8(f + 0x2377) != 0:
 		l = -l
-	return EeMem.f(atan2(m.f32(row + 4), l) / TAU)
+	return VuTrig.atan_t(m.f32(row + 4), l)
 
 
 ## FUN_001d9160: the stance lean set by FUN_001d9108 (+0x4358 1 left / 2 right, frame +0x435c): its weight +0x4364 =
@@ -377,7 +380,7 @@ func _apply(f: int, o: int, ab: int, ab_o: int, t: int) -> void:
 	if m.u8(f + 0x2384) != 0:
 		vm.set_opp_flag(f, 0x1c, 0)
 	if t == 0xe:
-		m.wf(f + 0x3a20, m.f32(f + 0x3a28) * 1.1999999 - m.f32(f + 0x3a28) * m.f32(f + 0x3a30))
+		m.wf(f + 0x3a20, StageAnim.fpu_add(_mul(m.f32(f + 0x3a28), 1.1999999), -_mul(m.f32(f + 0x3a28), m.f32(f + 0x3a30))))
 	else:
 		var d := float(_rec_s16(rec, 0x3a))
 		m.wf(f + 0x3a2c, 0.0)
@@ -425,15 +428,15 @@ func _apply(f: int, o: int, ab: int, ab_o: int, t: int) -> void:
 			if vm.gs32(MotionVM.G_PHASE) == 2 and vm.rng.mrg_float() < m.f32(ab + 0x44):      # FUN_00155298
 				vm.set_flag(f, 0x55, 1, 4)
 	_ratio(f)
-	m.wf(f + 0x3a70, m.f32(f + 0x3a70) * _stun_factor(f))
+	m.wf(f + 0x3a70, _mul(m.f32(f + 0x3a70), _stun_factor(f)))
 	if BattleRules.any(vm):
-		m.wf(f + 0x3a70, m.f32(f + 0x3a70) * BattleRules.damage_factor(vm, f))
+		m.wf(f + 0x3a70, _mul(m.f32(f + 0x3a70), BattleRules.damage_factor(vm, f)))
 	if m.u8(f + 0x2384) == 0 and m.u8(o + 0x2384) == 0 and m.s32(o + 0x3b60) == 0:
-		var r := m.f32(f + 0x3a70) * m.f32(ab_o + 0xc)
-		m.wf(f + 0x3a70, r * m.f32(ab + 0x10))
+		var r := _mul(m.f32(f + 0x3a70), m.f32(ab_o + 0xc))
+		m.wf(f + 0x3a70, _mul(r, m.f32(ab + 0x10)))
 		if m.u32(ab_o) & CLOCK_DAMAGE != 0 and vm.gs32(RoundFlow.G_LIMIT) >= 1:
-			m.wf(f + 0x3a70, m.f32(f + 0x3a70) * clock_factor(vm))
-	var ratio := m.f32(f + 0x3a70) * m.f32(o + 0x3aa0) * m.f32(f + 0x3aa4)
+			m.wf(f + 0x3a70, _mul(m.f32(f + 0x3a70), clock_factor(vm)))
+	var ratio := _mul(_mul(m.f32(f + 0x3a70), m.f32(o + 0x3aa0)), m.f32(f + 0x3aa4))
 	m.wf(f + 0x3a70, ratio)
 	var ko := false
 	if vm.gs16(G_MODE_ID) != 8:
@@ -471,7 +474,7 @@ func _apply(f: int, o: int, ab: int, ab_o: int, t: int) -> void:
 			# break, through switchD_001db7c4_caseD_3 `fVar31 = fVar36` = 1.0; the decompile's `fVar31 = 0.0` here is a compare
 			# constant in the same register, not the multiplier)
 			kb = 1.0
-			var g := minf(-m.f32(ab + 0x2c) + m.f32(ab_o + 0x18), 1.0)    # guard damage: the attacker's +0x18 less ours +0x2c
+			var g := minf(StageAnim.fpu_add(-m.f32(ab + 0x2c), m.f32(ab_o + 0x18)), 1.0)    # guard damage: the attacker's +0x18 less ours +0x2c
 			m.wf(f + 0x3a70, g)
 			if m.f32(ab + 0x2c) > 0.0:
 				WeaponEffects.event(m, f, 8)
@@ -636,20 +639,20 @@ func _apply(f: int, o: int, ab: int, ab_o: int, t: int) -> void:
 		m.wf(f + 0x3a70, 0.0)
 	t = m.s32(f + 0x3acc)
 	if t != 0xe:
-		var pool := m.f32(f + 0x3a20) * m.f32(f + 0x3a70)
+		var pool := _mul(m.f32(f + 0x3a20), m.f32(f + 0x3a70))
 		m.wf(f + 0x3a24, pool)
 		m.wf(f + 0x3a20, pool)
 		if t == 1 or t == 0xb:
 			damage_pool(f, 100)
-		var steal := m.f32(f + 0x3a20) * m.f32(ab_o + 0x14)
+		var steal := _mul(m.f32(f + 0x3a20), m.f32(ab_o + 0x14))
 		if not ko and steal != 0.0:
 			if steal <= 0.0:
-				m.wf(o + 0x3a24, m.f32(o + 0x3a24) - steal)
-				m.wf(o + 0x3a20, m.f32(o + 0x3a20) - steal)
+				m.wf(o + 0x3a24, StageAnim.fpu_add(m.f32(o + 0x3a24), -steal))
+				m.wf(o + 0x3a20, StageAnim.fpu_add(m.f32(o + 0x3a20), -steal))
 				damage_pool(o, 100)
 			else:
-				var gain := steal * m.f32(o + 0x3a04)
-				m.wf(o + 0x3a0c, minf(m.f32(o + 0x3a0c) + gain, 240.0))
+				var gain := _mul(steal, m.f32(o + 0x3a04))
+				m.wf(o + 0x3a0c, minf(StageAnim.fpu_add(m.f32(o + 0x3a0c), gain), 240.0))
 				if gain != 0.0:
 					m.w32(o + 0x3a1c, m.u32(o + 0x3a1c) | 0x40)
 				WeaponEffects.event(m, o, 2)
@@ -681,8 +684,8 @@ func _apply(f: int, o: int, ab: int, ab_o: int, t: int) -> void:
 		m.w32(f + 0x43c, 1)
 	m.wf(f + 0x43a4, m.f32(f + 0x43d4))
 	vm.turn(f, MotionVM.wrap_turn(m.f32(f + 0x439c) - m.f32(f + 0x43d4)))   # FUN_001e37a0
-	if kb >= 0.0 and gp != 0:
-		for k in 3:                                 # -0x8000: inherit group 0
+	if kb >= 0.0:                                   # without a record too (a throw's escape: `impulse` of no group)
+		for k in 3 if gp != 0 else 0:               # -0x8000: inherit group 0
 			if m.s16(gp + 2 * k) == -0x8000:
 				m.w16(gp + 2 * k, m.s16(rec + 8 + 2 * k))
 		if m.f32(ab_o + 0x20) > 1.0:
@@ -758,37 +761,37 @@ func _ratio(f: int) -> void:
 		var row := vm.gs32(MotionVM.G_LAST_STANCE + 4 * m.s8(f + MotionVM.F_SLOT))
 		match cls:
 			3, 8:
-				r *= STANCE_RATIO[clampi(row, 0, 8)]
+				r = _mul(r, STANCE_RATIO[clampi(row, 0, 8)])
 			4:
-				r *= AIR_RATIO[clampi(row, 0, 8)]
+				r = _mul(r, AIR_RATIO[clampi(row, 0, 8)])
 			7:
 				pass
 			_:
-				r *= CLASS_RATIO[clampi(cls, 0, 8)]
-	r *= m.f32(f + 0x3a8c)
+				r = _mul(r, CLASS_RATIO[clampi(cls, 0, 8)])
+	r = _mul(r, m.f32(f + 0x3a8c))
 	if m.u8(f + 0x23b1) != 0:
-		r *= 0.59999996
+		r = _mul(r, 0.59999996)
 	if m.s32(f + 0x3a5c) < 1:
-		r *= SIDE_RATIO[clampi(m.s32(f + 0x3b4c), 0, 3)]
+		r = _mul(r, SIDE_RATIO[clampi(m.s32(f + 0x3b4c), 0, 3)])
 		if m.u8(f + 0x2372) != 0:
-			r *= 1.05
+			r = _mul(r, 1.05)
 		if m.u8(f + 0x239a) != 0:
-			r *= 0.95
+			r = _mul(r, 0.95)
 		if m.u8(f + 0x2373) != 0:
 			var mid := m.s16(f + 0x412)
 			var two := m.u8(f + 0x2377) != 0
 			if mid >= 0x2370 and mid < 0x2372:
-				r *= 0.54999995 if two else 0.5
+				r = _mul(r, 0.54999995 if two else 0.5)
 			else:
-				r *= 0.75 if two else 0.7
-		r *= DECAY[clampi(m.u16(f + 0x25c6), 0, DECAY.size() - 1)]
+				r = _mul(r, 0.75 if two else 0.7)
+		r = _mul(r, DECAY[clampi(m.u16(f + 0x25c6), 0, DECAY.size() - 1)])
 		if m.u8(f + 0x23c0) != 0:
-			r *= 0.5
+			r = _mul(r, 0.5)
 	else:
-		r *= m.f32(vm.gs32(G_KB) + m.s32(f + 0x3a5c) * 0x10 + 0x48)
+		r = _mul(r, m.f32(vm.gs32(G_KB) + m.s32(f + 0x3a5c) * 0x10 + 0x48))
 		if m.u8(f + 0x2377) != 0:
-			r *= 1.05
-		r *= COMBO_SIDE_RATIO[clampi(m.s32(f + 0x3b4c), 0, 3)]
+			r = _mul(r, 1.05)
+		r = _mul(r, COMBO_SIDE_RATIO[clampi(m.s32(f + 0x3b4c), 0, 3)])
 	m.wf(f + 0x3a70, r)
 
 
@@ -809,15 +812,20 @@ func _stun_factor(f: int) -> float:
 		return 1.0
 	var r := 1.0
 	if w & 0x8000 != 0:
-		r = 1.0 / (s * 0.39999998 + 1.0)
+		r = EeMem.f(1.0 / StageAnim.fpu_add(_mul(s, 0.39999998), 1.0))
 	if w & 0x10000 != 0:
-		r = 1.0 / (s * 0.79999995 + 1.0)
+		r = EeMem.f(1.0 / StageAnim.fpu_add(_mul(s, 0.79999995), 1.0))
 	return r
 
 
 ## The KO test: life +0x3a0c less the pool x ratio x +0x3a04 below the KO line +0x3a14.
 func _kills(f: int, ratio: float) -> bool:
-	return m.f32(f + 0x3a0c) - m.f32(f + 0x3a20) * ratio * m.f32(f + 0x3a04) < m.f32(f + 0x3a14)
+	return StageAnim.fpu_add(m.f32(f + 0x3a0c), -_mul(_mul(m.f32(f + 0x3a20), ratio), m.f32(f + 0x3a04))) < m.f32(f + 0x3a14)
+
+
+## a x b on the EE's FPU (mul.s: rounded toward zero), `b` taken as a single float.
+static func _mul(a: float, b: float) -> float:
+	return StageAnim.chop(a * EeMem.f(b))
 
 
 ## Battle rule 0x11 (BattleRules.HEAVY_PUSH) on a heavy hit of `f`: the horizontal push scale `xz` x the rule's value, the product
@@ -845,16 +853,16 @@ func window_damage(f: int, atk: int) -> void:
 ## Once the round is decided (DAT_00419d4a, RoundFlow) only the K.O.'d fighter's pool drains, into the opponent's damage
 ## display (FUN_001a3870: the amount x 1 / the combo decay of the hit count +0x25f7 as the frame's overkill); no life is lost.
 func damage_pool(f: int, percent: int) -> void:
-	var k := float(percent) / 100.0
+	var k := EeMem.f(float(percent) / 100.0)              # DIV.S rounds to the nearest [C capture: 20 % is 0x3e4ccccd]
 	var left := m.f32(f + 0x3a20)
-	var d := minf(m.f32(f + 0x3a24) * k, left)
+	var d := minf(_mul(m.f32(f + 0x3a24), k), left)
 	if d == 0.0:
 		return
 	if vm.gs16(0x419d4a) != 0:
 		if m.s32(f + 0x39d8) != 1:
 			return
-		m.wf(f + 0x3a20, left - d)
-		var decay: float = EeMem.f(1.0 / DECAY[mini(m.u8(f + 0x25f7), DECAY.size() - 1)])
+		m.wf(f + 0x3a20, StageAnim.fpu_add(left, -d))
+		var decay: float = EeMem.f(1.0 / EeMem.f(DECAY[mini(m.u8(f + 0x25f7), DECAY.size() - 1)]))
 		BattleStats.overkill(m, m.u32(f + MotionVM.F_OPP), StageAnim.chop(d * decay))
 		return
 	if vm.gs32(0x419d24) == 0x13:
@@ -863,18 +871,18 @@ func damage_pool(f: int, percent: int) -> void:
 		d = HEAVY_DAMAGE_POOL
 	var o := m.u32(f + MotionVM.F_OPP)
 	var bit := 2 if m.s32(o + 0x3b68) == 3 else (3 if m.s32(o + 0x3b68) == 0 else 1)
-	var lost := d * m.f32(f + 0x3a04)
+	var lost := _mul(d, m.f32(f + 0x3a04))
 	if m.f32(f + 0x3a04) == 0.0:
 		lost = m.f32(f + 0x3a2c)
 	else:
-		m.wf(f + 0x3a0c, m.f32(f + 0x3a0c) - lost)
+		m.wf(f + 0x3a0c, StageAnim.fpu_add(m.f32(f + 0x3a0c), -lost))
 		if lost != 0.0:
 			m.w32(f + 0x3a1c, m.u32(f + 0x3a1c) | 1 << bit)
 		left = m.f32(f + 0x3a20)
 		lost = m.f32(f + 0x3a2c)
-	m.wf(f + 0x3a20, left - d)
-	m.wf(f + 0x3a2c, lost + d)
-	m.wf(f + 0x3a30, minf(m.f32(f + 0x3a30) + k, 1.0))
+	m.wf(f + 0x3a20, StageAnim.fpu_add(left, -d))
+	m.wf(f + 0x3a2c, StageAnim.fpu_add(lost, d))
+	m.wf(f + 0x3a30, minf(k, 1.0))                        # this call's share alone: the sum stored before it is overwritten
 	if vm.gs16(G_MODE_ID) == Training.MODE and vm.on_damage.is_valid():   # B03 0x1e5688: the training task (FUN_002fa1e0)
 		vm.on_damage.call(d, m.s8(f + MotionVM.F_SLOT))
 	BattleStats.dealt(vm, o, d)                        # FUN_001a3830: the opponent's damage dealt in the fight phase
@@ -910,14 +918,14 @@ func _direction(f: int, rec: int) -> void:
 	var fw := Vector3(sin(face * TAU), 0.0, cos(face * TAU))        # FUN_00100ae0: (sin, cos) of the facing [L: axis order]
 	var c := v.cross(fw)
 	for k in 3:
-		m.wf(f + 0x3b00 + 4 * k, c[k])
-	m.wf(f + 0x3afc, float(m.s16(m.u32(f + 0x3ad4))) * 0.01)
+		m.wf(f + SPIN + 4 + 4 * k, c[k])
+	m.wf(f + SPIN, float(m.s16(m.u32(f + 0x3ad4))) * 0.01)
 	if c.length() < 9.9999994e-08:
-		m.wf(f + 0x3b0c, 1.0)
-		m.wf(f + 0x3b00, 0.0)
-		m.wf(f + 0x3b04, 1.0)
-		m.wf(f + 0x3b08, 0.0)
-		m.wf(f + 0x3afc, 0.0)
+		m.wf(f + SPIN + 0x10, 1.0)
+		m.wf(f + SPIN + 4, 0.0)
+		m.wf(f + SPIN + 8, 1.0)
+		m.wf(f + SPIN + 0xc, 0.0)
+		m.wf(f + SPIN, 0.0)
 
 
 ## FUN_001e6f20: the knockback state (+0x3ad8 = kind, push 0, factors 1, value 0xd = 1 / 5 / 7).
@@ -936,11 +944,12 @@ func _knockback(f: int, kind: int) -> void:
 ## order]); `mode` >= 0 lifts a downward pitch by the juggle row, -2 shares it with the attacker by the masses.
 func impulse(scale: float, f: int, gp: int, mode: int) -> void:
 	var o := m.u32(f + MotionVM.F_OPP)
-	var pitch := float(m.s16(gp + 4)) / 360.0
-	var yaw := float(m.s16(gp + 2)) / 360.0
-	var speed := float(m.s16(gp)) / 1000.0 * scale
+	var pitch := float(m.s16(gp + 4)) / 360.0 if gp != 0 else 0.0
+	var yaw := float(m.s16(gp + 2)) / 360.0 if gp != 0 else 0.0
+	var speed := float(m.s16(gp)) / 1000.0 * scale if gp != 0 else 0.0
 	if m.s16(o + 0x25a0) == 0x21:
-		yaw = atan2(m.f32(o + 0x4420) - m.f32(f + 0x4420), m.f32(o + 0x4428) - m.f32(f + 0x4428)) / TAU - m.f32(o + 0x43d4)
+		yaw = StageAnim.fpu_add(VuTrig.atan_t(StageAnim.fpu_add(m.f32(o + 0x4420), -m.f32(f + 0x4420)),
+				StageAnim.fpu_add(m.f32(o + 0x4428), -m.f32(f + 0x4428))), -m.f32(o + 0x43d4))
 	if BattleRules.any(vm) and vm.rule_on(f, BattleRules.KNOCKBACK):
 		pitch *= 0.5
 		yaw = (0.099999994 - vm.rng.mrg_float() * 0.19999999) * yaw + yaw      # FUN_00155298

@@ -137,6 +137,8 @@ Ported (2026-10-30, `MotionVM.hit_class` in the 1ST task after the integration, 
 class 0 and no damage); the training task writes it every frame for the computer's fighter: 1, and in CPU RANDOM GUARD between
 combos a draw that gives 6, 1 or nothing (`07` 1.14) [C code]; the class-1 / 10 branch needs the
 opponent's `+0x3a78` = 1, which the ability reset FUN_001e8ac8 sets (the round's start, every hit).
+Both draws come from the shared generator on every frame, whatever the chance (0 in the arcade's own bouts), and in the training's RANDOM GUARD the
+draw for `+0x3db0` too: a free run must take the class from the game (`_take_class`, 9.3) [C code + capture, `ai_training3.json` sets 3 / 4, 2026-12-23].
 The character parameter block `fighter+0x26ec` (a pointer to `fighter+0x26f0`) is the per-fighter tuning / Legend-ability block
 [C code, 2026-11-21]. The reset FUN_001ffb08 sets `+0x0c`, `+0x10`, `+0x1c`, `+0x20` to 1.0 and the rest to 0; the fighter init
 FUN_001e04a8 (from the weapon loader FUN_001dffb0) resets it, or in the modes 8, 9, 0xb, 0xf, 0x12, 0x14, 0x19 applies the fighter's
@@ -543,8 +545,44 @@ A fifth, `auto_break`, is `guard_along` with Rock's Auto-Break forced to always 
 * **What had kept them apart** (each found on these runs, each with a regression test): the backturned flags read a 32-bit pause word (`07` 6.6); the pose object's size word
   `+0x3c0` was never written in a live bout, so the probe points on the body stood at a zero offset; the legs under the look (`formats/animation.md` 2.3); the hand IK's gate and
   targets (`formats/animation.md` 4); the flags' snapshot (`07` 6.5); the damage ratio's stance row (`06` 8.0.9); the feet task's flags and contact frames (`06` 12.1).
-* **The one-step check** on the same capture: 23 of 23 hits, 36 of 36 shake starts. Its positions still differ by more than 1 mm in 355 / 334 of 3,121 steps (P1 / P2); the free
-  runs, which run the whole tick, do not, so this is what the one-step leaves out (the poses, the leg pass) [L].
+* **The one-step check** on the same capture: 23 of 23 hits, 36 of 36 shake starts. Its positions differed by more than 1 mm in 355 / 334 of 3,121 steps (P1 / P2), and the reason
+  is the check's own input, not the port [C, closed 2026-12-23]: a captured frame holds the arrays as the leg pass and the pose blend left them, while the game's world step reads
+  them before either. `SC3_WORLD_POSES=<sets>` first runs the sets free, keeps each frame's arrays as the poses wrote them, and steps the world on those: 2 steps are left, both on P1's
+  frame 741, which was read a frame late (`POSED_OFF`). Three smaller faults of the check went with it: the body spheres that command 39 switches off, the cylinder's
+  ramp `+0x220`, and pads read late, now taken from the next frame's history.
+
+**Sixteen more bouts, all equal to their ends** (2026-12-23) [C capture]: the scenarios of the older captures, which are no longer at hand, taken again and packed (`.sc3cap`, `tools/capture_pack.py`); a
+free run on the captured pads alone gives the game's positions, motion ids, lives, body spheres and every hit, field by field:
+
+| Capture | Sets | Scenarios | Compared frames | Hits |
+|---|---|---|---|---|
+| `motion_pads4` | 0 .. 6 | `guard`, `counter_trade`, `impacts`, `throws`, `juggle_down`, `ring_out`, `wall` | 7,629 | 104 |
+| `motion_joints8` | 0 .. 4, 9 | `maxi_ivy`, `ivy_maxi`, `nt_throws_ivy`, `ivy_throws_nt`, `kilik_wins`, `mina_wins` | 7,858 | 80 |
+| `motion_rounds1` | 0, 1, 6 | `nt_forced` (before and, `SC3_FREE_ROUND=1`, after Night Terror's return), `rock_astaroth_timeup`, `timeup_dash_repeat` | 5,528 | 0 |
+
+* **What they found in the port** (each fixed, each with a regression test in `test_motion_vm.gd`): the motion clocks and bearings in doubles instead of the EE's chopped floats; a
+  throw's escape (contact 0xf) that left the speed before it; the layer's own root yaw `+0x9c` (`formats/animation.md` 2.2); the hand chains 4 / 5 of a launched body and the
+  damping of its first frame (`06` 8.0.6); its spin and the stick's tilt about the drawn view's axes (`06` 8.0.1).
+* **What the runs take from the game besides the pads**: the drawn view of each frame (`view`), since no camera runs in the check; the choice among the falls 0x2464 .. 0x2469, which the
+  script draws from the shared taus88 generator (one draw in set 0 of `motion_joints8`, `_take_fall`); and the director's life drop at fight frame 1200, which falls between two ticks.
+  The frame that ends the round is not compared: the port has already run the head of the next tick.
+* The matrix slots of a weapon bone that the fighter does not have (24 .. 31 of Kilik and Mina) differ; no hit shape of theirs reads one [C data].
+
+**Eleven rounds of the computer players, all equal to their ends too** (2026-12-23) [C capture]: `--ai` captures (`07` 1.6), their pads as captured:
+
+| Capture | Sets | Rounds | Compared frames | Hits |
+|---|---|---|---|---|
+| `ai_attract4` | 0, 5, 9 | three bouts of the attract | 3,932 | 68 |
+| `ai_training3` | 0 .. 5 | the training's CPU modes EASY, NORMAL, HARD, STAND, RANDOM GUARD, EASY against a human's pads | 3,310 | 68 |
+| `ai_standard2` | 1 | both rounds of a Standard battle (`SC3_FREE_ROUND=4`: the second) | 4,808 | 23 |
+
+* **What they found in the port** (each fixed, each with a regression test): the integrator's, the root motion's and the lerp's sums round toward zero (`06` 8.0.3: 7 m from
+  the origin a sum loses up to half a micrometre a frame, 1 mm in 1,500 frames; `_rounding_unit`); a player's button word (`07` 7.1; `test_pad.gd`); phase 10 between two rounds, the
+  round's number and the world that runs on (`06` 2.1); a script's height over the floor (query 0x1e), which a bout measured from 0 instead of the stage's floor
+  (`ai_training3` set 1, frame 788: 12 mm; `_bone_floor_checks` in `test_bout.gd`); the pose blend's fade in the EE's `sub.s` (2/3 and 1/3, `_pose_blend_unit`).
+* **What these runs take from the game besides**: the hit class of each frame (`_take_class`: the ability draws and RANDOM GUARD's, section 4), since the other tasks draw the same
+  generators; 503 frames of set 4 needed it.
+* A frame's body spheres that were read a frame late are left out, told by the previous centres they hold (`_late_body`; `ai_standard2` frame 1781).
 
 ## 10. Still open
 
@@ -558,7 +596,8 @@ A fifth, `auto_break`, is `guard_along` with Rock's Auto-Break forced to always 
 * The hit log's open differences from section 9.1: only the two band cases (23:643, 23:1120) and the early contact at
   `motion_world2` 5:320, which the pair scan and the free run put inside the capture check's 2 cm band.
 * The scripted bouts' gaps (9.3): no capture of guard impact (0xc / 0x12; needs another fighter's guard-impact stance), forced
-  recover and the other battle-rule-only types; the wall sliding of `motion_pads3` set 1 differs from the game by up to 1 cm.
+  recover and the other battle-rule-only types.  ~~The wall sliding of `motion_pads3` set 1 differs from the game by up to 1 cm~~: closed 2026-12-23, the wall
+  scenarios of `motion_pads4` (set 6) and `shake_slams1` follow the game to their ends.
 * The stun states (3.1): FUN_001e8b30's values and the aura's levels 5 / 6 are checked on the decompile only (the captured
   charge reaches 4).
 * Phase 3's exit check and everything open after it, by the phase that takes it: `08-remake-plan.md` 5.1 (stage E).

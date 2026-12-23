@@ -98,7 +98,8 @@ func _time_up() -> void:
 	r.step()
 	check(vm.gs16(RoundFlow.G_RESULT) == RoundFlow.DRAW and r.phase() == 3, "time up: the draw 0xc (%d)" % vm.gs16(RoundFlow.G_RESULT))
 	check(b.m.s32(P1 + RoundFlow.RESULT) == 0 and b.m.s32(P2 + RoundFlow.RESULT) == 0, "no one keeps a result")
-	check(b.m.s16(P1 + RoundFlow.WINS) == 0 and b.m.s16(P2 + RoundFlow.WINS) == 0 and vm.gs8(RoundFlow.G_WINNER) == -1, "no round won")
+	check(b.m.s16(P1 + RoundFlow.WINS) == 0 and b.m.s16(P2 + RoundFlow.WINS) == 0 and vm.gs8(RoundFlow.G_WINNER) == 1,
+			"no round won, the round's winner side 1 all the same (side 0 did not take it: B03 0x1b0490)")
 	# outside training a time up compares the life
 	var o := BoutHarness.new_bout()
 	_pair(o)
@@ -123,7 +124,7 @@ func _match_end() -> void:
 		r.step()
 		n += 1
 	check(r.match_over and r.winner == -1, "the time-up draw ends the match without a winner (%d frames)" % n)
-	check(n == 60 + RoundFlow.HOLD + 2 and r.phase() == 3, "at phase 3's end, without phase 5 (sc3_phase3_round_end: scene 0x36) (%d)" % n)
+	check(n == 60 + RoundFlow.HOLD_WINNER + 2 and r.phase() == 3, "at phase 3's end, without phase 5 (sc3_phase3_round_end: scene 0x36) (%d)" % n)
 
 
 func _record() -> void:
@@ -169,6 +170,7 @@ func _cpu_modes() -> void:
 	t.step(PackedInt32Array([START, 0]))
 	t.step(PackedInt32Array([START | LEFT, 0]))
 	check(t.cpu_mode == Training.CPU_RANDOM_GUARD, "left from EASY: RANDOM GUARD")
+	check(t.moves == 3, "each change asks for the cursor sound (regression: none did) (%d)" % t.moves)
 	out = t.step(PackedInt32Array([RIGHT, 0]))
 	check(t.cpu_mode == Training.CPU_RANDOM_GUARD and out[0] == RIGHT, "without Start the lever moves the fighter")
 	var seen := {}

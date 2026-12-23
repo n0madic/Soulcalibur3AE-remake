@@ -251,7 +251,8 @@ tokens and the tactics write through `sc3_set_fighter_pad`, 3.3). `FUN_00230090`
 
 The four bits of the first column's first rows (0x2000, 0x8000, 0x4000, 0x10000) also clear `+0x15ec` and `+0x1654`. `+0x15ec` bits
 2 / 1 / 4 / 8 add 0x1000 / 0x2000 / 0x400 / 0x800 (directions); when `+0x1654` is set, `+0x15f0` bits 0x100 / 0x200 / 0x400 / 0x800 become
-bits 1 / 2 / 4 / 8 of the second word. The meaning of the second pad word (`+0x22e8`) is open.
+bits 1 / 2 / 4 / 8 of the second word. The second word is the decoded button word (A 1, B 2, K 4, G 8; the fighter's 1ST task decodes
+`+0x22e8 / +0x22ec` anew from `+0x22d8`, section 7.1).
 
 **Starting a tactic `FUN_00243a90(b, action, key)`.** Stores the key in `+0x1a24` (s16), clears `+0x1528` and `+0x165c`, then may
 override the action (o = the opponent `b +0x14`, own = `b +0x10`):
@@ -809,7 +810,7 @@ on frame k + 1's not always. Think therefore reads the timers of its own tick.
 
 **Against the game** [C capture, 2026-11-25]. `test_ai_vm.gd` (1.8) now runs the keys; on the think frames whose words before the key
 scan are the game's it compares the key `+0x1a24` and the action `+0x151c` think leaves; and on each fight tick it runs
-`FUN_00242978` (on the first `FUN_00242940`) on frame k's words and fighters with the tick's VSync:
+`FUN_00242978` (on the first after `FUN_00242940`; the check ran the reset alone there until 2026-12-23) on frame k's words and fighters with the tick's VSync:
 
 | Result | `ai_attract3.json` | `ai_standard1.json` |
 |---|---|---|
@@ -945,7 +946,7 @@ them in found the area keys 0x15 / 0x16 wrong in the port (1.9).
 Frames of the compared steps spent in a tactic (action: frames): attract 0x20: 215, 0x23: 153, 0x24: 1728, 0x25: 124, 0x2c: 72,
 0x2d: 26, 0x32: 287, 0x33: 73, 0x34: 55, 0x35: 97, 0x39: 188, 0x3d: 24, 0x44: 40; Standard 0x20: 96, 0x24: 81, 0x35: 308,
 0x36: 23, 0x39: 48, 0x3c: 9, 0x44: 2065, 0x45: 182; training 0x20: 147, 0x24: 267, 0x44: 137 [C capture]. The attack tactics
-0x3e .. 0x43 never run (1.13).
+0x3e .. 0x43 never run there (1.13); `ai_attract4` runs 0x41 (1.14).
 
 The "other draws" frames equal the game once one generator is moved on by up to 48 draws, but 27 (attract 5, Standard 18,
 training 4; the test's `DRAWN_KNOWN` lists each frame's offsets): they need more draws of one generator, or draws of several,
@@ -1410,7 +1411,7 @@ sweeps (down + A); the computer's (id 0x23) switches between the control types 2
 * The dummies stepped on 1722 frames (STAND 713, RANDOM GUARD 1009): 1647 equal the port byte for byte (the side object's dummy part and
   the pad words); 75 differ only in the guard's draw, because other code draws the same generators thousands of times in a tick and the
   generator block was read while it changed [L]; none differs otherwise. The game's dummy pads were 0 (1242 frames) and G (480); down + G
-  never came up, so it and the combo condition of the task's draw are checked from the code only.
+  came up in `ai_training3` (below); the combo condition of the task's draw is checked from the code only.
 * A second training capture (`ai_training2.json`, 2026-11-26, 3700 frames, 8 unstable; taken for the statistics, `06` 12)
   [C capture]: think equals on 1057 of 1060 frames, the other 3 (452, 455, 3488), key and action too, with one generator moved
   on first (452 `tt_int` 1, 455 `pm_int` 1, 3488 `tt_int` 3); the tactics equal on 1024 of 1060, 30 behind other draws and 6
@@ -1419,6 +1420,22 @@ sweeps (down + A); the computer's (id 0x23) switches between the control types 2
   inside the tick (the action's time stands still, then moves by two); 192, 677, 707, 745 and 797 equal bit for bit with the
   generators moved on first (707 `tt_int` 591; the others with offsets below 3000 in two or three generators, one set that
   gives the game's state, found at random, not the only one).
+* Three captures of 2026-12-23 (`ai_attract4`, `ai_standard2`, `ai_training3`, packed `.sc3cap`: `tools/capture_pack.py unpack`)
+  [C capture]:
+
+  | Result | `ai_attract4` | `ai_standard2` | `ai_training3` |
+  |---|---|---|---|
+  | Command steps: equal / with other draws or think's work / off | 1439 / 6 / 3 of 1448 | 256 / 2 / 0 of 258 | 78 / 0 / 1 of 79 |
+  | Think's words: equal / explained / off | 7333 / 10 / 0 of 7343 | 4575 / 4 / 0 of 4579 | 1302 / 3 / 0 of 1305 |
+  | Think with the tactics: equal / behind other draws / read torn / off | 7250 / 81 / 0 / 0 of 7331 | 4537 / 38 / 0 / 0 of 4575 | 1272 / 27 / 6 / 0 of 1305 |
+  | Fight tick (`FUN_00242978`): off | 0 of 3690 | 0 of 4581 | 0 of 3051 |
+  | Ring probes: equal | 29 of 29 | 4 of 4 | 4 of 4 |
+  | Input flag 0x1e (6.6): equal | 9962 of 9962 | 10902 of 10902 | 7374 of 7374 |
+
+  The four command steps off start from a frame read inside the tick (`ai_attract4` 43, 46 and 49, `ai_training3` 115) [L].
+  `ai_attract4` adds the tactics 0x22, 0x27, 0x30, 0x31 and the attack tactic 0x41 (34 frames) to those a capture ran, `ai_training3`
+  0x22, 0x25, 0x34, 0x35 and 0x45 in training. Its dummies (STAND 495, RANDOM GUARD 812 frames) are equal on 1245 frames, the other 62 off only
+  in the guard's draw, and down + G (pad 0x1040) came up on 28 frames.
 
 ## 2. Frame/time base **[C]**
 
@@ -1460,7 +1477,7 @@ Per-frame pipeline of `1ST` (`0x1d72b0`): pad read -> AI/commands -> `0x1e0598/0
 | +0x22d8 | u32 | pad HOLD word (internal pad bits, 3.3) |
 | +0x22dc | u32 | pad PRESSED edge |
 | +0x22e4 | u32 | pad RELEASED edge |
-| +0x22e8 / +0x22ec | u32 | decoded button bits (A=1,B=2,K=4,G=8,start=0x10) hold / pressed (from `0x1d7ff8`) |
+| +0x22e8 / +0x22ec | u32 | decoded button bits (A=1,B=2,K=4,G=8) hold / pressed: a computer's from `sc3_pad_to_buttons` 0x1d7ff8 (Start = 0x10), a player's from `sc3_pad_remap_buttons` 0x1fda98 with the raw Start and direction bits 0xbc00 beside them (7.1) |
 | +0x22f0 / +0x22f8 | u32 | direction (numpad 0..9) of hold / raw direction nibble |
 | +0x2300 .. +0x2314 | u32 | direction nibble / numpad dir of pressed, previous, and 16-bit direction masks (`0x4c4a58`) |
 | +0x2318 | u32 | controller type: the CPU input step's switch (3.3); 1 human pad, 2 the AI (the attract demo too), 0x41 the demo input |
@@ -1674,7 +1691,7 @@ the blend left Godot with a zero basis, and the bones below the root were blende
 inactive pad cleared; FUN_0037b748: the input matches unknown, the command budgets +1; an active fighter decodes its raw pad, `sc3_fighter_read_pad` 0x1d8080: NIBBLE_DIR /
 TURN_DIR / DIR16 tables 0x4c4a38..0x4c4a58, 2 turn steps or 6 when backturned; and pushes the history, 0x1d84d0), the floor cache cleared, in P1's task the fighters' relation for
 both (FUN_001d92c0: tracked point, distance +0x3b30, bearing +0x3b34, tracking turn FUN_001e3b40 at most 1/6 turn a frame), the flag deltas, channel 0 then channel 1 steps, the stun
-clock, the blend channels, the speed scale +0x4348, the guard state, the movement (FUN_001e4090: x z += inertia x scale + script velocity, y clamped to -0.6..0.999 a tick), then
+clock, the blend channels, the speed scale +0x4348, the guard state, the movement (FUN_001e4090: the anchor's spin, `06` 8.0.1; x z += inertia x scale + script velocity, y clamped to -0.6..0.999 a tick, every sum rounded toward zero, `06` 8.0), then
 the pose step (FUN_001df448: weight ramps, yaw ramps, root motion, the look flags 0x17 / 0x18, the pose). The AI writes the raw pad after the motion step (its own decoded words with
 it, FUN_00231b38), so the next frame decodes what the frame before left [C capture: the decoded buttons match the previous frame's raw pad in 9,483 of 10,248 frame pairs, the rest are
 the AI's own words]. The battle scene (`sc3_scene08_update_battle` 0x1a73b8, before the fighters' tasks [C capture: 9 vs 31 mismatches of value 2 the other way round]) settles the
@@ -1714,8 +1731,9 @@ object `DAT_00422d64` [B03], an empty function in A10 and B03; a rung-out one (`
 as a jolting chip).  Captured [C]: the bar is 0 from phase 3's frame 0 in `motion_pads3.json` set 0 (42.8 -> 0), `motion_attract1.json` and `motion_attract3.json` set 15
 (240 -> 0); all of them attract bouts, whose HUD is off, so the bit is from the code alone (no capture has a ring out with the HUD on).  Ported: `RoundFlow.ring_out_bars`
 (2026-12-12; before, the port left the bar where it stood): a free run of `motion_pads3.json` set 0 from fight frame 640 (`SC3_FREE=0 SC3_FREE_FROM=640
-SC3_FREE_DIFF=804`) holds the game's `+0x3a18` / `+0x3a1c` on phase 3's frame 0 (without the port: 42.8 for the game's 0).  Not ported of phase 3's frame 0 [open]: `FUN_001995d0(0x419754, 6)` (the pause controller), `FUN_00255658`
-[B03] and the copies `DAT_0041a648` / `0x41a640` -> `0x41a658` / `0x41a650`.
+SC3_FREE_DIFF=804`) holds the game's `+0x3a18` / `+0x3a1c` on phase 3's frame 0 (without the port: 42.8 for the game's 0).  Phase 3's frame 0 also copies `DAT_0041a640` / `0x41a648` -> `0x41a650` / `0x41a658`, the midpoint that the later rounds stand
+around (`06` 2.3 "The kept midpoint"; ported 2026-12-23), and calls `FUN_001995d0(0x419754, 6)` and `FUN_00255658` [B03], which close the pause controller's
+menus: the arcade opens none (`DAT_004550e8` stays 0), so there is nothing to port [C code].
 The two clears have more callers [C code, B03 call graph]: the fighter's reset `FUN_001d6918` [B03 0x1d68f0] ends with both (`+0x299c`, then the history), so every round's
 set-up (`FUN_001b13a8`, which also empties the history before it), the K.O. replay's start (`FUN_001e3d88` on both), phase 5's frame 0 and phase 0x1c's restart
 (`FUN_001aa100`) start without the input before; a challenger's window (`FUN_001a8898` [B03 0x1a88d8], its frame 0) takes flag 0x1e and both clears from both fighters
@@ -1747,12 +1765,20 @@ Ring buffer of 320 entries x 12 bytes at `fighter+0x2a94` (`+0x2a8c` = write ind
 
 | entry off | source field | meaning |
 |---|---|---|
-| +0 | `+0x22e8` | buttons held: A=1, B=2, K=4, G=8, 0x10 start |
+| +0 | `+0x22e8` | buttons held: A=1, B=2, K=4, G=8; a computer's Start 0x10; a player's raw bits 0xbc00 (below) |
 | +2 | `+0x22ec` | buttons pressed this frame (edge) |
 | +4 | `+0x2304` | **facing-relative direction held, "3D numpad"**: 8 = toward the opponent, 2 = away, 4/6 = side steps (left/right), 0 = neutral |
 | +6 | `+0x230c` | 16-bit direction code of the held direction (`0x4c4a58` table: `0x4000 | digit`): used as a bit mask `&0x1 right, &0x2 left, &0x4 back, &0x8 forward` by the patterns below |
 | +8 | `+0x22f0` | raw (screen-relative) numpad direction held |
 | +10 | `+0x22f8` | raw direction nibble (bit0 0x400 right, bit1 0x800 left, bit2 0x1000 down, bit3 0x2000 up; for the AI, always turned 2 steps, right is forward and left back) |
+
+**Two decoders of the button word** [C code + capture, 2026-12-23]. `sc3_fighter_read_pad` picks by the control type `+0x2318`: the types 1, 4, 0x1e, 0x1f,
+0x28, 0x29 and all above 99 (a player's) go through `sc3_pad_remap_buttons` (A10 0x1fda98, B03 0x1fd5b0), the rest through `sc3_pad_to_buttons` (A10 0x1d7ff8,
+B03 0x1d7fd8).  The player's word keeps the raw word's Start and direction bits (mask 0xbc00) and adds the buttons by the port's 12 assignments
+(B03 0x55b730; one default for both ports, which nothing changes in the arcade), the double and triple buttons among them (0x10 = A+B+K, 0x20 K, 0x400000 / 0x800000 A,
+0x1000000 / 0x2000000 B); the computer's word holds nothing but A, B, K, G and Start 0x10.  So a pattern with an "all of" part sees a player's directions in the
+history too.  All 322 pad states of the human's side of `ai_training3.json` give these words (the computer's decoder 243 of them); port: `MotionVM.player_buttons`, `pad_buttons`,
+`decode_buttons` (`test_pad.gd`).  Before, the port decoded a player's word as a computer's.
 
 The "3D numpad" is the screen numpad turned by 2 or 6 steps (90 / 270 deg) of the 8-neighbour ring `1,2,3,6,9,8,7,4` (table `0x4c4a48`) by the screen side byte `+0x22c7`: the arena is a 3D plane seen from the side, so the digit 8 of the move data is *toward the opponent*, which is screen right for the fighter on the left (byte 1, 2 steps) and screen left for the one on the right (byte 0, 6 steps).  The turn is a rotation, not a left / right mirror: up gives the side step 4 on the left and 6 on the right, so the same screen direction steps both fighters the same way into the picture.  While the fighter has its back to the opponent (`+0x237a`, or `+0x239f` under `+0x23a0`) the two turns trade.
 

@@ -413,6 +413,12 @@ func round_sounds() -> void:
 		if SoundSE.allowed(host.bout.vm) and narrator_player and is_instance_valid(narrator_player):   # 5's result task (entry 0);
 			narrator_player.stop()                        # FUN_002775f8 first stops the voice stream DAT_005294c0 (the narrator's)
 		play_centred(sound.char_request(own.x, own.y))
+	var t := host.bout.training
+	if t:                                                 # the training's CPU mode changes (FUN_0019f3a0(0), the gate FUN_00277b38)
+		while t.moves > 0:
+			t.moves -= 1
+			if sound and host.camera and SoundSE.allowed(host.bout.vm):
+				play_centred(sound.sub0_request(Training.CURSOR_SOUND))
 	if not r.sounds_stop:                                 # the battle load's 0x1c now; one beside the replay's stop after it
 		keyons()
 

@@ -42,6 +42,7 @@ const G_RESULT := 0x419d4a                # the round result (u16): 1 K.O., 2 pe
 const G_RESULT_LOCK := 0x419d4c           # 0xb double ring out, 0xc draw; DAT_00419d4c skips the fight phase
 const G_RESULT_COPY := 0x41a6e8
 const G_ROUND := 0x41a6c8                 # the round number (1 ..)
+const G_KEPT_MID := 0x41a650              # DAT_0041a650 .. 0x41a65f [B03 0x41a050]: the midpoint the later rounds start around
 const G_LEGEND_RANK := 0x41a7f0           # DAT_0041a7f0 [B03 0x41a1f0] (u8): the Legend opponent's rank 1 .. 4 (FUN_002ffc80), 0 else
 ## FUN_00211a70 [B03 0x211588]: the colour code of the computer's aura (FUN_0020c0a0, FighterFx.standing) by that rank.
 const AURA_COLOURS := {1: 2, 2: 0x70, 3: 0x48, 4: 0x88}
@@ -179,6 +180,13 @@ const RETURN_DONE := 0x25c4               # fighter: value 0x28 (+0x2574 + 2 x 0
 const RETURN_NEAR := 6.0                  # he lands 6 m from the centre on his own side, the opponent 5 m on the other
 const RETURN_FAR := -5.0
 const RESTART_HOLD := 0x32                # phase 0x1d: the fight again at its frame 50
+const NEXT_ROUND := 10                    # phase 0xa (FUN_001a93d0 [B03 0x1a9410]): one tick between two rounds, then phase 1 at once
+const SUDDEN_TIME := 10                   # the sudden death's seconds (sc3_timer_reset)
+const SUDDEN_MODES := [1, 2, 0xd]         # the modes a draw both sides hold gives one more round (B03 0x1b0530)
+const DRAWN_MODES := [3, 0xb, 0xf, 0x19, 0x1a]   # ... and the ones that keep it a drawn match
+const RESULT_ONE_SIDED := [1, 2, 4, 0xd, 0x1b]   # FUN_001af8d8: at a match's end the round result ...
+const DRAW_KINDS := {0xa: 1, 0xb: 3, 0xc: 4}     # ... of a draw becomes its one-sided kind
+const BARE_MODE := 9
 const RESTART_ROUND := 2                  # phase 0x1d places as a later round (DAT_0041a6c8 = 2 around FUN_001aef88)
 # The match's result code (sc3_round_end_decide FUN_001af948, docs/03 2.4.1 "The result code") and phase 5's scene (FUN_001ad970).
 const G_MATCH_CODE := 0x419d0e            # DAT_00419d0e (s8): 0 until a side holds its rounds (FUN_001af820 clears it)
@@ -239,7 +247,7 @@ const JINGLE_WAIT_PHASES := [5, 0x13]     # the jingle's task waits for its end 
 var vm: MotionVM
 var m: EeMem
 var fighters := PackedInt32Array([MotionVM.P1, MotionVM.P2])
-var place := Callable()                   # (round number, previous midpoint Vector2) -> void: the next round's placement
+var place := Callable()                   # (round number, kept midpoint Vector2) -> void: both fighters' placement (`_place`)
 var on_round := Callable()                # () -> void: the mode's round set-up at the next round (FUN_001b1128: Legend.round_setup)
 var trophy := PackedInt32Array([0, 0])    # the HUD's trophy counts by side (the Trophy tasks' +0x104, `trophy_feed`; BoutHud draws them)
 var match_over := false
@@ -252,7 +260,6 @@ const SKIP_AFTER := 10
 var winner := -1                          # the side that won the match, -1 none yet
 var start_held := [false, false]          # per side, Start held this frame (Bout.step from the pads): FUN_001b0b00's skip
 var legend_enter := 1                     # FUN_00301c88(0), DAT_00540cdc: the Legend human enters (the run's first battle, LegendRun)
-var setup_pending := false                # the battle start's round 1: phase 1's frame 0 sets the round up (FUN_001aef60(1))
 var world_age := WORLD_AGE_MAX            # the feet task's count +0x28: 0 from `world_start` (a bare bout's world runs at once)
 var narrator := -1                        # the narrator's line this frame (voice.afs 24800 + n), -1 none: the host plays it
 var narrator_busy := Callable()           # () -> bool: the narrator's channel still plays its line (FUN_00277f50(1); the host's)
@@ -409,14 +416,15 @@ func seconds() -> int:
 	return vm.gs32(G_SECONDS)
 
 
-## sc3_timer_reset (FUN_001b0c80) with the default limit: the clock at the limit's seconds.
+## sc3_timer_reset (FUN_001b0c80) with the default limit: the clock at the limit's seconds, the sudden death's at SUDDEN_TIME.
 func timer_reset() -> void:
 	var c := MotionVM.g(CLOCK)
 	m.w32(c, 0x3c)
 	for k in range(1, 13):
 		m.w32(c + 4 * k, 0)
-	m.w32(c + 0x24, vm.gs32(G_LIMIT))           # DAT_00419dac: the loaded value
-	m.w32(MotionVM.g(G_SECONDS), vm.gs32(G_LIMIT))
+	var s := SUDDEN_TIME if vm.gs32(BattleText.G_SUDDEN) != 0 else vm.gs32(G_LIMIT)
+	m.w32(c + 0x24, s)                          # DAT_00419dac: the loaded value
+	m.w32(MotionVM.g(G_SECONDS), s)
 
 
 ## FUN_0027ca38(id, delay)'s own gate: nothing for an id from SoundSE.SYSTEM_IDS or while the result lock DAT_00419d4c is set;
@@ -455,8 +463,25 @@ func step() -> void:
 	load_vs = load.vs if load != null else null
 	if load != null and load.step():
 		load = null
+	while _phase_frame():
+		pass
+	_replay_task()
+	_jingle_step()
+	text.step()                                         # the texts' tasks, children of the battle task [L: after the replay's]
+	_text_sounds()
+	xfade.step()                                        # the X-Fade tasks (priority 20000): after the battle task's phase [C capture]
+	xfade.frame_end()
+	bgm.step()                                          # sc3_sound_frame's FUN_00276850, after the scene's tasks [L]
+
+
+## One pass of the dispatcher's loop: the phase's time counted, its handler run.  True when the handler asks for another pass
+## in the same frame (returns 1): phase 10's, whose phase 1 so runs its frame 0 at once.
+func _phase_frame() -> bool:
 	m.w32(MotionVM.g(G_PHASE_TIME), vm.gs32(G_PHASE_TIME) + 1)
 	match phase():
+		NEXT_ROUND:
+			set_phase(1)                                  # FUN_001a93d0's frame 0: nothing to load for the round, no curtain
+			return true
 		6:
 			stage_intro()
 		7:
@@ -479,13 +504,7 @@ func step() -> void:
 			ending_step()
 		EnbuDemo.PHASE:
 			demo_step()
-	_replay_task()
-	_jingle_step()
-	text.step()                                         # the texts' tasks, children of the battle task [L: after the replay's]
-	_text_sounds()
-	xfade.step()                                        # the X-Fade tasks (priority 20000): after the battle task's phase [C capture]
-	xfade.frame_end()
-	bgm.step()                                          # sc3_sound_frame's FUN_00276850, after the scene's tasks [L]
+	return false
 
 
 ## The round's links out, cut when its bout is freed (Bout.dispose): the host's callbacks, the battle load (it holds the round),
@@ -572,7 +591,6 @@ func loading() -> bool:
 ## match end's FUN_001ad1b8); the reset's other parts are `Bout.match_setup` and the round set-up.  [C code; that a continue's
 ## reload copies it as well: L]
 func battle_start(continuing := -1) -> void:
-	setup_pending = true
 	m.w8(MotionVM.g(G_NO_HUMAN_START), vm.gs8(G_NO_HUMAN))
 	if continuing < 0:
 		set_phase(6)
@@ -705,7 +723,7 @@ func entrances() -> void:
 	if t == 0:
 		bgm.fade(-1.0, BGM_ENTRANCES, BGM_FADE, false)
 		_sliders(SLIDER_ENTRANCES)
-		_round_setup(vm.gs32(G_ROUND), Vector2.ZERO, true)   # FUN_001aef60(1): the world runs from here
+		_round_setup(true)                                   # FUN_001aef60(1): the world runs from here
 		m.w32(MotionVM.g(G_ENTER_STATE), 0)
 		m.w32(MotionVM.g(G_ENTER_NEXT), 1 if m.s32(fighters[0] + F_ENTER) == 0 else 0)
 		m.w32(MotionVM.g(G_ENTER_COUNT), 0)
@@ -774,17 +792,17 @@ func _skip(k: int, limit: int) -> bool:
 ## FUN_001aef60(1); phase 7's frame 0 the same; the match reset with 0), as `next_round` does it for the later rounds: both
 ## fighters reset, the camera shake ended; outside the memory profile 1 the world stops (FUN_001ddbb0) and nothing more; else the clock, the placement
 ## FUN_001aefc8, with `start` (its argument) the world's start (`world_start`), the mode's round set-up.  [C code]
-func _round_setup(r: int, mid: Vector2, start := false) -> void:
+func _round_setup(start := false) -> void:
 	for f in fighters:
 		reset_fighter(f)
+	clear_results()
 	CameraShake.stop(m)
 	if vm.gs16(MotionVM.G_MODE) != BattleLoad.PROFILE_RUN:
 		world_stop()
 		return
 	if start:
 		world_start()
-	if place.is_valid():
-		place.call(r, mid)
+	_place(vm.gs32(G_ROUND))
 	timer_reset()
 	if vm.gs16(HitReact.G_MODE_ID) in TROPHY_MODES:
 		trophy_feed(vm.gs32(MotionVM.G_INCUMBENT))
@@ -807,10 +825,12 @@ func trophy_feed(f: int) -> void:
 ## DAT_00419d13 copy, Bout.match_setup): the round set-up FUN_001b1128(0) of the round DAT_00419d20, both fighters reset
 ## (FUN_001b13a8: in the profile 1 FUN_001e1ed8, their own KH11 back after the battle load's VS set-up), placed, the clock and
 ## the mode's part (on_round); phase 6's frame 0 (and the attract's load end) runs it, phase 7's frame 0 and, for round 1, phase
-## 1's (`setup_pending`) then again with the world's start (FUN_001aef60(1)).  [C code; C capture vs_load1.json: phase 6's first frame has each fighter's own KH11 and its round-1 place]
+## 1's then again with the world's start (FUN_001aef60(1)).  It ends a sudden death.  [C code; C capture vs_load1.json: phase 6's first frame has each fighter's own KH11 and its round-1 place]
 func match_reset() -> void:
+	m.w32(MotionVM.g(BattleText.G_SUDDEN), 0)
+	m.w8(MotionVM.g(BattleText.G_EXTRA), 0)
 	leash_reset()
-	_round_setup(vm.gs32(G_ROUND), Vector2.ZERO)
+	_round_setup()
 
 
 ## FUN_001b0e20 [B03 0x1b0e60]'s leash distance DAT_0041a7fc (WorldStep.leash, FUN_001e6210): LEASH_DEFAULT, or with battle rule
@@ -855,7 +875,8 @@ func stage_setup() -> void:
 
 
 ## FUN_001ddbb0 [B03 0x1ddb90]: DAT_00419d10 = 0, the world's tasks end (the battle load's set-up FUN_001a8b10, phase 10
-## FUN_001a93d0, FUN_001b1128 outside the profile 1).  [C code]
+## FUN_001a93d0 when it loads files behind the curtain, FUN_001b1128 outside the profile 1); between two rounds without a load it
+## runs on.  [C code + capture ai_standard2.json]
 func world_stop() -> void:
 	m.w16(MotionVM.g(G_WORLD), 0)
 
@@ -884,11 +905,8 @@ static func in_demo(machine: MotionVM) -> bool:
 func intro() -> void:
 	var t := vm.gs32(G_PHASE_TIME)
 	if t == 0:
-		if setup_pending:
-			setup_pending = false
-			_round_setup(vm.gs32(G_ROUND), Vector2.ZERO, true)
-		else:
-			world_start()                                 # the later rounds' FUN_001aef60(1) (`_load_next` set them up)
+		m.w16(MotionVM.g(G_ROUND_SHOWN), vm.gs32(G_ROUND))   # FUN_001aef60(1)
+		_round_setup(true)
 		for f in fighters:                                # FUN_001e1c20(f, 1): both drawn again
 			show(f, true)
 		m.w32(MotionVM.g(G_HOLD), INTRO_SPECIAL if in_demo(vm) else INTRO)
@@ -899,6 +917,9 @@ func intro() -> void:
 			m.w16(MotionVM.g(G_HUD), 1)
 			bgm.fade(-1.0, BGM_INTRO, BGM_FADE, false)
 			_sliders(SLIDER_INTRO)
+		if vm.gs32(BattleText.G_SUDDEN) != 0 or vm.gs8(BattleText.G_EXTRA) != 0:   # the sudden death: a round off both sides'
+			for f in fighters:
+				add_round_win(f, -1)
 	elif t == 1:
 		replay.start()                                    # FUN_001b1e50
 	var hold := vm.gs32(G_HOLD)
@@ -1053,22 +1074,80 @@ func decide() -> void:
 		if r[m.u8(f + 0x2358) & 1] != 0:               # its opponent lost: the round is its
 			won[k] = true
 			m.w32(f + RESULT, 0)
-			m.w16(f + WINS, m.s16(f + WINS) + 1)        # sc3_add_round_win (FUN_001e5d48): the HUD's marks are presentation
-			m.w32(f + 0x39d0, m.s32(f + 0x39d0) + 1)
+			add_round_win(f, 1)
 	if training and res != DRAW:
 		_training_record(won)
-	var winner_side := -1                              # the one side that took the round, else none (0x1b03c8 ..)
-	if won[0] != won[1]:
-		winner_side = 0 if won[0] else 1
-	m.w8(MotionVM.g(G_WINNER), winner_side & 0xff)
-	m.w8(MotionVM.g(G_LOSER), (1 - winner_side if winner_side >= 0 else -1) & 0xff)
-	var held := [false, false]
-	for k in 2:
-		held[k] = m.s16(fighters[k] + WINS) >= m.s32(fighters[k] + NEEDED)
-	if winner_side >= 0 and held[winner_side] and not held[1 - winner_side]:
-		m.w8(MotionVM.g(G_MATCH_CODE), match_code(winner_side))
-		if vm.gs16(HitReact.G_MODE_ID) == VERSUS_MODE:
-			_versus_end(winner_side)
+	_decide_match(won, res)
+	m.w32(MotionVM.g(G_ROUND), vm.gs32(G_ROUND) + 1)   # the round's number now: the victory scene places as a later round
+
+
+## sc3_add_round_win (FUN_001e5d48 [B03 0x1e5860]): `n` rounds on (or off) the fighter's wins and its total (the HUD's marks
+## follow the word, BoutHud).
+func add_round_win(f: int, n: int) -> void:
+	m.w16(f + WINS, m.s16(f + WINS) + n)
+	m.w32(f + 0x39d0, m.s32(f + 0x39d0) + n)
+
+
+## Whether side `k` has the rounds the match needs.
+func _holds(k: int) -> bool:
+	return m.s16(fighters[k] + WINS) >= m.s32(fighters[k] + NEEDED)
+
+
+## sc3_round_end_decide's end (B03 0x1b0474 ..) for the sides `won` that took the round of the result `res`: the round's winner
+## and loser, side 1 when side 0 did not take it; after a draw none, or the one side the draw gave its last round.  No side holds
+## its rounds (in training they do at the time up alone, both): nothing more.  Both hold them:
+##   the modes SUDDEN_MODES the first time: no winner, G_SUDDEN on, no result code, so another round follows, the sudden death
+##   (SUDDEN_TIME seconds, damage x4, SUDDEN DEATH called, a round off both sides' wins at its phase 1);
+##   the modes DRAWN_MODES keep the drawn match;
+##   versus' second draw: the incumbent's side loses; every other mode's (Standard's second, Legend's first): the human wins (the
+##   computer when the human's life scale +0x3a04 is 0); the loser gives the round back.
+## Then the match's result code (`match_code`), before which FUN_001af8d8 [B03 0x1af918] turns the result of a draw into its
+## one-sided kind in the modes RESULT_ONE_SIDED: so a double K.O. that ends the match is called K.O. and replayed.  [C code;
+## regression: the port went to phase 5 without a winner and ended the match for P2]
+func _decide_match(won: Array, res: int) -> void:
+	var mode := vm.gs16(HitReact.G_MODE_ID)
+	var held := [res == DRAW, res == DRAW] if mode == MODE_TRAINING else [_holds(0), _holds(1)]
+	var w := -1
+	if not won[0] or not won[1]:
+		w = 0 if won[0] else 1
+	elif held[0] != held[1]:
+		w = 0 if held[0] else 1
+	var both: bool = held[0] and held[1]
+	if both and vm.gs32(BattleText.G_SUDDEN) == 0 and (mode in SUDDEN_MODES or _bare()):
+		m.w32(MotionVM.g(BattleText.G_SUDDEN), 1)
+		_round_sides(-1)
+		return
+	if both and not mode in DRAWN_MODES:
+		both = false
+		if mode == VERSUS_MODE or _bare():
+			w = 1 - (vm.gs8(Bout.G_PLAYER_SIDE) & 1)
+		else:
+			w = vm.gs8(G_HUMAN_SIDE)
+			if w < 0 or m.f32(fighters[w] + 0x3a04) == 0.0:
+				w = vm.gs8(Bout.G_COMPUTER_SIDE)
+			w = maxi(w, 0)
+		m.w32(fighters[w] + BattleLoad.F_BATTLES, 1)
+		m.w32(fighters[w] + RESULT, 0)
+		add_round_win(fighters[1 - w], -1)
+	_round_sides(w)
+	if not held[0] and not held[1]:
+		return
+	if mode in RESULT_ONE_SIDED:
+		m.w16(MotionVM.g(G_RESULT), DRAW_KINDS.get(res, res))
+	m.w8(MotionVM.g(G_MATCH_CODE), match_code(w))
+	if mode == VERSUS_MODE and not both:
+		_versus_end(w)
+
+
+func _round_sides(w: int) -> void:
+	m.w8(MotionVM.g(G_WINNER), w & 0xff)
+	m.w8(MotionVM.g(G_LOSER), (1 - w if w >= 0 else -1) & 0xff)
+
+
+## A bare Bout (the viewer without the flow: mode 9 with the kind 0, a state the game's bouts never have): it ends its matches
+## as versus does.
+func _bare() -> bool:
+	return vm.gs16(HitReact.G_MODE_ID) == BARE_MODE and vm.gs8(G_SPECIAL) == 0
 
 
 ## sc3_round_end_decide's versus end (mode 0xd, B03 0x1b0xxx after LAB_001b06dc, outside a drawn match): the winner's record
@@ -1086,9 +1165,9 @@ func _versus_end(w: int) -> void:
 ## sc3_round_end_decide's result code once one side holds its rounds (0x1b04a0 .., docs/03 2.4.1), for the winner's side `w`:
 ## the modes 1 / 2 / 4 a loss (4) when the winner is not the human's fighter (DAT_00419dd0), else a win (3), cleared (5) when the
 ## run's battle n + 1 passes its battles DAT_0041a6e0; Legend 3 or 4 the same way and 5 at its last battle whoever won; versus
-## 0xd 1 (5 under EVENT MODE); 0xb 0x10; 3 / 0x19 0xe; training 0x1a 5; the other modes 0.  The draws both sides hold and the
-## sudden death of DAT_0041a6f4 (modes 1 / 2 / 0xd) are not ported [L].  The flows write the battle n (Bout.set_run /
-## set_battle), the operator's settings EVENT MODE (Bout.set_settings).
+## 0xd 1 (5 under EVENT MODE); 0xb 0x10; 3 / 0x19 0xe; training 0x1a 5; the other modes 0.  A draw that both sides hold comes
+## here with the side `_decide_match` gave it.  The flows write the battle n (Bout.set_run / set_battle), the operator's settings
+## EVENT MODE (Bout.set_settings).
 func match_code(w: int) -> int:
 	var mode := vm.gs16(HitReact.G_MODE_ID)
 	match mode:
@@ -1174,8 +1253,9 @@ func round_end() -> void:
 				text.ko_text()                            # FUN_001f6fd0 [B03 0x1f6ae8]: the K.O. text
 			input_clear()
 			ring_out_bars()
-			# TODO: frame 0's other calls are not ported: FUN_001995d0(0x419754, 6) (the pause controller), FUN_00255658 [B03]
-			# and the copies DAT_0041a648 / 0x41a640 -> 0x41a658 / 0x41a650
+			keep_midpoint()
+			# frame 0's FUN_001995d0(0x419754, 6) and FUN_00255658 [B03] close the pause controller's menus: the arcade opens
+			# none (its stack count DAT_004550e8 stays 0, docs/05 4.6), so both leave everything as it is [C code]
 		BGM_ROUND_END_AT:
 			if vm.gs32(G_RESULT_LOCK) == 0:
 				bgm.set_volume(BGM_ROUND_END_BACK)
@@ -1196,7 +1276,7 @@ func round_end() -> void:
 			match_over = true                          # the time is up: the match ends, no one won (result code 5)
 			winner = -1
 		else:
-			_load_next()
+			set_phase(NEXT_ROUND)
 		return
 	if res >= 1 and res <= 3 and replay.find() > 0:
 		set_phase(4)
@@ -1366,10 +1446,10 @@ func next_round() -> void:
 	skip_pressed = false
 	if t < vm.gs32(G_HOLD):
 		return
-	for k in 2:
-		if m.s16(fighters[k] + WINS) >= m.s32(fighters[k] + NEEDED):
-			match_over = true
-			winner = k
+	var held := [_holds(0), _holds(1)]                   # both (a draw): the sudden death's round
+	if held[0] != held[1]:
+		match_over = true
+		winner = 0 if held[0] else 1
 	if match_over and ending != null and winner == vm.gs8(G_HUMAN_SIDE):
 		match_over = false                               # the run's last battle won: FUN_001ad488's ending, then the match end
 		set_phase(EndingScene.PHASE)
@@ -1377,7 +1457,7 @@ func next_round() -> void:
 		return
 	if match_over:
 		return
-	_load_next()
+	set_phase(NEXT_ROUND)
 
 
 ## The Standard ending for the run's last battle (the a3 scene `ending`, EndingScene): the match's end then plays it in phase 0x19
@@ -1476,17 +1556,6 @@ func _text_sounds() -> void:
 				own_sound = Vector2i(own_slot(s.y), s.z)
 
 
-## Phase 10 (FUN_001a93d0) as far as the bout goes: the next round set up between the fighters' last positions, phase 1.
-func _load_next() -> void:
-	world_stop()                                        # FUN_001ddbb0
-	var mid := _midpoint()
-	m.w32(MotionVM.g(G_ROUND), vm.gs32(G_ROUND) + 1)
-	m.w16(MotionVM.g(G_ROUND_SHOWN), vm.gs32(G_ROUND))
-	m.w16(MotionVM.g(G_RESULT), 0)
-	_round_setup(vm.gs32(G_ROUND), mid)
-	set_phase(1)
-
-
 ## FUN_001ad970 [B03 0x1ad9b0], phase 5's scene.  Without a winner (outside mode 0xf) the length 160 and the director's mode
 ## 0xb (`victory_view` VIEW_DRAW, the host's), each side's effect groups cleared (FUN_00210690) and both standing effects
 ## restarted (FUN_00211a70, `standing`).  Else the length
@@ -1558,7 +1627,7 @@ func _jingle_step() -> void:
 
 
 ## FUN_001ad970's scene of side `k` (`w` the winner's side): its opponent hidden (FUN_001e1c28(o, 0); phase 1 shows both
-## again), both placed again (FUN_001aef88, `place`), the side's fighter on its victory script (FUN_001e6540, motion 0x1000 with
+## again), both placed again (FUN_001aef88, `_place`: the decision has counted the round, so around the kept midpoint after round 1 too), the side's fighter on its victory script (FUN_001e6540, motion 0x1000 with
 ## the variant +0x4270: 4 for the result codes 0xd / 0x12 / 0x17 and for a Legend human who lost, whose expression goes back
 ## to its state's, FUN_001d40b8(f, 0, 0, 1), `on_face`; else 0) and the opponent on 0x2000 (FUN_001e65a0), both
 ## `special_motion`; the director's mode 10 on the fighter with the record `victory_record_id` (`victory_view` VIEW_VICTORY,
@@ -1571,8 +1640,7 @@ func victory_scene(k: int, w: int) -> void:
 		on_face.call(f)
 	var id := victory_record_id(f, o)
 	show(o, false)
-	if place.is_valid():
-		place.call(-1, Vector2.ZERO)
+	_place(vm.gs32(G_ROUND))
 	special_motion(f, 0x1000, variant)
 	special_motion(o, 0x2000)
 	victory_view = VIEW_VICTORY
@@ -1692,8 +1760,7 @@ func restart_fighter(f: int) -> void:
 ## frames on) and resets the opponent to its stance; the host's camera turns about him (ThrowCamera.ring_return_start /
 ## _step).  Once his value 0x28 is 1 (the script's SET_VALUE(0x28, 1)) both are reset, placed for the round (FUN_001aef88),
 ## the value cleared, the HUD back, phase 0x1d.  The round is not decided: he is not out.  Frame 0 ends with a cross-fade
-## (FUN_0014e368(30), CrossFade) [C code].  Not ported [L]: the sound calls (FUN_001995d0, FUN_0027cd98), the globals DAT_0041a650 /
-## 0x41a658 and the effect clears.
+## (FUN_0014e368(30), CrossFade) [C code].  Not ported [L]: the sound call FUN_0027cd98 and the effect clears.
 ## [C capture `nt_ring_vm2.json`, the fighters forced before the load: motion 0x102f and value 8 = 3 from frame 0, the clip's end
 ## at frame 264, phase 0x1d from frame 265 (266 frames, as the port); his body point's x and y as the port's frame by frame
 ## (`tests/test_ko_replay.gd` `_ring_return_bout`).]  His ray turns while he flies (0.019 turns by frame 194: his hips 0.85 m
@@ -1712,6 +1779,7 @@ func ring_return() -> void:
 	FighterMotion.put(m, nt, Vector3(EeMem.f(dir.x * RETURN_NEAR), 0.0, EeMem.f(dir.z * RETURN_NEAR)), yaw)
 	FighterMotion.put(m, o, Vector3(EeMem.f(dir.x * RETURN_FAR), 0.0, EeMem.f(dir.z * RETURN_FAR)), EeMem.f(yaw + 0.5))
 	if vm.gs32(G_PHASE_TIME) == 0:
+		keep_midpoint()
 		clear_results()
 		m.w16(MotionVM.g(G_HUD), 0)
 		special_motion(nt, 0x1000)
@@ -1724,8 +1792,7 @@ func ring_return() -> void:
 	for f in fighters:
 		fighter_reset(f)
 	_clear_effects()
-	if place.is_valid():
-		place.call(vm.gs32(G_ROUND), _midpoint())
+	_place(vm.gs32(G_ROUND))
 	for f in fighters:
 		script_reset()
 		restart_fighter(f)
@@ -1736,7 +1803,7 @@ func ring_return() -> void:
 
 
 ## Phase 0x1d (FUN_001ac028 [B03 0x1ac068]): frame 0 shows both, resets them to their stance, clears the results and the round
-## flags 0x31 .. 0x34 and places them as a later round (round 2 around the midpoint); the HUD back (the host's cameras: director
+## flags 0x31 .. 0x34 and places them as a later round (round 2 around the midpoint phase 0x1c's frame 0 kept); the HUD back (the host's cameras: director
 ## mode 4, the bout's views again), clears the effect groups and restarts both fighters' standing effects (FUN_00210690 x 3,
 ## FUN_00211a70 x 2); frame 50 the fight.  Not ported [L]: the sound FUN_0027ca38(0xe).
 func ring_restart() -> void:
@@ -1748,8 +1815,7 @@ func ring_restart() -> void:
 		world_start()                                   # FUN_001dd9f0
 		clear_results()
 		_round_flags_off()
-		if place.is_valid():
-			place.call(RESTART_ROUND, _midpoint())
+		_place(RESTART_ROUND)
 		if vm.gs32(G_RESULT_LOCK) == 0:
 			m.w16(MotionVM.g(G_HUD), 1)
 		_clear_effects()                                # FUN_00210690 x 3, then FUN_00211a70 on both
@@ -1773,9 +1839,19 @@ func clear_results() -> void:
 			m.wf(f + LIFE, 0.0)
 
 
-func _midpoint() -> Vector2:
-	return Vector2(m.f32(fighters[0] + 0x4420) + m.f32(fighters[1] + 0x4420),
-			m.f32(fighters[0] + 0x4428) + m.f32(fighters[1] + 0x4428)) * 0.5
+## The copies DAT_0041a640 -> 0x41a650 and 0x41a648 -> 0x41a658 [A10] of the frames 0 of the phases 3 and 0x1c: the fighters'
+## midpoint as the last world step left it, which the placement of every later round reads (`_place`).  [C code]
+func keep_midpoint() -> void:
+	for k in 4:
+		m.w32(MotionVM.g(G_KEPT_MID) + 4 * k, m.u32(MotionVM.g(WorldStep.G_MID) + 4 * k))
+
+
+## FUN_001aef88 with the arguments (-1, -1, -1) as round `r`: both fighters through the host's `place`, which gets the kept
+## midpoint (round 1 stands on the stage's start record, a later one around it).  [C code]
+func _place(r: int) -> void:
+	if place.is_valid():
+		var at := MotionVM.g(G_KEPT_MID)
+		place.call(r, Vector2(m.f32(at), m.f32(at + 8)))
 
 
 ## FUN_001b13a8's life words: the life +0x3a0c becomes the round's start life +0x3a10, which the bout's set-up wrote once

@@ -53,6 +53,8 @@ const MENU_TEXTS := [0x6000006, 0x6000004, 0x6000005]
 const MENU_START := 1                      # +0xf4 = 1: the centre item (FUN_00292c28)
 const MENU_SECONDS := 20                   # the timer task FUN_00292540(320, 108, 0.7, 0.7, task, 0x14): commits when it runs out
 const MENU_COMMIT := 30                    # a button commits from the state's frame 30 (sc3_modeselect_update, +0xf0 >= 0x1e)
+const START_SOUND := 0                     # FUN_0019f310(0) in FUN_0019ea20 (not with its third argument, the versus select's):
+                                           # a player's Start (join, challenge, continue) and the mode select's commit
 const MENU_SOUND := 1                      # FUN_0019f3a0(0) in scene 7: FUN_0027c310(0, 1), sub-bank 0's entry 1 on a move
 ## The pads' repeat word (FUN_001307a0, pad +0xc): the new bits, or while none is new the held ones once every `repeat_timing.y`
 ## frames after the first `repeat_timing.x` (the counter +0x70, float).  FUN_0012fc00 sets the two (0: 18 / 2.5, the boot's):
@@ -448,6 +450,8 @@ func step(held: PackedInt32Array, coins := PackedInt32Array([0, 0])) -> void:
 		_coined[s] = coins[s]
 		if coins[s] > 0:
 			credits[s] += coins[s]
+			for k in coins[s]:                     # FUN_002719c8 [B03], in the I/O board's poll: a coin counted
+				_sub0_sound(SoundSE.SUB0_UNGATED)
 	ticks += 1
 	scene_draws = []
 	_words()
@@ -784,6 +788,7 @@ func has_credit(s: int, cost := -1) -> bool:
 ## The join of side `s` outside a game (FUN_0019ea20 with DAT_00419708 != 2): a credit taken (FUN_002716c8), the mode reset
 ## (sc3_set_game_mode(0, 0)), the mode select after the fade.
 func join(s: int) -> void:
+	_sub0_sound(START_SOUND)
 	_take_credit(s)
 	in_game = true
 	kind = 0
@@ -805,6 +810,7 @@ func join(s: int) -> void:
 ## starts both sides' versus, which ends the game, and the setting changes only in the test menu.  [C code]
 func event_join(s: int) -> void:
 	var o := 1 - s
+	_sub0_sound(START_SOUND)                           # the other side's FUN_0019ea20
 	versus[o].clear()
 	vs_offer[o] = null
 	saved = {}
@@ -858,6 +864,7 @@ func _menu() -> void:
 		menu_frames = 0
 		menu_seconds -= 1
 	if frame >= MENU_COMMIT and (p & PAD_BUTTONS or menu_seconds < 0):
+		_sub0_sound(START_SOUND)                       # sc3_start_battle's FUN_0019ea20 for the player's side
 		start_mode(MENU[menu])
 
 
@@ -1312,6 +1319,7 @@ func _continue() -> void:
 	if player < 0:
 		return
 	if pressed[player] & PAD_START and has_credit(player, continue_cost):
+		_sub0_sound(START_SOUND)
 		_take_credit(player, continue_cost)            # the Continue cost, not the Start cost
 		run.continue_run()
 		versus[player].clear()                         # FUN_0019ea20 clears +0x51c0 / +0x51e8
@@ -1689,6 +1697,7 @@ func _mode_select_join() -> void:
 ## The challenge of side `s`: a credit taken, its offer gone; scene 8 stops the bout for 0x14a frames (FUN_001a88d8), the mode
 ## select waits JOIN_FRAMES (`_mode_select_join`), the select restarts as a versus pick (`_select_join`).
 func challenge(s: int) -> void:
+	_sub0_sound(START_SOUND)
 	_take_credit(s)
 	if scene == BATTLE:                                # FUN_0019e7f8(1, 0) before the lock: the sliders 1 .. 3 at 1.0
 		bgm.buses.set123(1.0, 1.0, 1.0, bgm.locked())

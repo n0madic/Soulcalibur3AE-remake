@@ -32,6 +32,7 @@ func _initialize() -> void:
 	_result_voice()
 	_probe_reset()
 	_ring_return()
+	_kept_midpoint()
 	_training()
 	if not ResourceLoader.exists(ASSETS + "fighter_0008.glb") or not ResourceLoader.exists(ASSETS + "motions_0608.glb"):
 		print("K.O. replay bout skipped (no fighter_0008.glb / motions_0608.glb; run make import)")
@@ -152,7 +153,6 @@ func _to_replay(code: int) -> Bout:
 	var b := _pair(0xd)
 	var r := b.round
 	b.set_humans([true, true])
-	b.m.w8(MotionVM.g(RoundFlow.G_MATCH_CODE), code)
 	r.set_phase(1)
 	var n := 0
 	while r.phase() == 1 and n < 200:
@@ -163,6 +163,7 @@ func _to_replay(code: int) -> Bout:
 	for k in 30:
 		b.step(PackedInt32Array([0, 0]), [])
 		b.world_step()
+	b.m.w8(MotionVM.g(RoundFlow.G_MATCH_CODE), code)       # (phase 1's round set-up clears it)
 	b.m.w32(P1 + RoundFlow.RESULT, 1)
 	b.m.wf(P1 + RoundFlow.LIFE, 0.0)
 	n = 0
@@ -384,6 +385,8 @@ func _ring_return() -> void:
 	var m := b.m
 	var placed := []
 	r.place = func(n: int, mid: Vector2) -> void: placed.append([n, mid])
+	m.wf(MotionVM.g(WorldStep.G_MID), 0.5)               # the world step's midpoint of the ring-out
+	m.wf(MotionVM.g(WorldStep.G_MID) + 8, 0.25)
 	m.w16(P2 + 0x2320, RoundFlow.RING_FIGHTER)
 	FighterMotion.put(m, P2, Vector3(3.0, -2.0, 4.0), 0.0)      # outside the ring, 5 m out
 	m.w16(MotionVM.g(RoundFlow.G_HUD), 1)
@@ -422,13 +425,13 @@ func _ring_return() -> void:
 	m.w16(P2 + RoundFlow.RETURN_DONE, 1)
 	r.step()
 	check(r.phase() == RoundFlow.RING_RESTART and m.u16(P2 + RoundFlow.RETURN_DONE) == 0
-			and m.s16(MotionVM.g(RoundFlow.G_HUD)) == 1 and placed.size() == 1 and placed[0][0] == 1,
+			and m.s16(MotionVM.g(RoundFlow.G_HUD)) == 1 and placed == [[1, Vector2(0.5, 0.25)]],
 			"value 0x28 = 1: placed for round 1, the value cleared, the HUD on, phase 0x1d")
 	for show in [RoundFlow.F_SHOWN, RoundFlow.F_WEAPON_SHOWN]:
 		m.w32(P1 + show, 0)
 	r.step()
-	check(m.s32(P1 + RoundFlow.F_SHOWN) == 1 and placed.size() == 2 and placed[1][0] == RoundFlow.RESTART_ROUND,
-			"phase 0x1d's frame 0: shown, placed as round 2")
+	check(m.s32(P1 + RoundFlow.F_SHOWN) == 1 and placed.size() == 2 and placed[1] == [RoundFlow.RESTART_ROUND, Vector2(0.5, 0.25)],
+			"phase 0x1d's frame 0: shown, placed as round 2 around the midpoint phase 0x1c kept")
 	var n := 0
 	while r.phase() == RoundFlow.RING_RESTART and n < 100:
 		r.step()
@@ -436,6 +439,44 @@ func _ring_return() -> void:
 	check(r.phase() == 2 and n == RoundFlow.RESTART_HOLD and r.ring_fighter == 0, "the fight again at frame 50 (%d)" % n)
 	check(not b.vm.unknown.has("ring out in state 0x27 (phase 0x1c)"), "no port gap logged")
 	b.dispose()
+
+
+## The midpoint every placement after round 1 stands around is the one phase 3's frame 0 keeps (sc3_phase3_round_end, DAT_0041a640 /
+## 0x41a648 -> 0x41a650 / 0x41a658 [A10]; phase 0x1c's frame 0 too).  Regression: the port took the fighters' places at the
+## moment of the placement: after the victory scene (which had moved them), at the end of Night Terror's return (6 and 5 m out),
+## and in the victory scene itself.  The decision has counted the round by then, so the scene stands as the next round does, after
+## round 1 too (C capture ai_standard2.json: phase 5's and round 2's frame 0 have the same places).
+func _kept_midpoint() -> void:
+	for won in [1, 2]:                                   # the round that was fought
+		var b := _pair(0xd)
+		var r := b.round
+		var m := b.m
+		var placed := []
+		r.place = func(n: int, mid: Vector2) -> void: placed.append([n, mid])
+		m.w32(MotionVM.g(RoundFlow.G_ROUND), won)
+		m.w16(MotionVM.g(MotionVM.G_MODE), BattleLoad.PROFILE_RUN)
+		for k in 3:
+			m.wf(MotionVM.g(WorldStep.G_MID) + 4 * k, [1.5, 0.9, -2.5][k])
+		b.set_match(40, 9)
+		r.set_phase(2)
+		m.w32(P2 + RoundFlow.RESULT, 1)
+		r.decide()
+		check(r.phase() == 3 and b.vm.gs32(RoundFlow.G_ROUND) == won + 1, "the decision counts the round")
+		m.w32(MotionVM.g(RoundFlow.G_PHASE_TIME), 0)
+		r.round_end()
+		check(Vector2(m.f32(MotionVM.g(RoundFlow.G_KEPT_MID)), m.f32(MotionVM.g(RoundFlow.G_KEPT_MID) + 8)) == Vector2(1.5, -2.5),
+				"phase 3's frame 0 keeps the midpoint")
+		for k in 3:                                       # the world runs on: the fighters go elsewhere
+			m.wf(MotionVM.g(WorldStep.G_MID) + 4 * k, 7.0)
+		m.w32(MotionVM.g(RoundFlow.G_PHASE_TIME), 1)
+		r.round_end()
+		r.victory_scene(0, 0)
+		check(placed == [[won + 1, Vector2(1.5, -2.5)]], "the victory scene stands as round %d around it (%s)" % [won + 1, placed])
+		FighterMotion.put(m, P1, Vector3(4.0, 0.0, 4.0), 0.0)
+		r.set_phase(RoundFlow.NEXT_ROUND)
+		r.step()
+		check(placed.size() == 2 and placed[1] == [won + 1, Vector2(1.5, -2.5)], "the next round too (%s)" % [placed])
+		b.dispose()
 
 
 ## Each side's next matrix array written with slot s at x = side + s / 100 and its frame number `n` in y (Bout.step's pose
@@ -771,8 +812,8 @@ func _training() -> void:
 	while r.phase() != 1 and n < 400:
 		r.step()
 		n += 1
-	check(r.phase() == 1 and b.vm.gs32(RoundFlow.G_ROUND) == 2 and n == 1 + RoundFlow.HOLD_WINNER + 2,
-			"a training K.O.: round 2 after phase 3's hold, no phase 5 (%d)" % n)
+	check(r.phase() == 1 and b.vm.gs32(RoundFlow.G_ROUND) == 2 and n == 1 + RoundFlow.HOLD_WINNER + 3,
+			"a training K.O.: round 2 after phase 3's hold and phase 10's tick, no phase 5 (%d)" % n)
 	b.dispose()
 
 

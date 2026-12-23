@@ -1079,7 +1079,10 @@ turns).
   torn sample (the gust state of samples 625 and 626 is identical, i.e. read after the next update).  This explains the extra
   wind of the P1 runs of 2026-10-16 (Setsuka): attack gusts and the ring-edge updraft, not EnbuWind.
 * Port (`remake/engine/wind.gd`): Para, Ring, Shok (attack source `attack_gust_record` with `attack_slot` / `attack_class`, EnbuWind
-  source `enbu`), LBom.  The viewer drives the stage wind, the Ring updraft with the ring-edge level of the polygons under its fighter
+  source `enbu`), LBom.  The viewer drives the stage wind for each fighter at its own point `+0x4450` and ring-edge level DAT_00425d98[side] of the
+  frame before (the root's task runs before the fighters', `StageWind.fighters_step`; until 2026-12-23 both took the command line's fighter's), and
+  the gust of either fighter's attack on the frame its active window opens (FUN_001e8190 from FUN_001b5ed0, `BoutViewer._attack_opens`).  Without a
+  bout: the Ring updraft with the level of the polygons under its fighter
   (FUN_001bcbf0 on the stage's collision table, `StagePush.ring_level_at`, `stage-geometry.md` 6), the gust of each clip's attack when its
   active window opens (`extras.sc3_attacks` of the motions glb: per clip the attack records of the motions that play it; a motion
   record's clip A id is the chunk-1 clip index, 206 of 207 attack windows of a5/0608 fit their clip), and EnbuWind in the demonstration (`--demo`, the arcade's `--console-attract`: on the demonstrated fighter's resource id) or with

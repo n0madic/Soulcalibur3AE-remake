@@ -12,6 +12,7 @@ func _initialize() -> void:
 	_stick()
 	_presses()
 	_screen()
+	_player_words()
 	_latch()
 	_touch_sides()
 	await process_frame
@@ -121,6 +122,25 @@ func _digits(vm: MotionVM, s: int, want: Array, what: String) -> void:
 	check(got == want, "%s: right, left, up, down, up-right give %s (%s)" % [what, want, got])
 
 
+## A player's decoded word (MotionVM.player_buttons, sc3_pad_remap_buttons) keeps the raw word's Start and directions beside the
+## buttons, a computer's (MotionVM.pad_buttons) holds the buttons alone.
+func _player_words() -> void:
+	for c in [[Pad.RIGHT | Pad.A, Pad.RIGHT | 1], [Pad.LEFT | Pad.B, Pad.LEFT | 2], [Pad.UP | Pad.K, Pad.UP | 4],
+			[Pad.DOWN | Pad.G, Pad.DOWN | 8], [0x10, 7], [0x20, 4], [0x8000, 0x8000], [0x400000, 1], [0x2000000, 2], [0x4000, 0], [0, 0]]:
+		for port in 2:
+			check(MotionVM.player_buttons(port, c[0]) == c[1], "port %d, raw 0x%x: 0x%x" % [port, c[0], c[1]])
+	check(MotionVM.player_buttons(2, Pad.RIGHT | Pad.A) == 0, "a port without assignments decodes to nothing")
+	check(MotionVM.pad_buttons(Pad.RIGHT | Pad.A | Pad.G) == 9, "a computer's word: no directions")
+	var vm := _two()
+	var m := vm.m
+	for c in [[1, Pad.RIGHT | 1], [2, 1], [5, 1], [0x60, 1]]:          # the control types +0x2318: a player, the computers, the dummies
+		m.w32(MotionVM.P1 + 0x2318, c[0])
+		m.w32(MotionVM.P1 + 0x22d8, Pad.RIGHT | Pad.A)
+		m.w32(MotionVM.g(MotionVM.G_PADS), Pad.RIGHT | Pad.A)
+		vm.read_pad(MotionVM.P1)
+		check(m.u32(MotionVM.P1 + 0x22e8) == c[1], "control type %d: the word 0x%x (0x%x)" % [c[0], m.u32(MotionVM.P1 + 0x22e8), c[1]])
+
+
 func _screen() -> void:
 	var on_left := [8, 2, 4, 6, 7]                     # two turn steps
 	var on_right := [2, 8, 6, 4, 3]                    # six: up and down trade too
@@ -157,7 +177,7 @@ func _screen() -> void:
 			"a computer on the right: right is still toward the opponent")
 	vm.m.w32(MotionVM.g(MotionVM.G_PADS), Pad.RIGHT | Pad.A)
 	vm.pad_frame(MotionVM.P1, true)
-	check(m.u32(MotionVM.P1 + 0x22d8) == Pad.RIGHT | Pad.A and m.u32(MotionVM.P1 + 0x2304) == 8 and m.u32(MotionVM.P1 + 0x22e8) == 1,
+	check(m.u32(MotionVM.P1 + 0x22d8) == Pad.RIGHT | Pad.A and m.u32(MotionVM.P1 + 0x2304) == 8 and m.u32(MotionVM.P1 + 0x22e8) == Pad.RIGHT | 1,
 			"a player's words come back from the pad table after the frame's clear")
 	vm.pad_frame(MotionVM.P1, false)
 	check(m.u32(MotionVM.P1 + 0x22d8) == 0 and m.u32(MotionVM.P1 + 0x2304) == 0, "a fighter out of the action takes none")

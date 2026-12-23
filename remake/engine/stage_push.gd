@@ -315,8 +315,9 @@ func _layout(h: int) -> void:
 		_t_end = end
 
 
+## FUN_00100c28: atan2(y, x) in turns, rounded as the EE does (a wall square to an axis turns the fighter by 0.24999999).
 static func _turns(y: float, x: float) -> float:
-	return atan2(y, x) / TAU
+	return VuTrig.atan_t(EeMem.f(y), EeMem.f(x))
 
 
 ## The address of fighter f's matrix-array slot s (its current array, +0xb90).
@@ -506,6 +507,11 @@ func floor_at(x: float, z: float, mode := 0) -> Array:
 	if not loaded(LOADED_FLOOR):
 		return [0.0 if absf(x) <= 15.0 and absf(z) <= 15.0 else NONE, 0]
 	return floor_query(x, z, mode)
+
+
+## floor_at's height alone in mode 0, as FUN_001b6858 asks it (MotionVM.floor_height).
+func height_at(x: float, z: float) -> float:
+	return floor_at(x, z)[0]
 
 
 ## FUN_001c2980 (B03 FUN_001c2958): the highest floor_at (`mode`) of the three probe_points r around (x, z); NONE when none of
@@ -913,7 +919,7 @@ func root_floor(f: int, id: int) -> float:
 func slam_turn(f: int) -> void:
 	var side := m.s8(f + 0x22c0)
 	var nrm := m.v3(g(SLAM_NORMAL) + 0x10 * side)
-	vm.turn(f, _turns(nrm.x, nrm.z) - m.f32(f + 0x43d4))
+	vm.turn(f, StageAnim.fpu_add(_turns(nrm.x, nrm.z), -m.f32(f + 0x43d4)))
 	var kind := m.s32(g(SLAM_KIND) + 4 * side)
 	if kind == 3:
 		vm.turn(f, 0.5)
@@ -927,7 +933,7 @@ func slam(f: int) -> int:
 	var side := m.s8(f + 0x22c0)
 	var nrm := m.v3(g(WALL) + 0x10 * side)
 	var kind := 2
-	vm.turn(f, _turns(nrm.x, nrm.z) - m.f32(f + 0x43d4))
+	vm.turn(f, StageAnim.fpu_add(_turns(nrm.x, nrm.z), -m.f32(f + 0x43d4)))
 	if m.v3(g(FORWARD) + 0x10 * side).dot(nrm) < 0.0:
 		kind = 3
 		vm.turn(f, 0.5)
@@ -1043,7 +1049,7 @@ func probe(f: int, i: int, mode: int, pushed: bool) -> int:
 		if mode == 0 and m.u32(g(ANGLE_FRAME) + 4 * side) < m.u32(g(FRAME)):
 			var r := origin(f, 1) - m.v3(g(PREV) + 0x10 * (side * SIDE_POINTS + 1))
 			m.w32(g(ANGLE_FRAME) + 4 * side, m.u32(g(FRAME)))
-			m.wf(g(WALL_ANGLE) + 4 * side, absf(_turns(r.x, r.z) - _turns(nrm.x, nrm.z)) * 360.0 - 180.0)
+			m.wf(g(WALL_ANGLE) + 4 * side, absf(StageAnim.fpu_add(_turns(r.x, r.z), -_turns(nrm.x, nrm.z))) * 360.0 - 180.0)
 		angle = m.f32(g(WALL_ANGLE) + 4 * side)
 		if mode == 0:
 			if m.u8(f + 0x2397) != 0 and cls < OUT and i < 6:
@@ -1127,7 +1133,7 @@ func _line_plane(n: Vector3, d: float, c: Vector3, e: Vector3):
 
 ## FUN_001bc9b8: the wall normal's bearing off the facing in degrees (-180 .. 180).
 func _wall_turn(f: int, n: Vector3) -> void:
-	var a := (_turns(n.x, n.z) - m.f32(f + 0x43d4)) * 360.0
+	var a := StageAnim.fpu_add(_turns(n.x, n.z), -m.f32(f + 0x43d4)) * 360.0
 	if a > 180.0:
 		a -= 360.0
 	elif a < -180.0:

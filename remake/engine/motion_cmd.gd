@@ -153,7 +153,7 @@ static func exec(vm: MotionVM, f: int, argc: int, a: PackedInt32Array) -> int:
 				return 0
 			var mode := 4 if argc == 1 else _s(a, 1)
 			if mode != 4:
-				vm.turn(f, bearing(vm, f, mode) - m.f32(f + MotionVM.F_FACING))
+				vm.turn(f, StageAnim.fpu_add(bearing(vm, f, mode), -m.f32(f + MotionVM.F_FACING)))
 		29:
 			var mask := a[3] if argc == 4 else 3
 			var t := m.f32(f + cix * 0x160 + 0x19dc) if _s(a, 1) == -1 else float(_s(a, 1)) / 360.0
@@ -489,11 +489,11 @@ static func bearing(vm: MotionVM, f: int, mode: int) -> float:
 	var m := vm.m
 	var b := f + m.s32(f + 0xb90) * 0x4000 + 0x54d0 + 2 * 0x40
 	var row := b + (0x10 if mode == 2 or mode == 3 else 0)
-	var t := atan2(m.f32(row), m.f32(row + 8)) / TAU
+	var t := VuTrig.atan_t(m.f32(row), m.f32(row + 8))
 	match mode:
 		1, 2: return t
-		3: return 0.5 - t
-	return t - 0.5
+		3: return StageAnim.fpu_add(0.5, -t)
+	return StageAnim.fpu_add(t, -0.5)
 
 
 ## FUN_001b6a10 (TURN_BY, 41): a yaw change of a1 degrees on the players of the channel in the mask (modes +0x92: 0 none,

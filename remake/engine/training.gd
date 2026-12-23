@@ -54,6 +54,7 @@ const KO_NONE := [99, 59, 99]              # FUN_002f9698: 99'59"99, shown as --
 const PAD_LEFT := 0x800
 const PAD_RIGHT := 0x400
 const PAD_START := 0x8000
+const CURSOR_SOUND := 7                   # FUN_0019f3a0(0) outside the mode select's scene 7: sub-bank 0's entry 7
 
 # The statistics block 0x4821b0 (FUN_002f9698 clears it at the game's start).
 var ko := KO_NONE.duplicate()              # +1 .. +3: the quickest K.O. time (minutes, seconds, hundredths)
@@ -93,6 +94,7 @@ var labels: Array = []                     # the label tasks: {label, value, lef
 ## edge; unset (headless): no shift.
 var measure := Callable()
 var label_cut := false                     # DAT_004821ac
+var moves := 0                             # CPU mode changes whose CURSOR_SOUND is still to play (BoutSound)
 var _held := 0                             # the human's pad last frame (the pressed word's edge)
 var vm: MotionVM
 var ai: Ai = null                          # the bout's computer players (Bout.enable_ai): apply_mode sets the computer's side
@@ -189,10 +191,12 @@ func step(pads: PackedInt32Array) -> PackedInt32Array:
 		if vm.gs16(RoundFlow.G_RESULT) == 0xc:
 			score = compute_score(m.s32(h + BattleStats.TOTAL + BattleStats.R_GUARDS))
 	if not (ph == 1 and t < LEVER_FROM) and not stopped and held & PAD_START:
-		if pressed & PAD_RIGHT:                            # FUN_0019f3a0(0): the cursor sound
+		if pressed & PAD_RIGHT:                            # FUN_0019f3a0(0): the cursor sound (`moves`)
+			moves += 1
 			change_mode(1)
 			apply_mode()
 		if pressed & PAD_LEFT:
+			moves += 1
 			change_mode(-1)
 			apply_mode()
 	if held & PAD_START:

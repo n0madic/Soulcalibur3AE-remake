@@ -515,6 +515,23 @@ func _flow_bout_checks() -> void:
 	w._vm_tick()
 	check(w.cameras.start_cam == 1 and w.cameras.throw_cam.weight(ThrowCamera.ORBIT_VIEW) == 1.0 and w.cameras.throw_cam.weight(0) == 0.0,
 			"phase 1's frame 0: the great camera alone (start_cam %d)" % w.cameras.start_cam)
+	# Regression: only P1's command 47 armed the throw camera, and only P1 had its KH11 camera sets
+	var tc: ThrowCamera = w.cameras.throw_cam
+	var bm := w.bout.m
+	for s in 2:
+		var f: int = w.rigs[s].fm.f
+		var sets := Marshalls.base64_to_raw(str(w.rigs[s].kh11.get("cameras", "")))
+		check(not sets.is_empty() and bm.u32(f + ThrowCamera.F_CAMERAS) == BoutCameras.CAMERA_SETS_AT[s]
+				and bm.u32(BoutCameras.CAMERA_SETS_AT[s]) == sets.decode_u32(0), "P%d's camera sets at +0x3ddc" % (s + 1))
+		var fx: Array = w.rigs[s].fm.effects
+		w.rigs[s].fm.effects = [[f, ThrowCamera.COMMAND, PackedInt32Array([ThrowCamera.COMMAND, 0, 0x8001, 0])]]
+		var other: Array = w.rigs[1 - s].fm.effects
+		w.rigs[1 - s].fm.effects = []
+		bm.w32(tc.slot_object(ThrowCamera.THROW_SLOT) + 0x338, 0)
+		w.cameras.throw_commands()
+		check(bm.u32(tc.slot_object(ThrowCamera.THROW_SLOT) + 0x338) == f, "P%d's command 47 arms the throw camera for it" % (s + 1))
+		w.rigs[s].fm.effects = fx
+		w.rigs[1 - s].fm.effects = other
 	# Regression: without the world step (--push=off) the round never runs, so a load started there held the LOADING screen for
 	# good; the bout starts in the stage intro instead, and with the world step it loads.
 	w.hitbones_on = false
@@ -1307,22 +1324,58 @@ func _source_checks(w: BoutViewer) -> void:
 		w.fxs[s]._prev[SLOT] = kept[s]
 
 
+## Each fighter's wind (fighter + 0xc40) at its own point and ring-edge level, and either fighter's attack gust (FUN_001e8190 from
+## the VM's attack window).  Regressions: the other fighter's springs took the command line's fighter's wind, and only that
+## fighter's shown clip blew gusts.
+func _side_wind_checks(w: BoutViewer) -> void:
+	var m := w.bout.m
+	const REC := 0x01b00000
+	m.alloc(REC, 0x60)
+	m.w32(REC, 0x10)                                           # te_l's zone: slot 9
+	m.w16(REC + 8, 200)
+	m.w16(REC + 0x34, 4)
+	var before: Array = w.wind.gusts.duplicate()
+	w.wind.gusts.clear()
+	w.bout.vm.on_effect.call(MotionVM.P1, -3, PackedInt32Array([REC]))
+	check(w.wind.gusts.size() == 1, "P1's attack blows its gust beside the command line's P2")
+	if w.wind.gusts.size() == 1:
+		var g: StageWind.Gust = w.wind.gusts[0]
+		var hand := WorldStep.new(w.bout.vm).slot_pos(MotionVM.P1, 9)
+		check(g.pos == hand and absf(g.strength - 20.0) < 1e-4, "... at its hand's slot 9 (%s, %s)" % [g.pos, hand])
+	w.wind.gusts.clear()
+	var level := BoutCamera.g(BoutCamera.RING_LEVEL)
+	if w.bout.world == null:                                   # the world step's stage push maps the level words
+		w.bout._world()
+	var kept := [m.s32(level), m.s32(level + 4), w.wind.ring.out]
+	m.w32(level, 0)
+	m.w32(level + 4, 3)
+	w.wind.ring.out = Vector3(0, 0.01, 0)
+	var both := w._wind_root()
+	check(both[1].y - both[0].y > 0.005, "the updraft of P2's level on P2 alone (%s)" % [both])
+	m.w32(level, kept[0])
+	m.w32(level + 4, kept[1])
+	w.wind.ring.out = kept[2]
+	w.wind.gusts.assign(before)
+
+
 func _ring_checks() -> void:
 	if not String(v.stage_path).ends_with("stage_0102.glb"):
 		return
-	v.ring_level = 0
-	var fy: float = v._floor(LEVEL3_POINT)
-	check(v.ring_level == 3, "level-3 polygon under the fighter: %d" % v.ring_level)
+	v.ring_levels = [0, 0]
+	v._ring_level(v.side, LEVEL3_POINT)
+	var fy: float = v._floor_under(LEVEL3_POINT)
+	check(v.ring_levels[v.side] == 3 and v.ring_levels[1 - v.side] == 0, "level-3 polygon under the fighter: %s" % [v.ring_levels])
 	# regression: the springs' floor came from a ray, which here hit the level-3 polygon 14 m up (kind 3, not a floor: mode 0
 	# skips it), so the springs could not hang below 14 m; sc3_collision_pass asks FUN_001c28d8 mode 0 = the deck
 	check(absf(fy) < 1e-4, "the springs' floor under the level-3 polygon is the deck (%.3f)" % fy)
-	v._floor(OUTSIDE_POINT)                                     # nothing under the point: the level stays
-	check(v.ring_level == 3, "no polygon keeps the level")
+	v._ring_level(v.side, OUTSIDE_POINT)                        # nothing under the point: the level stays
+	check(v.ring_levels[v.side] == 3, "no polygon keeps the level")
 	var w: StageWind = v.wind
 	w.ring.out = Vector3(0, 0.01, 0)
-	var with_ring := w.step(StageWind.FAR_POINT, v.ring_level)
-	check(with_ring.y > 0.0, "the ring updraft blows at level 3 (%s)" % with_ring)
-	print("ring edge: polygon level %d" % v.ring_level)
+	# regression: the other fighter's springs took this fighter's wind, its updraft too
+	var both := w.fighters_step([StageWind.FAR_POINT, StageWind.FAR_POINT], v.ring_levels)
+	check(both[v.side].y - both[1 - v.side].y > 0.005, "the ring updraft blows at level 3 on its own fighter alone (%s)" % [both])
+	print("ring edge: polygon levels %s" % [v.ring_levels])
 
 
 ## 6022's hit on the breakables (FighterFx.breaks): the polygon under P1's start is wood (code 2 = surface 2, word 0xffff), the
@@ -1359,7 +1412,7 @@ func _stacked_floor_checks() -> void:
 		st.free()
 		var y: float = v._floor_height(0.0, 0.0)
 		check(absf(y - RING_0250_Y) < 0.0005, "stage %04d: the floor at the centre is the ring (%.4f), not 14 m" % [slot, y])
-		check(absf(v._floor(Vector3(0.0, 14.0, 0.0)) - RING_0250_Y) < 0.0005, "stage %04d: the springs' floor is the ring" % slot)
+		check(absf(v._floor_under(Vector3(0.0, 14.0, 0.0)) - RING_0250_Y) < 0.0005, "stage %04d: the springs' floor is the ring" % slot)
 		check(absf(v._ground(0.0, 0.0).x - RING_0250_Y) < 0.0005, "stage %04d: the smoke's floor is the ring" % slot)
 	v.floors = keep
 
@@ -1405,6 +1458,7 @@ func _side2_bout_checks() -> void:
 	check(w.last_blast == [-1000, 1000], "--wall-hit blows on the command line's fighter's side (%s)" % [w.last_blast])
 	check(w.rig.fm.position().distance_to(w.start_placement(1).pos) < 1e-4
 			and w.rigs[0].fm.position().distance_to(w.start_placement(0).pos) < 1e-4, "... at P2's start, the other at P1's")
+	_side_wind_checks(w)
 	check(w.rig.light != null and w.rigs[0].light != null, "both fighters lit")
 	if w.rig.light and w.rigs[0].light:
 		var checked := 0
@@ -1469,6 +1523,18 @@ func _side2_training_checks() -> void:
 	var human := func(r: FighterRig) -> bool: return w.bout.m.u8(r.fm.f + 0x22c6) == 0
 	check(w.humans == [false, true] and human.call(w.rig) and not human.call(w.rigs[0]) and w.training.human_side() == 1,
 			"--training --side=2: the command line's fighter (side 1) the human, the other the computer (humans %s)" % [w.humans])
+	# a change of the CPU mode plays sub-bank 0's entry 7 once (FUN_0019f3a0(0); regression: the port changed it silently)
+	var cursor: AudioStream = w.audio.sound.sub0_request(Training.CURSOR_SOUND).get("stream") if w.audio.sound else null
+	var playing := func() -> int:
+		return w.audio.sound_players.filter(func(pl: AudioStreamPlayer3D) -> bool: return pl.playing and pl.stream == cursor).size()
+	check(cursor != null or w.audio.sound == null, "sub-bank 0 holds the cursor sound")
+	if cursor:
+		w.audio.round_sounds()
+		check(playing.call() == 0, "no change, no cursor sound")
+		w.training.moves = 1
+		w.audio.round_sounds()
+		w.audio.round_sounds()
+		check(playing.call() == 1 and w.training.moves == 0, "one change plays it once (%d)" % playing.call())
 	BoutHarness.stop_sounds(w)
 	w.queue_free()
 	BoutViewer.next_bout = null

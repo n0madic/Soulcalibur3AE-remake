@@ -101,7 +101,9 @@ func ground(f: int) -> void:
 			m.wf(f + 0x4484, 0.0)
 			m.wf(f + 0x4474, 0.0)
 	m.wf(f + 0x4354, h)
-	if not slowed and air2390 == 0 and low2374 == 0:
+	# the airborne flag 0x20 as this pass left it (the code reads +0x2390 again): the frame that lifts the fighter above 0.2 m
+	# damps no more, the one that puts them back down does
+	if not slowed and m.u8(f + 0x2390) == 0 and low2374 == 0:
 		m.w32(f + 0x25fc, DAMP_STANCE if m.u8(f + 0x2373) != 0 else DAMP_GROUND)
 		var side := m.s8(f + MotionVM.F_SLOT)
 		if BattleRules.on(vm, side, 5) and vm.gs32(0x5239f0 + 4 * side) != 0:     # battle rule 5

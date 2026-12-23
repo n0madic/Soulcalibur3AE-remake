@@ -231,6 +231,8 @@ func step(p: int, held := 0) -> void:
 		var snd: int = w.step(p if w == list else 0)
 		if snd >= 0:
 			_sub0_sound(snd)
+		for n in w.take_sounds():
+			_sub0_sound(n)
 	if skills:
 		for n in skills.step():
 			_sub0_sound(n)
@@ -466,8 +468,10 @@ func set_state(s: int) -> void:
 
 ## FUN_002bf490: a message window centred on (320, 248).
 func _message(t: Array) -> GameWindow:
-	return GameWindow.around_text(MESSAGE_AT, _text(t), SysFont.shared(), SysFont.MEDIUM, true, GameWindow.ANIM_HEIGHT,
+	var w := GameWindow.around_text(MESSAGE_AT, _text(t), SysFont.shared(), SysFont.MEDIUM, true, GameWindow.ANIM_HEIGHT,
 			GameWindow.STYLE_RING, true)
+	w.panel_sound = true
+	return w
 
 
 ## FUN_002bf650: the change screen of kind `kind` against this battle's record (none for a generated opponent).

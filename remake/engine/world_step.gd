@@ -206,9 +206,14 @@ func _center(f: int, sh: Dictionary) -> Vector3:
 func follow(f: int, moved_x: float, moved_z: float) -> void:
 	m.wf(f + 0x4390, moved_x)
 	m.wf(f + 0x4394, moved_z)
-	m.wf(f + MotionVM.F_POS, EeMem.f(m.f32(f + MotionVM.F_POS) - moved_x))
-	m.wf(f + MotionVM.F_POS + 8, EeMem.f(m.f32(f + MotionVM.F_POS + 8) - moved_z))
-	m.wf(f + 0x438c, EeMem.f(m.f32(f + 0x438c) + sqrt(moved_x * moved_x + moved_z * moved_z)))
+	m.wf(f + MotionVM.F_POS, StageAnim.fpu_add(m.f32(f + MotionVM.F_POS), -EeMem.f(moved_x)))
+	m.wf(f + MotionVM.F_POS + 8, StageAnim.fpu_add(m.f32(f + MotionVM.F_POS + 8), -EeMem.f(moved_z)))
+	m.wf(f + 0x438c, StageAnim.fpu_add(m.f32(f + 0x438c), _flat(EeMem.f(moved_x), EeMem.f(moved_z))))
+
+
+## FUN_001030f8: the x z length on the EE's FPU (SQRT.S rounds to the nearest).
+static func _flat(x: float, z: float) -> float:
+	return EeMem.f(sqrt(StageAnim.fpu_add(StageAnim.chop(z * z), StageAnim.chop(x * x))))
 
 
 ## FUN_001e6210 [B03 0x1e5d28]: keep the fighters within DAT_0041a7fc (8 m in the captures) of each other on the floor (x z,
@@ -217,9 +222,9 @@ func follow(f: int, moved_x: float, moved_z: float) -> void:
 ## +0x44b0, at least 0.0001).  The world step runs it for P1, then for P2 on the positions as they stand.  [C code]
 func leash(f: int) -> void:
 	var o := m.u32(f + MotionVM.F_OPP)
-	var dx := m.f32(f + MotionVM.F_POS) - m.f32(o + MotionVM.F_POS)
-	var dz := m.f32(f + MotionVM.F_POS + 8) - m.f32(o + MotionVM.F_POS + 8)
-	var d := EeMem.f(sqrt(dz * dz + dx * dx))
+	var dx := StageAnim.fpu_add(m.f32(f + MotionVM.F_POS), -m.f32(o + MotionVM.F_POS))
+	var dz := StageAnim.fpu_add(m.f32(f + MotionVM.F_POS + 8), -m.f32(o + MotionVM.F_POS + 8))
+	var d := _flat(dx, dz)
 	var limit := m.f32(MotionVM.g(LEASH))
 	if BattleRules.on(vm, 0, LEASH_RULE) or BattleRules.on(vm, 1, LEASH_RULE):
 		return
@@ -228,10 +233,10 @@ func leash(f: int) -> void:
 	var s1 := _speed(f)
 	var s2 := _speed(o)
 	var share := EeMem.f(s1 * s1 / (s1 * s1 + s2 * s2))
-	var ang := atan2(dx, dz)
-	var k := EeMem.f((d - limit) * share)
-	m.wf(f + MotionVM.F_POS + 8, EeMem.f(m.f32(f + MotionVM.F_POS + 8) - k * cos(ang)))
-	m.wf(f + MotionVM.F_POS, EeMem.f(m.f32(f + MotionVM.F_POS) - k * sin(ang)))
+	var way := VuTrig.sincos(VuTrig.atan_t(dx, dz))
+	var k := StageAnim.chop(StageAnim.fpu_add(d, -limit) * share)
+	m.wf(f + MotionVM.F_POS + 8, StageAnim.fpu_add(m.f32(f + MotionVM.F_POS + 8), -StageAnim.chop(k * way.y)))
+	m.wf(f + MotionVM.F_POS, StageAnim.fpu_add(m.f32(f + MotionVM.F_POS), -StageAnim.chop(k * way.x)))
 
 
 ## The feet's slide (FUN_001bdbc8), which the follow FUN_001e60b0 calls last, for a fighter with feet.
@@ -242,7 +247,7 @@ func _slide(f: int) -> void:
 
 ## The leash's root speed: the x z length of +0x44b0 (FUN_001030f8), at least LEASH_MIN_SPEED.
 func _speed(f: int) -> float:
-	var v := EeMem.f(sqrt(m.f32(f + 0x44b8) * m.f32(f + 0x44b8) + m.f32(f + 0x44b0) * m.f32(f + 0x44b0)))
+	var v := _flat(m.f32(f + 0x44b0), m.f32(f + 0x44b8))
 	return v if v > LEASH_MIN_SPEED else LEASH_MIN_SPEED
 
 
@@ -404,7 +409,7 @@ func throw_start() -> void:
 	if atk != 0 and m.has(atk, 2):
 		dmg = float(m.s16(atk))
 		if BattleRules.any(vm):
-			dmg = EeMem.f(dmg * BattleRules.damage_factor(vm, v))
+			dmg = StageAnim.chop(dmg * BattleRules.damage_factor(vm, v))
 	if vm.gs32(0x41a6f4) != 0:
 		dmg *= 4.0
 	for a in [0x3a20, 0x3a28, 0x3a24]:
@@ -449,20 +454,20 @@ func follow_point(f: int) -> void:
 func track(f1: int, f2: int) -> void:
 	var a := Vector3(m.f32(f1 + 0x4450), m.f32(f1 + 0x4454), m.f32(f1 + 0x4458))
 	var b := Vector3(m.f32(f2 + 0x4450), m.f32(f2 + 0x4454), m.f32(f2 + 0x4458))
-	var dx := EeMem.f(b.x - a.x)
-	var dz := EeMem.f(b.z - a.z)
+	var dx := StageAnim.fpu_add(b.x, -a.x)
+	var dz := StageAnim.fpu_add(b.z, -a.z)
 	for k in 3:
-		m.wf(MotionVM.g(G_MID) + 4 * k, EeMem.f((a[k] + b[k]) * 0.5))
-	m.wf(MotionVM.g(G_DIST), EeMem.f(sqrt(dx * dx + dz * dz)))
-	var raw := EeMem.f(FightStart.atan2_turns(dz, dx))
+		m.wf(MotionVM.g(G_MID) + 4 * k, EeMem.f(StageAnim.fpu_add(a[k], b[k]) * 0.5))
+	m.wf(MotionVM.g(G_DIST), _flat(dx, dz))
+	var raw := VuTrig.atan_t(dz, dx)
 	m.wf(MotionVM.g(G_YAW_RAW), raw)
 	var yaw := raw
 	if m.s32(f1 + 0x4384) > 0 and m.s32(f2 + 0x4384) > 0:
-		var d := MotionVM.wrap_turn(EeMem.f(raw - m.f32(MotionVM.g(G_YAW))))
+		var d := MotionVM.wrap_turn(StageAnim.fpu_add(raw, -m.f32(MotionVM.g(G_YAW))))
 		var k1 := maxf(EeMem.f(m.f32(f1 + 0x432c) * 0.5), 0.099999994)
 		var k2 := EeMem.f(m.f32(f2 + 0x432c) * 0.5)
-		d = clampf(EeMem.f(d * maxf(k1, k2)), -TRACK_STEP, TRACK_STEP)
-		yaw = MotionVM.wrap_turn(EeMem.f(m.f32(MotionVM.g(G_YAW)) + d))
+		d = clampf(StageAnim.chop(d * maxf(k1, k2)), -TRACK_STEP, TRACK_STEP)
+		yaw = MotionVM.wrap_turn(StageAnim.fpu_add(m.f32(MotionVM.g(G_YAW)), EeMem.f(d)))
 	m.wf(MotionVM.g(G_YAW), yaw)
 
 

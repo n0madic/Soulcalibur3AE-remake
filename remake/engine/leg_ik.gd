@@ -6,13 +6,16 @@ extends RefCounted
 ## holds), then the leg part of FUN_001c76a8: the body rises by a positive height correction, the targets' heights come from
 ## the floor under the feet (or a drop toward the root's floor), the chains are solved (FUN_001c5900, knees bending forward),
 ## the upper body leans over a drop before the head, the ankles and toes pitch to the floor under their soles; the weapon slots
-## ride the pass in their parents' frames (_weapons_local / _weapons_world).  The hand chains are FighterPose's; the pose blend
-## that ends FUN_001c76a8 (FUN_001c73a8 [B03 0x1c7380]) is PoseBlend, run by GroundPass after `solve`.
+## ride the pass in their parents' frames (_weapons_local / _weapons_world).  The evaluator's hand chains 0 / 1 are FighterPose's;
+## the pass's own hand chains 4 / 5 hold the hands of a fighter knocked off the ground where the hit found them (HitReact's
+## FUN_001de628), their weight decaying by 0.82 a frame.  The pose blend that ends FUN_001c76a8 (FUN_001c73a8 [B03 0x1c7380]) is
+## PoseBlend, run by GroundPass after `solve`.
 
 const POSE := 0x1180
 const CHAINS := 0xc30                     # pose object: 8 chain records of 0x30 {end, mid, root, flip bytes, l_end, l_mid, -, target, -, weight}
 const CHAIN := 0x30
 const LEGS := [[17, 16, 15, 18], [21, 20, 19, 22]]   # chains 6 / 7: ankle, knee, hip; the toe
+const HANDS := [[9, 8, 7], [13, 12, 11]]  # chains 4 / 5: hand, elbow, shoulder (B03 0x4c2e00, as chains 0 / 1), unflipped
 const CB := 0x1f30                        # the contact block of FUN_001c8f68 (GroundPass)
 const WEAPON := 23                        # the weapon slots 23 .. 31, parents in WeaponTable (fighter +0x1d64)
 const SOLE := Vector2(0.12899998, -0.13199998)   # the sole point under the ankle (x the hip scale +0x3c4)
@@ -186,25 +189,28 @@ func solve(f: int) -> void:
 	for ch in range(0, 4):
 		m.wf(_chain(f, ch) + 0x20, 0.0)
 	for k in 2:
-		var c := _chain(f, 6 + k)
-		var w := m.f32(c + 0x20)
-		if w <= 1e-6:
-			continue
-		var ids: Array = LEGS[k]
-		var hip := get_slot(f, ids[2])
-
-		var knee := get_slot(f, ids[1])
-		var ankle := get_slot(f, ids[0])
-		var l_end := ankle.origin.distance_to(knee.origin)
-		var l_mid := knee.origin.distance_to(hip.origin)
-		var target := Vector3(m.f32(c + 0x10), m.f32(c + 0x14), m.f32(c + 0x18))
-		var out: Array = HandIK.solve(hip, knee, ankle, target, w, l_end, l_mid, true)
-		set_slot(f, ids[2], out[0])
-		set_slot(f, ids[1], out[1])
-		set_slot(f, ids[0], out[2])
+		_solve_chain(f, 4 + k, HANDS[k], false)
+	for k in 2:
+		_solve_chain(f, 6 + k, LEGS[k], true)
 	_ankles(f)
 	_toes(f)
 	_weapons_world(f, rows)
+
+
+## FUN_001c5900 [B03 0x1c58d8] for chain `ch` of the slots `ids` = [end, mid, root, ..] on its world target, weight +0x20.
+func _solve_chain(f: int, ch: int, ids: Array, flip: bool) -> void:
+	var c := _chain(f, ch)
+	var w := m.f32(c + 0x20)
+	if w <= 1e-6:
+		return
+	var top := get_slot(f, ids[2])
+	var mid := get_slot(f, ids[1])
+	var end := get_slot(f, ids[0])
+	var target := Vector3(m.f32(c + 0x10), m.f32(c + 0x14), m.f32(c + 0x18))
+	var out: Array = HandIK.solve(top, mid, end, target, w, end.origin.distance_to(mid.origin), mid.origin.distance_to(top.origin), flip)
+	set_slot(f, ids[2], out[0])
+	set_slot(f, ids[1], out[1])
+	set_slot(f, ids[0], out[2])
 
 
 ## FUN_001c76a8's start: the weapon slots' rows normalised (FUN_001023a8: the evaluator's FUN_001c73a8 scaled them by +0x3c4 x

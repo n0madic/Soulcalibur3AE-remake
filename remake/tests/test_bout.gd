@@ -44,6 +44,7 @@ func _run() -> void:
 	_replay_test()
 	_sides_test()
 	_round_test()
+	_sudden_death_test()
 	_victory_test()
 	_battle_start_test()
 	_ko_test()
@@ -610,6 +611,62 @@ func _loaded_clock_test() -> void:
 	bout.dispose()
 
 
+## sc3_round_end_decide's match end after a draw (B03 0x1b0474 .. 0x1b06dc).  Both sides hold their rounds: Standard and versus play
+## one more round, the sudden death (10 seconds, a round off both sides' wins at its phase 1, the damage x4 of
+## test_hit_react.gd); its draw the human wins, versus' the side that does not hold the cabinet; Legend's first draw the human.  One side
+## holds them: the match is its, the result one-sided.  Regression: the port ended the drawn match for P2 with no result code.
+func _sudden_death_test() -> void:
+	var mitsu := ["fighter_0008.glb", "motions_0608.glb"]
+	var p1 := MotionVM.P1
+	var p2 := MotionVM.P2
+	# [mode, humans, incumbent side, the wins before the draw, a sudden death first, the winner, the result code]
+	for c in [[1, [true, false], 0, [1, 1], true, 0, RoundFlow.MATCH_WIN], [1, [false, true], 1, [1, 1], true, 1, RoundFlow.MATCH_WIN],
+			[0xd, [true, true], 0, [1, 1], true, 1, RoundFlow.MATCH_VERSUS], [0xd, [true, true], 1, [1, 1], true, 0, RoundFlow.MATCH_VERSUS],
+			[RoundFlow.MODE_LEGEND, [true, false], 0, [1, 1], false, 0, RoundFlow.MATCH_WIN],
+			[1, [true, false], 0, [0, 1], false, 1, RoundFlow.MATCH_LOSS], [1, [true, false], 0, [1, 0], false, 0, RoundFlow.MATCH_WIN]]:
+		var t := _bout(mitsu, mitsu, 3.0)
+		var b: Bout = t[0]
+		var r := b.round
+		var m := b.m
+		var what := "mode 0x%x, humans %s, wins %s" % [c[0], c[1], c[3]]
+		m.w16(MotionVM.g(HitReact.G_MODE_ID), c[0])
+		b.set_humans(c[1])
+		b.set_incumbent(c[2])
+		m.w16(p1 + RoundFlow.WINS, c[3][0])
+		m.w16(p2 + RoundFlow.WINS, c[3][1])
+		var sudden := MotionVM.g(BattleText.G_SUDDEN)
+		if c[4]:
+			_double_ko(r)
+			check(m.s32(sudden) == 1 and r.vm.gs8(RoundFlow.G_WINNER) == -1 and r.vm.gs8(RoundFlow.G_MATCH_CODE) == 0
+					and m.s16(MotionVM.g(RoundFlow.G_RESULT)) == 0xa, "%s: a sudden death, no winner, no code" % what)
+			_steps_in(r, 3)
+			_steps_in(r, 5)
+			check(not r.match_over and r.phase() == RoundFlow.NEXT_ROUND, "%s: one more round" % what)
+			r.step()
+			check(r.phase() == 1 and r.seconds() == RoundFlow.SUDDEN_TIME and m.s16(p1 + RoundFlow.WINS) == 1
+					and m.s16(p2 + RoundFlow.WINS) == 1, "%s: its 10 seconds, a round off both sides" % what)
+			_steps_in(r, 1)
+		_double_ko(r)
+		check(r.vm.gs8(RoundFlow.G_WINNER) == c[5] and r.vm.gs8(RoundFlow.G_LOSER) == 1 - int(c[5])
+				and r.vm.gs8(RoundFlow.G_MATCH_CODE) == c[6] and m.s16(MotionVM.g(RoundFlow.G_RESULT)) == 1,
+				"%s: the draw to side %d with the code %d, a one-sided K.O. (%d, %d, %d)" % [what, c[5], c[6],
+				r.vm.gs8(RoundFlow.G_WINNER), r.vm.gs8(RoundFlow.G_MATCH_CODE), m.s16(MotionVM.g(RoundFlow.G_RESULT))])
+		_steps_in(r, 3)
+		_steps_in(r, 4)
+		_steps_in(r, 5)
+		check(r.match_over and r.winner == c[5], "%s: the match over for side %d (%d)" % [what, c[5], r.winner])
+		r.match_reset()
+		check(m.s32(sudden) == 0, "the match reset ends the sudden death")
+		_free(t)
+
+
+## Both fighters' K.O. in the fight phase, decided by the next frame.
+func _double_ko(r: RoundFlow) -> void:
+	for f in r.fighters:
+		r.m.w32(f + RoundFlow.RESULT, 1)
+	r.step()
+
+
 func _round_test() -> void:
 	var mitsu := ["fighter_0008.glb", "motions_0608.glb"]
 	var t := _bout(mitsu, mitsu, 3.0)
@@ -635,9 +692,20 @@ func _round_test() -> void:
 	var n5 := _steps_in(r, 5)
 	check(r.victory_view == RoundFlow.VIEW_DRAW, "a draw's phase 5: the director's mode 0xb (%d)" % r.victory_view)
 	check(n3 == RoundFlow.HOLD + 2 and n5 == RoundFlow.NEXT_DRAW + 1, "a draw holds phase 3 until its timer passes 90 (the -1 frame included) and phase 5 for 160 (%d, %d)" % [n3, n5])
-	check(r.phase() == 1 and m.s32(MotionVM.g(RoundFlow.G_ROUND)) == 2 and r.seconds() == 40, "round 2: the intro, the clock reset")
+	# phase 10: one tick with the old round's state (C capture ai_standard2.json / ai_training3.json: time -1, the result still
+	# set, the round's number already the next one's), then the set-up and phase 1's frame 0 in one frame (regression: the port
+	# set the round up a tick early, in phase 5's last frame)
+	check(r.phase() == RoundFlow.NEXT_ROUND and r.vm.gs32(RoundFlow.G_PHASE_TIME) == -1 and r.seconds() == 0
+			and m.s16(MotionVM.g(RoundFlow.G_RESULT)) == 0xc and m.s32(MotionVM.g(RoundFlow.G_ROUND)) == 2
+			and r.vm.gs16(RoundFlow.G_ROUND_SHOWN) == 1, "phase 10 holds the old round for a tick")
+	r.world_age = RoundFlow.WORLD_AGE_MAX
+	r.step()
+	check(r.phase() == 1 and r.vm.gs32(RoundFlow.G_PHASE_TIME) == 0 and r.seconds() == 40
+			and m.s16(MotionVM.g(RoundFlow.G_RESULT)) == 0 and r.vm.gs16(RoundFlow.G_ROUND_SHOWN) == 2,
+			"round 2: phase 1's frame 0, the round set up, the clock reset")
+	check(r.world_runs() and r.world_age == RoundFlow.WORLD_AGE_MAX, "the world runs on between the rounds")
 	var n1 := _steps_in(r, 1)
-	check(r.phase() == 2 and n1 == RoundFlow.INTRO + 1, "the intro leads to the fight after 120 frames (%d)" % n1)
+	check(r.phase() == 2 and n1 == RoundFlow.INTRO, "the intro leads to the fight after 120 frames (%d)" % n1)
 	# time up with less life: the other fighter's round
 	m.wf(p1 + RoundFlow.LIFE, 100.0)
 	m.w32(p1 + RoundFlow.RESULT, 4)
@@ -668,7 +736,7 @@ func _round_test() -> void:
 		ru.step()
 	ru.skip_pressed = true
 	ru.step()
-	check(ru.phase() == 1, "a button skips the victory wait (phase %d)" % ru.phase())
+	check(ru.phase() == RoundFlow.NEXT_ROUND, "a button skips the victory wait (phase %d)" % ru.phase())
 	_free(sk)
 	_free(t)
 	# K.O., perfect and ring out on fresh bouts: [P2's result, P1's life, P2's life, the round result]
@@ -881,7 +949,7 @@ func _battle_start_test() -> void:
 	check(p2_in == RoundFlow.ENTRANCE + 1, "P2's entrance from frame 240 (%d)" % p2_in)
 	check(n7 == RoundFlow.ENTRANCES + 1 and r.phase() == 1, "480 frames of entrances (%d)" % n7)
 	r.step()
-	check(shown.call(p1) and shown.call(p2) and m.s16(MotionVM.g(RoundFlow.G_HUD)) == 1 and not r.setup_pending,
+	check(shown.call(p1) and shown.call(p2) and m.s16(MotionVM.g(RoundFlow.G_HUD)) == 1,
 			"phase 1: both drawn, the HUD, round 1 set up")
 	check(_steps_in(r, 1) == RoundFlow.INTRO and r.phase() == 2, "then the round intro and the fight")
 	_free(t)
@@ -1288,7 +1356,27 @@ func _gravity_test() -> void:
 	var y := m.f32(p1 + 0x4424)
 	print("thrown up from 0.8 m: top %.2f, after 200 ticks %.3f" % [top, y])
 	check(top > 1.0 and top < 10.0 and y < 0.2, "the launch comes back down (top %.2f, y %.3f)" % [top, y])
+	_bone_floor_checks(bout)
 	_free(t)
+
+
+## Regression (ai_training3.json set 1, frame 788): the bout gave query 0x1e (a bone lower than a margin over the floor) no floor,
+## so it measured every bone from height 0 and a script's branch came a frame late on a floor 12 mm high.  Off the stage the
+## floor is StagePush.NONE: a bone 0.5 m up is 40.5 m over it, not lower than 1 m.
+func _bone_floor_checks(bout: Bout) -> void:
+	var m := bout.m
+	var f := MotionVM.P1
+	var slot := f + WorldStep.ARRAYS + m.s32(f + 0xb90) * 0x4000 + WorldStep.SLOT
+	var ask := PackedInt32Array([0x1e, 1, -1000])
+	for at: Array in [[m.f32(slot + 0x30), 1], [500.0, 0]]:
+		m.w32(f + 0x4018 + 0xc, 0)                           # the frame's cache of slot 1's height
+		m.wf(f + 0x4474, 0.0)
+		m.wf(f + 0x4484, 0.0)
+		m.wf(slot + 0x30, at[0])
+		m.wf(slot + 0x34, 0.5)
+		var fl: float = bout.floors.height_at(at[0], m.f32(slot + 0x38))
+		check(MotionQuery.query(bout.vm, f, 3, ask) == at[1] and m.f32(f + 0x4018 + 0xc + 8) == fl,
+				"query 0x1e at x %.1f measures from the stage's floor %.3f" % [at[0], fl])
 
 
 ## Regression: the 1ST task's landing (MotionVM.land) was not ported, so status flag 0x15 (set by ANCHOR_POSE and some hits)

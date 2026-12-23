@@ -283,7 +283,6 @@ func global_request(sub: int, entry: int) -> Dictionary:
 ## bus (5; entry 0x24 12) or, for SUB0_UNGATED, on bus 0; {} past the entries or without the bank.  The callers' gate is the
 ## flow's (GameFlow._sub0_sound).  These are the curtain's, the challenger's, the menus', the name entries', the rankings' and
 ## Legend's interface sounds (docs/05 5.3 "The global bank's sub-bank 0"); regression: the port played voice.afs 24800 + n.  [C code]
-## TODO: the call sites docs/05 5.3 leaves unmapped (sc3_cmd_exec's at B03 0x18cbe4 among them) are not asked for by the port.
 func sub0_request(n: int) -> Dictionary:
 	if n < 0 or n >= SUB0_ENTRIES:
 		return {}

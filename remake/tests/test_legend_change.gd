@@ -19,9 +19,13 @@ var failures := 0
 class Probe:
 	extends LegendChange
 	var lines: Array[int] = []
+	var panels: Array[int] = []                         # the windows' open and close sounds (GameWindow.panel_sound)
 
 	func _sub0_sound(n: int) -> void:
-		lines.append(n)
+		if n == GameWindow.SOUND_OPEN or n == GameWindow.SOUND_CLOSE:
+			panels.append(n)
+		else:
+			lines.append(n)
 
 
 func _initialize() -> void:

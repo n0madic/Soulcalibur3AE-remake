@@ -83,6 +83,8 @@ func step(p: int, held := 0, rep := -1) -> void:
 		_update(p)
 	if hint:
 		hint.step()
+		for n in hint.take_sounds():
+			_sub0_sound(n)
 	if entry:
 		entry.step(p, held, p if rep < 0 else rep, dim)
 		for n in entry.lines:
@@ -196,6 +198,7 @@ func set_state(s: int) -> void:
 			var t := TextBank.shared().text(hint_text()[0], hint_text()[1])
 			hint = GameWindow.around_text(HINT_AT, t, SysFont.shared(), SysFont.MEDIUM, true, GameWindow.ANIM_GROW,
 					GameWindow.STYLE_FRAMED, true)
+			hint.panel_sound = true
 			if flow:                                   # FUN_001a25a8 (ResuMana's +0x60, 0 here: always)
 				flow.legend_rank_entry(int(run.record.exp), int(run.record.id), int(run.record.k))
 

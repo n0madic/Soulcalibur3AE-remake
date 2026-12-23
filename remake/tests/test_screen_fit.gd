@@ -163,6 +163,9 @@ func _safe_area() -> void:
 			"letterboxed: moved up by the top bar (%s)" % TouchView.safe_in_view(Rect2i(0, 120, 2184, 1848), NARROW, NARROW, lb))
 	check(TouchView.safe_in_view(Rect2i(96, 0, 2424, 1080), WIDE, WIDE / 2, Transform2D()) == Rect2(48, 0, 1212, 540),
 			"a window of half the screen's pixels: scaled")
+	var half := Vector2i(WIDE.x / 2, WIDE.y)           # split screen: the engine's screen is the window, the cutout on its left alone
+	check(TouchView.safe_in_view(Rect2i(96, 0, half.x - 96, half.y), half, half, Transform2D()) == Rect2(96, 0, half.x - 96, half.y),
+			"a window beside another: its own safe area as it is")
 	check(TouchView.safe_in_view(Rect2i(), WIDE, WIDE, Transform2D()) == Rect2(), "unknown: none")
 
 

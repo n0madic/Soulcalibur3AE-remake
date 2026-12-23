@@ -10,13 +10,13 @@ extends RefCounted
 
 const BOUT_CAM_AT := 0x1f00000      # the camera object's place in the VM memory (no game object lives there)
 const DIRECTOR_AT := 0x1f10000      # the director's views root and sub-camera 3 in the VM memory
-const CAMERA_SETS_AT := 0x1f40000   # the fighter's camera sets (extras.sc3_kh11.cameras) in the VM memory
+const CAMERA_SETS_AT := [0x1f40000, 0x2800000]   # each side's camera sets (extras.sc3_kh11.cameras) in the VM memory, 0x3d300 bytes at most
 const INTRO_FILE_AT := 0x1f80000    # the track file in the VM memory
 const SHOWCASE_CAM := 0x70          # start_cam: the attract's showcase (the director's mode 7)
 const SHOWCASE_PHASES := [1, 2, 3]  # the phases it keeps the view through (phase 5 hands it to the victory camera)
 const REPLAY_CAMS_AT := 0x1f30000   # the K.O. replay's views 1 and 5 (ThrowCamera.replay_start) in the VM memory
 
-var host: BoutViewer                # the viewer: its rigs (P1's camera sets and command 47) and floors (the throw camera's ground)
+var host: BoutViewer                # the viewer: its rigs (their camera sets and command 47) and floors (the throw camera's ground)
 var bout: Bout:                     # the viewer's bout, whose memory holds the cameras
 	get: return host.bout
 var bout_cam_on := false            # --camera=bout: the game's GameCamera (engine/bout_camera.gd) instead of the orbit
@@ -66,10 +66,11 @@ func setup() -> void:
 		throw_cam.d.show = bout.round.show                # the showcase's
 		throw_cam.scene_inverse = inverse
 		throw_cam.ground = func(x: float, z: float) -> float: return h.floors.floor_at(x, z, ThrowCamera.GROUND_MODE)[0]
-		var sets := Marshalls.base64_to_raw(str(host.rigs[0].kh11.get("cameras", "")))
-		if not sets.is_empty():                          # P1's camera sets (KH11 chunk 2) at +0x3ddc
-			m.add(CAMERA_SETS_AT, sets)
-			m.w32(host.rigs[0].fm.f + ThrowCamera.F_CAMERAS, CAMERA_SETS_AT)
+		for s in host.rigs.size():                       # each fighter's camera sets (KH11 chunk 2) at +0x3ddc
+			var sets := Marshalls.base64_to_raw(str(host.rigs[s].kh11.get("cameras", "")))
+			if not sets.is_empty():
+				m.add(CAMERA_SETS_AT[s], sets)
+				m.w32(host.rigs[s].fm.f + ThrowCamera.F_CAMERAS, CAMERA_SETS_AT[s])
 		bout_cam.eye()
 		CameraBlend.blend(m, DIRECTOR_AT)
 	elif showcase_request >= -1:
@@ -149,14 +150,14 @@ func root_offset() -> Vector3:
 	return CameraBlend.shake_offset(bout.m, DIRECTOR_AT) if reblended and drives else Vector3.ZERO
 
 
-## The command 47 among P1's effect commands of this tick arms the throw camera.
-## TODO: P2's command 47 too (ThrowCamera.start takes either fighter), with its KH11 camera sets mapped as P1's (setup).
+## The command 47 among this tick's effect commands arms the throw camera for its fighter, either one (P1's task runs first).
 func throw_commands() -> void:
-	for e in host.rigs[0].fm.effects:
-		if int(e[1]) == ThrowCamera.COMMAND:
-			var fa: Array = ThrowCamera.command_args(e[2])
-			var ok := throw_cam.start(int(e[0]), fa[0], fa[1])
-			print_verbose("throw camera: flags 0x%x delay %d armed %s" % [fa[0], fa[1], ok])
+	for r in host.rigs:
+		for e in r.fm.effects:
+			if int(e[1]) == ThrowCamera.COMMAND:
+				var fa: Array = ThrowCamera.command_args(e[2])
+				var ok := throw_cam.start(int(e[0]), fa[0], fa[1])
+				print_verbose("throw camera: P%d, flags 0x%x delay %d armed %s" % [r.side + 1, fa[0], fa[1], ok])
 
 
 ## The director's throw camera in the bout (docs/05 3.2): the command 47 arms it, then its slot, the fader, the fade tasks,
@@ -251,11 +252,13 @@ func _ring_camera() -> bool:
 ## Phase 5's cameras (RoundFlow.victory, FUN_001ad970 from its frame 0): with a winner the director's mode 10, the victory
 ## camera on the scene's fighter (ThrowCamera.victory_start / victory_step: slot 5's record camera on view 5 alone, the record
 ## RoundFlow.victory_record), without one mode 0xb (view 3 taking the GameCamera's view and drifting up, ThrowCamera.drift_start
-## / drift_step); on leaving phase 5 the bout's views again (the next round's director mode 4).  True while it drives the view.
+## / drift_step).  It keeps the view through phase 10's one tick between the rounds; then the bout's views again (the next
+## round's director mode 4).  True while it drives the view.
 func _victory_camera() -> bool:
 	var m := bout.m
 	var r := bout.round
-	if r.phase() != 5 or bout.vm.gs32(RoundFlow.G_PHASE_TIME) < 0 or r.victory_view == 0:
+	var on := r.phase() == 5 and bout.vm.gs32(RoundFlow.G_PHASE_TIME) >= 0 and r.victory_view != 0
+	if not on and not (r.phase() == RoundFlow.NEXT_ROUND and victory_cam != 0):
 		if victory_cam != 0:
 			victory_cam = 0
 			m.w32(DIRECTOR_AT + 0xf8 + 4 * ThrowCamera.VICTORY_SLOT, 0)

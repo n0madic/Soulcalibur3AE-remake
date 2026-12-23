@@ -229,8 +229,10 @@ func _bout() -> void:
 	m.w8(MotionVM.g(RoundFlow.G_WINNER), -1)
 	m.w32(MotionVM.g(RoundFlow.G_HOLD), RoundFlow.NEXT_DRAW)
 	m.w32(MotionVM.g(RoundFlow.G_PHASE_TIME), RoundFlow.NEXT_DRAW)
+	vm.m.w32(MotionVM.g(RoundFlow.G_ROUND), 2)            # (the decision counts the round)
 	bout.round.next_round()
-	check(vm.gs32(RoundFlow.G_ROUND) == 2 and bout.round.phase() == 1, "the next round starts")
+	bout.round.step()                                     # phase 10's end, phase 1's frame 0
+	check(vm.gs16(RoundFlow.G_ROUND_SHOWN) == 2 and bout.round.phase() == 1, "the next round starts")
 	check(BattleRules.on(vm, 0, BattleRules.REGEN) and absf(_field(vm, p1, 0) - 1.6) < FIELD_TOLERANCE, "the next round's set-up")
 	check(bout.round.seconds() == 50, "the next round's clock at 50")
 	check(m.f32(p1 + RoundFlow.LIFE) == 240.0 and m.f32(p1 + RoundFlow.LIFE_START) == 240.0 and m.f32(p1 + RoundFlow.BAR) == 0.0,

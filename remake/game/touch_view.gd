@@ -170,9 +170,10 @@ func _place_bars() -> void:
 
 
 ## The display's safe area in this control's coordinates (Rect2() on a desktop or where unknown): `safe_in_view` on the root
-## window's size and its letterbox (ScreenFit).
-## TODO: map it through the window's own place for a window that does not cover the screen (split screen, a pop-up window on
-## a foldable); checked on the phone only full screen, where the screen's size is the window's.
+## window's size and its letterbox (ScreenFit).  A window that does not cover the screen (split screen, a pop-up) needs no
+## more: on Android and iOS the engine gives the safe area and the screen's size of its own view, not of the display (Godot
+## 4.7 GodotIO.getDisplaySafeArea: the decor view's size less its insets, OS_Android's display size the surface's;
+## DisplayServerAppleEmbedded: the rendering layer's bounds and the view's insets), read from the source, run full screen only.
 func safe_area() -> Rect2:
 	if not mobile:
 		return Rect2()
@@ -182,8 +183,8 @@ func safe_area() -> Rect2:
 			win.size if win else Vector2i(vp.get_visible_rect().size), vp.get_screen_transform())
 
 
-## A screen's safe area `safe` (screen pixels, the screen `screen` big) on a viewport whose window is `window` pixels and
-## covers the screen, `to_window` its viewport-to-window transform (Viewport.get_screen_transform: a letterbox's offset);
+## The safe area `safe` of a view (its pixels, `screen` big) on a viewport whose window is `window` pixels and covers the
+## view, `to_window` its viewport-to-window transform (Viewport.get_screen_transform: a letterbox's offset);
 ## Rect2() where unknown.
 static func safe_in_view(safe: Rect2i, screen: Vector2i, window: Vector2i, to_window: Transform2D) -> Rect2:
 	if safe.size.x <= 0 or screen.x <= 0 or screen.y <= 0:

@@ -36,7 +36,6 @@ const EASE_POWER := 1.5
 const PLACED_CHOOSING := 2
 const PLACED_CONFIRMED := 3
 const F_PLACED := 0x5254
-const SELECT_SCENE := 0xb                 # DAT_0041a708 while the select runs (query 0x0d, FUN_001e1db8)
 ## FUN_001e1c20's words on a fighter: the body drawn (the model task +0x22d0 shows while +0x2334 is set, FUN_001e1878), the weapon
 ## drawn (the WPNMDL task +0x22d4 while +0x2338 is set and the weapon is in, +0x5354 = 5), and +0x233c (0 in the select).
 const F_BODY_ON := 0x2334
@@ -180,7 +179,7 @@ static func kh11(select_kh11: Dictionary, own_kh11: Dictionary, id: int, res: in
 ## The select's words on a preview fighter (`fm`) each frame: the scene and +0x5254 (PLACED_CHOOSING, PLACED_CONFIRMED once the
 ## side's fighter is confirmed and placed).
 static func select_words(fm: FighterMotion, confirmed: bool) -> void:
-	fm.m.w32(MotionVM.g(MotionVM.G_SCENE), SELECT_SCENE)
+	fm.m.w32(MotionVM.g(MotionVM.G_SCENE), MotionVM.SCENE_SELECT)
 	fm.m.w32(fm.f + F_PLACED, PLACED_CONFIRMED if confirmed else PLACED_CHOOSING)
 
 
