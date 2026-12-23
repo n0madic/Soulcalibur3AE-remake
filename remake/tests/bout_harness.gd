@@ -5,6 +5,7 @@ extends RefCounted
 ## is the array [Bout, FighterRig 1, FighterRig 2].
 
 const ASSETS := "res://assets/"
+const LOOK_STATE := 0x1d90                # pose object +0xc10 .. +0xc23: the look's counters and eased angles (FighterPose.look_state)
 
 var holder: Node3D                       # the node the fighters' models hang from (in the scene tree, for their transforms)
 
@@ -217,3 +218,9 @@ static func stage_table(name: String) -> PackedByteArray:
 	var t := Marshalls.base64_to_raw(str(sr.get_meta("extras", {}).get("sc3_collision_table", ""))) if sr else PackedByteArray()
 	st.free()
 	return t
+
+
+## The look's state of a captured fighter (LOOK_STATE: its counters and eased angles) as FighterPose.look_state.
+static func look_state(m: EeMem, f: int) -> Dictionary:
+	return {c12 = m.s16(f + LOOK_STATE + 2), c14 = m.s16(f + LOOK_STATE + 4), c18 = m.f32(f + LOOK_STATE + 8),
+			c1c = m.f32(f + LOOK_STATE + 0xc), c20 = m.f32(f + LOOK_STATE + 0x10)}

@@ -12,7 +12,7 @@ extends RefCounted
 ## The showcase picks its sub-modes from the request DAT_005237b4 (-1: free; 5..8 the intros), in the free state at random
 ## (sc3_ai_rand(3) every 90 .. 249 frames, FUN_0021d068 draws the goals with FUN_00155298 / FUN_00154d30): `rand_int`,
 ## `rand_unit` and `rand_libc` are GameRng's ai_rand, mrg_float and libc_float on the host's generator (the bout's).
-## Not ported: the fighters' visibility toggle FUN_001e1c28 when the camera comes within 0.9 m of a fighter.
+## Each showcase frame also draws or hides both fighters by their distance to the eye (`_fighters_drawn`).
 
 const SHOWCASE_VIEW := 3
 const RECORD_VIEW := 5
@@ -28,6 +28,9 @@ const VIEWS := 0x445820
 const F_YAW := 0x43d4
 const F_OBJ := 0xb94                    # the fighter's current matrix array (+0x74 slot 1's height, +0x174 slot 5's height)
 const F_SIZE := 0x3b30
+static var HIDE_NEAR := EeMem.f(0.9)     # 0x3f666666: a fighter this close to the eye (x, z) is not drawn
+const VICTORY_PHASE := 5                 # the battle phase whose second fighter stays hidden
+const NO_WEAPON_ID := 0x25               # Olcadan: his weapon word is kept in that phase
 
 # FUN_0021c868's goal points and rates (A10 0x21c960 ..)
 const LOOK_HEIGHT := 1.20000005         # 0x3f99999a
@@ -73,6 +76,7 @@ var rng: GameRng                        # the draws' generator (a Callable does 
 var rand_int: Callable                  # sc3_ai_rand(n): 0 .. n - 1
 var rand_unit: Callable                 # FUN_00155298: [0, 1) (23 bits)
 var rand_libc: Callable                 # FUN_00154d30: (rand() & 0x7fff) / 32768
+var show := Callable()                  # FUN_001e1c20 of the host's round (RoundFlow.show: fighter, on, weapon); else its words alone
 var ground := Callable()                # (x, z) -> the stage's floor for the cameras' eye floor (BoutCamera.ground), else 0
 
 
@@ -341,6 +345,30 @@ func showcase(o: int) -> void:
 		m.wf(cam + 0x40, f(m.f32(cam + 0x40) + dp))
 	m.wf(cam + 0x44, f(m.f32(cam + 0x44) + f(f(_sf(o, 0x1c) - m.f32(cam + 0x44)) * rate)))
 	m.wf(cam + 0x60, f(m.f32(cam + 0x60) + f(f(_sf(o, 0x20) - m.f32(cam + 0x60)) * rate)))
+	_fighters_drawn()
+
+
+## The end of FUN_0021c868: both fighters drawn or hidden (FUN_001e1c28) by the distance of their body point to the blended eye
+## (the views' root +0x10, x and z), and in the battle phase 5 the second one hidden [C code; C camera_director3.json /
+## camera_director4.json].
+func _fighters_drawn() -> void:
+	var root := m.u32(g(VIEWS) + 0x10)
+	var ex := m.f32(root + 0x10)
+	var ez := m.f32(root + 0x18)
+	var victory := m.has(MotionVM.g(MotionVM.G_PHASE), 4) and m.s32(MotionVM.g(MotionVM.G_PHASE)) == VICTORY_PHASE
+	for k in 2:
+		var fi: int = [BoutCamera.P1, BoutCamera.P2][k]
+		var b := _body(fi)
+		var dx := f(ex - b.x)
+		var dz := f(ez - b.z)
+		var on := not (f(sqrt(f(f(dx * dx) + f(dz * dz)))) < HIDE_NEAR) and not (victory and k == 1)
+		var weapon := -1
+		if on and victory and m.s16(fi + F_MOTION) == NO_WEAPON_ID:
+			weapon = m.s32(fi + RoundFlow.F_WEAPON_SHOWN)
+		if show.is_valid():
+			show.call(fi, on, weapon)
+		else:
+			RoundFlow.draw_words(m, fi, on, weapon)
 
 
 ## Mode 5 (A10 0x21cb80): the target swings over the arena on a sine ramp while the goals drift.

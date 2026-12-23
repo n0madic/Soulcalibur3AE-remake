@@ -83,6 +83,7 @@ var rng := GameRng.seeded(0):               # libc rand: the host's (BoutViewer)
 		rng = v
 		warp.rng = v
 var ground: Callable                      # (x, z) -> Vector2: x the floor's height (FUN_001c28b0)
+var on_mesh := Callable()                 # a spark mesh starts: the host's camera root (BoutCameras.shake_blend)
 var camera := Transform3D.IDENTITY
 var half_tan := 0.5                       # the tangent of half the camera's vertical angle
 var warp := FrameWarp.new()

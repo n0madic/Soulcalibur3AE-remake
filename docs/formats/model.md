@@ -1413,6 +1413,9 @@ by the task GlareMan (vtable 0x4b5078: init FUN_002945f8 -> parse FUN_002952c8, 
   0x1e1480 .. 0x1e14d4); so the test only keeps those ids' glare off.  The task's draw byte is the show word and `+0x239b` = 0, and its `+0x23` (which GlareMan copies to
   the parts' view test FUN_00295f20 [B03]: `+0x8c`, `+0x23` and the fighter's `+0x2338` all non-zero) is 0xf in the scenes 8 / 9
   and 1 in the select 0xb.
+  The other word, `+0x233c`, is the model task's (FUN_001e1878 [B03], 550 .. 601, every frame): 1 in the scenes 8 / 9 while the profile is 0, 1 or
+  at least 5, else 0, whatever hid the fighter; the body's draw byte also needs `+0x239b` = 0.  So a fighter the showcase hides
+  (`05-rendering-audio-ui.md` 3.2) has it 0 only between the camera's task and its model's [C code; C capture, 2026-12-23; port: `RoundFlow.model_word`].
   FUN_001e1c20(f, on, a, b) writes `+0x2334` / `+0x2338` / `+0x233c` in every scene (`+0x2338` 0 for the ids of FUN_001e7320 in
   the select scene) and, when the fighter has a GlareMan (`+0x3d68`), switches the glare at once: on with `+0x2338` while the
   profile is not 2 / 3, else off (B03 0x1e1c88 .. 0x1e1cc0); its callers (the round's phases in the battle task, priority 10; the

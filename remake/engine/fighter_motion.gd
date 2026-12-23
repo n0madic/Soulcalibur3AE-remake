@@ -474,11 +474,6 @@ func set_pad(pad: int) -> void:
 	_last_pad = pad
 
 
-## The look's turn of koshi this frame (FighterPose.koshi_turn, turns) for the leg IK (LegIK.KOSHI_TURN).
-func koshi_turn(turn: float) -> void:
-	m.wf(f + LegIK.POSE + LegIK.KOSHI_TURN, turn)
-
-
 ## The pose evaluation's matrix array (FUN_001df448): the array the pose step made current (+0xb94, MotionVM.next_array) takes
 ## the 32 slots of `slot_world(slot) -> Transform3D` (world space), unblended: the blend runs at the leg pass's end (PoseBlend).
 func write_arrays(slot_world: Callable) -> void:
@@ -542,6 +537,7 @@ const BODY_RADIUS := 0.3                  # owner +0x21c in the captures
 const STAGE_TABLE_AT := 0x01c00000        # where the stage's collision table is mapped (free EE memory)
 
 var task_2nd: HitReact
+var size := 1.0                           # FighterPose.size (pose object +0x3c0)
 var hip_scale := 1.0                      # FighterPose.hip_scale (pose object +0x3c4)
 
 

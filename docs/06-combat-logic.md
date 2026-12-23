@@ -603,7 +603,8 @@ back, sides and front, in the placement's frame; 0x10c = the middle of the feet 
   along the normal by the approach angle (`|angle| / 90` through a piecewise map with breakpoint 0.1) and moves the whole matrix array
   (FUN_001bf868; with the bodies touching, the other fighter too); a second pass repeats it. A fighter flying into a solid wall (flag
   0x2397, mune1 0.5 .. 3 m over the floor, within 60 degrees) raises the wall hit (FUN_002806c0, once a second), the slam turn
-  (FUN_001bf988: facing the wall or its back to it, the anchor +0x4210 tilted by the wall's slope) and breaks / cracks breakable
+  (FUN_001bf988 [B03 0x1bf960]: value 0x11 = 2 with its back to the wall, 3 with its chest to it [corrected 2026-12-23: the two were the other way
+  round]; the anchor +0x4210 tilted by the wall's slope) and breaks / cracks breakable
   walls (polygon +0x1c bits 4..7 = 2 / 1, the whole group +0x2e marked 0x200 / 0x100; a cracked wall then counts as class 12);
 * the points are kept for the next frame with whether each stands over ring-out ground in three directions (FUN_001beae0), the floor
   under the root (FUN_001bf060), the slam's push-off from the wall (DAT_004269e0, 8 frames in, 32 out), the ground heights
@@ -637,7 +638,10 @@ the defaults at the root slot, inside the row loop, at most once per 60 frames p
 runs too since 2026-10-19 (`viewer._wall_blast`, the wind root's `add_blast`); the wall hit's sound argument is 0 (none) and its
 size argument 0x32. Not ported: the other rows and modes of FUN_002806c0 (also used by sound commands of the 2000 range; kind 0
 the floor dust FUN_0029e558, on grass the blades FUN_002813a8 except in mode 7).  Its last argument is a camera shake (FUN_00227ae0), 0 for
-the wall hit [C code + capture]; the scripts of some slam reactions call the shake commands (`05-rendering-audio-ui.md` 3.2 "The shake") [C data].
+the wall hit [C code + capture]; the scripts of some slam reactions call the shake commands (`05-rendering-audio-ui.md` 3.2 "The shake") [C data + capture].
+**The slam's motions** [C data; C capture, 2026-12-23, `shake_slams1.json`]: motion 0x2000 goes on by value 0x11 into 0x2006 / 0x2007 (2, the back:
+set 0, flag 0x27 at fight frame 246, 0x2000 at 250, 0x2006 at 251, 0x2007 at 254) or 0x200e / 0x200f (3, the chest: set 1, 0x2000 at 72, 0x200e
+at 73, 0x200f at 77, 0x2013 at 78).
 
 **The probes' reset** (2026-11-23) **[C code, A10 listing]**: FUN_001be8a0(fighter) calls FUN_001bbf20(0x425df0, slot) for a slot
 below 2, which zeroes the side's last points (0x425df0 + 0x310 slot, 0x31 vec4, w included), contacts (0x426518 + 0xc4 slot),
@@ -683,8 +687,8 @@ DAT_004c3400 as the hand chains 0 / 1):
 Ported (`remake/engine/leg_ik.gd`, `LegIK`, called by `GroundPass`, not for a rung-out fighter since 2026-12-07; the viewer
 writes slots 2 .. 31 back to the skeleton (2 .. 22 until 2026-12-07: the weapons stayed where the pose put them),
 `--legs=off`; `docs/samples/remake/viewer_0008_legs_ik_on_off.png`) for both fighters of the bout (each has a skeleton since
-the stand-in opponent was replaced, so `GroundPass` no longer leaves one out). Before the solve the leg chains (slots 15 .. 22) turn with `koshi` by the look's turn
-of this frame (the look turned `koshi` after the legs were posed, `formats/animation.md` 2.3) [C capture, `motion_world4.json`].
+the stand-in opponent was replaced, so `GroundPass` no longer leaves one out). The array it starts from already holds the legs turned with `koshi` by the look, the
+ankles pulled back by the evaluator's own chains (`formats/animation.md` 2.3) [corrected 2026-12-23: "before the solve the leg chains turn with `koshi`"].
 **Verified (2026-10-19) [C]** on `motion_world3.json` (the chains, plants and contact block captured, `tools/motion_capture.py`):
 `test_fighter_pose.gd` with `SC3_POSE_LEGS=1` puts our pose into the game's current array, takes the state the pass carries from
 the frame before (chains and plants, the contact entries' smoothed floor heights `+0x18 e + 0x14`, the feet's smoothed pitch pose
@@ -755,7 +759,9 @@ captured `+0x3b38` does not give the side. On `motion_world1.json` the side matc
 without the root yaw); the root yaw also fixes P2's flag 0x2e (407 -> 1 steps).
 **Hit reaction** (the reaction part of `sc3_fighter_task_2nd_hitreact` 0x1dacc0 .. 0x1dc700, `09` 5 / 6): the defender's hit type
 `+0x3ac8` from the contact pass (8.0.8) gives the damage pool (`+0x3a20 / +0x3a24 / +0x3a28`, `sc3_apply_damage_pool`) and its ratio
-`+0x3a70` (class, side `0x4c4a98[+0x3b4c]`, stance / airborne rows by DAT_00523a30, the combo decay `0x4c4b08`, the abilities), the
+`+0x3a70` (class, side `0x4c4a98[+0x3b4c]`, stance / airborne rows by DAT_00523a30[side] = the last value 0xa that was not 0, which the 1ST task keeps right
+after the weight share (B03 0x1d7288; never reset) [C code; C capture: all 6,242 fighter frames of `shake_slams1.json`; the port wrote it nowhere until
+2026-12-23, so a stun or airborne hit lacked its x 1.03 .. 1.26], the combo decay `0x4c4b08`, the abilities), the
 KO test, the reaction motions of the reaction table (`+0x3c18`, 0x34 bytes an entry, slot `k` of hit side `s` at `e + (4k + s) * 2 + 4`)
 on channels 0 / 1, the value 9, the stun clock (`+0x3a48 / +0x3a4c`), the knockback group of the attack record (`+8 + 6g`: speed,
 yaw, pitch) as an impulse (FUN_001e4830) and the knockback state (FUN_001e6f20). Ported: `remake/engine/hit_react.gd` (`HitReact`,
@@ -827,11 +833,11 @@ frame's pose: the masks lagged by a frame. The contact resolution `sc3_hit_resol
   the load state of FUN_001e28e8, so true in any bout), it is not in a hit state (`+0x25b8` = 0) and the phase is not 10: DAT_00419e04 = the thrower, DAT_00419e0c = 0, DAT_005239d8 / dc / e0 = the thrower and the
   victim's motion and clip; the thrower stands at the victim's point and the victim at its height (an airborne victim lands: its
   flags 0x15 / 0x12 cleared through `sc3_set_opp_flag`, the deferred flags `+0x24c8 / +0x251e` of the opponent that FUN_001b3a28
-  applies at the next world step's start); on the victim's first hold (`+0x3a60`) both turn to face each other by the throw
+  applies at the world step's start and again in the feet task, section 12.1, so none waits for the next frame unless a fighter is held); on the victim's first hold (`+0x3a60`) both turn to face each other by the throw
   clip's base turn (pose layer 2's clip, kept in `+0x43a0`), else the victim's root samples restart; the thrower's flag 0x1c rises
   with the motion: FUN_001b3aa0 sets it and ORs its bit into fighter + 0x408 c + 0x3f0, which with the channels at fighter + 8 is
-  the current channel's `+0x3e8`, the restore mask FUN_001b3c50 applies when the motion ends from the flags' snapshot `+0x3e0`
-  that FUN_001b3b68 took at its start, so the flag falls with the thrower's throw motion [C code; C capture: `motion_pads1.json`
+  the current channel's `+0x3e8`, the restore mask FUN_001b3c50 applies when the motion ends from the snapshot `+0x3e0`
+  that FUN_001b3b68 took at its start and that never holds the flag (`07` 6.5 "The flags' snapshot"), so the flag falls with the thrower's throw motion [C code; C capture: `motion_pads1.json`
   set 6, the taken throws' flag 0x1c falls on frames 359 and 893, the frames the thrower's channel-1 motion 0xd0 / 0xd4 ends].
 * The next world step starts the victim's motion (FUN_001b5378: channel 1, mirrored: sc3_motion_start sets bit 15 of both clips,
   and FUN_001b5b40 takes such a clip from pack slot 8 + its bank, the victim's slot 8 being the thrower's own pack, `07` 6.5; the
@@ -1238,7 +1244,10 @@ frame (`FUN_001ffab0`).
 | 0xd | Auto-Throw Escape | the feet task | its flag 0x54 fell in this frame and it has the move bit 0x2000 |
 | 0xe | Ring Out Prevention | the stage push (8.0.2) | the first stop at a ring-out wall with `+0x23c5` 1 |
 
-**The feet task** (`FUN_001ddc58`, outside the phases 0x14 / 0x15, neither fighter held) first raises 0xd, then for each side that
+**The feet task** (B03 `FUN_001ddc58`, A10 0x1ddc78, outside the phases 0x14 / 0x15, neither fighter held) first applies both fighters' deferred
+opponent flags (FUN_001b3a28), then gives each attacking fighter (flag 0x1b) its opponent's attack's contact frames, `+0x3b8a .. +0x3b90` into its own
+`+0x3a40 .. +0x3a46`, the words of the queries 0x4b .. 0x4f and 0xbba .. 0xbbc (-1 while the other does not attack) [C code; C capture, 2026-12-23:
+`shake_slams1.json`, equal on all 1,435 frames under flag 0x1b, no deferred flag pending on any of 6,308; port: `WorldStep.feet_flags`]; then it raises 0xd, then for each side that
 dealt fight damage to a defender that took it cleanly (`FUN_002fc498`: flag 0xe without 0xf, no impact on either, without flag
 0x14, the attacker without 0x1c, no wall hit, not guard broken) turns the defender's pending 7 and the attacker's pending 6 into
 events; then comes `FUN_002fbe50`.  **Readers**: `FUN_002fc160` (the COUNTER bit with event 6), `FUN_002fb6d0` (event 0xc makes the

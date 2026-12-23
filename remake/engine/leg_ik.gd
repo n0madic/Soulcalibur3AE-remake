@@ -15,10 +15,6 @@ const CHAIN := 0x30
 const LEGS := [[17, 16, 15, 18], [21, 20, 19, 22]]   # chains 6 / 7: ankle, knee, hip; the toe
 const CB := 0x1f30                        # the contact block of FUN_001c8f68 (GroundPass)
 const WEAPON := 23                        # the weapon slots 23 .. 31, parents in WeaponTable (fighter +0x1d64)
-## The look's turn of koshi this frame (turns), written by the pose (FighterMotion.koshi_turn) into a word of the pose object the
-## port keeps for it (the w of koshi's bone-table entry, +0x10 x 14 + 0xc) [port convention: the game keeps the legs' pose in its
-## own buffers; the data: formats/animation.md 2.3].
-const KOSHI_TURN := 0x10 * 14 + 0xc
 const SOLE := Vector2(0.12899998, -0.13199998)   # the sole point under the ankle (x the hip scale +0x3c4)
 const TOE := Vector2(0.09599999, -0.13199998)
 const TOE_TIP := 0.12999998
@@ -189,12 +185,6 @@ func solve(f: int) -> void:
 		_lean(f)
 	for ch in range(0, 4):
 		m.wf(_chain(f, ch) + 0x20, 0.0)
-	var turn := m.f32(f + POSE + KOSHI_TURN)               # the look turned koshi after the legs were posed: the chains turn
-	if turn != 0.0:                                        # with it first (hip, knee, ankle, toe), then reach for the targets
-		var koshi := get_slot(f, 14)
-		var by := koshi * Transform3D(Basis(Vector3.RIGHT, turn * TAU)) * koshi.affine_inverse()   # koshi before -> after
-		for s in [15, 16, 17, 18, 19, 20, 21, 22]:
-			set_slot(f, s, by * get_slot(f, s))
 	for k in 2:
 		var c := _chain(f, 6 + k)
 		var w := m.f32(c + 0x20)

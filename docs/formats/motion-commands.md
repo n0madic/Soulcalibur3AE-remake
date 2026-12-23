@@ -1096,7 +1096,8 @@ sprite 0x2a (NORMAL) / 0x30 (MILD).  Its init FUN_002acd20 makes six pieces (`SH
 **The spark mesh** FUN_002a5740 (task `SHEfSpMe`, class 0x4b5df8; from code 3, FUN_00212ed0): at the point, base
 velocity = direction x -0.0005, written **into the caller's direction** [quirk]: the code's bursts 0x34 / 0x35 that
 follow get the scaled direction; sprite 0x2f, ALPHA 0x48, white, size 0.025, speed 0.1, life 40.  Its init FUN_002a5858
-makes 15 pieces (`SHEfSMMe`, class 0x4b5dc8, task flags 0x305: draw type 5, world billboards on the UV table 0x43a020
+blends the camera root once more with the shake for the view's axes, which leaves the shaken eye and target in it until the next
+frame's blend (`05-rendering-audio-ui.md` 3.2 "The shake") [C code + capture, 2026-12-23], and makes 15 pieces (`SHEfSMMe`, class 0x4b5dc8, task flags 0x305: draw type 5, world billboards on the UV table 0x43a020
 [0x43a620], 2 x 2 cells): f = `0.25 r + 0.75`; offset `(r - 0.5) x 0.4` per axis; velocity (sin, `3 r - 1`, cos) of
 i / 15 turns normalised x speed x f plus the base; size x f; turn rate `(0.5 r + 0.5) x 0.1`; life x `(0.5 r + 0.5)`;
 cell `rand & 3`; then each piece's init FUN_002a5f10 a random turn.  A piece (FUN_002a5f50): life -= dt (none left: it
@@ -1865,4 +1866,6 @@ fighter, and its three motions 0x10e4 .. 0x10e6 are played only by script 0x1047
   billboards) nor 1018 / 1029 (absent from the attract bouts) nor class 5's floor bounce. The descriptors 0x43e100 (sprite 26 through the 4 x 4 table) and 0x43e160
   (sprite 27, a 2 x 2 sheet, through the 4 x 4 table) cut cells that do not match their sheets [H: a sprite id or table to
   re-check]. The trails' hit colours (flags 2) are unreachable (section 5 "Trail colours") [corrected: "open"].
+* ~~The camera shakes' own open ends: command 17 and the slams' scripts not captured, the eye the spark mesh leaves shaken~~ closed 2026-12-23
+  (`05-rendering-audio-ui.md` 3.2 "The shake", `09-hit-resolution-and-stun.md` 9.3).
 * The flag array (86 entries) and value array (45 entries) need a naming pass; their usage frequencies per script are in `../data/mscript_flags.csv`.

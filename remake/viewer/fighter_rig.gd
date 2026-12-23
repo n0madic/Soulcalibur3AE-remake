@@ -29,7 +29,8 @@ var lib: AnimationLibrary                 # the fighter's own clips (bank 0)
 var kh11 := {}
 var attacks := {}                         # motions glb extras.sc3_attacks
 var ik_clips := {}                        # clip name -> hand IK targets (extras.sc3_ik of the motions glb)
-var ik := {}                              # fighter glb extras.sc3_ik: size, mode (1 = the hand IK runs)
+var arm_ik := true                        # false: no hand IK (--ik=off)
+var ik := {}                              # fighter glb extras.sc3_ik: size, mode (1 = one weapon for both hands: the clip browser's IK)
 var ik_bones := []                        # per chain: [[end, mid, root, clavicle], [end length, mid length]]
 var ik_rest := {}                         # bone -> rest position (the IK moves the elbows and hands; restored every frame)
 var clip_yaw := {}
@@ -88,7 +89,8 @@ func _init(fighter_path := "", motions_path := "", parent: Node = null, ik_off :
 	clip_slots = mx.get("sc3_clip_slots", {})
 	clip_parents = mx.get("sc3_clip_parents", {})
 	motions.free()
-	if not ik_off:
+	arm_ik = not ik_off
+	if arm_ik:
 		_setup_ik()
 
 
@@ -250,6 +252,7 @@ func attach(fighter: FighterMotion) -> void:
 	pose_eval.weapon_layers = c.get("layers", {})       # every fighter's weapon layer, picked by +0x2324 (use_layer)
 	if not iv.is_empty():
 		pose_eval.set_ivy(iv.lib, iv.extras)
+	fm.size = pose_eval.size                         # pose object +0x3c0
 	var hip := skeleton.find_bone("momo_r")
 	if hip >= 0:                                     # pose object +0x3c4 (a5_parse.weapon_scale)
 		pose_eval.hip_scale = skeleton.get_bone_rest(hip).origin.x / HIP_REF
@@ -420,8 +423,8 @@ func pose() -> Callable:
 	node.rotation = Vector3(0, fm.facing() * TAU, 0)
 	var lk := fm.look_params()
 	pose_eval.look(lk.target, lk.on and not look_off, lk.scale, lk.rate, lk.step)
-	fm.koshi_turn(pose_eval.koshi_turn)
-	hand_ik(clip_name(), clip_time())
+	if arm_ik:
+		pose_eval.hand_ik()
 	pose_eval.finish()                               # the weapons on their bones' final pose (the blend: the world step)
 	if defer_helpers:
 		helpers_due = true                           # set from the final pose by apply_world_slots (or flush_helpers)
@@ -644,16 +647,14 @@ func clip_time() -> float:
 	return 0.0
 
 
-## The hand IK of the shown clip `clip` at `time` seconds (HandIK.solve on the clip's targets, extras.sc3_ik of the motions glb;
-## the VM's clip_name / clip_time, the viewer's clip browser its player's) while the fighter's IK weight +0xc30 (status value
-## 0x2b, written by the 2ND task's tail) is on; FUN_001c5900 runs the chains with weight 1 only.
+## The clip browser's hand IK (--vm=off: no motion record, so no IK flag) of the shown clip `clip` at `time` seconds (HandIK.solve
+## on the clip's targets, extras.sc3_ik of the motions glb), for a fighter with one weapon in both hands (mode 1) [port
+## convention]; the VM's is FighterPose.hand_ik.
 func hand_ik(clip: String, time: float) -> void:
 	if ik_bones.is_empty():
 		return
 	for b in ik_rest:
 		skeleton.set_bone_pose_position(b, ik_rest[b])
-	if fm and fm.m.u16(fm.f + 0xc30) == 0:
-		return
 	var tg: Dictionary = ik_clips.get(clip, {})
 	if tg.is_empty():
 		return

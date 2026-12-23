@@ -315,7 +315,7 @@ func step(pads: PackedInt32Array, poses: Array) -> void:
 	for s in sides:                                     # the scene update's first call (HitReact.clear_hud_bits); here, as the
 		HitReact.clear_hud_bits(m, s.f)                 # HUD reads them after scene_update, which the port runs at the tick's end
 	tick_counters()
-	_hip_scales()                                       # in place for the round's stage set-up (RoundFlow.stage_setup)
+	_scales()                                           # in place for the round's stage set-up (RoundFlow.stage_setup)
 	if karma:                                           # KARMANBO (priority 0): on the last tick's statistics
 		karma.step(vm)
 	if training:                                        # the task TRAINI (priority 0) before the fighters read their pads
@@ -339,9 +339,11 @@ func step(pads: PackedInt32Array, poses: Array) -> void:
 		_step_fighters()
 
 
-## The pose objects' hip scales (+0x3c4, LegIK's sole points and the stage set-up's FootSteps words) from the sides'.
-func _hip_scales() -> void:
+## The pose objects' two scales from the sides' models (FUN_001c4a48 [B03 0x1c4a20]): the size +0x3c0 (the probe points on the
+## body, StagePush.point) and the hip scale +0x3c4 (LegIK's sole points); the stage set-up copies both (FootSteps.stage_setup).
+func _scales() -> void:
 	for s in sides:
+		m.wf(s.f + FighterPose.F_SIZE, s.size)
 		m.wf(s.f + 0x1180 + 0x3c4, s.hip_scale)
 
 
@@ -748,7 +750,7 @@ func _replay_restored() -> void:
 func world_step() -> void:
 	if world == null:
 		_world()
-	_hip_scales()
+	_scales()
 	var feet := false                                   # the feet task runs its fighters' part this frame
 	var world_ran := round.world_runs()
 	var solo := round.phase() in SOLO_FEET_PHASES
@@ -770,7 +772,8 @@ func world_step() -> void:
 					world.feet.contacts(s.f)
 					world.feet.tick(s.f)
 	if sides.size() == 2:
-		if world_ran and not solo:                      # the feet task's events and statistics (also under the freeze), then
+		if world_ran and not solo:                      # the feet task's flags, events and statistics (also under the freeze),
+			WorldStep.feet_flags(vm, round.fighters[0], round.fighters[1])   # then
 			BattleStats.feet_events(vm, round.fighters[0], round.fighters[1])
 			BattleStats.frame_end(vm, round.fighters[0], round.fighters[1])
 		if feet and ai != null and not solo:            # its dispatcher (FUN_001ddc58: this order)

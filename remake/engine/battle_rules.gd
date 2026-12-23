@@ -13,7 +13,7 @@ extends RefCounted
 ## the world step, the stage push, the hit code and the camera's rules 71 / 79 (BoutCamera); the life rate below
 ## (FUN_001d5150 [FUN_001d5128]) is the life update's (HitReact.life_update).
 
-const G_ON := 0x41a7f4                    # DAT_0041a7f4 (s32): some rule is set (FUN_00302158 sets it, FUN_003021a8 clears it)
+const G_ON := 0x41a7f4                    # DAT_0041a7f4 (s16, another variable beside it): some rule is set (FUN_00302158 sets it, FUN_003021a8 clears it)
 const SLOT_MASKS := 0x465fd0              # DAT_00465fd0: the occupied slots, side 0 in the low half, side 1 in the high
 const RULE_BITS := 0x465fd4               # u32 [side x 99 + id]: the bit of the slot holding rule `id` on that side, 0 none
 const VALUES := 0x4662ec                  # f32 [side x 0x400 + bit]: the slot's value, indexed by its bit
@@ -73,7 +73,7 @@ static func ensure(m: EeMem) -> void:
 ## (`first` / `second` as for rebuild).
 static func clear(vm: MotionVM, first := 0, second := 0) -> void:
 	ensure(vm.m)
-	vm.m.w32(MotionVM.g(G_ON), 0)
+	vm.m.w16(MotionVM.g(G_ON), 0)
 	for i in SLOTS:
 		vm.m.w32(MotionVM.g(SLOT_IDS + 4 * i), 0)
 		vm.m.w32(MotionVM.g(SLOT_SIDES + 4 * i), 0)
@@ -87,7 +87,7 @@ static func add(vm: MotionVM, value: float, slot: int, id: int, sides: int) -> v
 		return
 	ensure(vm.m)
 	vm.m.wf(MotionVM.g(SLOT_VALUES + 4 * slot), value)
-	vm.m.w32(MotionVM.g(G_ON), 1)
+	vm.m.w16(MotionVM.g(G_ON), 1)
 	vm.m.w32(MotionVM.g(SLOT_IDS + 4 * slot), id)
 	vm.m.w32(MotionVM.g(SLOT_SIDES + 4 * slot), sides)
 
@@ -162,7 +162,7 @@ static func any_of(vm: MotionVM, side: int, ids: Array) -> bool:
 
 ## Some rule is set (DAT_0041a7f4).
 static func any(vm: MotionVM) -> bool:
-	return vm.gs32(G_ON) != 0
+	return vm.gs16(G_ON) != 0
 
 
 ## FUN_001d5670 [FUN_001d5648]: the factor of the damage fighter `f` takes while some rule is set (the hits' ratio +0x3a70 and the

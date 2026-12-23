@@ -290,6 +290,7 @@ func apply(layers: Array) -> bool:
 	var rot := {}
 	var pos := {}
 	walk_steps = 0
+	_hand_targets.clear()
 	local_rot.clear()
 	local_pos.clear()
 	_keep.clear()
@@ -309,6 +310,8 @@ func apply(layers: Array) -> bool:
 		var base: float = _clip_extra(clip_yaw, L.bank, L.clip, 0.0)
 		var qr := Quaternion(Vector3.UP, (float(L.get("yaw", 0.0)) + base) * TAU)   # the body's turn, to the root's children
 		var body := _layer_weapons(L, a, t, tracks, qr, parent_of, first)
+		if ik_walk:
+			_mix_hand_targets(L, _ik_targets(L, a), have, first)
 		for b in body:                                   # on the table's root slot: placed by its source in the body's frame,
 			var bw := _local_weight(L, b, first)         # whether the clip keys the bone or only its local (a joint its
 			if bw <= 0.0:                                # pack's model lacks)
@@ -402,6 +405,9 @@ const F_IK := 0x1d60                      # fighter +0x1d60 = pose object +0xbe0
 var ik_walk := false                      # this frame's IK flag (+0x1d60 == 1), set by the host with `parent_table`
 var clip_ik: Array = [{}, {}, {}, {}, {}, {}]   # [own, common, opponent, select, scene, Ivy's common] extras.sc3_ik
 var _ik := {}                             # shoulder slot -> the layer's IK target (unscaled) while its weapons are posed
+var _hand_targets: Array[Vector3] = []    # the layers' blended targets of te_r / te_l (DAT_00426460 / 0x426470), not x the size;
+                                          # empty without the flag (`hand_ik`)
+const HAND_CHAINS := [[9, 8, 7], [13, 12, 11]]   # chains 0 / 1 of the pose object: hand, elbow, shoulder
 const ROOT_SLOT := 1
 const ROOT_SOURCE := -1                   # a weapon's local in the root slot's frame (the body's turn about the skeleton's origin)
 const IN_PARENT := -2                     # a weapon's local already in its parent slot's frame (a byte left negative)
@@ -534,6 +540,50 @@ func _ik_targets(L: Dictionary, a: Animation) -> Dictionary:
 	for s in IK_SHOULDERS:
 		out[s] = HandIK.target(tg, IK_SHOULDERS[s][1], frames)
 	return out
+
+
+## Layer `L`'s IK targets blended in (FUN_001c5f00's loop over the slots): the first layer's as they are, a later one's lerped
+## by the weight of the hand's slot 9 / 0xd where the layer blends that slot and its clip stores it (`have`).
+func _mix_hand_targets(L: Dictionary, targets: Dictionary, have: int, first: bool) -> void:
+	if targets.is_empty():
+		return
+	if first or _hand_targets.is_empty():
+		_hand_targets.assign([targets[7], targets[0xb]])
+		return
+	for k in HANDS.size():
+		var s: int = HANDS[k]
+		if (int(L.mask) >> (s - 1)) & 1 and (have >> s) & 1:
+			_hand_targets[k] = _hand_targets[k].lerp(targets[IK_SHOULDERS.keys()[k]], (L.weights as PackedFloat32Array)[s - 1])
+
+
+## The hand IK (FUN_001c5f00's end, FUN_001c5900 on chains 0 / 1) while the IK flag is on (`ik_walk`, pose object +0xbe0 == 1;
+## any weapon): the layers' blended targets x the size in the frames of sakotsu_r / sakotsu_l as the look left them, weight 1.
+func hand_ik() -> void:
+	if not ik_walk or _hand_targets.is_empty():
+		return
+	for k in HAND_CHAINS.size():
+		var sb := _slot_bone(int(IK_SHOULDERS[HAND_CHAINS[k][2]][0]))
+		if sb >= 0:
+			_solve_chain(HAND_CHAINS[k], bone_pose_global(sb) * (_hand_targets[k] * size), false)
+
+
+## FUN_001c5900 with weight 1 on the chain of matrix-array slots `ids` = [end, mid, root]: the end goes to `target` (the
+## skeleton's frame); the chain's lengths are the bone table's (+4 / +8, FUN_001c4a48).
+func _solve_chain(ids: Array, target: Vector3, flip: bool) -> void:
+	var end := _slot_bone(ids[0])
+	var mid := _slot_bone(ids[1])
+	var top := _slot_bone(ids[2])
+	if end < 0 or mid < 0 or top < 0:
+		return
+	var out: Array = HandIK.solve(bone_pose_global(top), bone_pose_global(mid), bone_pose_global(end), target, 1.0,
+			skeleton.get_bone_rest(end).origin.length(), skeleton.get_bone_rest(mid).origin.length(), flip)
+	var parent := bone_pose_global(skeleton.get_bone_parent(top))
+	var bones := [top, mid, end]
+	for i in 3:
+		var local := parent.affine_inverse() * (out[i] as Transform3D)
+		skeleton.set_bone_pose_position(bones[i], local.origin)
+		skeleton.set_bone_pose_rotation(bones[i], local.basis.get_rotation_quaternion())
+		parent = out[i]
 
 
 ## A walk's result `x` from bone `b` up (FUN_001c5d58 on the identity, `+0xbe0 == 1`): a walk that passes a shoulder (kata_r /
@@ -862,11 +912,11 @@ const LOOK_SHARES := [0.167, 0.26599997, 0.39999998]   # mune1 = mune2, atama, k
 const LOOK_LIMITS := [0.055555552, 0.08888888, 0.13333333]   # mune1 / mune2, kubi, atama (turns)
 const LOOK_EPS := 1e-06
 var look_state := {c12 = 0, c14 = 0, c18 = 0.0, c1c = 0.0, c20 = 0.0}
-## The look's turn of koshi this frame (turns about koshi's x; FighterMotion.koshi_turn -> LegIK): the look turns koshi but
-## leaves the legs where the layers put them (the matrix array the plant and the body push read); the leg IK turns the leg
-## chains with koshi first, then pulls the ankles back to the plant's targets [C capture: motion_world4.json, 515 frames with
-## the look on: the final ankle = the ankle before the turn (0.0 mm), the knee's plane = the turned leg's (0.000 degrees)].
-var koshi_turn := 0.0
+## The legs under the look (FUN_001c5f00, chains 2 / 3 of the pose object, +0xc90 / +0xcc0): they hang on the turned koshi and,
+## while the look is on, FUN_001c5900 pulls each ankle back to where the layers put it, inside the evaluator: the matrix array
+## the plant, the body push and the stage push read holds the turned hips and knees and the unturned ankles [C code; C capture:
+## shake_slams1.json, the knees of the stage push's points].
+const LOOK_LEGS := [[17, 16, 15], [21, 20, 19]]   # ankle, knee, hip
 var bone_of_slot := {}                    # matrix-array slot -> skeleton bone (body slots 2..22, weapon slots 23..31)
 
 
@@ -905,7 +955,6 @@ func _slot_bone(slot: int) -> int:
 
 ## The look of one frame; `place` = the node whose transform places the skeleton's parents (world matrices of the slots).
 func look(target: Vector3, on: bool, scale: float, rate: float, step_max: float) -> void:
-	koshi_turn = 0.0
 	var st := look_state
 	var off := 0
 	var fy := 0.0
@@ -977,19 +1026,18 @@ func look(target: Vector3, on: bool, scale: float, rate: float, step_max: float)
 	var y: float = st.c1c
 	var t: float = st.c20
 	var share := [y * LOOK_SHARES[0], y * LOOK_SHARES[1], y * LOOK_SHARES[2]]   # mune1 (then mune2), atama, kubi
+	var ankles: Array[Vector3] = []                 # as the layers left them (DAT_00426a80 / 0x426a90)
+	for ids: Array in LOOK_LEGS:
+		var b := _slot_bone(ids[0])
+		ankles.append(bone_pose_global(b).origin if b >= 0 else Vector3.ZERO)
 	# mune1 against koshi turned half a turn about z (rows x, y negated)
 	var flip := Basis(-w14.basis.x, -w14.basis.y, w14.basis.z)
 	var rel := flip.transposed() * w2.basis
 	var r1 := _limited(share[0], _at2(rel[1][2], rel[1][1]), LOOK_LIMITS[0])
 	var q2 := skeleton.get_bone_pose_rotation(b2) * Quaternion(Vector3.RIGHT, r1[0] * TAU)
 	skeleton.set_bone_pose_rotation(b14, skeleton.get_bone_pose_rotation(b14) * Quaternion(Vector3.RIGHT, -r1[0] * TAU))
-	koshi_turn = -r1[0]
-	var back := Quaternion(Vector3.RIGHT, r1[0] * TAU)      # the legs keep their pose before koshi's turn: the matrix array
-	for s in [15, 19]:                                      # the world step reads has them so (LegIK turns them with koshi
-		var b := _slot_bone(s)                              # by koshi_turn and pulls the ankles back to the plant)
-		if b >= 0 and skeleton.get_bone_parent(b) == b14:
-			skeleton.set_bone_pose_rotation(b, back * skeleton.get_bone_pose_rotation(b))
-			skeleton.set_bone_pose_position(b, back * skeleton.get_bone_pose_position(b))
+	for k in LOOK_LEGS.size():                      # chains 2 / 3: the ankles back, the knees in the turned legs' planes, each
+		_solve_chain(LOOK_LEGS[k], ankles[k], true)  # foot's rotation under its shin kept (the toes follow it)
 	if t < 0.0:
 		q2 = q2 * Quaternion(Vector3.BACK, -t * 0.25 * TAU)
 	skeleton.set_bone_pose_rotation(b2, q2)

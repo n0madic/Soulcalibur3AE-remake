@@ -32,7 +32,7 @@ const PAIRS := 0x4268f0                   # + (side * 8 + k) * 8: probe pairs (F
 const PAIR_COUNTS := 0x426970
 const WALL_ANGLE := 0x426978              # + side * 4: the move's bearing against the wall normal, degrees - 180
 const WALL_TURN := 0x426988               # + side * 4: the wall normal's bearing off the facing, degrees (FUN_001bc9b8)
-const SLAM_KIND := 0x426990               # + side * 4: 2 / 3 = slammed facing / back to the wall (FUN_001bf988)
+const SLAM_KIND := 0x426990               # + side * 4: 2 / 3 = slammed with the back / the chest to the wall (FUN_001bf988)
 const SLAM_POLY := 0x426998
 const ROOT_FLOOR := 0x4269a0              # + side * 4: the floor under the root probe (FUN_001bf060)
 const WALL_POLY := 0x4269a8               # + side * 4: the wall polygon (index), MotionQuery.wall_word
@@ -908,7 +908,7 @@ func root_floor(f: int, id: int) -> float:
 	return h
 
 
-## FUN_001bf8b8: in the slam states the fighter turns to the slam's wall normal (half a turn more with its back to it), and
+## FUN_001bf8b8: in the slam states the fighter turns to the slam's wall normal (half a turn more with its chest to it), and
 ## the anchor +0x4210 tilts about x by the normal's elevation.
 func slam_turn(f: int) -> void:
 	var side := m.s8(f + 0x22c0)
@@ -921,8 +921,8 @@ func slam_turn(f: int) -> void:
 	vm.put_matrix(f + 0x4210, Transform3D(Basis(Vector3.RIGHT, (-e if kind == 2 else e) * TAU), Vector3.ZERO))
 
 
-## FUN_001bf988: a slam: the fighter turns to the wall's normal; 2 = facing it, 3 = its back to it (the forward against the
-## normal: half a turn more); the anchor +0x4210 tilts by the normal's elevation, +0x4250 = 1.
+## FUN_001bf988: a slam: the fighter turns along the wall's normal (into the arena); 2 = its back to the wall, 3 = its chest (the
+## body's forward against the normal: half a turn more, so it faces the wall); the anchor +0x4210 tilts by the normal's elevation, +0x4250 = 1.
 func slam(f: int) -> int:
 	var side := m.s8(f + 0x22c0)
 	var nrm := m.v3(g(WALL) + 0x10 * side)

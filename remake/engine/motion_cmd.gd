@@ -445,8 +445,8 @@ static func throw_hold(vm: MotionVM, f: int, motion: int, clip: int) -> void:
 	if n >= 2 or m.u8(o + 0x2374) != 0 or m.u8(o + 0x2390) != 0:
 		vm.root_restart(o)
 	# FUN_001b3aa0: the bit goes to fighter + 0x408 c + 0x3f0, the current channel's +0x3e8 (channels at fighter + 8): the
-	# restore mask of FUN_001b3c50, whose snapshot +0x3e0 holds the flag as the motion started, so the flag is taken back when
-	# the thrower's motion ends (motion_pads1.json set 6: frames 359 / 893) [C code + capture].
+	# restore mask of FUN_001b3c50, whose snapshot +0x3e0 never holds the flag (MotionVM.apply_record_flags), so the flag is taken
+	# off when the thrower's motion ends (motion_pads1.json set 6: frames 359 / 893) [C code + capture].
 	if vm.set_flag(f, 0x1c, 1, 4) != 0:
 		var c := MotionVM.ch(f, m.s16(m.u32(f + MotionVM.F_CUR)))
 		m.w64(c + MotionVM.CH_RESTORE, m.u64(c + MotionVM.CH_RESTORE) | 1 << 0x1c)

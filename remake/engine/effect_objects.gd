@@ -130,6 +130,7 @@ class Spark:
 var pieces: Array[Piece] = []
 var sparks: Array[Spark] = []
 var rng := GameRng.seeded(0)                # libc rand (FUN_00154d30 / FUN_00154740): the host's (BoutViewer)
+var on_mesh := Callable()                   # a spark mesh starts: the host's camera root (BoutCameras.shake_blend)
 var unreached: Array[String] = []
 var _meshes := {}                           # sprite id -> MeshInstance3D of the fans
 var _billboards: MultiMeshInstance3D
@@ -277,6 +278,8 @@ static func shape(p: Piece) -> void:
 ## FUN_002a5740 + FUN_002a5858: the spark mesh at `point` for the hit direction `dir` (unscaled).
 func mesh(point: Vector3, dir: Vector3) -> void:
 	sparks.append_array(mesh_sparks(rng, point, mesh_dir(dir), Color.WHITE, MESH_SIZE, MESH_SPEED, MESH_LIFE))
+	if on_mesh.is_valid():
+		on_mesh.call()
 
 
 ## FUN_002a5858: the 15 pieces of a mesh with the base velocity `base`, and FUN_002a5f10: their inits, after the loop.
@@ -395,7 +398,8 @@ func draw(host: StageFx, parent: Node, sprites: Dictionary) -> void:
 			verts.append(at[i])
 			uvs.append(p.uv[i])
 			cols.append(Color(p.colour.r, p.colour.g, p.colour.b, p.alpha[i]))
-		fans[p.sprite] = [verts, uvs, cols]
+		if not verts.is_empty():                       # nothing on the frame: no surface (regression: an empty one is an engine error)
+			fans[p.sprite] = [verts, uvs, cols]
 	for id in _meshes.keys():
 		if not fans.has(id):
 			((_meshes[id] as MeshInstance3D).mesh as ArrayMesh).clear_surfaces()

@@ -514,12 +514,37 @@ z = 8.3 .. 8.7, Clock Tower's ring-out wall near x = 7.4 .. 8.1 (z about -1). `w
   (type 0xd). Set 1 had no ring-out: the guarding P2 is stopped by the class-12 wall (`06` 8.0.2).
 * **The one-step check** reproduces all 23 events (`HIT_FLOORS`). The positions differ by more than 1 mm in 63 / 39 (P1) and
   132 / 61 (P2) of 1599 clean steps (x / z), the same order as `motion_pads1` (395 / 402 and 264 / 307); in the wall sliding of
-  set 1 (frames 313 .. 337) the port's x is up to 1 cm beyond the game's. Not investigated.
+  set 1 (frames 313 .. 337) the port's x is up to 1 cm beyond the game's. The free runs of `shake_slams1.json` below, slides along a wall
+  included, have since been brought to no difference at all, by causes that act here too (the legs under the look, the size word of the
+  probe points, the flags' snapshot) [L: `motion_pads3.json` itself was not run again, the file is no longer at hand].
 * **Still not captured**: guard impact (0xc) and special guard impact (0x12) need a defender stance 0x57 .. 0x78, which
   Mitsurugi's guard-impact motions do not set (his 6G / 4G give the just impact 0xb, seven times in `motion_pads1` set 5);
-  forced recover (2), 3 / 0x10 / 0x11 and the state hit (0xe) come from the battle-rule override (section 1). Clash (8),
+  forced recover (2), 3 / 0x10 / 0x11 come from the battle-rule override (section 1); the state hit (0xe) is the slam's, captured since
+  (below). Clash (8),
   trade (9) and ground bounce (0xd) are in `motion_world4.json` (set 27 and sets 5 .. 8), a ground bounce also in
   `motion_pads3` set 0.
+
+**The slams, the guard along a wall and whole bouts** (2026-12-23) [C capture]: `work/captures/shake_slams1.json` (`tools/motion_capture.py --world --shake`, 3,121 steps;
+stage index 23, solid walls at x = +-6) holds four scenarios of `tools/pad_scenarios.json`:
+
+| Scenario | Set | What it does |
+|---|---|---|
+| `slam_front` | 0 | Taki drives the guarding Mitsurugi back into the wall: value 0x11 = 2, hit type 0xe, motions 0x2000, 0x2006, 0x2007 |
+| `slam_back` | 1 | Mitsurugi, his back to Taki, flies chest first: value 0x11 = 3, motions 0x2000, 0x200e, 0x200f |
+| `slam_back_near` | 2 | the same from nearer: no slam, he slides along the wall (0x216a) |
+| `guard_along` | 3 | Mitsurugi guards Rock's 6A+B, 8A, 4A and 8A+B: the guard reactions 0x21b1 / 0x21c0 / 0x21c2 / 0x21c1 with command 17 |
+
+A fifth, `auto_break`, is `guard_along` with Rock's Auto-Break forced to always act (`+0x272c` = 2.0, 0 in the arcade's own bouts): each guarded hit gives the contact code 3 and its spark mesh.
+
+* **The free runs** (`SC3_FREE`): from the first frame of the fight on the captured pads alone **all four bouts follow the game to their ends**: 2,544 compared
+  frames without a difference in the positions (worst 1 mm), the motion ids, the lives, the body push's spheres and all 23 hits, field by field. The
+  capture lost 28 frames of these runs; the pads read in them come from the input history (`+0x2a8c`, 320 entries), and a block read a frame late is told by its equality with the next.
+  Floors: `FREE_FLOORS`, `ENDLESS`.
+* **What had kept them apart** (each found on these runs, each with a regression test): the backturned flags read a 32-bit pause word (`07` 6.6); the pose object's size word
+  `+0x3c0` was never written in a live bout, so the probe points on the body stood at a zero offset; the legs under the look (`formats/animation.md` 2.3); the hand IK's gate and
+  targets (`formats/animation.md` 4); the flags' snapshot (`07` 6.5); the damage ratio's stance row (`06` 8.0.9); the feet task's flags and contact frames (`06` 12.1).
+* **The one-step check** on the same capture: 23 of 23 hits, 36 of 36 shake starts. Its positions still differ by more than 1 mm in 355 / 334 of 3,121 steps (P1 / P2); the free
+  runs, which run the whole tick, do not, so this is what the one-step leaves out (the poses, the leg pass) [L].
 
 ## 10. Still open
 

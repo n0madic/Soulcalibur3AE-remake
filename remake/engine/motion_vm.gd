@@ -18,8 +18,9 @@ const FIGHTER_SIZE := 0x1e180
 # fighter fields (docs/07 section 3.2)
 const F_CH := 0x8                         # channel ch at fighter + 8 + 0x408 ch
 const CH_SIZE := 0x408
-const CH_SNAPSHOT := 0x3e0                # channel: the flags the record's masks touched, as the motion started (FUN_001b3b68)
+const CH_SNAPSHOT := 0x3e0                # channel: the flags' snapshot as the motion started (FUN_001b3b68), in fact the last flag's
 const CH_RESTORE := 0x3e8                 # channel: the flags put back from the snapshot when the motion ends (FUN_001b3c50)
+const SNAPSHOT_FLAG := 0x3f               # the one flag CH_SNAPSHOT keeps (apply_record_flags)
 const F_PLAYERS := 0x820                  # clip player p at fighter + 0x820 + 0xb0 p (p = 2 ch + layer of the record)
 const F_LAYERS := 0x1940                  # pose layer p at fighter + 0x1940 + 0xb0 p (FUN_001c5f00)
 const PL_SIZE := 0xb0
@@ -80,6 +81,7 @@ const G_FREEZE := 0x419e38                 # DAT_00419e38 (B03 DAT_00419838): th
 const G_REGS := 0x423a40                  # u16[256] script registers per player slot (0x200 bytes)
 const G_PADS := 0x398a90                   # the pad table (B03 0x398490): held, pressed, released, repeat of a port
 const PAD_STRIDE := 0xd0                   # bytes a port (+0x22c2) in it
+const G_LAST_STANCE := 0x523a30            # s32 per side: the fighter's last value 0xa that was not 0 (last_stance)
 const G_NEAR := 0x523a10                   # s32 per side: nearer than 0.3 m to the tracked point (relation)
 const STACK := 0x400                      # the value stack (0x42424c / 0x424258): u16 ring
 const BUDGET := 200000                    # byte-code ops per script run before the run is cut (the game would hang)
@@ -598,7 +600,8 @@ func set_value(f: int, i: int, v: int, mode: int) -> int:
 	return 1
 
 
-## sc3_set_opp_flag (0x1b39d0): flag i of the opponent, deferred to the next world step (FUN_001b3a28, WorldStep.opp_flags).
+## sc3_set_opp_flag (0x1b39d0): flag i of the opponent, deferred to the next FUN_001b3a28 (WorldStep.opp_flags): the
+## world step's head or the feet task at the frame's end (WorldStep.feet_flags).
 func set_opp_flag(f: int, i: int, v: int) -> void:
 	var o := m.u32(f + F_OPP)
 	m.w8(o + 0x24c8 + i, 1)
@@ -641,17 +644,22 @@ func native_set_blend(f: int, argc: int, a: PackedInt32Array) -> int:
 	return set_blend_channel(f, EeMem.f(EeMem.half(a[1]) / 100.0), rate, a[0])
 
 
-## FUN_001b3b68: at a motion start, the record's set / clear masks (+0x20 / +0x28 into channel +0x3f0 / +0x3f8) snapshot the
-## flags they touch (+0x3e0 / +0x3e8) and set / clear them; FUN_001b3c50 puts the snapshot back when the motion ends.
+## FUN_001b3b68: at a motion start, the record's set / clear masks (+0x20 / +0x28 into channel +0x3f0 / +0x3f8) go into the
+## restore mask +0x3e8 and set / clear their flags; FUN_001b3c50 puts the snapshot +0x3e0 back when the motion ends.  The
+## snapshot is meant to hold all 64 flags, but its loop stores each flag's `(s32)(flag << (i & 31))` over the last one instead of
+## or-ing it in, so only flag 0x3f's is left: 0, or bits 31 .. 63 [C machine code, B03 0x1b3c0c / 0x1b3c1c; C capture:
+## shake_slams1.json, 0 on 12,491 of 12,616 channels, 0xffffffff80000000 on the others].  The motion's end so takes the touched
+## flags off, whatever they were before, and the ground pass's test of the snapshot's bit 4 (GroundPass.ground) never holds.
 func apply_record_flags(f: int, c: int) -> void:
 	if not channel_live(c):
 		return
 	var setm := m.u64(c + 0x3f0)
 	var clr := m.u64(c + 0x3f8)
-	var snap := 0
 	m.w64(c + CH_RESTORE, setm | clr)
+	var snap := 0
 	for i in 64:
-		snap |= (m.u8(f + F_FLAGS + i) & 1) << i
+		if i == SNAPSHOT_FLAG:
+			snap = -(1 << 31) if m.u8(f + F_FLAGS + i) & 1 else 0
 		if (setm >> i) & 1:
 			set_flag(f, i, 1, 3)
 		if (clr >> i) & 1:
@@ -1828,6 +1836,15 @@ func hit_counters(f: int) -> void:
 		m.w32(f + 0x3a60, 0)
 
 
+## The 1ST task's first store after the weight share (B03 0x1d7288): DAT_00523a30[side] keeps the last value 0xa (+0x2588, the
+## kind of motion) that was not 0; the damage ratio of a stun or an airborne hit takes its row from it (HitReact._ratio)
+## [C code; C capture: shake_slams1.json, every frame].
+func last_stance(f: int) -> void:
+	var at := g(G_LAST_STANCE) + 4 * m.s8(f + F_SLOT)
+	if m.u16(f + 0x2588) != 0 and m.has(at, 4):
+		m.w32(at, m.u16(f + 0x2588))
+
+
 ## The motion part of sc3_fighter_task_1st (0x1d72b0) for one fighter in a bout, in the task's order: the value snapshot,
 ## the side / bearing flags and the hit counters' reset (hit_counters), the input (pad_frame: the raw pad words decoded and pushed into the history while `active`, flag 0x1e), the floor cache cleared (FUN_001b6828), the landing (land), the fighters' relation (FUN_001d92c0,
 ## P1's task does it for both), the flag deltas, both channels' steps, the stun clock (FUN_001e9400), the blend channels, the
@@ -1835,6 +1852,7 @@ func hit_counters(f: int) -> void:
 ## (FUN_001df448).  The pad read, AI, stage collision, hit tests and the pose evaluation itself are the viewer's / not ported.
 func fighter_step(f: int, active := true) -> void:
 	weight_share(f)
+	last_stance(f)
 	value_snapshot(f)
 	side_flags(f)
 	bearing_flags(f)
@@ -2521,7 +2539,7 @@ func yaw_word(f: int) -> void:
 
 ## FUN_001e3930: flags 0xa / 0x2f = the opponent more than a quarter turn off the facing / the relative bearing.
 func side_flags(f: int) -> void:
-	if gs32(0x419d00) != 0:
+	if gs16(RoundFlow.G_PAUSED) != 0:              # a halfword (`lh`): the memory profile G_MODE, 1 in a running bout, lies beside it
 		return
 	var thrown := m.u8(f + 0x238c)
 	var skip := m.u8(f + 0x2438) != 0 if thrown == 0 else m.f32(f + 0x420) - m.f32(f + 0x418) < 5.0

@@ -26,6 +26,12 @@ func _initialize() -> void:
 	_mesh()
 	_bounce()
 	_draw()
+	process_frame.connect(_in_the_tree, CONNECT_ONE_SHOT)
+
+
+## The checks that need the running tree, then the verdict.
+func _in_the_tree() -> void:
+	_draw_off_the_frame()
 	BoutHarness.dispose_all()
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
@@ -260,4 +266,23 @@ func _draw() -> void:
 	eo.clear()
 	eo.draw(host, parent, sprites)
 	check(am != null and am.get_surface_count() == 0, "no pieces: the surface is cleared")
+	parent.free()
+
+
+## A wave the camera does not see draws no surface (regression: its sprite got an empty one, an engine error a frame).
+func _draw_off_the_frame() -> void:
+	var eo := EffectObjects.new()
+	var host := StageFx.new({})
+	var parent := Node3D.new()
+	root.add_child(parent)
+	var camera := Camera3D.new()
+	parent.add_child(camera)
+	camera.make_current()
+	var sprites := {EffectObjects.SPRITE_NORMAL: ImageTexture.create_from_image(Image.create(4, 4, false, Image.FORMAT_RGBA8))}
+	for at: Array in [[Vector3(0, 0, -5), 1], [Vector3(0, 0, 50), 0]]:
+		eo.pieces.clear()
+		eo.wave(at[0], Basis.IDENTITY, false)
+		eo.draw(host, parent, sprites)
+		var mi: MeshInstance3D = eo._meshes.get(EffectObjects.SPRITE_NORMAL)
+		check(mi != null and (mi.mesh as ArrayMesh).get_surface_count() == at[1], "a wave at %s: %d surfaces" % at)
 	parent.free()

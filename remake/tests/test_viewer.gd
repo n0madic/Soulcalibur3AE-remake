@@ -665,6 +665,22 @@ func _glare_checks(w: BoutViewer) -> void:
 				% ["with" if asked else "without", "run" if asked else "stand"])
 		check(w.glare_requests.is_empty(), "the frame takes the requests")
 	m.w32(MotionVM.P1 + WeaponGlare.F_WEAPON_SHOWN, shown)
+	# The model tasks' shadow word (FUN_001e1878): 1 in a running bout even for a hidden fighter, 0 in a load and without a model.
+	# Regression: FUN_001e1c20's 0 stayed, and the shadow of the fighter still drawn took the wrong channel's tone
+	var fi := w.rigs[0].fm.f
+	var drawn := m.s32(fi + RoundFlow.F_SHOWN) != 0
+	w.bout.round.show(fi, false)
+	w._show_drawn(w.rigs[0].node, fi)
+	check(not FighterRig.body_drawn(w.rigs[0].node) and m.s32(fi + RoundFlow.F_SHOWN_3) == 1, "hidden, its shadow word 1")
+	for e: Array in [[0, 1], [1, 1], [2, 0], [4, 0], [5, 1]]:
+		RoundFlow.model_word(m, fi, int(e[0]))
+		check(m.s32(fi + RoundFlow.F_SHOWN_3) == int(e[1]), "profile %d: the shadow word %d" % [e[0], m.s32(fi + RoundFlow.F_SHOWN_3)])
+	m.w32(fi + BattleLoad.F_LOADED, 0)
+	RoundFlow.model_word(m, fi, 1)
+	check(m.s32(fi + RoundFlow.F_SHOWN_3) == 0, "no model: 0")
+	m.w32(fi + BattleLoad.F_LOADED, 1)
+	w.bout.round.show(fi, drawn, shown)
+	w._show_drawn(w.rigs[0].node, fi)
 
 
 ## The joints that turn draws of a fighter's model (extras.sc3_spin: Yoshimitsu's gears, docs/formats/model.md 3.2): each drawn

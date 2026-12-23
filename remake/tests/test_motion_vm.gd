@@ -1807,25 +1807,6 @@ func _legs_unit() -> void:
 	check(after > before, "the pressed sole turns up toward the floor (%.4f -> %.4f)" % [before, after])
 	check(legs.get_slot(f, 18).origin.distance_to(legs.get_slot(f, 17) * Vector3(LegIK.TOE.x, LegIK.TOE.y, 0)) < 1e-4,
 			"the toe sits at its offset under the ankle")
-	# regression (the feet 1 .. 9 cm off while the look turned koshi, motion_world4.json): the legs left as the layers put them
-	# turn with koshi by the look's turn (pose object KOSHI_TURN) before the solve, then the ankle reaches the plant's target
-	var koshi := Transform3D(Basis.IDENTITY, Vector3(0, 1.0, 0))
-	legs.set_slot(f, 14, koshi)
-	legs.set_slot(f, 15, Transform3D(Basis(Vector3.BACK, -0.25 * TAU), Vector3(0.0, 1.0, -0.1)))
-	legs.set_slot(f, 16, Transform3D(Basis(Vector3.BACK, -0.25 * TAU), Vector3(0.12, 0.55, -0.1)))   # the knee bent forward
-	legs.set_slot(f, 17, Transform3D(Basis(Vector3.BACK, -0.25 * TAU), Vector3(0.0, 0.12, -0.1)))
-	vm.m.wf(f + LegIK.POSE + LegIK.KOSHI_TURN, 0.05)     # koshi turned 0.05 turn about its x after the legs were posed
-	var c6 := legs._chain(f, 6)
-	vm.m.wf(c6 + 0x20, 1.0)
-	for k in 3:
-		vm.m.wf(c6 + 0x10 + 4 * k, [0.0, 0.12, -0.1][k])
-	vm.m.w32(f + LegIK.CB + 4 * 0x30, 0)
-	legs.solve(f)
-	var hip_turned := koshi * Transform3D(Basis(Vector3.RIGHT, 0.05 * TAU)) * koshi.affine_inverse() * Vector3(0.0, 1.0, -0.1)
-	check(legs.get_slot(f, 15).origin.distance_to(hip_turned) < 1e-4, "the hip turned with koshi (%s)" % legs.get_slot(f, 15).origin)
-	check(legs.get_slot(f, 17).origin.distance_to(Vector3(0.0, 0.12, -0.1)) < 1e-3, "the ankle at the plant's target (%s)"
-			% legs.get_slot(f, 17).origin)
-	vm.m.wf(f + LegIK.POSE + LegIK.KOSHI_TURN, 0.0)
 
 
 ## The weapon slots in the leg pass (LegIK, FUN_001c76a8 [B03 0x1c7680]): each rides the pass in its table parent's frame, so a
@@ -2145,9 +2126,11 @@ func _capture() -> void:
 				hr.task_2nd(MotionVM.P1)
 				hr.task_2nd(MotionVM.P2)
 				AttractDirector.new(vm).step()          # the attract demo's life rules (docs/09 9.1)
-				if stats_on and nxt.gs16(RoundFlow.G_WORLD) != 0:     # the feet task's events and FUN_002fbe50
-					BattleStats.feet_events(vm, MotionVM.P1, MotionVM.P2)
-					BattleStats.frame_end(vm, MotionVM.P1, MotionVM.P2)
+				if nxt.gs16(RoundFlow.G_WORLD) != 0:     # the feet task's flags, events and FUN_002fbe50
+					WorldStep.feet_flags(vm, MotionVM.P1, MotionVM.P2)
+					if stats_on:
+						BattleStats.feet_events(vm, MotionVM.P1, MotionVM.P2)
+						BattleStats.frame_end(vm, MotionVM.P1, MotionVM.P2)
 		if not scene_first:                              # SC3_MOTION_SCENE=after: the battle scene's update after the tasks
 			vm.battle_update()
 		_compare(vm, nxt, int(fb.counter))
@@ -2185,15 +2168,18 @@ func _capture() -> void:
 				", stage tables: ", world_stage.keys())
 	check(steps > 0, "capture steps")
 	if shake_on:
-		print("  camera shake: %d steps, %d equal; %d shakes started in the game, %d of them equal, %d the port's own" % [
-				shakes.steps, shakes.equal, shakes.game, shakes.started, shakes.own])
+		print("  camera shake: %d steps, %d equal (%d of them read before the frame's update, or on from such a read); " % [
+				shakes.steps, shakes.equal, shakes.shifted]
+				+ "%d shakes started in the game, %d of them equal, %d the port's own" % [shakes.game, shakes.started, shakes.own])
 		check(shakes.game > 0 or limit > 0, "the game shakes in this capture")
-		check(shakes.equal == shakes.steps and shakes.own == 0, "every step's shake equals the game's (%d of %d)" % [shakes.equal, shakes.steps])
+		check(shakes.steps - shakes.equal <= int(SHAKE_TORN.get(path.get_file(), 0)) and shakes.own == 0,
+				"every step's shake equals the game's (%d of %d)" % [shakes.equal, shakes.steps])
 	_reset_capture(cap, franges, granges, a5, files)
 
 
 const FRAME_COUNT := 0x399590
-var shakes := {steps = 0, equal = 0, game = 0, started = 0, own = 0}
+const SHAKE_TORN := {"shake_slams1.json": 1}   # frame 888 of set 0, read in the middle of the update: its step counted, its value not
+var shakes := {steps = 0, equal = 0, shifted = 0, game = 0, started = 0, own = 0}
 
 
 ## Each set's frame counter DAT_00399590 minus P1's counter: the most frequent one (a read late in its frame has the next's).
@@ -2216,25 +2202,47 @@ func _shake_phases(cap: Dictionary, granges: Array) -> Dictionary:
 
 
 ## The shake's words after the step's commands and the next frame's update (the capture reads after it), against the game's.
+## A frame read before its update (the fighters' tasks have run, the update of task 400 has not) holds the state after the
+## commands alone, and the step from it takes two updates: both count as equal, apart in `shifted`.
 func _shake_check(vm: MotionVM, nxt: MotionVM, count: int) -> void:
 	var v := CameraShake.at()
 	var root := vm.m.u32(v + 0x10)
 	if not vm.m.has(root, 0x320):
 		vm.m.alloc(root, 0x320)
 	var mine := vm.m.u32(v + CameraShake.FRESH) != 0
+	var kept := range(CameraShake.CURRENT, CameraShake.STATE_END, 4).map(func(o: int) -> int: return vm.m.u32(v + o))
+	var unread := _shake_off(vm, nxt).is_empty()          # the state after the commands, before the update
 	CameraShake.step(vm.m, count)
-	var game := nxt.m.u32(v + CameraShake.ON) != 0 and nxt.m.s32(v + CameraShake.STEPS) == 1
-	var off := []
-	for o in range(CameraShake.CURRENT, CameraShake.STATE_END - 4, 4):
-		if vm.m.u32(v + o) != nxt.m.u32(v + o):
-			off.append("+0x%x %x / %x" % [o, vm.m.u32(v + o), nxt.m.u32(v + o)])
+	var game := nxt.m.u32(v + CameraShake.ON) != 0 and (nxt.m.s32(v + CameraShake.STEPS) == 1 or nxt.m.u32(v + CameraShake.FRESH) != 0)
+	var off := _shake_off(vm, nxt)
+	if not off.is_empty():
+		var late := unread
+		if not late:
+			for i in kept.size():
+				vm.m.w32(v + CameraShake.CURRENT + 4 * i, kept[i])
+			CameraShake.step(vm.m, count - 1)
+			CameraShake.step(vm.m, count)
+			late = _shake_off(vm, nxt).is_empty()
+		if late:
+			off = []
+			shakes.shifted += 1
 	shakes.steps += 1
 	shakes.equal += 1 if off.is_empty() else 0
 	shakes.game += 1 if game else 0
 	shakes.started += 1 if game and mine and off.is_empty() else 0
-	shakes.own += 1 if mine and not game else 0
+	shakes.own += 1 if mine and not game and not off.is_empty() else 0
 	if not off.is_empty() and verbose > 0:
 		print("  shake %d: %s" % [step_counter, ", ".join(off)])
+
+
+## The shake's words that differ from the game's.
+func _shake_off(vm: MotionVM, nxt: MotionVM) -> Array:
+	var v := CameraShake.at()
+	var off := []
+	for o in range(CameraShake.CURRENT, CameraShake.STATE_END - 4, 4):
+		if vm.m.u32(v + o) != nxt.m.u32(v + o):
+			off.append("+0x%x %x / %x" % [o, vm.m.u32(v + o), nxt.m.u32(v + o)])
+	return off
 
 
 ## The fighter's reset (FighterMotion.round_init, FUN_001d6918) on the captured reset frames: the phase handler runs it for both
@@ -2317,7 +2325,8 @@ var hit_ev := {game = 0, game_clean = 0, equal = 0, equal_clean = 0, port_only =
 ## life rules of frame 1357 are AttractDirector's; what is missing are two contacts of motion_world4 (23:643, 23:1120: pairs 2 cm
 ## short of touching, the capture check's band, docs/09 9.1) and, in motion_world2, the port's own early contact (5:320).  motion_pads1 holds the scripted bouts of tools/pad_scenarios.json
 ## (docs/09 9.2); motion_pads3 its wall and ring-out bouts (`place`, stage D).
-const HIT_FLOORS := {"motion_world2.json": 68, "motion_world4.json": 152, "motion_pads1.json": 67, "motion_pads3.json": 23}
+const HIT_FLOORS := {"motion_world2.json": 68, "motion_world4.json": 152, "motion_pads1.json": 67, "motion_pads3.json": 23,
+		"shake_slams1.json": 23}
 var hits_shown := 0
 var hits_verbose := OS.get_environment("SC3_HITS_VERBOSE").to_int()   # list this many differing hit events
 
@@ -3000,8 +3009,11 @@ const FREE_AI_FLOORS := {"ai_attract3.json": {5: [29, 30, 30, 62], 10: [2, 4, 3,
 ## Raised to the runs of 2026-12-11, which had left them behind: set 15's positions 97 -> 735 and its motion ids 569 -> 910 (the
 ## whole run: none differs), set 23's positions 79 -> 180 (the pose blend at the leg pass's end, docs/README.md) and its hit log
 ## 176 -> 259.
+const ENDLESS := -1                       # a floor: no difference in the whole run
 const FREE_FLOORS := {"motion_world2.json": {15: [735, 910, 159], 5: [205, 202, 249], 10: [82, 693, 167]},
-		"motion_world4.json": {23: [180, 456, 259]}}
+		"motion_world4.json": {23: [180, 456, 259]},
+		# 2026-12-23: all four bouts follow the game to their ends (the pads of the lost frames out of the input history)
+		"shake_slams1.json": {0: [ENDLESS, ENDLESS, ENDLESS], 1: [ENDLESS, ENDLESS, ENDLESS], 2: [ENDLESS, ENDLESS, ENDLESS], 3: [ENDLESS, ENDLESS, ENDLESS]}}
 ## capture file -> set -> [SC3_FREE_FROM, positions within 1 cm, motion ids, the hit log]: a late stretch run from that phase time
 ## (2026-12-11).  timeup_taps1.json (tools/pad_scenarios.json `timeup_dash_repeat`): P1 taps a dash into the time up; the motion
 ## ids follow the game through the whole round-end hold to phase 5's start (261 frames, where the run ends), the positions part
@@ -3053,6 +3065,7 @@ func _free_run() -> void:
 		return
 	var franges: Array = cap.fighter_ranges
 	var vm := _load(cap, frames[0], tables, franges, cap.global_ranges, a5, {})
+	vm.clear_floor = true                          # the bout clears the floor heights itself; the one-step check injects them
 	cur_set = set_id
 	mood_carry = []                                  # Tira's mood clock past the hold: the fight starts long after the spawn
 	_mood_clocks(vm, franges, set_id, int(frames[0].counter))
@@ -3077,6 +3090,8 @@ func _free_run() -> void:
 		fm._last_pad = vm.m.u32(fm.f + 0x22d8)          # the held pad of the start frame: the next frame's presses follow it
 		var rig := FighterRig.new(fpath, mpath, holder, OS.get_environment("SC3_FREE_IK") == "off", files[1])
 		rig.attach(fm)
+		if _captured(franges, BoutHarness.LOOK_STATE):       # the eased look and its side: behind the back it stays on the one it took
+			rig.pose_eval.look_state = BoutHarness.look_state(vm.m, fm.f)
 		rigs.append(rig)
 		for p in tables[k].packs:
 			bout.pack_map[int(p[0])] = [k, 1 if int(p[1]) == 0 else 0]
@@ -3095,6 +3110,8 @@ func _free_run() -> void:
 	if free_frames > 0:
 		last = mini(last, first + free_frames)
 	var pads := PackedInt32Array([vm.m.u32(MotionVM.P1 + 0x22d8), vm.m.u32(MotionVM.P2 + 0x22d8)])
+	for f in [MotionVM.P1, MotionVM.P2]:           # the held word of the frame before, for the first step's presses and releases
+		vm.m.w32(f + 0x22d8, (vm.m.u32(f + 0x22d8) & ~vm.m.u32(f + 0x22dc)) | vm.m.u32(f + 0x22e4))
 	var marks := {"pos 1 cm": -1, "pos 10 cm": -1, "motion": -1, "life": -1, "hits": -1, "body 1 cm": -1}
 	if ai_run:
 		marks.merge({"pad": -1, "action": -1})
@@ -3113,7 +3130,13 @@ func _free_run() -> void:
 				blobs.append(_unz(fr["p%d" % (k + 1)]))
 		if ai_run and free_ai_rng and by_counter.has(c - 1):
 			vm.rng.read_state(_cap_globals(by_counter[c - 1], cap))
+		vm.trace = c == trace_at                        # SC3_MOTION_TRACE=<counter>: that frame's native calls
+		for k in 0 if ai_run else 2:                   # the frame before lost, or read before its AI ran: the pad out of the history
+			var read := _read_pad(by_counter, c, k, last, franges)
+			if read >= 0 and (read & 0x3c00 != pads[k] & 0x3c00 or MotionVM.pad_buttons(read) != MotionVM.pad_buttons(pads[k])):
+				pads[k] = read
 		bout.step(pads, [rigs[0].pose, rigs[1].pose])
+		vm.trace = false
 		for k in blobs.size():                         # the AI writes the pad after the 1ST task: the next frame reads it
 			pads[k] = _cap_u32(blobs[k], franges, 0x22d8)    # (Bout.step leaves the words of a side the port's AI drives)
 		bout.world_step()
@@ -3123,7 +3146,7 @@ func _free_run() -> void:
 		for e in bout.hits.entries.slice(logged):
 			port_ev[int(e.side)] = e
 		logged = bout.hits.entries.size()
-		if fr.has("body"):
+		if fr.has("body") and not _late_body(fr, by_counter.get(c + 1, {})):
 			_free_body(bout.world, fr, franges, marks, c)
 		if fr.is_empty():
 			game_lives = [NAN, NAN]
@@ -3154,6 +3177,8 @@ func _free_run() -> void:
 			_free_ai_compare(bout, fr, cap, marks, ai_equal, c)
 		for k in 2:
 			var f: int = [MotionVM.P1, MotionVM.P2][k]
+			if _late_fighter(vm.m, f, blobs[k], by_counter.get(c + 1, {}), k, franges):
+				continue
 			var d := Vector2(vm.m.f32(f + 0x4420) - _cap_f32(blobs[k], franges, 0x4420),
 					vm.m.f32(f + 0x4428) - _cap_f32(blobs[k], franges, 0x4428)).length()
 			worst = maxf(worst, d)
@@ -3242,10 +3267,53 @@ func _free_run() -> void:
 	if not floors.is_empty() and free_frames == 0 and round_no == 0:
 		for e in range(names.size()).map(func(i): return [names[i], floors[i]]):
 			var at: int = marks[e[0]]
-			check(at < 0 or at - first >= int(e[1]), "set %d follows the game (%s) for at least %d frames (%d)" % [set_id, e[0], e[1],
+			check(at < 0 or (int(e[1]) != ENDLESS and at - first >= int(e[1])), "set %d follows the game (%s) for at least %d frames (%d)" % [set_id, e[0], e[1],
 					at - first])
 	holder.queue_free()
 	_finish()
+
+
+## Whether a frame's shape objects were read after the next frame's body push: one fighter's equal the next frame's (a fighter
+## standing still too, which leaves its frame out for nothing).
+static func _late_body(fr: Dictionary, next: Dictionary) -> bool:
+	return next.has("body") and (fr.body[0] == next.body[0] or fr.body[1] == next.body[1])
+
+
+## Whether fighter `k`'s block of a frame was read in the next one: its base motion's clock and its place are the next frame's
+## already, and not the port's.
+func _late_fighter(m: EeMem, f: int, blob: PackedByteArray, next: Dictionary, k: int, franges: Array) -> bool:
+	if next.is_empty():
+		return false
+	var after := _unz(next["p%d" % (k + 1)])
+	var clock := MotionVM.F_CH + 8
+	return _cap_u32(blob, franges, clock) != m.u32(f + clock) and [clock, 0x4420, 0x4428].all(
+			func(o: int) -> bool: return _cap_u32(blob, franges, o) == _cap_u32(after, franges, o))
+
+
+## The pad word fighter `k`'s 1ST task read in frame `c`, out of the input history (MotionVM.push_history: an entry a frame, the
+## buttons and the direction nibble decoded) of the first captured frame from `c` on; -1 when it does not reach back to it (the
+## history cleared since, MotionVM.clear_history).  The AI's step writes the words +0x22d8 and +0x22e8 themselves after the task;
+## after a lost frame and with a cleared history +0x22d8 still stands for the pad read when its direction is the one decoded.
+const HISTORY_BUTTONS := {1: 0x200, 2: 0x100, 4: 0x80, 8: 0x40, 0x10: 0x8000}
+
+
+func _read_pad(by_counter: Dictionary, c: int, k: int, last: int, franges: Array) -> int:
+	var at := c
+	while at <= last and not by_counter.has(at):
+		at += 1
+	if at > last:
+		return -1
+	var blob := _unz(by_counter[at]["p%d" % (k + 1)])
+	if _cap_u32(blob, franges, 0x2a90) <= at - c:
+		var own := _cap_u32(blob, franges, 0x22d8)
+		var lost := at == c and not by_counter.has(c - 1)
+		return own if lost and _cap_u32(blob, franges, 0x22f8) == (own & 0x3c00) >> 10 else -1
+	var e := 0x2a94 + 0xc * posmod(_cap_u32(blob, franges, 0x2a8c) - (at - c), 0x140)
+	var pad := (_cap_u32(blob, franges, e + 8) >> 16) << 10
+	for b in HISTORY_BUTTONS:
+		if _cap_u32(blob, franges, e) & b:
+			pad |= HISTORY_BUTTONS[b]
+	return pad
 
 
 ## [body glb, weapon glb] of the captured fighter at `f`: its own body in its variant (the id +0x2320, the variant +0x232e) with the

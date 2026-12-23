@@ -8,7 +8,11 @@ extends SceneTree
 ## test_motion_vm.gd (`tools/motion_capture.py --shake`: the commands and every word of the state, step by step).
 ## With SC3_SHAKE_CAPTURE=<tools/camera_capture.py json, comma-separated> (`camera_shake1.json`, `camera_shake2.json`) every update of
 ## the state and the root's words equal the game's bit for bit, the root's eye is the still blend and the render context's eye that
-## blend moved by the shake (a sample read inside the second, still blend holds the first one's eye in the root: `inside`).
+## blend moved by the shake (a sample read inside the second, still blend holds the first one's eye in the root: `inside`; one read
+## before it, or in the frame a spark mesh starts in, holds it too: `between`).
+## With SC3_SHAKE_EYES=<absolute path of work/captures/eye_mesh1.json> (`tools/camera_capture.py eyes`, a bout read without a pause)
+## the root's eye at the end of every frame is the still one, but in the frames whose hit starts a spark mesh (contact code 3): there it
+## is the drawn one.
 ## The viewer part needs the viewer assets (make import); skipped without.
 
 const ROOT := 0x100000
@@ -19,6 +23,10 @@ const FILES := ["stage_0102.glb", "fighter_0158.glb", "motions_0656.glb"]
 const ACROSS_20 := [0x3c75c28f, 0xbbd5f24f, 0x3b3a4053, 0xbaa22422, 0x3a0d26ee, 0xb975c292]
 const UP_30 := [0x3cb851eb, 0xbc5bd5f7, 0x3c0318f5, 0xbb9c5bab, 0x3b3a7c6c, 0xbade6b50, 0x3a84a359, 0xba1e320d, 0x39bcad71]
 const EYE_TOL := 2e-4                     # m: the blend's own error against the game's eye
+const UNTURNED := 3                       # updates of a new shake before its amplitudes can turn: a sample shows what was started
+const HIDDEN_MAX := 3                     # starts between two samples of one capture
+const BETWEEN_MAX := 1
+const TORN_MAX := 1
 const CTX_EYE := 0x30                     # the drawn view's eye in a capture's `ctx`
 const CLOSE_S := 0.3                      # the audio server drops a stopped playback only on its next mix (test_viewer.gd CLOSE_MS)
 const BLEND_EYE := 0x130                  # the eye of the root's scratch camera, which each blend resets and fills before the root's own
@@ -40,6 +48,8 @@ func _run() -> void:
 	_round_stop()
 	for path in OS.get_environment("SC3_SHAKE_CAPTURE").split(",", false):
 		_capture(path)
+	for path in OS.get_environment("SC3_SHAKE_EYES").split(",", false):
+		_eyes_capture(path)
 	_viewer()
 	await create_timer(CLOSE_S).timeout
 	print("FAILED (%d)" % failures if failures else "OK")
@@ -224,10 +234,11 @@ func _round_stop() -> void:
 
 
 ## A capture of the camera root: from each sample to the next as many updates as the game's step count moved.  A new shake between
-## the two is not known here (the pending words show it only when the read fell between), so the next sample starts afresh.
+## the two is not known here (the pending words show it only when the read fell between): `hidden` counts the samples that are the
+## updates of a start with their own amplitudes.
 func _capture(path: String) -> void:
 	var frames: Array = JSON.parse_string(FileAccess.get_file_as_string(path))
-	var st := {samples = 0, steps = 0, equal = 0, starts = 0, root = 0, root_equal = 0, eyes = 0, still = 0, inside = 0, drawn = 0, late = 0, lost = 0}
+	var st := {samples = 0, steps = 0, equal = 0, starts = 0, root = 0, root_equal = 0, eyes = 0, still = 0, inside = 0, between = 0, drawn = 0, late = 0, lost = 0, hidden = 0, torn = 0}
 	var a: Dictionary = {}
 	var moved := Vector3.INF                               # the port's drawn eye on the sample before, `before` it the last other one
 	var before := Vector3.INF
@@ -236,6 +247,9 @@ func _capture(path: String) -> void:
 		var sb := (b.shake as String).hex_decode()
 		var on := sb.decode_u32(CameraShake.ON - 0x70) != 0
 		var n := sb.decode_s32(CameraShake.STEPS - 0x70)
+		if on and sb.decode_u32(CameraShake.FRESH - 0x70) == 0 and sb.decode_s32(CameraShake.WRITTEN - 0x70) != n:
+			st.torn += 1                                      # read inside the update itself: the step counted, not yet written
+			continue
 		if on:
 			st.samples += 1
 		if not a.is_empty() and on:
@@ -249,13 +263,15 @@ func _capture(path: String) -> void:
 				st.steps += 1
 				if _steps(a, sb, n - was):
 					st.equal += 1
+				elif n <= UNTURNED and _steps(_started(sb), sb, n):
+					st.hidden += 1
 				elif OS.get_environment("SC3_SHAKE_VERBOSE") != "":
 					print("  v %d: %d updates off" % [int(b.v), n - was])
 		var rb := (b.root as String).hex_decode()
 		var e := _eye(b, rb)
 		if e.moved.distance_to(moved) > EYE_TOL:               # two samples can hold one update
 			before = moved
-		if on and sb.decode_s32(CameraShake.WRITTEN - 0x70) == n and sb.decode_u32(CameraShake.FRESH - 0x70) == 0:
+		if on and sb.decode_u32(CameraShake.FRESH - 0x70) == 0:
 			if rb.decode_u32(CameraBlend.SHAKE_ON) != 0:
 				st.root += 1
 				st.root_equal += 1 if rb.slice(CameraBlend.SHAKE, CameraBlend.SHAKE + 12) == sb.slice(0, 12) else 0
@@ -263,8 +279,8 @@ func _capture(path: String) -> void:
 					st.eyes += 1
 					if e.root.distance_to(e.still) < EYE_TOL:
 						st.still += 1
-					elif e.root.distance_to(e.moved) < EYE_TOL and _v3(rb, BLEND_EYE).distance_to(e.root) > EYE_TOL:
-						st.inside += 1
+					elif e.root.distance_to(e.moved) < EYE_TOL:
+						st["inside" if _v3(rb, BLEND_EYE).distance_to(e.root) > EYE_TOL else "between"] += 1
 					if e.context.distance_to(e.moved) < EYE_TOL:
 						st.drawn += 1
 					elif e.context.distance_to(before) < EYE_TOL:
@@ -277,15 +293,50 @@ func _capture(path: String) -> void:
 		before_still = e.still
 		a = b
 	print("shake capture %s: %s" % [path.get_file(), st])
-	check(st.steps > 0 and st.equal == st.steps, "every update equals the game's (%d of %d)" % [st.equal, st.steps])
+	check(st.steps > 0 and st.equal + st.hidden == st.steps and st.hidden <= HIDDEN_MAX, "every update equals the game's (%d of %d, %d hidden starts)"
+			% [st.equal, st.steps, st.hidden])
+	check(st.torn <= TORN_MAX, "%d samples read inside an update" % st.torn)
 	check(st.root > 0 and st.root_equal == st.root, "the root holds the state's amplitudes (%d of %d)" % [st.root_equal, st.root])
-	check(st.still > 0 and st.still + st.inside == st.eyes, "the root's eye is the still blend's (%d + %d of %d)" % [st.still, st.inside, st.eyes])
+	check(st.still > 0 and st.still + st.inside + st.between == st.eyes and st.between <= BETWEEN_MAX, "the root's eye is the still blend's (%d + %d + %d of %d)"
+			% [st.still, st.inside, st.between, st.eyes])
 	check(st.drawn > 0 and st.drawn + st.late >= st.eyes - st.lost - 1, "the drawn eye is the moved one, this frame's or the one before's (%d + %d of %d, %d lost)"
 			% [st.drawn, st.late, st.eyes, st.lost])
 
 
 static func _v3(b: PackedByteArray, o: int) -> Vector3:
 	return Vector3(b.decode_float(o), b.decode_float(o + 4), b.decode_float(o + 8))
+
+
+## A sample's shake as the start that made it left it: its amplitudes pending, no update yet.
+static func _started(sb: PackedByteArray) -> Dictionary:
+	var a := sb.duplicate()
+	for i in CameraShake.AXES:
+		a.encode_u32(CameraShake.PENDING - 0x70 + 4 * i, sb.decode_u32(CameraShake.CURRENT - 0x70 + 4 * i))
+	a.encode_u32(CameraShake.FRESH - 0x70, 1)
+	a.encode_u32(CameraShake.STEPS - 0x70, 0)
+	a.encode_s32(CameraShake.WRITTEN - 0x70, -1)
+	return {shake = a.hex_encode()}
+
+
+## The rows of `tools/camera_capture.py eyes`, one per drawn frame: how far the root's eye lies from the drawn one, nothing or the shake.
+func _eyes_capture(path: String) -> void:
+	var st := {still = 0, moved = 0, off = 0}
+	var was: Array = []                                  # the row before's sides: a contact code stands until the next frame's hit pass
+	for r: Dictionary in JSON.parse_string(FileAccess.get_file_as_string(path)):
+		var sk := (r.root_shake as String).hex_decode()
+		var size := _v3(sk, 0).length() if sk.decode_u32(CameraBlend.SHAKE_ON - CameraBlend.SHAKE) != 0 else 0.0
+		var apart := _v3((r.eye as String).hex_decode(), 0).distance_to(_v3((r.ctx as String).hex_decode(), 0))
+		var mesh := (r.mesh as Array).any(func(side: float) -> bool: return not was.has(side))
+		was = r.mesh
+		if size < 10.0 * EYE_TOL:
+			continue
+		if absf(apart - (0.0 if mesh else size)) > EYE_TOL:
+			st.off += 1
+			print("  fight frame %d: the root's eye lies %.4f from the drawn one, the shake is %.4f, %s mesh" % [int(r.timer), apart, size, "a" if mesh else "no"])
+		else:
+			st["moved" if mesh else "still"] += 1
+	print("eyes capture %s: %s" % [path.get_file(), st])
+	check(st.off == 0 and st.moved > 0 and st.still > 0, "the root keeps the drawn eye in a spark mesh's frame alone (%s)" % st)
 
 
 ## `n` updates from sample `a` on, equal to the state `want` on one of the two frame parities (the counter's read can fall a frame off).
@@ -327,6 +378,32 @@ func _eye(b: Dictionary, rb: PackedByteArray) -> Dictionary:
 			moved = CameraBlend.transform(m, at).origin}
 
 
+## A spark mesh's init blends the root with the shake after the frame's own blend (B03 FUN_002a5858 -> FUN_00135808): the lights' eye
+## and the target of the stage's sounds are the drawn ones in that frame alone, the logic's eye never.  The hit's mesh and command
+## 6015's; without a shake nothing moves.
+func _mesh_frame(w: BoutViewer, shaken: bool) -> void:
+	for by in ["hit", "command 6015"]:
+		CameraShake.reset(w.bout.m)
+		if shaken:
+			CameraShake.command(w.bout.m, MotionVM.P2, 16, PackedInt32Array([16, 200]))
+		for frame in 2:
+			if frame == 0 and by == "hit":
+				w.sparks.requests.append({kind = "mesh", contact = -1, point = Vector3(0, 1, 0), dir = Vector3.FORWARD})
+			elif frame == 0:
+				w.command_fx.add(FxShapes.SparkMesh.new(func() -> Transform3D: return Transform3D.IDENTITY, Color.WHITE, FxDraw.ADD,
+						EffectObjects.MESH_SIZE, EffectObjects.MESH_SPEED, EffectObjects.MESH_LIFE))
+			w._vm_tick()
+			w._update_camera()
+			w._light_frame()
+			var drawn := w.camera.global_position - w.game_eye()
+			var want := drawn if frame == 0 else Vector3.ZERO
+			var lit := Vector3(w.lights.cam_pos.x, w.lights.cam_pos.y, w.lights.cam_pos.z) - w.game_eye()
+			check((absf(drawn.y) > 0.05) == shaken, "%s, frame %d: the picture %s" % [by, frame, drawn])
+			check(lit.distance_to(want) < 1e-5 and (w.sound_target() - w.cam_target).distance_to(want) < 1e-5,
+					"%s, frame %d%s: the lights' eye %s and the sounds' target %s off the still view, the mesh's blend %s" % [by, frame,
+					", shaken" if shaken else "", lit, w.sound_target() - w.cam_target, want])
+
+
 ## The viewer's bout: a command of P2 lifts the drawn camera on the same tick's camera step, then swings it back past its place.
 func _viewer() -> void:
 	for f in FILES:
@@ -362,6 +439,7 @@ func _viewer() -> void:
 				check(p != null and p.global_position.distance_to(ahead) < 0.001,
 						"a centred sound plays before the shaken camera, where the listener is (%s, %s)" % [p.global_position if p else null, ahead])
 		lifts[shaken] = ys
+		_mesh_frame(w, shaken)
 		BoutHarness.stop_sounds(w)                            # a playback at the quit leaks
 		w.queue_free()
 	BoutViewer.next_bout = null

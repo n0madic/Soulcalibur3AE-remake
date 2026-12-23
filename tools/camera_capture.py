@@ -19,6 +19,9 @@ the reads is marked `ok = false`.  Blocks are stored as hex.
          of it, as --director --vsync;
          --settle --delay 0.006: the director's slots, the cameras and the fighters' blocks are read twice, and `ok` asks that nothing
          changed between: a read while the game works on the frame mixes two steps)
+    python3 -I tools/camera_capture.py eyes --pads tools/pad_scenarios.json:auto_break --out work/captures/eye_mesh1.json
+        (the bout read without a pause: per frame the root's eye as the frame's last tasks find it, against the drawn eye they write; a
+         spark mesh leaves the shaken one in the root, docs/05 3.2 "The shake")
 """
 import argparse
 import json
@@ -49,6 +52,8 @@ G_BLOCKS = {'g3995': (0x399500, 0x3995c0), 'g419d': (0x419d00, 0x419e40), 'g41a6
             'g425b': (0x425b50, 0x425b60), 'g425d': (0x425d80, 0x425dc0), 'g4659': (0x465fd0, 0x4662a0), 'g5239': (0x5239f0, 0x5239f8),
             'g5237': (0x5237b0, 0x5237c0), 'g41b3': (0x41b310, 0x41b318),
             'slots': (SLOTS, SLOTS + 0x400)}
+CONTACT_CODES, MESH_CODE = 0x3bc4, 3                 # fighter: its 19 contact codes; the one whose sparks start a spark mesh
+PHASE_OFF = 0x28                                     # the g419d block's battle phase, then its timer
 STEP_DELAY = 0.003
 GAME_VTABLE, OTHER_BYTES = 0x4b3dc8, 0x140          # A10 GameCamera vtable; the other sub-cameras keep their head only
 SLOT_TABLE, SLOT_STRIDE, SLOT_OBJ, SLOT_REC = 0x1d94, 0x340, 0x30, 0x18   # director slots: object +0x30, its record pointer +0x18
@@ -192,6 +197,62 @@ def shake_hook(pine, build: str, axis: int):
     return hook
 
 
+def poke_hook(pine, scenario):
+    """`capture`'s hook that writes the scenario's `poke` at its fight frame (tools/pad_script.py); None without one."""
+    from pad_script import poke
+    if 'poke' not in scenario:
+        return None
+
+    def hook(rec) -> None:
+        if poke(pine, scenario, *struct.unpack_from('<ii', bytes.fromhex(rec['g419d']), PHASE_OFF)):
+            print('poked at fight frame %d' % scenario['poked'], file=sys.stderr)
+    return hook
+
+
+def eye_rows(reads):
+    """One row per change of the drawn eye (`ctx`, which the frame's last tasks write) out of the reads of `eyes`: the root's eye then,
+    the shake's words, the step, and the sides whose contact codes held `MESH_CODE` in a read since the row before."""
+    rows, last, mesh = [], None, set()
+    for r in reads:
+        mesh |= {side for side in range(2) if MESH_CODE in r[('codes', side)]}
+        if last is not None and r['ctx'] != last:
+            phase, timer = struct.unpack('<ii', r['phase'])
+            rows.append({'phase': phase, 'timer': timer, 'steps': struct.unpack_from('<i', r['state'], 4)[0], 'mesh': sorted(mesh),
+                         **{key: r[key].hex() for key in ('eye', 'ctx', 'root_shake')}})
+            mesh = set()
+        last = r['ctx']
+    return rows
+
+
+def eyes(pine, build, scenario, timeout):
+    """`eye_rows` of a scripted bout, read without a pause (about 100 reads a frame), until the script's last frame."""
+    from pad_script import poke
+    sh = A10_SHIFT[build]
+    b = Batch()
+    b.add('views', VIEWS + sh, 0x80)
+    b.add('ctxp', CTX_PTR + sh, 4)
+    r = b.run(pine)
+    root, ctx = u32(r['views'], 0x10), u32(r['ctxp']) + CTX_OFF
+    b = Batch()
+    b.add('phase', G_BLOCKS['g419d'][0] + sh + PHASE_OFF, 8)
+    b.add('state', VIEWS + sh + 0xc0, 8)                       # fresh, the steps
+    b.add('root_shake', root + 0x300, 0x14)
+    b.add('eye', root + 0x10, 12)
+    for k, f in enumerate(FIGHTERS):
+        b.add(('codes', k), f + sh + CONTACT_CODES, 19)
+    b.add('ctx', ctx + 0x30, 12)
+    reads, end, t0 = [], max(len(t) for t in scenario['tables']), time.time()
+    while time.time() - t0 < timeout:
+        r = b.run(pine)
+        phase, timer = struct.unpack('<ii', r['phase'])
+        poke(pine, scenario, phase, timer)
+        if phase == 2 and timer >= end:
+            break
+        if not reads or r != reads[-1]:
+            reads.append(r)
+    return eye_rows(reads)
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -209,15 +270,35 @@ def main(argv):
     c.add_argument('--pads', metavar='FILE:NAME', help="capture that scenario's scripted bout (tools/pad_script.py), every frame")
     c.add_argument('--start-shakes', type=int, choices=(0, 1, 2), metavar='AXIS',
                    help='write a camera shake (0 across, 1 up, 2 along the view) into the state every %d frames' % SHAKE_EVERY)
+    e = sub.add_parser('eyes', help="the root's eye against the drawn one, once a frame of a scripted bout")
+    e.add_argument('--pads', metavar='FILE:NAME', required=True)
+    e.add_argument('--timeout', type=float, default=600.0)
+    e.add_argument('--build', default='B03', choices=sorted(A10_SHIFT))
+    e.add_argument('--out', required=True)
     a = ap.parse_args(argv[1:])
     pine = Pine()
+    if a.cmd == 'eyes':
+        import motion_capture as M
+        import pad_script as P
+        scenario, = P.load_scenarios(a.pads)
+        try:
+            M.start_scripted(pine, a.build, scenario, a.timeout)
+            rows = eyes(pine, a.build, scenario, a.timeout)
+        finally:
+            P.clear(pine)
+        os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+        with open(a.out, 'w') as f:
+            json.dump(rows, f)
+        print('%d frames, a spark mesh in %d -> %s' % (len(rows), sum(bool(r['mesh']) for r in rows), a.out), file=sys.stderr)
+        return 0
     if a.pads:
         import motion_capture as M
         import pad_script as P
         scenario, = P.load_scenarios(a.pads)
         try:                                             # a load cut short by PINE must not leave its script armed
             M.start_scripted(pine, a.build, scenario, a.timeout)
-            frames = capture(pine, a.build, a.frames, a.timeout, director=True, keep_all=True, vsync=True, delay=a.delay, settle=a.settle)
+            frames = capture(pine, a.build, a.frames, a.timeout, director=True, keep_all=True, vsync=True, delay=a.delay, settle=a.settle,
+                             hook=poke_hook(pine, scenario))
         finally:
             P.clear(pine)
     else:

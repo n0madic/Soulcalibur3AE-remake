@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for camera_capture.py's shake starts (--start-shakes) without an emulator.
+"""Tests for camera_capture.py's shake starts (--start-shakes) and eye rows (eyes) without an emulator.
 
     python3 -I tools/test_camera_capture.py
 """
@@ -34,6 +34,30 @@ class StartShakes(unittest.TestCase):
                 hook({})
         self.assertEqual(w.call_count, 2 * len(C.shake_start(1, 0.1)))
         self.assertEqual(w.call_args[0][:3], ('pine', 0x445220 + 0x90, [1]))
+
+
+class PokeHook(unittest.TestCase):
+    def test_the_hook_pokes_once_at_the_scenarios_fight_frame(self):
+        self.assertIsNone(C.poke_hook('pine', {'name': 'no poke'}))
+        sc = {'name': 'x', 'poke': {'side': 0, 'offset': 0x272f, 'value': 0x40, 'frame': 5}}
+        frame = lambda phase, timer: {'g419d': (bytes(C.PHASE_OFF) + struct.pack('<ii', phase, timer)).hex()}  # noqa: E731
+        poked = []
+        with mock.patch.object(pad_script, 'poke', side_effect=lambda pine, s, phase, timer: poked.append((phase, timer))):
+            C.poke_hook('pine', sc)(frame(2, 7))
+        self.assertEqual(poked, [(2, 7)])                                                      # the bout's phase and its timer
+
+
+class EyeRows(unittest.TestCase):
+    @staticmethod
+    def read(timer, ctx, eye=0.0, codes=(b'', b'')):
+        v = lambda x: struct.pack('<3f', x, 0.0, 0.0)  # noqa: E731
+        return {'phase': struct.pack('<ii', 2, timer), 'state': struct.pack('<ii', 0, 1), 'root_shake': bytes(0x14), 'eye': v(eye),
+                'ctx': v(ctx), ('codes', 0): codes[0].ljust(19, b'\0'), ('codes', 1): codes[1].ljust(19, b'\0')}
+
+    def test_a_row_per_drawn_eye_with_the_meshes_since_the_last(self):
+        rows = C.eye_rows([self.read(1, 1.0), self.read(2, 1.0, 5.0, (b'', b'\0\3')), self.read(2, 2.0, 6.0), self.read(3, 2.0, 7.0),
+                           self.read(3, 3.0, 8.0, (b'\4', b''))])
+        self.assertEqual([(r['timer'], r['mesh'], struct.unpack('<3f', bytes.fromhex(r['eye']))[0]) for r in rows], [(2, [1], 6.0), (3, [], 8.0)])
 
 
 if __name__ == '__main__':

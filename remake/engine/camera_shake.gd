@@ -8,8 +8,9 @@ extends RefCounted
 ## A start (FUN_00227580 / FUN_002275f8 / FUN_00227670, an axis each) only sets the axis' decay and its pending amplitude (3/4 of the
 ## asked one); the next update (`step`, FUN_002276e8, once a frame before the root's blend) takes all three pending ones, so a new
 ## shake ends the other axes', then turns the sign and decays on every second frame of the frame counter.  No random draw.
-## TODO: three effect tasks (B03 FUN_002a5858, the spark mesh's init, FUN_002b1288, FUN_002b1a30) blend the root with the shake again
-## for the view's axes and leave the moved eye in it until the next blend; the port's still eye never moves.
+## Three effect tasks blend the root with the shake once more for the view's axes and leave the moved eye and target in it until the
+## next frame's blend: the spark mesh's init (B03 FUN_002a5858: BoutCameras.shake_blend) and two the arcade never starts (commands
+## 6004 / 6013, FUN_002b1288 / FUN_002b1a30).
 
 const AXES := 3                          # 0 across the view (command 15), 1 up (16, 6022, 6025), 2 along it (17)
 const CURRENT := 0x70                    # one float per axis (the fourth, 1.0, is never read)

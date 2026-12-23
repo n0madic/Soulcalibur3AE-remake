@@ -335,12 +335,31 @@ func throw_sync() -> void:
 
 
 ## FUN_001b3a28: the flags the other fighter set on this one's opponent (MotionVM.set_opp_flag) take effect.
-func opp_flags(f: int) -> void:
-	var o := m.u32(f + MotionVM.F_OPP)
+static func opp_flags(on: MotionVM, f: int) -> void:
+	var mem := on.m
+	var o := mem.u32(f + MotionVM.F_OPP)
 	for i in 0x56:
-		if m.u8(o + 0x24c8 + i) != 0:
-			vm.set_flag(o, i, m.u8(o + 0x251e + i), 0xf)
-			m.w8(o + 0x24c8 + i, 0)
+		if mem.u8(o + 0x24c8 + i) != 0:
+			on.set_flag(o, i, mem.u8(o + 0x251e + i), 0xf)
+			mem.w8(o + 0x24c8 + i, 0)
+
+
+## The head of the feet task FUN_001ddc78 [B03 0x1ddc58] (neither fighter held): the flags each 2ND task set on its opponent
+## take effect in this frame, not in the next one; then an attacking fighter (flag 0x1b) takes the contact frames of its
+## opponent's attack (+0x3b8a .. +0x3b90, -1 without one) into +0x3a40 .. +0x3a46, the words the queries 0x4b .. 0x4f and
+## 0xbba .. 0xbbc of its script read, which a hit writes too [C code; C capture: shake_slams1.json, equal on its 1435 frames
+## under flag 0x1b, no deferred flag pending at the end of any frame].
+static func feet_flags(on: MotionVM, f1: int, f2: int) -> void:
+	var mem := on.m
+	if BattleStats.held(mem, f1, f2):
+		return
+	opp_flags(on, f1)
+	opp_flags(on, f2)
+	for f in [f1, f2]:
+		if mem.u8(f + 0x238b) != 0:
+			var o := mem.u32(f + MotionVM.F_OPP)
+			for k in 4:
+				mem.w16(f + 0x3a40 + 2 * k, mem.u16(o + 0x3b8a + 2 * k))
 
 
 ## FUN_001b5378: a held throw (DAT_005239d8 = the thrower, MotionCmd.throw_hold) starts the victim's motion on channel 1
@@ -472,8 +491,8 @@ const ONE_SIDED_NO_GROUND := 0x18         # FUN_001dd838: this fighter id skips 
 ## The body push part of FUN_001dccb0 for both fighters: masses, push, stage push, then the positions follow their root
 ## slots, the root speeds and the leash, and the ground pass runs.
 func push_and_follow(f1: int, f2: int) -> void:
-	opp_flags(f1)
-	opp_flags(f2)
+	opp_flags(vm, f1)
+	opp_flags(vm, f2)
 	throw_start()
 	m.wf(f1 + OWNER + O_MASS, mass(f1))
 	m.wf(f2 + OWNER + O_MASS, mass(f2))

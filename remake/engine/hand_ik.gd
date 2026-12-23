@@ -1,11 +1,11 @@
 class_name HandIK
 extends RefCounted
-## The fighter's two-bone IK (docs/formats/animation.md 4, A10 FUN_001c5900 with the targets of FUN_001c5f00): when the fighter's
-## weapon model has exactly one bone of kind 1 (fighter +0xbe0 = that count, FUN_001ca468: a weapon held with both hands), the
-## clip's slots 23 / 24 (positions of `te_r` / `te_l` in the frame of `sakotsu_r` / `sakotsu_l`, x the fighter size +0x3c0 =
-## x of `mune2`'s translation / 0.13) become the targets of the chains (end, mid, root) = (`te_r`, `ude_r`, `kata_r`) and
-## (`te_l`, `ude_l`, `kata_l`) with weight 1 (else 0). Matrices are the bones' world (model-space) transforms; bones point
-## along their local +x.
+## The fighter's two-bone IK (docs/formats/animation.md 4, A10 FUN_001c5900 with the targets of FUN_001c5f00): while the motion's
+## IK flag is on (pose object +0xbe0 = fighter +0x1d60, whatever the weapon: FighterPose.hand_ik), the clips' slots 23 / 24
+## (positions of `te_r` / `te_l` in the frame of `sakotsu_r` / `sakotsu_l`, x the fighter size +0x3c0 = x of `mune2`'s translation
+## / 0.13) become the targets of the chains (end, mid, root) = (`te_r`, `ude_r`, `kata_r`) and (`te_l`, `ude_l`, `kata_l`) with
+## weight 1 (else 0); the look's ankles take chains 2 / 3 (FighterPose.LOOK_LEGS). Matrices are the bones' world (model-space)
+## transforms; bones point along their local +x.
 
 const CHAINS := [["te_r", "ude_r", "kata_r", "sakotsu_r"], ["te_l", "ude_l", "kata_l", "sakotsu_l"]]   # DAT_004c3400 entries 0, 1
 const SIZE_REF := 0.12999998            # FUN_001c4a48: +0x3c0 = x of the slot-1 translation / 0.13

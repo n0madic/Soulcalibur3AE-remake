@@ -304,7 +304,11 @@ enters it (FUN_0021d148). Sub-modes (A10 jump table 0x4cf400):
 
 Then the smoothed target moves 0.06 of the way to the point and becomes the camera's target (vtable +0x8c, FUN_00133a58); the
 camera's pitch, yaw and distance move `(goal - value) x rate` (the pitch not upward while the camera's eye is above 3.6 m).
-Within 0.9 m of a fighter FUN_001e1c28 hides it (not ported). The requests come from the attract director FUN_001a7538 [B03
+Last (0x21c868 [B03 0x21c380]) it shows or hides both fighters: one whose body point lies within 0.9 m (x / z) of the root's still
+eye is hidden through FUN_001e1c28 (`+0x2334 / +0x2338 / +0x233c` = 0), else it is shown; in phase 5 the second fighter is hidden
+whatever its place, and a drawn fighter 0x25 (Olcadan) keeps its weapon's word `+0x2338` there [C code; C capture, 2026-12-23:
+`camera_director3.json` / `camera_director4.json`, the words of both fighters on all 1,794 + 3,059 steps, 299 + 472 of them hidden; corrected:
+"not ported"]. Ported: `CameraDirector.show`. The requests come from the attract director FUN_001a7538 [B03
 0x1a7578] (`09` 9.1), keyed on the phase and its frame: phase 1 frame 0 asks 5 (the arena sweep), phase 2 frame 0 -1 (the free
 shots), frame 480 6 (P2's slow turn), 720 -1, 900 7 (P1's), phase 5 frame 0 8 [C code; C capture `camera_director2.json`: the
 word follows that schedule on all 3,494 attract frames of both bouts].
@@ -518,16 +522,21 @@ decays `+0xb0`, fresh `+0xc0`, the steps `+0xc4`, the step last written into the
   weaker on its own axis.  **Not reached**: the wall contact of the world step (FUN_001dccb0 [0x1dcc90], 0.2 / decay 0.9) under battle rule 6, the
   earthquake of ARENAMAN (both console-only) and the sound commands 2008 .. 2012 / 2020 / 2021 through FUN_002806c0.  The wall
   hit's own FUN_002806c0 passes the shake 0 and starts none: every start of `shake_wall1.json`, a bout with a slam, is a script's command
-  [C capture] (motion 0x246a with 16 at 30, 0x2476 with 6022's 40 and 16 at 10).  A slam shakes the picture through the reaction's scripts: of the motions
-  that set value 9 to the slam 0x11, 0x2006 calls 15 at 100, 0x200e 15 at 50 and 0x200f 16 at 40 [C data; L: none of them captured, that bout's
-  slam was 0x2000, which calls none].
+  [C capture] (motion 0x246a with 16 at 30, 0x2476 with 6022's 40 and 16 at 10).  A slam shakes the picture through the reaction's scripts: the
+  slam's motions 0x2006 (back to the wall: 6022 with 98, then 15 at 100), 0x200e (chest to it: 15 at 50) and 0x200f (16 at 40), and a guard
+  driven along a wall calls 17 (0x21c2 / 0x21c1 at 120, 0x21b1 at 90, 0x21c0 at 60 and then 16 at 20 and 30) [C data; C capture, 2026-12-23:
+  `shake_slams1.json`, sets 0, 1 and 3; corrected: "none of them captured"].
 * **What it moves**: the frame's camera function FUN_0012a118 blends the root twice.  FUN_00135808 with the shake (a level move by across and
   along on the view's yaw, up on world y; eye and target together, so the view does not turn) builds the view matrix that is drawn; FUN_00135bd0
   right after it blends again without, and leaves the root's eye `+0x10`, target `+0x20` and the context's `+0x480` still.  So the
   picture shakes, and what reads the eye (the pads' screen sides, the look, the lights, the hit sparks, the victory camera, the sound's place)
   does not [C code + capture].  Every sub-camera and phase of a bout shakes alike; the select never does.
 * Three effect tasks (the spark mesh's init FUN_002a5e10 [0x2a5858], FUN_002b1840 [0x2b1288], FUN_002b1fe8 [0x2b1a30]) call FUN_00135808 for the view's axes and so leave
-  the moved eye in the root until the next blend [C code]; not ported (`TODO:` in `camera_shake.gd`; centimetres, for the rest of one frame).
+  the moved eye and target in the root until the next frame's blend (-9999).  The last two are the commands 6004 / 6013, which no arcade script calls;
+  the mesh comes from a guard broken by Auto-Break (contact code 3), command 6015 and the weapon effect MESH_FIGHTER.  Of the tasks that run in between
+  (500 .. 9999, then the sound engine) the light evaluation reads the eye, the stage's sounds (FUN_0027bea8 [B03]) and the loops' mix (FUN_002793a0 [B03]) the target
+  [C code; C capture, 2026-12-23: `eye_mesh1.json`, 39 frames under a shake: the root's eye is the drawn one in exactly the 4 with a guard break, still in
+  the other 35].  Ported: `BoutCameras.shake_blend` / `root_offset`, called by `EffectObjects.on_mesh` / `FxShapes.on_mesh` [corrected 2026-12-23: "not ported"].
 * The root's `+0x314` sets the sign of the view matrix' word +0xc and with it the instance flag 0x40000000 of what is drawn
   (`formats/stage-geometry.md` 3.2): the shake would kick the bounce records 0xc, of which the DVD has none [C code + data].
 
@@ -535,10 +544,12 @@ Ported: `remake/engine/camera_shake.gd` (`CameraShake`: the state in the bout's 
 `MotionVM.on_effect`, `stop` in `RoundFlow`'s set-up, `step` from `BoutCameras.step`), the drawn view in `CameraBlend.transform`, the
 still eye in `BoutCameras.eye`.  **Checked against the game** [C capture]: `shake_wall1.json` (`tools/motion_capture.py --world --shake`,
 scenario `wall_hit`): all 10 starts of its scripts and every one of 1,118 frames' state equal; `camera_shake1.json` (an attract bout), `camera_shake2.json`
-(`wall_hit`, `tools/camera_capture.py --pads`) and `camera_shake3.json` (shakes along the view, written into the state by `--start-shakes 2`'s words since no
-captured bout called 17): all 175 updates equal bit for bit and, within 0.2 mm, in the 95 samples read without a change, the root's eye still (20 of them taken
+(`wall_hit`, `tools/camera_capture.py --pads`) and `camera_shake3.json` (shakes along the view, written into the state by `--start-shakes 2`'s words): all 175 updates equal bit for bit and, within 0.2 mm, in the 95 samples read without a change, the root's eye still (20 of them taken
 inside the second blend, the root's own eye not yet written) and the context's drawn eye the port's moved one: this frame's in 61, the one
-of the update before in 32 (the context read before its blend), 2 after a skipped frame or on a moving camera not to be told.  `tests/test_camera_shake.gd` (`SC3_SHAKE_CAPTURE`).
+of the update before in 32 (the context read before its blend), 2 after a skipped frame or on a moving camera not to be told.  Since 2026-12-23 the scripts' own shakes along the view and the slams' too:
+`camera_shake4.json` .. `camera_shake6.json` (the scenarios `guard_along`, `slam_front`, `slam_back`) and `camera_shake7.json` / `camera_shake7b.json`
+(`auto_break`), every update equal but for five samples whose shake's start fell between two reads, and `shake_slams1.json` (a motion capture of the slams and the guard): 36 of 36 starts and 3,120 of 3,121 frames' state equal, 19 of them read before the frame's update, the last in the middle
+of it.  `tests/test_camera_shake.gd` (`SC3_SHAKE_CAPTURE`; `SC3_SHAKE_EYES` the guard breaks of `eye_mesh1.json`, `tools/camera_capture.py eyes`).
 
 Ported: `remake/engine/throw_camera.gd` (`ThrowCamera`: the throw slot, the fader, the fade tasks, the MotionCamera; checked on
 synthetic worlds only, `tests/test_throw_camera.gd`), `remake/engine/camera_blend.gd` (`CameraBlend`; the viewer's showcase

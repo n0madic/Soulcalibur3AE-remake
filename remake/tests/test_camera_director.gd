@@ -119,6 +119,23 @@ func _synthetic() -> void:
 	check(absf(t.y - CameraDirector.LOOK_HEIGHT) < 0.01 and absf(t.x) <= 1.0 + 1e-3, "free: the target near a fighter (%s)" % t)
 	var dist := m.f32(cam + 0x60)
 	check(dist >= 4.9 and dist <= 7.1, "free: the distance goal 5 .. 7 (%f)" % dist)
+	# The end of FUN_0021c868: the fighters drawn or hidden by their distance to the root's eye (regression: never hidden)
+	m.alloc(MotionVM.g(MotionVM.G_PHASE), 4)
+	for e: Array in [[2, -1.0, 0.89, 0, 1], [2, -1.0, 0.91, 1, 1], [2, 1.0, -0.5, 1, 0], [5, 9.0, 0.0, 1, 0]]:
+		m.w32(MotionVM.g(MotionVM.G_PHASE), int(e[0]))
+		m.wf(0x100000 + 0x10, float(e[1]))
+		m.wf(0x100000 + 0x18, float(e[2]))
+		d.showcase(o)
+		var words := [m.s32(BoutCamera.P1 + RoundFlow.F_SHOWN), m.s32(BoutCamera.P2 + RoundFlow.F_SHOWN)]
+		check(words == [e[3], e[4]] and m.s32(BoutCamera.P1 + RoundFlow.F_WEAPON_SHOWN) == int(e[3]),
+				"phase %d, the eye at (%.2f, %.2f): drawn %s" % [e[0], e[1], e[2], words])
+	m.w16(BoutCamera.P1 + CameraDirector.F_MOTION, CameraDirector.NO_WEAPON_ID)
+	m.w32(BoutCamera.P1 + RoundFlow.F_WEAPON_SHOWN, 0)
+	d.showcase(o)
+	check(m.s32(BoutCamera.P1 + RoundFlow.F_SHOWN) == 1 and m.s32(BoutCamera.P1 + RoundFlow.F_WEAPON_SHOWN) == 0,
+			"Olcadan in phase 5 keeps his weapon word")
+	m.w16(BoutCamera.P1 + CameraDirector.F_MOTION, 0)
+	m.w32(MotionVM.g(MotionVM.G_PHASE), 2)
 	# A free mode whose frame limit runs out in the frame a request arrives draws a new free mode first (FUN_0021c868 takes the
 	# request, then the expired counter overrides it for that frame); the request is taken on the next frame.
 	m.w32(o + 0x28, 3)
@@ -191,7 +208,7 @@ static func _stepped(a: Dictionary, b: Dictionary, steps: String, step: Callable
 
 func _capture(path: String) -> void:
 	var frames: Array = JSON.parse_string(FileAccess.get_file_as_string(path))
-	var stats := {pairs = 0, ok = 0, random = 0, bad = 0, follow = 0, follow_ok = 0}
+	var stats := {pairs = 0, ok = 0, random = 0, bad = 0, follow = 0, follow_ok = 0, drawn_off = 0, hidden = 0}
 	var orders := {}
 	var modes := {}
 	for i in frames.size() - 1:
@@ -214,8 +231,11 @@ func _capture(path: String) -> void:
 		stats.pairs += 1
 		var hit := ""
 		var best := {}
+		var drawn := []                                 # the step's draw words (FUN_001e1c28): fighter -> [body, weapon]
 		for steps: String in STEPS:
 			var m := _stepped(a, b, steps, func(d: CameraDirector) -> void:
+				d.show = func(f: int, on: bool, weapon := -1) -> void:
+					drawn.append([f, int(on), int(on) if weapon == -1 else weapon])
 				d.showcase(CameraDirector.slot(SHOWCASE_SLOT))
 				d.camera_step(cam))
 			var errs := _errors(m, cam, sb, so, want_cam)
@@ -228,6 +248,13 @@ func _capture(path: String) -> void:
 				best = errs
 		var mode := sb.decode_s32(so + 0x2c)
 		if hit != "":
+			for e: Array in drawn.slice(-2):
+				var words := (b.f[0 if int(e[0]) == BoutCamera.P1 else 1].f2300 as String).hex_decode()
+				stats.hidden += int(int(e[1]) == 0)
+				if words.decode_s32(0x34) != int(e[1]) or words.decode_s32(0x38) != int(e[2]):
+					stats.drawn_off += 1
+					print("  counter %d: the draw words of %x game %d %d, port %d %d" % [int(b.c), e[0], words.decode_s32(0x34),
+							words.decode_s32(0x38), e[1], e[2]])
 			stats.ok += 1
 			orders[hit] = int(orders.get(hit, 0)) + 1
 			modes[mode] = int(modes.get(mode, 0)) + 1
@@ -253,6 +280,8 @@ func _capture(path: String) -> void:
 	print("director capture: %s; orders %s; modes %s" % [stats, orders, modes])
 	check(stats.pairs > 0, "the capture has showcase steps")
 	check(stats.bad == 0, "every showcase step equals the game's (%d of %d off)" % [stats.bad, stats.pairs])
+	check(stats.drawn_off == 0 and stats.hidden > 0, "the fighters' draw words (FUN_001e1c28) as the game's (%d off, %d hidden)"
+			% [stats.drawn_off, stats.hidden])
 	check(stats.follow_ok == stats.follow, "the follow slot (%d of %d)" % [stats.follow_ok, stats.follow])
 
 

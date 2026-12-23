@@ -23,7 +23,6 @@ var mech: WeaponMech = null             # the weapon mechanisms' switch of the t
 
 const CLOCK_DAMAGE := 0x80000            # the attacker's ability bit: the damage rises as the clock runs down (clock_factor)
 const G_MODE_ID := 0x419d1e
-const G_SIDE_INDEX := 0x523a30          # DAT_00523a30[side]: the row of the stance tables 0x4c4ab8 / 0x4c4ae0
 const G_ACTIVE := 0x523a20              # DAT_00523a20[side]: the 2ND task works
 const G_KB := 0x41a664                  # DAT_0041a664: the knockback / juggle rows
 const RECORD := 0x3b50
@@ -756,7 +755,7 @@ func _ratio(f: int) -> void:
 		m.wf(f + 0x3a70, 0.0)
 		return
 	if m.s16(f + 0x25b4) == 0:
-		var row := vm.gs32(G_SIDE_INDEX + 4 * m.s8(f + MotionVM.F_SLOT))
+		var row := vm.gs32(MotionVM.G_LAST_STANCE + 4 * m.s8(f + MotionVM.F_SLOT))
 		match cls:
 			3, 8:
 				r *= STANCE_RATIO[clampi(row, 0, 8)]

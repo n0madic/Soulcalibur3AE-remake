@@ -154,7 +154,7 @@ func stage_sounds() -> void:
 	for q in [host.stage_fx.sounds, host.stage_anim.sounds]:
 		if sound:
 			for e in q:
-				play_sound(sound.positional(int(e[0]), e[1], host.game_eye(), host.cam_target), e[1])
+				play_sound(sound.positional(int(e[0]), e[1], host.game_eye(), host.sound_target()), e[1])
 		q.clear()
 
 
@@ -196,10 +196,10 @@ func loop_mix(tasks := true) -> void:
 		stage_sound.step(1.0 / 59.94, eye, host.stage_anim.world, motion)
 	for e in stage_sound.sounds:
 		if sound:
-			play_sound(sound.positional(int(e[0]), e[1], eye, host.cam_target), e[1])
+			play_sound(sound.positional(int(e[0]), e[1], eye, host.sound_target()), e[1])
 	stage_sound.sounds.clear()
 	for vp in loop_players:
-		var m := stage_sound.mix(int(vp[0]), eye, host.cam_target, motion)
+		var m := stage_sound.mix(int(vp[0]), eye, host.sound_target(), motion)
 		var pl: AudioStreamPlayer3D = vp[1]
 		pl.global_position = motion * (stage_sound.slots[int(vp[0])] as Vector3)
 		var g := stage_sound.buses.gain(int(vp[2])) if stage_sound.buses else 1.0

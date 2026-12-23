@@ -40,6 +40,7 @@ var start_slot := 0                    # the intro track's / great camera's / sh
 var showcase_phase := 0                # the phase whose frame 0 last started the showcase (1 or 2)
 var drives := false                    # `apply` put a game camera's view on the viewer's camera
 var still_eye := Vector3.ZERO          # ... from this eye, the shake apart
+var reblended := false                 # an effect blended the root with the shake after the frame's own blend (shake_blend)
 var demo_slot := 0                   # the demonstration's camera track's slot object (director mode 0x11), 0 before phase 0x14's frame 0
 
 
@@ -51,6 +52,7 @@ func _init(h: BoutViewer) -> void:
 ## camera sets (KH11 chunk 2), the showcase, or an a4 track slot.  Once the bout's rigs have joined it.
 func setup() -> void:
 	start_cam = 0
+	reblended = false
 	var m := bout.m
 	var h := host                                        # (a lambda on a member would hold this object: a cycle through throw_cam)
 	var inverse := func() -> Transform3D: return h.stage_anim.scene_inverse() if h.stage_anim else Transform3D.IDENTITY
@@ -61,6 +63,7 @@ func setup() -> void:
 		ThrowCamera.setup_bout(m, DIRECTOR_AT, BOUT_CAM_AT)
 		throw_cam = ThrowCamera.new(CameraDirector.new(m, bout.vm.rng))
 		throw_cam.xfade = bout.round.xfade               # FUN_00225388's cut
+		throw_cam.d.show = bout.round.show                # the showcase's
 		throw_cam.scene_inverse = inverse
 		throw_cam.ground = func(x: float, z: float) -> float: return h.floors.floor_at(x, z, ThrowCamera.GROUND_MODE)[0]
 		var sets := Marshalls.base64_to_raw(str(host.rigs[0].kh11.get("cameras", "")))
@@ -71,6 +74,7 @@ func setup() -> void:
 		CameraBlend.blend(m, DIRECTOR_AT)
 	elif showcase_request >= -1:
 		director = CameraDirector.setup(m, DIRECTOR_AT, showcase_request, bout.vm.rng)
+		director[0].show = bout.round.show
 	elif intro_path != "":
 		var raw := FileAccess.get_file_as_bytes(intro_path)
 		if raw.size() > 0x48:
@@ -88,9 +92,10 @@ func setup() -> void:
 ## after it), else the throw camera; the a4 track slot, the showcase.
 func step() -> void:
 	var m := bout.m
+	reblended = false
 	if _runs():                                           # one shake update a frame, before the root's blend
 		CameraShake.step(m, m.u32(BoutCamera.g(ThrowCamera.FRAME_COUNT)))
-	if bout_cam:                                          # the GameCamera after the fighters' tasks [L: task order]
+	if bout_cam:                                          # the GameCamera after the fighters' tasks (task priority 400, docs/05 3.2)
 		bout_cam.update()
 		if not _load_camera() and not _replay_camera() and not _ring_camera() and not _victory_camera() and not _ending_camera() \
 				and not _demo_camera() and not _start_camera():
@@ -130,6 +135,18 @@ func eye(camera: Camera3D) -> Vector3:
 ## The blended view's target (the root's +0x20: FUN_00135d60 for the stage sounds' mix).
 func target() -> Vector3:
 	return Vector3(bout.m.f32(DIRECTOR_AT + 0x20), bout.m.f32(DIRECTOR_AT + 0x24), bout.m.f32(DIRECTOR_AT + 0x28))
+
+
+## A spark mesh's init (FUN_002a5858, in the effects' tasks after the cameras') blends the root with the shake for the view's axes
+## (FUN_00135808): its eye and target are the drawn ones until the next frame's first blend, and what runs in between reads them
+## (`root_offset`: the lights, the target of the stage's sounds and loops).  docs/05 3.2 "The shake".
+func shake_blend() -> void:
+	reblended = _runs()
+
+
+## What the root's eye and target are off the still ones (`eye`, `target`) for the tasks after the effects.
+func root_offset() -> Vector3:
+	return CameraBlend.shake_offset(bout.m, DIRECTOR_AT) if reblended and drives else Vector3.ZERO
 
 
 ## The command 47 among P1's effect commands of this tick arms the throw camera.

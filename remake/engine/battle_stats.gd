@@ -217,13 +217,13 @@ static func stun_recovery(m: EeMem, f: int) -> void:
 	m.w32(f + MOVE_BITS, m.u32(f + MOVE_BITS) | MOVE_STUN_RECOVERY)
 
 
-static func _held(m: EeMem, p1: int, p2: int) -> bool:
+static func held(m: EeMem, p1: int, p2: int) -> bool:
 	return m.u8(p1 + 0x22c4) != 0 or m.u8(p2 + 0x22c4) != 0
 
 
 ## FUN_001ddba8 at the frame's start: the damage kinds and move bits of both clear (FUN_002fc0d0).
 static func frame_start(vm: MotionVM, p1: int, p2: int) -> void:
-	if _held(vm.m, p1, p2):
+	if held(vm.m, p1, p2):
 		return
 	for f in [p1, p2]:
 		vm.m.w32(f + MOVE_BITS, 0)
@@ -236,7 +236,7 @@ static func frame_start(vm: MotionVM, p1: int, p2: int) -> void:
 static func feet_events(vm: MotionVM, p1: int, p2: int) -> void:
 	var m := vm.m
 	var phase := vm.gs32(MotionVM.G_PHASE)
-	if _held(m, p1, p2) or phase == 0x14 or phase == 0x15:
+	if held(m, p1, p2) or phase == 0x14 or phase == 0x15:
 		return
 	for f in [p1, p2]:
 		if m.u8(f + 0x23c4) == 0 and m.u8(f + 0x2470) == 1 and m.u32(f + MOVE_BITS) & MOVE_THROW_ESCAPE != 0:
@@ -259,7 +259,7 @@ static func _clean_hit(m: EeMem, f: int) -> bool:
 ## (FUN_002fb6d0), and at phase 3's first frame the round's win, loss or draw.
 static func frame_end(vm: MotionVM, p1: int, p2: int) -> void:
 	var phase := vm.gs32(MotionVM.G_PHASE)
-	if _held(vm.m, p1, p2) or phase < 1 or phase > 3:
+	if held(vm.m, p1, p2) or phase < 1 or phase > 3:
 		return
 	for f in [p1, p2]:
 		damage_stats(vm, f)

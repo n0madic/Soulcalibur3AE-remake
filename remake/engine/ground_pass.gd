@@ -53,7 +53,7 @@ func ground(f: int) -> void:
 	var air := air2390 | air2382 | air2385
 	if st > 0x10 and st < 0x13:
 		air |= 1
-	if vm.gs32(0x41a7f4) == 0:
+	if not BattleRules.any(vm):
 		m.wf(f + 0x4198, 0.0)
 	else:
 		vm.log_unknown("ground pass: the slope descent +0x4198 (DAT_0041a7f4)")

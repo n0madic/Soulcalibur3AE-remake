@@ -168,7 +168,7 @@ rollback netcode and replays for free.
   phase) drive a free-running bout: every position within 1 cm for 98 / 205 / 74 frames and every motion id for 248 / 202 / 693
   (sets 15 / 5 / 10; the check fails below these; now 97 / 205 / 82 and 569 / 202 / 693, see Phase 3 below) after the fixes this
   check found (the body point and followed point of the
-  world step, the attack end's pending attack, the look weight per side, the hand IK's weight +0xc30, the frame counters, the
+  world step, the attack end's pending attack, the look weight per side, the hand IK's switch (then read as the weight +0xc30; it is the motion's IK flag +0x1d60, `formats/animation.md` 4), the frame counters, the
   weapons' translation x the fighter size +0x3c0, the guard's knockback kept (`09` 6), the body list +0x200 mapped in the
   check's loaded state; the shorter runs first broke on rounds mixed by the check itself).
   The weapons [C capture]: a weapon slot is the clip's translation in its parent's frame x pose object `+0x3c0` (the fighter size,
@@ -294,6 +294,11 @@ during the fight phase. `motion_capture.py --pads` captures the scenarios of `to
   first differs at 159 / 249 / 167 / 176): set 15's worst position over the run is 0.14 m (was 2.15 m).
 * The new capture (`09` 9.3): scenarios can place the fighters (`place`, `tools/pad_script.py`), so `motion_pads3.json` holds a wall
   contact and slam, an edge with a ring-out (round result 3) and a ground bounce.
+* **Whole bouts equal** (2026-12-23, `09` 9.3): four scripted bouts at a wall (`shake_slams1.json`: slams, guards, combos) run free from the fight's first
+  frame to their ends without a difference in positions, motions, lives and hits (2,544 frames, 23 hits). On the way seven faults were found and
+  fixed: the backturned flags' pause word, the pose object's size word, the legs under the look, the hand IK's gate and targets, the
+  flags' snapshot, the damage ratio's stance row, the feet task's flags and contact frames. The older captures' floors above were measured
+  before them; those files are no longer at hand, so the floors were left as they were.
 * Not covered, by nature: guard impact 0xc / 0x12 (another fighter's stance), forced recover and the battle-rule-only types (`09` 1).
   Set 15's position floor fell 98 -> 97 with the layer yaw store, which is the 1 cm threshold, not a regression [C bisect,
   2026-11-02]: of the stage D changes only that store moves it (each other one off leaves 253, all off gives 254), the event is the
@@ -615,7 +620,7 @@ nothing is missing there; the eagles of 0021 (layout 1) are captured since `--la
 ## 7. Open research items that block or affect the plan (priority order)
 
 1. ~~Hit types, stun/recovery frames, hit-reaction table~~ **closed** (`09-hit-resolution-and-stun.md`; remaining: friendly names of a few hit types, `record+0x50/+0x52`).
-2. ~~The ~100 command opcodes of the executor and the query ids~~ **closed** (`formats/motion-commands.md`, `data/mscript_commands.csv`, `data/mscript_queries.csv`); the effect commands 5000 .. 6027 the packs call are decoded and ported too (`engine/command_fx.gd`, `engine/fighter_fx.gd`, `formats/motion-commands.md` 5); the camera shakes of 15 .. 17 and 6022 / 6025 too (2026-12-23, `engine/camera_shake.gd`, equal to captures bit for bit, `05` 3.2 "The shake") and the naming of the 86 status flags (`data/mscript_flags.csv`).
+2. ~~The ~100 command opcodes of the executor and the query ids~~ **closed** (`formats/motion-commands.md`, `data/mscript_commands.csv`, `data/mscript_queries.csv`); the effect commands 5000 .. 6027 the packs call are decoded and ported too (`engine/command_fx.gd`, `engine/fighter_fx.gd`, `formats/motion-commands.md` 5); the camera shakes of 15 .. 17 and 6022 / 6025 too (2026-12-23, `engine/camera_shake.gd`, equal to captures bit for bit on all three axes, the slams' scripts and the spark mesh's eye included, `05` 3.2 "The shake") and the naming of the 86 status flags (`data/mscript_flags.csv`).
 3. ~~KH11 chunk 0 table semantics and the camera-set item format~~ **closed** (`07` 5, `09` 2, `formats/root-a5.md` 4.2; a few camera key fields open).
 4. ~~Default animation slots for channels absent from a clip~~ **closed** (`formats/animation.md` 9).
 5. Kanji part of the Japanese 16-bit glyph code (`idx = code>>3`; kana done, kanji order follows Unicode - `tools/ee_glyphs.py`); the Korean a2 text codes - localisation. (The A10 build supports only ja/en.)

@@ -586,10 +586,23 @@ func battle_start(continuing := -1) -> void:
 ## -1 taking `on` (the a3 command 4008's third argument: 0xa0's side 1 keeps its weapon drawn when its body goes; the select's
 ## case is SelectPreview).
 func show(f: int, on: bool, weapon := -1) -> void:
-	m.w32(f + F_SHOWN, int(on))
-	m.w32(f + F_WEAPON_SHOWN, int(on) if weapon == -1 else weapon)
-	m.w32(f + F_SHOWN_3, int(on))
+	draw_words(m, f, on, weapon)
 	vm.glare_switch[f] = WeaponGlare.immediate_on(vm, f)     # and its GlareMan switch, at once
+
+
+## FUN_001e1c20's three words alone (a camera director without a round behind it).
+static func draw_words(mem: EeMem, f: int, on: bool, weapon := -1) -> void:
+	mem.w32(f + F_SHOWN, int(on))
+	mem.w32(f + F_WEAPON_SHOWN, int(on) if weapon == -1 else weapon)
+	mem.w32(f + F_SHOWN_3, int(on))
+
+
+## The fighter's model tasks' (FUN_001e1878, priorities 550 .. 601, every frame after the cameras) third draw word in a battle
+## scene: 1 while the model is there and the memory profile is 0, 1 or 5 on (not a battle's load), whatever FUN_001e1c20 left.
+## The shadow pass reads it (which channel's colour, ShadowVolumes.colour).  Regression: the port kept FUN_001e1c20's 0 on a
+## hidden fighter (the loser of the victory scene, one at the K.O. replay's camera), and the other's shadow took a wrong tone.
+static func model_word(mem: EeMem, f: int, profile: int) -> void:
+	mem.w32(f + F_SHOWN_3, int(mem.s32(f + BattleLoad.F_LOADED) != 0 and (profile < 2 or profile >= 5)))
 
 
 ## FUN_001e6058 / FUN_001e60b8 [A10 FUN_001e6540 / FUN_001e65a0]: FUN_001e38a0 (the frame counters +0x4384 / +0x4388 and the

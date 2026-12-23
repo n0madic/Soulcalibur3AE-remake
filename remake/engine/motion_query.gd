@@ -190,7 +190,7 @@ static func query(vm: MotionVM, f: int, argc: int, a: PackedInt32Array) -> int:
 		0x42:
 			return _arc(_s(a, 1), _s(a, 2), m.f32(f + 0x3b38))
 		0x43:
-			return int(_s(a, 1) == vm.gs32(0x419d7c))
+			return int(_s(a, 1) == vm.gs16(LANGUAGE))
 		0x44:
 			return int(m.u16(f + 0x43a8) == _s(a, 1))
 		0x45:

@@ -22,6 +22,10 @@ func _initialize() -> void:
 	_input_flag_test()
 	_loaded_clock_test()
 	_throw_flags_test()
+	_record_flags_test()
+	_side_flags_test()
+	_last_stance_test()
+	_feet_flags_test()
 	_ivy_bank_test()
 	for p in ["fighter_0008.glb", "motions_0608.glb", "fighter_0014.glb", "motions_0610.glb", "motions_0000.glb"]:
 		if not ResourceLoader.exists(ASSETS + p):
@@ -45,11 +49,14 @@ func _run() -> void:
 	_ko_input_test()
 	_guard_test()
 	_weapon_bone_test()
+	_look_legs_test()
+	_hand_ik_test()
 	_record_test()
 	_player_pads_test()
 	_voice_test()
 	_gravity_test()
 	_landing_test()
+	_slam_kind_test()
 	_own_pack_test()
 	_loadout_test()
 	_donor_pack_test()
@@ -985,25 +992,184 @@ func _weapon_bone_test() -> void:
 	sk.force_update_all_bone_transforms()
 	var now := sk.get_bone_global_pose(hand).affine_inverse() * sk.get_bone_global_pose(sword)
 	check(now.origin.distance_to(rel.origin) < 1e-4, "the sword stays in the turned hand (%s vs %s)" % [now.origin, rel.origin])
-	# regression (the feet 1 .. 9 cm off while the look turned koshi): the look turns koshi but leaves the legs where the layers
-	# put them, and hands its turn of koshi to LegIK (koshi_turn)
+	_free(t)
+
+
+## Regression (a free run of shake_slams1.json drifted a few mm a second: the port kept the whole legs under the look): the look
+## turns koshi, the legs hang on it, and the evaluator's own chains 2 / 3 pull each ankle back to where the layers put it: the
+## hips and knees move, the ankles and the feet under them stay (FighterPose.LOOK_LEGS, FUN_001c5f00).
+func _look_legs_test() -> void:
+	var mitsu := ["fighter_0008.glb", "motions_0608.glb"]
+	var t := _bout(mitsu, mitsu, 3.0)
+	for k in 5:
+		_tick(t, 0, 0)
+	var r := t[1] as FighterRig
+	var sk := r.skeleton
 	var pe := r.pose_eval
 	pe.apply(r.fm.layers())
-	sk.force_update_all_bone_transforms()
-	var koshi := sk.find_bone("koshi")
-	var thigh := sk.find_bone("momo_r")
-	var k0 := sk.get_bone_global_pose(koshi)
-	var t0 := sk.get_bone_global_pose(thigh)
+	var at := func(slot: int) -> Transform3D: return pe.bone_pose_global(pe.bone_of_slot[slot])
+	var was := {}
+	for s in range(14, 23):
+		was[s] = at.call(s)
 	pe.look_state = {c12 = 0, c14 = 0, c18 = 0.0, c1c = 0.0, c20 = 0.0}
 	pe.look(r.node.global_position + r.node.global_basis.x * 3.0 + Vector3(0, 1.5, 0), true, 1.0, 1.0, 1.0)
-	sk.force_update_all_bone_transforms()
-	var k1 := sk.get_bone_global_pose(koshi)
-	var t1 := sk.get_bone_global_pose(thigh)
-	check(Quaternion(k0.basis.orthonormalized()).angle_to(Quaternion(k1.basis.orthonormalized())) > 0.01, "the look turns koshi")
-	check(t1.origin.distance_to(t0.origin) < 1e-4 and Quaternion(t0.basis.orthonormalized()).angle_to(Quaternion(t1.basis.orthonormalized())) < 1e-4,
-			"the legs keep their pose under the look")
-	check(absf(pe.koshi_turn) > 1e-4, "the look's turn of koshi for LegIK (%f)" % pe.koshi_turn)
+	var turn := Quaternion((was[14] as Transform3D).basis.orthonormalized()).angle_to(Quaternion((at.call(14) as Transform3D).basis.orthonormalized()))
+	check(turn > 0.01, "the look turns koshi (%f)" % turn)
+	for ids: Array in FighterPose.LOOK_LEGS:
+		var moved: Array = ids.map(func(s: int) -> float: return (at.call(s) as Transform3D).origin.distance_to((was[s] as Transform3D).origin))
+		check(moved[0] < 1e-3, "the ankle %d goes back where the layers put it (%f m off)" % [ids[0], moved[0]])
+		check(moved[1] > 1e-3 and moved[2] > 1e-3, "the knee and the hip %s turn with koshi (%s)" % [ids.slice(1), moved.slice(1)])
 	_free(t)
+
+
+## Regression (the port ran the hand IK by the weapon's count of kind-1 bones, on the shown clip's targets): it runs for any
+## weapon while the motion's IK flag is on (fighter +0x1d60, FighterPose.ik_walk) and brings the hands to the layers' blended
+## targets x the size in the frames of the sakotsu bones as the look left them (FighterPose.hand_ik, FUN_001c5f00's end).
+func _hand_ik_test() -> void:
+	var mitsu := ["fighter_0008.glb", "motions_0608.glb"]
+	var t := _bout(mitsu, mitsu, 3.0)
+	for k in 5:
+		_tick(t, 0, 0)
+	var r := t[1] as FighterRig
+	var pe := r.pose_eval
+	var origin := func(slot: int) -> Vector3: return pe.bone_pose_global(pe.bone_of_slot[slot]).origin
+	pe.ik_walk = false
+	pe.apply(r.fm.layers())
+	var open := [origin.call(9), origin.call(13)]
+	pe.hand_ik()
+	check(origin.call(9) == open[0] and origin.call(13) == open[1], "without the IK flag the hands stay")
+	pe.ik_walk = true
+	var layers: Array = r.fm.layers()
+	pe.apply(layers)
+	var first: Dictionary = pe._ik_targets(layers[0], pe.animation(layers[0].bank, layers[0].clip))
+	check(pe._hand_targets.size() == 2 and pe._hand_targets[0] == first[7] and pe._hand_targets[1] == first[0xb],
+			"the first layer's targets as they are")
+	pe._hand_targets.assign([first[7] * 0.9, first[0xb] * 0.9])
+	pe.look_state = {c12 = 0, c14 = 0, c18 = 0.0, c1c = 0.0, c20 = 0.0}
+	pe.look(r.node.global_position + r.node.global_basis.x * 3.0 + Vector3(0, 1.5, 0), true, 1.0, 1.0, 1.0)
+	pe.hand_ik()
+	for k in 2:
+		var clavicle := pe.bone_pose_global(pe.bone_of_slot[[6, 10][k]])
+		var d: float = (clavicle * (pe._hand_targets[k] * pe.size)).distance_to(origin.call([9, 13][k]))
+		check(d < 1e-3, "the hand %d on its target after the look (%f m off)" % [k, d])
+	# an upper layer moves a target by the weight of the hand's slot, where its mask and its clip have the slot
+	var up := {mask = 1 << 8, weights = PackedFloat32Array()}
+	up.weights.resize(31)
+	up.weights[8] = 0.25
+	up.weights[12] = 0.5
+	pe._hand_targets.assign([Vector3.ZERO, Vector3.ZERO])
+	pe._mix_hand_targets(up, {7: Vector3(1, 2, 4), 0xb: Vector3(8, 8, 8)}, (1 << 9) | (1 << 13), false)
+	check(pe._hand_targets[0] == Vector3(0.25, 0.5, 1.0) and pe._hand_targets[1] == Vector3.ZERO,
+			"an upper layer blends the target of a hand its mask holds only (%s)" % [pe._hand_targets])
+	pe._mix_hand_targets(up, {7: Vector3(1, 2, 4), 0xb: Vector3(8, 8, 8)}, 1 << 13, false)
+	check(pe._hand_targets[0] == Vector3(0.25, 0.5, 1.0), "and not one its clip does not store")
+	_free(t)
+
+
+## Two fighters without files, for the checks of the engine's words (needs no assets).
+func _bare_bout() -> Bout:
+	var b := Bout.new()
+	b.add({}, Vector3.ZERO, 0.0)
+	b.add({}, Vector3(0, 0, 2), 0.5)
+	return b
+
+
+## Regression (the port put the flags back that a motion found on): the game's snapshot keeps flag 0x3f alone, so the motion's end
+## takes every touched flag off (MotionVM.apply_record_flags, FUN_001b3b68 / FUN_001b3c50), and the ground pass's test of the
+## snapshot's bit 4 never holds.
+func _record_flags_test() -> void:
+	var b := _bare_bout()
+	var m := b.m
+	var p1 := MotionVM.P1
+	var c := MotionVM.ch(p1, 0)
+	m.w16(c + 2, 0x100)
+	for last in [0, 1]:
+		for i in 0x40:
+			m.w8(p1 + MotionVM.F_FLAGS + i, 0)
+		for i in [4, 0x15, 0x16]:
+			m.w8(p1 + MotionVM.F_FLAGS + i, 1)
+		m.w8(p1 + MotionVM.F_FLAGS + 0x3f, last)
+		m.w64(c + 0x3f0, (1 << 0x15) | (1 << 0x30))         # sets 0x15 (already on) and 0x30
+		m.w64(c + 0x3f8, 1 << 0x16)                         # clears 0x16
+		b.vm.apply_record_flags(p1, c)
+		check(m.u64(c + MotionVM.CH_SNAPSHOT) == (-(1 << 31) if last else 0), "the snapshot keeps flag 0x3f alone (%x)" % m.u64(c + MotionVM.CH_SNAPSHOT))
+		var on := func(i: int) -> int: return m.u8(p1 + MotionVM.F_FLAGS + i)
+		check([on.call(4), on.call(0x15), on.call(0x16), on.call(0x30)] == [1, 1, 0, 1], "the masks set and clear their flags")
+		b.vm.restore_record_flags(p1, c)
+		check([on.call(4), on.call(0x15), on.call(0x16), on.call(0x30)] == [1, 0, 0, last],
+				"the motion's end puts back flag 0x3f's bits, not what each flag was (%s)" % [[on.call(4), on.call(0x15), on.call(0x16), on.call(0x30)]])
+	b.dispose()
+
+
+## Regression: the pause word is a halfword, and the port read the memory profile beside it too (1 in a running bout), so the
+## backturned flags 0xa / 0x2f never moved (MotionVM.side_flags, FUN_001e3930).
+func _side_flags_test() -> void:
+	var b := _bare_bout()
+	var m := b.m
+	var p1 := MotionVM.P1
+	m.w16(MotionVM.g(MotionVM.G_MODE), 1)
+	for turned in [true, false]:
+		m.wf(p1 + 0x43a0, 0.0)
+		m.wf(p1 + 0x3b34, 0.4 if turned else 0.1)
+		m.wf(p1 + 0x3b38, 0.4 if turned else 0.1)
+		b.vm.side_flags(p1)
+		check(m.u8(p1 + 0x237a) == int(turned) and m.u8(p1 + 0x239f) == int(turned), "backturned %s in a running bout" % turned)
+	m.w16(MotionVM.g(RoundFlow.G_PAUSED), 1)
+	m.wf(p1 + 0x3b34, 0.4)
+	b.vm.side_flags(p1)
+	check(m.u8(p1 + 0x237a) == 0, "a pause keeps the flags")
+	b.dispose()
+
+
+## Regression: nothing wrote DAT_00523a30, so a hit on a stunned or airborne fighter lacked its stance's share of the damage
+## (MotionVM.last_stance, the 1ST task; HitReact._ratio).
+func _last_stance_test() -> void:
+	var b := _bare_bout()
+	var m := b.m
+	var at := MotionVM.g(MotionVM.G_LAST_STANCE)
+	for s in 2:
+		var f: int = [MotionVM.P1, MotionVM.P2][s]
+		for v in [6, 0]:
+			m.w16(f + 0x2588, v)
+			b.vm.last_stance(f)
+			check(m.s32(at + 4 * s) == 6, "P%d's last stance after value 0xa = %d: %d" % [s + 1, v, m.s32(at + 4 * s)])
+		var ratio := func(cls: int, row: int) -> float:
+			m.w32(at + 4 * s, row)
+			m.w32(f + 0x3a68, cls)
+			m.w16(f + 0x25b4, 0)
+			m.wf(f + 0x3a8c, 1.0)
+			HitReact.new(b.vm)._ratio(f)
+			return m.f32(f + 0x3a70)
+		for k in [[3, 5, 1.03], [4, 5, 1.05], [3, 6, 1.24], [4, 6, 1.26], [4, 8, 1.2], [8, 8, 1.2]]:
+			var got: float = ratio.call(k[0], k[1]) / ratio.call(k[0], 0)
+			check(absf(got - k[2]) < 1e-5, "P%d class %d after stance %d: x %f (%f)" % [s + 1, k[0], k[1], got, k[2]])
+	b.dispose()
+
+
+## Regression: a flag set on the opponent took effect a frame late, and an attacker's scripts never read the frames of the
+## other's attack (WorldStep.feet_flags, the head of the feet task FUN_001ddc78).
+func _feet_flags_test() -> void:
+	var b := _bare_bout()
+	var m := b.m
+	var p1 := MotionVM.P1
+	var p2 := MotionVM.P2
+	for held in [true, false]:
+		m.w8(p2 + 0x22c4, int(held))
+		m.w8(p2 + MotionVM.F_FLAGS + 0x2e, 0)
+		b.vm.set_opp_flag(p1, 0x2e, 1)
+		m.w8(p1 + 0x238b, 1)                                # P1 attacks, P2 does not
+		m.w8(p2 + 0x238b, 0)
+		for k in 4:
+			m.w16(p1 + 0x3a40 + 2 * k, 0x77)
+			m.w16(p2 + 0x3a40 + 2 * k, 0x77)
+			m.w16(p2 + 0x3b8a + 2 * k, 10 + k)
+			m.w16(p1 + 0x3b8a + 2 * k, 20 + k)
+		WorldStep.feet_flags(b.vm, p1, p2)
+		var words := func(f: int) -> Array: return range(4).map(func(k: int) -> int: return m.u16(f + 0x3a40 + 2 * k))
+		check(m.u8(p2 + MotionVM.F_FLAGS + 0x2e) == int(not held), "the flag on the opponent %s in the same frame" % ("waits" if held else "is on"))
+		check(words.call(p1) == ([0x77, 0x77, 0x77, 0x77] if held else [10, 11, 12, 13]), "the attacker has the other's contact frames (%s)" % [words.call(p1)])
+		check(words.call(p2) == [0x77, 0x77, 0x77, 0x77], "the other keeps its words")
+	b.dispose()
 
 
 ## A pad record (PadRecord, the bout's only outside input) written and read back drives the same bout: P2 from the file's second
@@ -1132,6 +1298,39 @@ func _landing_test() -> void:
 	_free(t)
 
 
+## Regression: the pose object's size word (+0x3c0, fighter +0x1540) was never written in a live bout, so every probe point off its
+## slot (StagePush.point, ids 0x20 .. 0x2c on that scale) fell onto the slot, the body's forward was zero and each wall slam gave
+## the kind 2: the reactions of a fighter thrown chest first (0x200e, 0x200f) never played.
+func _slam_kind_test() -> void:
+	var t := _bout(["fighter_0008.glb", "motions_0608.glb"], ["fighter_0014.glb", "motions_0610.glb"], 3.0)
+	var bout: Bout = t[0]
+	bout.stage_table = BoutHarness.stage_table("stage_0102.glb")
+	var m := bout.m
+	for k in 20:
+		_tick(t, 0, 0)
+	var push: StagePush = bout.world.stage
+	for s in 2:
+		var f: int = [MotionVM.P1, MotionVM.P2][s]
+		var size: float = (t[1 + s] as FighterRig).pose_eval.size
+		check(size > 0.5 and is_equal_approx(m.f32(f + FighterPose.F_SIZE), size), "P%d's size word %f (its model's %f)" % [s + 1,
+				m.f32(f + FighterPose.F_SIZE), size])
+		push.forward(f)
+		var chest := m.v3(StagePush.g(StagePush.FORWARD) + 0x10 * s)
+		var yaw := m.f32(f + 0x43d4) * TAU
+		var facing := Vector3(sin(yaw), 0.0, cos(yaw))
+		check(absf(chest.length() - 1.0) < 1e-4 and chest.dot(facing) > 0.2, "P%d's forward %s along its facing %s" % [s + 1, chest, facing])
+		for kind in [2, 3]:
+			m.wf(f + 0x43d4, yaw / TAU)
+			m.put_v3(StagePush.g(StagePush.WALL) + 0x10 * s, facing if kind == 2 else -facing)   # the normal, into the arena
+			var got := push.slam(f)
+			var after := m.f32(f + 0x43d4) * TAU
+			check(got == kind and m.s32(StagePush.g(StagePush.SLAM_KIND) + 4 * s) == kind, "P%d slammed %s first: kind %d (%d)" % [
+					s + 1, "back" if kind == 2 else "chest", kind, got])
+			check(Vector3(sin(after), 0.0, cos(after)).dot(facing) > 0.999, "and it keeps that side to the wall")
+		m.wf(f + 0x43d4, yaw / TAU)
+	_free(t)
+
+
 ## Ivy's own move 0x101 plays a clip of bank 4 (IVY COMMON MOTION, motions_0003.glb): its player has the clip's frames and the
 ## pose its animation (regression: the empty slot 4 gave the clip 0 frames, a window of none, and the pose had no clips of that bank).
 func _ivy_moves_test() -> void:
@@ -1227,7 +1426,7 @@ func _chain_test(files: Array, chain_a: Array, chain_b := []) -> Array:
 	var r0 := sk.get_bone_global_pose(root).origin
 	pe.look_state = {c12 = 0, c14 = 0, c18 = 0.0, c1c = 0.0, c20 = 0.0}
 	pe.look(r.node.global_position + r.node.global_basis.x * 3.0 + Vector3(0, 1.5, 0), true, 1.0, 1.0, 1.0)
-	r.hand_ik(r.clip_name(), r.clip_time())
+	pe.hand_ik()
 	pe.place_weapons()
 	check(sk.get_bone_global_pose(root).origin.distance_to(r0) > 0.01, "the look moves %s" % chain_a[0])
 	for i in pairs.size():

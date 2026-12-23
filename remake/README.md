@@ -684,7 +684,7 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   charge levels 1 .. 6 (`FighterFx.aura_step`, levels 1 .. 4 equal to a captured training charge, `SC3_AURA_CAPTURE`; the charge's levels and timing equal the game, `tests/test_soul_charge.gd`) (FighterFx: no
   kind 18, no 1029 camera ramp, no depth scale in the sprites' sort key (their GS depth runs, `GsDepth`), flashes (the trails' hit colours are unreachable in the game),
   sounds, screen effects or weapon-point bone sets). The camera shakes of 15 .. 17 and 6022 / 6025 run (`engine/camera_shake.gd`: the drawn view alone
-  moves, the eye the game's logic reads stays, `BoutCameras.eye`; the pad rumble that goes with them is empty in the arcade). The hit sparks run (`engine/hit_sparks.gd`: the contact
+  moves, the eye the game's logic reads stays, `BoutCameras.eye`, but for the rest of a frame that breaks a guard, whose spark mesh leaves the moved one in the root, `BoutCameras.shake_blend`; the pad rumble that goes with them is empty in the arcade). The hit sparks run (`engine/hit_sparks.gd`: the contact
   codes' bursts with their disc / annulus emitters, the floor bounce on the stage table, HIT COLOR, the strike sounds, the attacker's trail
   stop) and light the fighters through the effect lights (`engine/effect_lights.gd` on the stage light list: the sparks' lights, 1011 ..
   1015's one-a-side lights at their set's point, the light dimming of 1007 .. 1009 / 1019 and the guard codes' dim flash, 1019's kill

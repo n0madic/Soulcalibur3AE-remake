@@ -25,12 +25,13 @@ var rigs := {}                              # pack slot -> {pose: FighterPose, p
 var stats := {}                             # slot -> [frames, position misses, rotation misses, worst position, worst rotation]
 var errs := {}                              # slot -> [rotation errors] (distribution)
 var looks := {}                             # fighter -> its FighterPose.look_state (carried over consecutive frames)
-const LOOK_STATE := 0x1d90                  # pose object +0xc10 .. +0xc23: the look's counters and eased angles (FighterPose.look_state)
+const LOOK_STATE := BoutHarness.LOOK_STATE
 var hip_samples := {}
 var hips := {}                              # "set:fighter" -> hip scale +0x3c4 (not captured: game root height / clip root height)
 var image := PackedByteArray()              # SC3_B03_IMAGE: the fighter-info structs (weight kg at +4: the look's rate)
 const IMAGE_BASE := 0x100000
 const STAND_WEIGHT := 65.0
+const ARM_SLOTS := [8, 9, 12, 13]           # elbows and hands (slot 7, the shoulder, is among SLOTS)
 const LEG_SLOTS := [15, 16, 17, 18, 19, 20, 21, 22]    # LegIK.LEGS: hip, knee, ankle, toe right (15..18), left (19..22)
 const LEG_STATE := [[0x1db0, 0x1f30], [0x1ffc, 0x200c], [0x4540, 0x4640]]   # + the toes' / ankles' smoothed pitch (pose +0xe7c ..)
 const LEG_PARENT := {15: 14, 16: 15, 17: 16, 18: 17, 19: 14, 20: 19, 21: 20, 22: 21}
@@ -136,7 +137,7 @@ func _initialize() -> void:
 	print("pose capture: %d fighter frames, hip scales %s" % [steps, hips])
 	if legs_on:
 		print("  leg check: %d blend frames whose captured blend source is not the frame before's array" % blend_sources)
-	for s in range(SLOTS) + range(100, 100 + SLOTS):
+	for s in range(SLOTS) + ARM_SLOTS + range(100, 100 + SLOTS):
 		if stats.has(s):
 			var st: Array = stats[s]
 			print("  slot %d%s: position misses %d / %d (worst %.4f m), rotation misses %d (worst %.4f)" % [s % 100, " (pose blend)" if s >= 100 else "", st[1], st[0], st[3],
@@ -196,8 +197,13 @@ func _initialize() -> void:
 	for sl in [2, 3, 4, 5]:
 		check(_median(errs.get(sl, [])) < 0.003, "slot %d rotation median %.4f" % [sl, _median(errs.get(sl, []))])
 	check(_median(errs.get(1000, [])) < 1e-4, "placement position")
+	# the hand IK on the frames whose motion asks for it (FighterPose.hand_ik) against shake_slams1.json (2026-12-23): elbows and
+	# hands equal on 790 of the 791 unblended frames; the hands' places do not hang on the costume's arm lengths
+	for sl in [9, 13]:
+		check(not errs.has(1000 + sl) or _median(errs[1000 + sl]) < 1e-3, "hand slot %d under the IK: position median %.4f m" % [sl, _median(errs.get(1000 + sl, []))])
 	# LegIK (FUN_001de258 + FUN_001c76a8's leg part) against motion_world3 (2026-10-19): on the frames at y 0 every leg slot
-	# 15 .. 22 median 0 (rotation and position), p90 <= 0.055 (the frames whose pose before the IK differs already)
+	# 15 .. 22 median 0 (rotation and position), p90 <= 0.055 (the frames whose pose before the IK differs already); with the
+	# look's own ankles (FighterPose.LOOK_LEGS, 2026-12-23) p90 0 on shake_slams1.json too
 	if legs_on and OS.get_environment("SC3_POSE_LEGS") != "raw":
 		for sl in LEG_SLOTS:
 			check(_median(errs.get(300 + sl, [])) < 0.002, "leg slot %d rotation median %.4f" % [sl, _median(errs.get(300 + sl, []))])
@@ -205,6 +211,9 @@ func _initialize() -> void:
 	for r in rigs.values():
 		if r.has("scene"):
 			(r.scene as Node).free()
+	for p: Array in _packs.values():
+		if p[0]:
+			(p[0] as Node).free()
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
 
@@ -393,8 +402,7 @@ func _check_frame(rig: Dictionary, f: int, a: EeMem, b: EeMem, counter: int, k: 
 		_check_weapons(rig, f, a, b, cur, mask, b.s16(f + MotionVM.F_RES_ID), who, k)   # the fighter, also under a forced id
 		pose.apply(layers(b, f))
 	if _captured(LOOK_STATE, 0x14):              # the game's state after the frame before: one step of the look, whatever the gaps
-		looks[who] = {c12 = a.s16(f + LOOK_STATE + 2), c14 = a.s16(f + LOOK_STATE + 4), c18 = a.f32(f + LOOK_STATE + 8),
-				c1c = a.f32(f + LOOK_STATE + 0xc), c20 = a.f32(f + LOOK_STATE + 0x10)}
+		looks[who] = BoutHarness.look_state(a, f)
 	elif not looks.has(who):
 		looks[who] = {c12 = 0, c14 = 0, c18 = 0.0, c1c = 0.0, c20 = 0.0}
 	pose.look_state = looks[who]
@@ -411,7 +419,10 @@ func _check_frame(rig: Dictionary, f: int, a: EeMem, b: EeMem, counter: int, k: 
 			look_errs.append(maxf(absf(float(st.c1c) - b.f32(f + LOOK_STATE + 0xc)), absf(float(st.c20) - b.f32(f + LOOK_STATE + 0x10))))
 			if int(st.c12) != b.s16(f + LOOK_STATE + 2) or int(st.c14) != b.s16(f + LOOK_STATE + 4):
 				look_counts += 1
-	for s in SLOTS:
+	pose.hand_ik()
+	for s: int in range(SLOTS) + ARM_SLOTS:
+		if s in ARM_SLOTS and not pose.ik_walk:       # the arms the hand IK holds
+			continue
 		var mine := _world(rig, s)
 		if (mask >> s) & 1:
 			var w := b.f32(f + BLEND_W + 4 * s)

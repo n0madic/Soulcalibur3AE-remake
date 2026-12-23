@@ -411,6 +411,7 @@ func _show_drawn(node: Node3D, f: int) -> void:
 	var model := bout.m.s32(f + BattleLoad.F_LOADED) != 0
 	FighterRig.show_drawn(node, model and bout.m.s32(f + RoundFlow.F_SHOWN) != 0,
 			model and bout.m.s32(f + RoundFlow.F_WEAPON_SHOWN) != 0)
+	RoundFlow.model_word(bout.m, f, bout.vm.gs16(BattleLoad.G_PROFILE))
 
 
 ## The bout `s` (BoutSetup.resolve) on the viewer's members: its files and its flow's fields; the kind of bout where `s` sets
@@ -783,6 +784,7 @@ func _setup_vm() -> void:
 	else:
 		effect_objects = EffectObjects.new()
 	effect_objects.rng = bout.vm.rng                    # the game's one libc state
+	effect_objects.on_mesh = cameras.shake_blend
 	if command_fx:
 		command_fx.clear_all()
 	else:
@@ -790,6 +792,7 @@ func _setup_vm() -> void:
 		warp_view = FrameWarpView.new(command_fx.warp)
 		add_child(warp_view)
 	command_fx.rng = bout.vm.rng
+	command_fx.on_mesh = cameras.shake_blend
 	command_fx.ground = _ground
 	sparks.eye = game_eye
 	sparks.on_trail_hit = func(o: int, slot: int) -> void:
@@ -1006,8 +1009,6 @@ func _vm_tick() -> void:
 		for r in rigs:
 			r.apply_world_slots(bout.world)
 	_flush_helpers()
-	for r in rigs:                                        # FUN_001e1c20's draw flags (the battle start, the replay's camera
-		_show_drawn(r.node, r.fm.f)                       # distance, a3 command 4008)
 	p2_point = rigs[1 - side].fm.position()
 	if not frozen:                                        # the weapon scales and the mechanisms' helper list
 		for r in rigs:
@@ -1026,7 +1027,9 @@ func _vm_tick() -> void:
 		battle_text_view.show_frame(bout.round.text)
 	_foot_events()
 	_forward_effects()
-	cameras.step()                                        # the GameCamera after the fighters' tasks [L: task order], the director
+	cameras.step()                                        # the GameCamera after the fighters' tasks (docs/05 3.2), the director
+	for r in rigs:                                        # the model tasks after them: FUN_001e1c20's draw flags (the battle
+		_show_drawn(r.node, r.fm.f)                       # start, the replay's camera distance, the showcase's, a3 command 4008)
 	for s in rigs.size():
 		var fx: FighterFx = fxs[s]
 		if fx == null or fx_off:
@@ -1086,7 +1089,8 @@ func _replay_event(e: Array) -> void:
 ## The hit sparks' frame: the shared group's sprites step and draw (on the effect set of a2/0000), and the dispatcher's requests
 ## of the frame: its sounds play at the contact point (FUN_0027b4b0 at the defender), its lights (FUN_00204860, no owner: the
 ## shared group 2) and the guard codes' dim flash (FUN_00204500 on the defender's side) go to EffectLights, its shock waves and
-## spark meshes to EffectObjects, which then step and draw [L: created, first updated and drawn in the frame of the hit].
+## spark meshes to EffectObjects, which then step and draw (created, first updated and drawn in the frame of the hit: the effect
+## manager's task, priority 500, runs after the fighters' and the cameras').
 func _spark_step() -> void:
 	if sparks == null:
 		return
@@ -1654,7 +1658,7 @@ func _light_frame(present := true) -> void:
 	var cam := camera.global_transform
 	var fwd := -cam.basis.z
 	lights.view = engine_view(cam)
-	var eye := game_eye()                                 # FUN_00145378 reads the render context +0x480
+	var eye := game_eye() + cameras.root_offset()         # FUN_00145378 reads the render context +0x480, after the effects
 	lights.cam_pos = Vector4(eye.x, eye.y, eye.z, 1)
 	lights.cam_yaw = 0.75 - atan2(fwd.z, fwd.x) / TAU     # render context +0x5d4 [C capture]
 	lights.cam_pitch = asin(clampf(-fwd.y, -1.0, 1.0)) / TAU  # +0x5d0 [C capture]
@@ -1717,7 +1721,7 @@ func _shadow_frame(present := true) -> void:
 		var f := rigs[s].fm.f
 		shown[s] = m.s32(f + RoundFlow.F_SHOWN_3) != 0
 		if m.s32(f + BattleLoad.F_LOADED) == 0:           # no model, no volumes (the demonstration's absent P2; regression: its
-			continue                                      # shadow lay on the stage), its shadow word as it is [L: the colour]
+			continue                                      # shadow lay on the stage), its shadow word 0 [C code]
 		var built := [m.s16(f + MotionVM.F_ID), m.s16(f + MotionVM.F_RES_ID), m.u8(f + F_VARIANT)]
 		if built != shadow_built[s]:
 			shadow_built[s] = built
@@ -2121,6 +2125,11 @@ func _update_root() -> void:
 ## The view's eye as the game's logic reads it (BoutCameras.eye); without a camera the origin.
 func game_eye() -> Vector3:
 	return cameras.eye(camera) if camera else Vector3.ZERO
+
+
+## The view's target as the stage's tasks and the loops' mix read it, after the effects (BoutCameras.root_offset).
+func sound_target() -> Vector3:
+	return cam_target + cameras.root_offset()
 
 
 func _update_camera() -> void:

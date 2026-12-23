@@ -53,6 +53,8 @@ class SparkMesh extends FxTask:
 
 	func start(host: CommandFx) -> void:
 		sparks = EffectObjects.mesh_sparks(host.rng, (bone.call() as Transform3D).origin, Vector3.ZERO, colour, size, speed, life)
+		if host.on_mesh.is_valid():
+			host.on_mesh.call()
 
 	func step(host: CommandFx, dt: float) -> void:
 		for s in sparks:

@@ -401,14 +401,13 @@ hysteresis at +-1/3 turn (`+0xc18`); yaw and tilt are scaled by `+0xc0c` (blend 
 weight, max `+0xc08` = 1/24 x 65 / weight, the weight in kg from the fighter-info struct, `04-content-tables.md` 2.3, FUN_001d6918).
 The yaw Y spreads over `mune1` 0.167 Y and `mune2` 0.167 Y (each kept within 20 degrees of its parent, measured for `mune1` against
 `koshi` turned half a turn about z; the excess moves on), `kubi` 0.4 Y (32 degrees) and `atama` 0.266 Y (48 degrees), as turns about the
-bones' own x axes (the head about z, FUN_00101178 / FUN_001013e8 = Rx / Rz); `koshi` takes `mune1`'s turn back. The legs do **not** follow
-`koshi`'s turn in the matrix array the world step reads: the plant FUN_001de258 takes its targets from the ankles as the layers
-left them, and the body push's foot and knee spheres see them so; the leg part of FUN_001c76a8 then turns each leg chain with
-`koshi` (hip, knee, ankle) and solves the ankle back to the target [C capture, 2026-10-30: `motion_world4.json`, 511 frames with
-the look's yaw over 0.03: the final ankle = the clip's leg on `koshi` before the turn (0.0 mm; 3.6 cm median off the leg on the
-turned `koshi`), the knee's plane = the turned leg's (0.000 degrees), the hip's offset in `koshi`'s frame as with the look off].
-The remake keeps the legs' pose in `FighterPose.look`, passes the turn (`koshi_turn`, pose object +0x10 x 14 + 0xc, a port
-convention) and `LegIK.solve` turns the chains with it before solving. A negative tilt T bends
+bones' own x axes (the head about z, FUN_00101178 / FUN_001013e8 = Rx / Rz); `koshi` takes `mune1`'s turn back. The legs hang on `koshi`
+and turn with it, but not their ankles: the evaluator FUN_001c5f00 keeps the ankles' places (slots 17 / 21, DAT_00426a80 / 0x426a90) as the layers
+left them and, when the look returns 1, solves the chains 2 / 3 back onto them (FUN_001c5900, weight 1, flip: the feet keep their rotation under the shins),
+all before the world step. So the matrix array the plant, the body push and the stage push read holds turned hips and knees and unturned
+ankles [C code; C capture, 2026-12-23: `shake_slams1.json`, the knees of the stage push's points, and every leg slot 15 .. 22 after the leg pass
+equal (p90 0) on 4,710 frames; corrected: the earlier text left the whole legs unturned in the array and had the leg pass FUN_001c76a8 turn them, which gives the same
+final pose, `motion_world4.json`, but knees up to centimetres off in the pushes]. Port: `FighterPose.look` (`LOOK_LEGS`). A negative tilt T bends
 `mune1` / `mune2` by -T / 4 about z; `kubi` takes -0.6 T, `atama` -0.4 T about y (both halved when T < 0). The eyes' target (value 8,
 `+0x44c0`, eased by 0.3) drives the look of the eye bones (`engine/face_pose.gd`, `model.md` 5.7).
 
@@ -554,12 +553,12 @@ The type table of the engine (EE `0x4c30b8`, indexed by slot; `SLOT_TYPES` in th
 Slots 23/24 do not occupy a channel record (the evaluator steps back one record), slot 25 writes the translation and slot 26 the rotation of the
 same record, so the pairs 25/26 .. 41/42 fill the records of bones 21..29 [C, FUN_001c39c8]. The two vectors of slots 23/24 are scaled by the fighter
 size (+0x3c0 = x of `mune2`'s translation / 0.13, FUN_001c4a48), transformed by the clavicle matrices (FUN_001c5f00) and become the targets of the
-two-bone arm IK (FUN_001c5900, chains at fighter +0xc30) when the fighter's word +0xbe0 is 1 [C code]; the chains' weight is
-`+0xc30`, which the 2ND task's tail copies from status value 0x2b every frame, so the IK runs only while the script sets that
-value (2026-10-30: the remake ran it whenever a clip had targets, and the free-running bout's hands stood up to 0.49 m off the
-game's; with the weight they match within 1 mm). +0xbe0 is the number of kind-1 bones of
-the weapon model (FUN_001ca468 counts the bone records with byte +0x3f = 1): 1 on 176 of the 322 character files (one weapon held with both
-hands: Xianghua 0074 ...), 2 for Mitsurugi (katana and scabbard), so Mitsurugi never runs it. The chain table DAT_004c3400 (8 x {end, mid, root,
+two-bone arm IK (FUN_001c5900, chains 0 / 1 of the **pose object**, its +0xc30) while the pose object's word +0xbe0, i.e. fighter
+`+0x1d60`, is 1: the motion's own IK flag, the same that turns the weapons' walks through the hands (2.2), whatever the weapon. The targets are blended over the layers like a slot
+(each hand's by the weight of its slot 9 / 13 where the layer's mask and clip have it) and taken through the `sakotsu` matrices as the look left them [C code; C capture, 2026-12-23:
+`shake_slams1.json`, elbows and hands equal on 790 of the 791 unblended frames with the flag; corrected: the gate was given as the weapon model's count of kind-1 bones
+(FUN_001ca468; 1 on 176 of the 322 character files), then as the fighter's own `+0xc30`, status value 0x2b: both mixed up the pose object's offsets with the fighter's, and
+"Mitsurugi never runs it" was wrong]. The chain table DAT_004c3400 (8 x {end, mid, root,
 flip} matrix slots = bone + 2) holds the arms `te_r ude_r kata_r` / `te_l ude_l kata_l` and the legs `ashi momo hiza` (flip 1, their weights stay
 0 here); lengths `+4` = |bind translation of the end bone| (forearm), `+8` = |of the mid bone| (upper arm), recomputed at every model load. With
 weight 1 (else 0) FUN_001c5900 per chain: T = lerp(hand, target, w); the bend plane's normal is the elbow's z axis (negated when flip); frame
@@ -568,8 +567,8 @@ F = (D/|D|, |z x D|, D x n) at the shoulder, D = T - shoulder, clamped to the re
 elbow's (v, n x v, n) at the elbow with v toward T, the hand moves to `(l_end, 0, 0) x elbow` keeping its world rotation (flip: its rotation
 under the elbow) [C code]. The targets match the forward-kinematics hands within 5 cm (0008 / 0608 clip 0: slot 23 = (0.093, 0.267, 0.426) m
 against (0.074, 0.268, 0.427) m in the `sakotsu_r` frame; fighter 0074 with the pack 0631, 34 clips: at most 4.6 cm; 0631 is Lizardman's pack, the pairing of that date was off by one after Hwang, `root-a5.md` 1). Port: the motions glb carries the targets
-per clip (`extras.sc3_ik`), the fighter glb the size and the count (`extras.sc3_ik`), and the viewer runs `engine/hand_ik.gd` after each clip
-step, before the springs (`--ik=off` turns it off; `remake/tests/test_hand_ik.gd`, the real check with `SC3_IK_FIGHTER` / `SC3_IK_MOTIONS`).
+per clip (`extras.sc3_ik`), the fighter glb the size and the count (`extras.sc3_ik`), and `FighterPose.hand_ik` runs `engine/hand_ik.gd` after the look
+(the clip browser, which has no motion flag, on fighters with one kind-1 bone, `FighterRig.hand_ik` [port convention]), before the springs (`--ik=off` turns it off; `remake/tests/test_hand_ik.gd`, the real check with `SC3_IK_FIGHTER` / `SC3_IK_MOTIONS`).
 
 Evidence for `slot = bone + 2`: the one-short hinge slots (8, 12, 16, 20) are exactly four apart like the elbows/knees (bones 6, 10, 14, 18) of the skeleton
 (`model.md` 5.1); the total `S` formula matches the header for 100 % of the clips; the resulting pose is a human figure. The extra (3, 0x16) pairs

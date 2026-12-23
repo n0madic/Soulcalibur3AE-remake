@@ -223,8 +223,8 @@ Other per-fighter inits: `FUN_00231700(f)` (`FUN_0022d5a0`, `FUN_00236f90` /
 `FUN_00237088` on the history, `FUN_00242800`), `FUN_002317c0(side)` (`FUN_0022d6d0` + `FUN_00242800` on `DAT_0041ad10[side]`),
 `FUN_00231828(side)` (the mood seeding `FUN_0022d8a8` + `FUN_00242800`).
 
-**Where it runs in the frame.** The bout's feet task `FUN_001ddc58` (priority 0x15e, after the world step) calls, in order: the
-statistics `FUN_002fbe50`, the feet `FUN_001bcec8` / `FUN_00281778`, then - only when `DAT_00419838` is 0, the count `+0x28` is above 2
+**Where it runs in the frame.** The bout's feet task `FUN_001ddc58` (priority 0x15e, after the world step) calls, in order: both fighters' deferred
+opponent flags and an attacker's copy of the other's contact frames (`06` 12.1 "The feet task"), the statistics `FUN_002fbe50`, the feet `FUN_001bcec8` / `FUN_00281778`, then - only when `DAT_00419838` is 0, the count `+0x28` is above 2
 and `sc3_fighter_ready(f, 1)` holds for both fighters - `FUN_001a4210` when the mode is 0x14 (dead in the arcade), then, unless
 `DAT_00419702` is 2, `FUN_00237a00(f)` for each fighter whose `+0x238e` (status flag 0x1e) is set, then the life bars `FUN_002dfca0`.
 `FUN_00237a00` -> the dispatcher `FUN_00237a48(0x452740 + side x 0xd0, f)` (table of 3.3). The dispatcher keeps the last control type
@@ -1639,7 +1639,14 @@ the end script (query 84), +0x2c started this step, +0x30 speed (+0x34 target, +
 +0x4c recursion depth, +0x4e reference channel and +0x52 next motion (+0x54 / +0x56 / +0x58 alternatives under flags 0x39 / 0x22 / a strong hit, +0x5c blend, +0x60 delay: natives
 5..8), +0x64..+0x70 the pending block (CALL_SCRIPT_TIMED, native 22), +0x74..+0x7c its latch, +0x84 the scripted reaction (command 43 on the opponent), +0x88 / +0x8c its two clip
 players, +0x90.. a 32-entry history, +0x19c the event queue, +0x3e0..+0x3f8 the record's flag masks (+0x20 set / +0x28 clear of the record, applied at the start and restored at the
-end, FUN_001b3b68 / FUN_001b3c50: the open item of 5.2), +0x404 the frame-skip fraction.
+end, FUN_001b3b68 / FUN_001b3c50), +0x404 the frame-skip fraction.
+
+**The flags' snapshot** [C machine code, B03 0x1b3c0c / 0x1b3c1c; C capture, 2026-12-23]: FUN_001b3b68 [B03 0x1b3ba8] is meant to keep all 64 status flags in the
+channel's +0x3e0, but its loop stores each flag's `(s32)(flag << (i & 31))` over the last one instead of or-ing it in, so only flag 0x3f's is left: 0, or bits
+31 .. 63 (`shake_slams1.json`: 0 on 12,491 of 12,616 channels, 0xffffffff80000000 on the other 125). FUN_001b3c50 [B03 0x1b3c90] at the motion's end so takes every flag
+of the record's masks (+0x3e8 = set | clear, and what FUN_001b3aa0 added) **off**, whatever it was before, but for those of bits 31 .. 63 while flag 0x3f was on; and the ground
+pass's test of the snapshot's bit 4 (FUN_001de698: a second x 0.7 of the inertia) never holds. Port: `MotionVM.apply_record_flags`, `SNAPSHOT_FLAG`
+[corrected 2026-12-23: the port kept all 64].
 
 A motion start replaces the clips of the channel's two clip players (fighter + 0x820 + 0xb0 p, p = 2 ch + 0 / 1; player 4 = an extra layer): +0x02 clip id (bank nibble << 12 | index),
 +0x0a ended, +0x0c root mode, +0x0e weight profile, +0x10 weight (+0x18 frames, +0x1c step: command 2), +0x14 record flag 0x80, +0x16 channel, +0x20 frame, +0x24 clip frames,
@@ -1663,7 +1670,7 @@ the blend left Godot with a zero basis, and the bones below the root were blende
 
 ### 6.6 The fighter's frame **[C code]**
 
-`sc3_fighter_task_1st` (0x1d72b0) per fighter: the value snapshot, the side / bearing flags (FUN_001e3930, FUN_0037bcb8), the reset of the hit counters (without flag 0xe or with flag 0xf: throw count `+0x3a60`, hit class `+0x3a68` and its maximum `+0x3a6c` = 1, combo `+0x3a5c` and hit count `+0x3a58` = 0; otherwise without flag 0x14 only `+0x3a60`; B03 0x1d7288, `MotionVM.hit_counters` [C code and capture, 2026-11-01]), flag 0x1e (the fighter takes input, below), the pad (a human or
+`sc3_fighter_task_1st` (0x1d72b0) per fighter: the weight share and the last value 0xa that was not 0 (DAT_00523a30[side], B03 0x1d7288: the damage ratio's row, `06` 8.0.9), the value snapshot, the side / bearing flags (FUN_001e3930 [B03 0x1e3448]: flags 0xa / 0x2f = the opponent more than a quarter turn off the facing / the relative bearing, left alone while the pause DAT_00419d00 is on; that word is a **halfword**, and the memory profile beside it is 1 in every running bout [C machine code]; FUN_0037bcb8), the reset of the hit counters (without flag 0xe or with flag 0xf: throw count `+0x3a60`, hit class `+0x3a68` and its maximum `+0x3a6c` = 1, combo `+0x3a5c` and hit count `+0x3a58` = 0; otherwise without flag 0x14 only `+0x3a60`; B03 0x1d7288, `MotionVM.hit_counters` [C code and capture, 2026-11-01]), flag 0x1e (the fighter takes input, below), the pad (a human or
 inactive pad cleared; FUN_0037b748: the input matches unknown, the command budgets +1; an active fighter decodes its raw pad, `sc3_fighter_read_pad` 0x1d8080: NIBBLE_DIR /
 TURN_DIR / DIR16 tables 0x4c4a38..0x4c4a58, 2 turn steps or 6 when backturned; and pushes the history, 0x1d84d0), the floor cache cleared, in P1's task the fighters' relation for
 both (FUN_001d92c0: tracked point, distance +0x3b30, bearing +0x3b34, tracking turn FUN_001e3b40 at most 1/6 turn a frame), the flag deltas, channel 0 then channel 1 steps, the stun
