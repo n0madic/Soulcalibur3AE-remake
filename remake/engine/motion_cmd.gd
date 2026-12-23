@@ -213,12 +213,14 @@ static func exec(vm: MotionVM, f: int, argc: int, a: PackedInt32Array) -> int:
 			m.wf(f + 0x4424, m.f32(f + 0x4424) - r.y)
 		56:
 			anchor(vm, f)
-		57:
-			var sc := 1.0 if argc == 1 else EeMem.f(EeMem.half(a[1]) / 100.0)
-			var d := Vector3(m.f32(f + 0x44a0), m.f32(f + 0x44a4), m.f32(f + 0x44a8))
-			var k := 0.0 if d.length() == 0.0 else 0.02 / d.length()
-			m.wf(f + 0x4470, d.x * sc * k)
-			m.wf(f + 0x4478, d.z * sc * k)
+		57:                                         # INERTIA_FROM_DISPLACEMENT: 2 cm a frame x scale along the move over the
+			var sc := 1.0 if argc == 1 else StageAnim.chop(EeMem.half(a[1]) / 100.0)     # floor, whose length FUN_001030f8
+			var x := m.f32(f + 0x44a0)                                                   # takes on x and z alone
+			var z := m.f32(f + 0x44a8)
+			var l := WorldStep.flat(x, z)
+			var k := 0.0 if l == 0.0 else StageAnim.chop(EeMem.f(0.02) / l)
+			m.wf(f + 0x4470, StageAnim.chop(StageAnim.chop(x * sc) * k))
+			m.wf(f + 0x4478, StageAnim.chop(StageAnim.chop(z * sc) * k))
 		58:
 			pass
 		59:

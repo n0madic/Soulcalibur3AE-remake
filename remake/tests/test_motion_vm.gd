@@ -58,6 +58,7 @@ func _init() -> void:
 	_weapon_weight_unit()
 	_director_unit()
 	_throw_count_unit()
+	_displacement_unit()
 	_attack_start_unit()
 	_hit_counters_unit()
 	_tira_mood_unit()
@@ -1382,6 +1383,23 @@ func _director_unit() -> void:
 	check(vm.m.s32(MotionVM.g(CameraDirector.REQUEST)) == 8 and not d.bands, "a player's bout: no request, no bands")
 
 
+## INERTIA_FROM_DISPLACEMENT (command 57): the inertia is 2 cm a frame x scale along the last frames' move over the floor
+## (+0x44a0), whatever its height.  Regression: divided by the move's length in space, a fall over the edge lost its speed (0.3 mm
+## for the 6 mm of stats_pads1.json, set 1 frame 702, whose words these are).
+func _displacement_unit() -> void:
+	var vm := _vm()
+	var f := MotionVM.P2
+	vm.m.w32(f + MotionVM.F_CUR, MotionVM.ch(f, 0))
+	for w in [[0.0073, -0.14452, 0.01326, 0.002894, 0.005256], [0.0, -0.15, 0.0, 0.0, 0.0]]:
+		for k in 3:
+			vm.m.wf(f + 0x44a0 + 4 * k, w[k])
+		vm.m.wf(f + 0x4474, -0.1625)
+		MotionCmd.exec(vm, f, 2, PackedInt32Array([57, 0x4f80]))      # 30 / 100
+		check(absf(vm.m.f32(f + 0x4470) - w[3]) < 2e-6 and absf(vm.m.f32(f + 0x4478) - w[4]) < 2e-6
+				and is_equal_approx(vm.m.f32(f + 0x4474), -0.1625),
+				"command 57 on the move %s: inertia (%f, %f)" % [w.slice(0, 3), vm.m.f32(f + 0x4470), vm.m.f32(f + 0x4478)])
+
+
 ## The throw statistics of THROW_HIT (command 43, FUN_001a3568) and the commit transition 2 under a throw (FUN_001b31c0, the
 ## bearing gains the throw clip's base turn of pose layer 2).
 func _throw_count_unit() -> void:
@@ -2328,6 +2346,7 @@ func _capture() -> void:
 		_human_pads(vm.m, nxt.m)
 		anchor_before = [vm.m.u32(MotionVM.P1 + 0x20a4), vm.m.u32(MotionVM.P2 + 0x20a4)]
 		vm.trace = int(fb.counter) == trace_at and (trace_set < 0 or int(fb.set) == trace_set)
+		step_round = 0 if int(fb.set) != cur_set else step_round + int(int(fb.counter) < step_counter)
 		cur_set = int(fb.set)
 		step_counter = int(fb.counter)
 		for a in SCENE_WORDS:                        # the scene's update at the tick's head: the phase machine's round words
@@ -2592,13 +2611,14 @@ var world_blended := 0                     # world steps under the pose blend: t
 var world_skipped := 0                     # steps the game ran no world step in (not clean)
 var no_world_step := false                 # this step is one of them
 var step_counter := 0
+var step_round := 0                       # the set's stretch: the restarts of its frame counter so far
 var hit_ev := {game = 0, game_clean = 0, equal = 0, equal_clean = 0, port_only = 0, no_world = 0}
 ## The game's hit events the one-step check finds equal in the port (2026-10-31): capture file -> count.  The attract demo's
 ## life rules of frame 1357 are AttractDirector's; what is missing are two contacts of motion_world4 (23:643, 23:1120: pairs 2 cm
 ## short of touching, the capture check's band, docs/09 9.1) and, in motion_world2, the port's own early contact (5:320).  motion_pads1 holds the scripted bouts of tools/pad_scenarios.json
 ## (docs/09 9.2); motion_pads3 its wall and ring-out bouts (`place`, stage D).
 const HIT_FLOORS := {"motion_world2.json": 68, "motion_world4.json": 152, "motion_pads1.json": 67, "motion_pads3.json": 23,
-		"shake_slams1.json": 23}
+		"shake_slams1.json": 23, "stats_pads1.json": 49, "stats_slams1.json": 26, "stats_just1.json": 5}
 var hits_shown := 0
 var hits_verbose := OS.get_environment("SC3_HITS_VERBOSE").to_int()   # list this many differing hit events
 
@@ -2648,7 +2668,7 @@ func _world(vm: MotionVM, nxt: MotionVM, tables: Array, stage: StagePush) -> voi
 	var ws := WorldStep.new(vm)
 	var fs := [MotionVM.P1, MotionVM.P2]
 	ws.stage = stage
-	var posed: Array = posed_arrays.get("%d:%d" % [cur_set, step_counter], [])
+	var posed: Array = posed_arrays.get([cur_set, step_round, step_counter], [])
 	var floors: StagePush = ws.stage if ws.stage != null else StagePush.new(vm)
 	ws.ground = GroundPass.new(vm, floors) if posed.is_empty() else SettledGround.new(vm, floors, nxt)
 	ws.ground.blend = false                      # the captured arrays already carry the game's blend (regression: blended twice)
@@ -3064,6 +3084,7 @@ static func _take_view(vm: MotionVM, fr: Dictionary) -> void:
 	var b := _unz(fr.view)
 	var row := func(i: int) -> Vector3: return Vector3(b.decode_float(16 * i), b.decode_float(16 * i + 4), b.decode_float(16 * i + 8))
 	vm.view = Transform3D(Basis(row.call(0), row.call(1), row.call(2)), row.call(3))
+	vm.camera_eye = vm.view.affine_inverse().origin      # the look's (value 7 / 8 = 2, the match-end window); a shake apart
 
 
 ## The generators' states from the captured globals (remake/engine/game_rng.gd: taus88 0x3db690, MRG 0x3db6a0, MT 0x522618
@@ -3127,7 +3148,7 @@ func _posed(vm: MotionVM, nxt: MotionVM, f: int) -> void:
 		var a := f + MotionVM.MATRIX_ARRAYS + 0x4000 * k
 		for i in range(0, 0x200, 4):
 			vm.m.w32(a + i, nxt.m.u32(a + i))
-	var posed: Array = posed_arrays.get("%d:%d" % [cur_set, step_counter], [])
+	var posed: Array = posed_arrays.get([cur_set, step_round, step_counter], [])
 	if not posed.is_empty():
 		var k := int(f == MotionVM.P2)
 		_put_posed(vm, f, posed[k], _pos(vm, f) - (posed[2 + k] as Vector3))
@@ -3384,12 +3405,18 @@ const FREE_FLOORS := {"motion_world2.json": {15: [735, 910, 159], 5: [205, 202, 
 		# (SC3_FREE_ROUND=4: the second)
 		"ai_attract4.json": {0: WHOLE, 5: WHOLE, 9: WHOLE},
 		"ai_training3.json": {0: WHOLE, 1: WHOLE, 2: WHOLE, 3: WHOLE, 4: WHOLE, 5: WHOLE},
-		"ai_standard2.json": {1: WHOLE}}
+		"ai_standard2.json": {1: WHOLE},
+		# impacts, wall_hit, juggle_down, counter_trade, throws with the statistics: set 1 falls over the edge, command 57's speed
+		# along the floor (8 cm off before)
+		"stats_pads1.json": {0: WHOLE, 1: WHOLE, 2: WHOLE, 3: WHOLE, 4: WHOLE},
+		# slam_front, slam_back, guard_along (set 2, auto_break: FREE_FROM_FLOORS), and just_impact
+		"stats_slams1.json": {0: WHOLE, 1: WHOLE, 3: WHOLE}, "stats_just1.json": {0: WHOLE}}
 ## capture file -> set -> [SC3_FREE_FROM, positions within 1 cm, motion ids, the hit log]: a late stretch run from that phase time
 ## (2026-12-11).  timeup_taps1.json (tools/pad_scenarios.json `timeup_dash_repeat`): P1 taps a dash into the time up; the motion
 ## ids follow the game through the whole round-end hold to phase 5's start (261 frames, where the run ends), the positions part
 ## at 51 with the dashes' push; without RoundFlow.input_clear the port dashed again at frame 85 (docs/07 6.6).
-const FREE_FROM_FLOORS := {"timeup_taps1.json": {0: [2320, 50, 260, 0]}}
+## stats_slams1.json set 2 (auto_break): from the frame after the scenario's poke into the ability block, to its end.
+const FREE_FROM_FLOORS := {"timeup_taps1.json": {0: [2320, 50, 260, 0]}, "stats_slams1.json": {2: [4] + WHOLE}}
 
 
 ## SC3_WORLD_POSES=<sets, comma-separated>, with SC3_WORLD=1: the one-step check with the world step's true input.  The captured
@@ -3402,7 +3429,7 @@ const POSED_OFF := {"shake_slams1.json": {"position 0x4420 > 1 mm": 2, "position
 		"exact 0x3b30": 1, "exact 0x3b34": 1, "flag 0xb": 0, "flag 0x2e": 0, "flag 0x7": 0}}
 var late_pads := 0
 var world_poses := OS.get_environment("SC3_WORLD_POSES")
-var posed_arrays := {}                    # "set:counter" -> [P1's current array before the world step, P2's, their positions then]
+var posed_arrays := {}                    # [set, restarts of its frame counter before the step, counter] -> [P1's current array before the world step, P2's, their positions then]
 
 
 func _capture_on_poses() -> void:
@@ -3478,6 +3505,8 @@ func _free_run() -> void:
 	var stop := start + 1                          # until the counter starts over (the next round)
 	while stop < frames.size() and int(frames[stop].counter) > int(frames[stop - 1].counter):
 		stop += 1
+	var stretch := range(1, start + 1).filter(func(i: int) -> bool:   # regression: the second round's steps took the first's poses
+			return int(frames[i].counter) < int(frames[i - 1].counter)).size()
 	frames = frames.slice(start, stop)
 	var tables: Array = cap.tables[set_id] if set_id < cap.tables.size() else []
 	if frames.size() < 2 or not _loadable(tables):
@@ -3562,7 +3591,7 @@ func _free_run() -> void:
 				fm._last_pad = (pads[k] & ~press) | (fm._last_pad & ~pads[k])
 		bout.step(pads, [rigs[0].pose, rigs[1].pose])
 		if world_poses != "":                          # the arrays the world step finds (_capture_on_poses)
-			posed_arrays["%d:%d" % [set_id, c]] = [_current_array(vm, MotionVM.P1), _current_array(vm, MotionVM.P2),
+			posed_arrays[[set_id, stretch, c]] = [_current_array(vm, MotionVM.P1), _current_array(vm, MotionVM.P2),
 					_pos(vm, MotionVM.P1), _pos(vm, MotionVM.P2)]
 		vm.trace = false
 		for k in blobs.size():                         # the AI writes the pad after the 1ST task: the next frame reads it
@@ -4009,6 +4038,7 @@ func _free_diff(vm: MotionVM, fr: Dictionary, cap: Dictionary) -> void:
 				if vm.m.has(a, 4) and vm.m.u32(a) != theirs and shown < 40:
 					print("    diff brain %d +0x%x: 0x%08x vs game 0x%08x" % [k + 1, o, vm.m.u32(a), theirs])
 					shown += 1
+	n = 0                                              # at most 400 words of the globals
 	var gpos := 0
 	for r in cap.global_ranges:
 		var lo := int(r[0])
@@ -4016,7 +4046,7 @@ func _free_diff(vm: MotionVM, fr: Dictionary, cap: Dictionary) -> void:
 		for o in range(lo, hi, 4):
 			var a := o + int(cap.data_shift)
 			var g := gb.decode_u32(gpos + o - lo)
-			if vm.m.has(a, 4) and vm.m.u32(a) != g and n < 120:
+			if vm.m.has(a, 4) and vm.m.u32(a) != g and n < 400:
 				print("    diff global 0x%x: 0x%08x vs game 0x%08x" % [o, vm.m.u32(a), g])
 				n += 1
 		gpos += hi - lo

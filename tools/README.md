@@ -158,6 +158,9 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #       --world --pads tools/pad_scenarios.json:<names> motion_pads4 / motion_rounds1 (--joints too: motion_joints8); the frames hold the
 #       drawn view too (`view`, but for motion_pads4), and a free run of each bout (SC3_FREE=<set> on test_motion_vm.gd) follows the
 #       game to its end, 09 9.3
+#   --ai --world --pads tools/pad_scenarios.json:impacts,wall_hit,juggle_down,counter_trade,throws      stats_pads1.sc3cap
+#       ...:slam_front,slam_back,auto_break,guard_along (stats_slams1), ...:just_impact (stats_just1): scripted bouts with the battle
+#       statistics, for their event bits 2, 4 and 0x40 (SC3_STATS_CAPTURE, 06 section 12) and as free runs (09 9.3)
 #   the same call with --ai --world --pads tools/pad_scenarios.json:ai_nightmare (ai_cervantes, ai_xianghua, ai_hwang;
 #       ai_astaroth,ai_astaroth: twice) takes the bouts whose scripted attacks raise the AI's special keys (the script leaves the
 #       other side to the AI, "N AI"): SC3_AI_CAPTURE on test_ai_vm.gd, 07 section 1.14 "The special keys' bouts"

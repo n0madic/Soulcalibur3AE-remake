@@ -47,7 +47,7 @@ id,hex,category,name,args,effect,confidence,engine,argc_seen,uses,packages,examp
 54,0x36,physics,GROUND_BOUNCE,-,"snap to the highest ground contact (0x1c9868), +0x4424 += dist, inertia Y *= -0.3",L,inline,0,2430,27,
 55,0x37,physics,GROUND_OFFSET,-,position Y -= height of the root bone above the floor (0x1c8718),L,inline,0,594,27,
 56,0x38,physics,ANCHOR_POSE,-,"anchors the root: `+0x4420` = the root slot's (slot 1) position; the anchor matrix `+0x43e0` = slot 2's rotation x slot 0's transposed, the axes turned x -> z -> y (FUN_00100fa8 / FUN_00101110; in state 0x11 a copy of `+0x4210`), `+0x20a4` points at it (the pose's anchored root), flag 0x15; ported (`MotionCmd.anchor`)",C,0x1e8498,0,108,27,
-57,0x39,physics,INERTIA_FROM_DISPLACEMENT,[scale(half/100)],inertia XZ = stored displacement vector (+0x44a0/+0x44a8) normalised to 0.02 * scale,L,inline,1,378,27,20352 ; 21760 ; 22080
+57,0x39,physics,INERTIA_FROM_DISPLACEMENT,[scale(half/100)],"inertia XZ = the last frames' move over the floor (+0x44a0 / +0x44a8, its length on x and z alone, FUN_001030f8) made 0.02 m * scale a frame; a fall's speed over the edge",C,inline,1,378,27,20352 ; 21760 ; 22080
 60,0x3c,facing,SET_TRACKING_MODE1,"strength(half/100), [time]",same as 11 with mode +0x4338 = 1,L,0x1e3ab8,1,1512,27,22080 ; 21680 ; 20352
 62,0x3e,sound,SHOW_SUBTITLE,"text id, frames, [y=0x163]",calls the empty FUN_00283d78 (subtitle text at x 0x140; nothing in the arcade build) [corrected 2026-10-19],C,0x283d78,2/3,17016,27,"77,? ; 78,? ; 68,?"
 68,0x44,combat,SET_MOVE_MODE,"mode, [count | x, y, z]","status value 8 = mode; with 5 args also +0x44d0..0x44d8 = (x,y,z)/1000 and mode 4; +0x44e0 = count",H,0x1b3cd8,2,270,27,"6,5 ; 5,11 ; 0,5"

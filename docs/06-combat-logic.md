@@ -1259,7 +1259,11 @@ equal on 70 / 70 events.  The rest is checked from the code (`tests/test_battle_
 On `ai_ability2.json` / `ai_ability3.json` (12.1) the ported `FUN_002fbe50` gives the next block on all 2431 and 1915 checked
 frames, on a training capture of every CPU mode (`ai_training2.json`) on all 3688, on `ai_attract4`, `ai_standard2`,
 `ai_training3` and the new `ai_ability3` (2026-12-23) on all 4276, 5049, 3687 and 3117; the first four captures' event bits together
-are 0x6fb9 [C capture], not seen: 2, 4, 0x40, 0x1000, 0x20000 [C code].  Left out are the pairs with a new bout's first tick
+are 0x6fb9 [C capture].  Three scripted captures and `ai_rare2` (2026-12-23; 5590, 3184, 588 and 3996 frames, all equal)
+raise the rest but one: 2 (`stats_just1`, the scenario `just_impact`), 4 (`stats_pads1` set 3, `counter_trade`: flag 0x2d on both), 0x40 (`stats_slams1`, the slams) and 0x1000
+(`ai_rare2`) [C capture; corrected: "not seen"].  Not seen: 0x20000 [C code].  It needs a hit on the very frame whose reaction script asks for the guard again
+(query 0x2d) with the combo still running; on the port no two single moves of eleven fighters link that way (30 starters each; the follow-up would have to begin before the first
+move ends), nor did 58 random bouts of Mitsurugi.  Left out are the pairs with a new bout's first tick
 read inside it (one in `ai_ability2.json`, two in `ai_ability3.json`): the capture read the fighters inside tick 1, after its
 motion update and before its statistics update, so the block still holds the previous bout's counters (the clip time is 1.0 as
 on `ai_stats1.json`'s tick-1 frames, whose block is already cleared) [L].  The test finds them as frames of phase 1, time 0,

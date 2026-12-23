@@ -89,7 +89,7 @@ CMDS = {
     54: ('physics', 'GROUND_BOUNCE', '-', 'snap to the highest ground contact (0x1c9868), +0x4424 += dist, inertia Y *= -0.3', 'L', 'inline'),
     55: ('physics', 'GROUND_OFFSET', '-', 'position Y -= height of the root bone above the floor (0x1c8718)', 'L', 'inline'),
     56: ('physics', 'ANCHOR_POSE', '-', 'anchors the root: `+0x4420` = the root slot\'s (slot 1) position; the anchor matrix `+0x43e0` = slot 2\'s rotation x slot 0\'s transposed, the axes turned x -> z -> y (FUN_00100fa8 / FUN_00101110; in state 0x11 a copy of `+0x4210`), `+0x20a4` points at it (the pose\'s anchored root), flag 0x15; ported (`MotionCmd.anchor`)', 'C', '0x1e8498'),
-    57: ('physics', 'INERTIA_FROM_DISPLACEMENT', '[scale(half/100)]', 'inertia XZ = stored displacement vector (+0x44a0/+0x44a8) normalised to 0.02 * scale', 'L', 'inline'),
+    57: ('physics', 'INERTIA_FROM_DISPLACEMENT', '[scale(half/100)]', 'inertia XZ = the last frames\' move over the floor (+0x44a0 / +0x44a8, its length on x and z alone, FUN_001030f8) made 0.02 m * scale a frame; a fall\'s speed over the edge', 'C', 'inline'),
     62: ('sound', 'SHOW_SUBTITLE', 'text id, frames, [y=0x163]', 'calls the empty FUN_00283d78 (subtitle text at x 0x140; nothing in the arcade build) [corrected 2026-10-19]', 'C', '0x283d78'),
     68: ('combat', 'SET_MOVE_MODE', 'mode, [count | x, y, z]', 'status value 8 = mode; with 5 args also +0x44d0..0x44d8 = (x,y,z)/1000 and mode 4; +0x44e0 = count', 'H', '0x1b3cd8'),
     71: ('facing', 'FACE_OPPONENT', '-', 'yaw += relative bearing to the opponent (fighter+0x3b38 + 0x43a0); skipped during throw-sync', 'L', '0x1e37a0'),

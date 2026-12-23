@@ -208,11 +208,11 @@ func follow(f: int, moved_x: float, moved_z: float) -> void:
 	m.wf(f + 0x4394, moved_z)
 	m.wf(f + MotionVM.F_POS, StageAnim.fpu_add(m.f32(f + MotionVM.F_POS), -EeMem.f(moved_x)))
 	m.wf(f + MotionVM.F_POS + 8, StageAnim.fpu_add(m.f32(f + MotionVM.F_POS + 8), -EeMem.f(moved_z)))
-	m.wf(f + 0x438c, StageAnim.fpu_add(m.f32(f + 0x438c), _flat(EeMem.f(moved_x), EeMem.f(moved_z))))
+	m.wf(f + 0x438c, StageAnim.fpu_add(m.f32(f + 0x438c), flat(EeMem.f(moved_x), EeMem.f(moved_z))))
 
 
 ## FUN_001030f8: the x z length on the EE's FPU (SQRT.S rounds to the nearest).
-static func _flat(x: float, z: float) -> float:
+static func flat(x: float, z: float) -> float:
 	return EeMem.f(sqrt(StageAnim.fpu_add(StageAnim.chop(z * z), StageAnim.chop(x * x))))
 
 
@@ -224,7 +224,7 @@ func leash(f: int) -> void:
 	var o := m.u32(f + MotionVM.F_OPP)
 	var dx := StageAnim.fpu_add(m.f32(f + MotionVM.F_POS), -m.f32(o + MotionVM.F_POS))
 	var dz := StageAnim.fpu_add(m.f32(f + MotionVM.F_POS + 8), -m.f32(o + MotionVM.F_POS + 8))
-	var d := _flat(dx, dz)
+	var d := flat(dx, dz)
 	var limit := m.f32(MotionVM.g(LEASH))
 	if BattleRules.on(vm, 0, LEASH_RULE) or BattleRules.on(vm, 1, LEASH_RULE):
 		return
@@ -247,7 +247,7 @@ func _slide(f: int) -> void:
 
 ## The leash's root speed: the x z length of +0x44b0 (FUN_001030f8), at least LEASH_MIN_SPEED.
 func _speed(f: int) -> float:
-	var v := _flat(m.f32(f + 0x44b0), m.f32(f + 0x44b8))
+	var v := flat(m.f32(f + 0x44b0), m.f32(f + 0x44b8))
 	return v if v > LEASH_MIN_SPEED else LEASH_MIN_SPEED
 
 
@@ -458,7 +458,7 @@ func track(f1: int, f2: int) -> void:
 	var dz := StageAnim.fpu_add(b.z, -a.z)
 	for k in 3:
 		m.wf(MotionVM.g(G_MID) + 4 * k, EeMem.f(StageAnim.fpu_add(a[k], b[k]) * 0.5))
-	m.wf(MotionVM.g(G_DIST), _flat(dx, dz))
+	m.wf(MotionVM.g(G_DIST), flat(dx, dz))
 	var raw := VuTrig.atan_t(dz, dx)
 	m.wf(MotionVM.g(G_YAW_RAW), raw)
 	var yaw := raw

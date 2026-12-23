@@ -2174,6 +2174,50 @@
    "p2": [
     "1173 AI"
    ]
+  },
+  "just_impact": {
+   "note": "just impacts: P2 presses 6G on the one frame that gives one, 10 frames after P1's A, 14 after its B and 11 after its K (found on the port), both 1.2 m apart: the statistics' event bit 2 (docs/06 12)",
+   "stage": 23,
+   "place": {
+    "p1": [
+     0.6,
+     0.0
+    ],
+    "p2": [
+     -0.6,
+     0.0
+    ]
+   },
+   "fighters": [
+    1,
+    1
+   ],
+   "costumes": [
+    0,
+    1
+   ],
+   "p1": [
+    "20 5",
+    "1 A",
+    "100 5",
+    "14 6",
+    "4 5",
+    "1 B",
+    "100 5",
+    "14 6",
+    "4 5",
+    "1 K",
+    "90 5"
+   ],
+   "p2": [
+    "30 5",
+    "1 6G",
+    "122 5",
+    "1 6G",
+    "115 5",
+    "1 6G",
+    "79 5"
+   ]
   }
  }
 }
