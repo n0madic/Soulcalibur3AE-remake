@@ -110,10 +110,9 @@ void fragment() {
 	if ((flips & 1) != 0) { uv.x = 1.0 - uv.x; }
 	if ((flips & 2) != 0) { uv.y = 1.0 - uv.y; }
 	vec4 t = texture(tex, (cell0 + uv) / grid);
-	float a = t.a * COLOR.a;
-	vec3 c = t.rgb * COLOR.rgb * a;
-	ALBEDO = blend == 2 ? -c : c;
-	ALPHA = blend == 1 ? a : 0.0;
+	vec4 m = gs_mixed(t, COLOR);
+	ALBEDO = blend == 2 ? -gs_taken(t, COLOR).rgb : blend == 1 ? m.rgb * m.a : gs_added(t, COLOR).rgb;
+	ALPHA = blend == 1 ? m.a : 0.0;
 }
 """
 # the emitter's update (FUN_00266fd0)

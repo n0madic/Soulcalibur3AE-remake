@@ -50,12 +50,14 @@ void vertex() {
 }
 void fragment() {
 	vec4 t = texture(tex, UV);
-	ALBEDO = min(t.rgb * colour.rgb, vec3(1.0));
-	ALPHA = t.a * colour.a;
+	vec4 o = GS_OUT(t, colour);
+	ALBEDO = o.rgb;
+	ALPHA = o.a;
 	LIGHT_ONLY
 }
 """
 const LIGHT_CODE := "ALBEDO = vec3(0.0); ALPHA = -ALPHA;"
+const OUTS := {ADD: "gs_added", SUB: "gs_taken", MIX: "gs_mixed", LIGHT: "gs_mixed"}   # GsDepth.funcs
 
 
 ## One draw.
@@ -342,6 +344,14 @@ func flush(parent: Node, sheets: Dictionary, palettes := {}) -> void:
 		_nodes[i].visible = false
 
 
+## The end of its owner: the runs' nodes go.
+func release() -> void:
+	for mi in _nodes:
+		if is_instance_valid(mi):
+			mi.queue_free()
+	_nodes.clear()
+
+
 func _node(parent: Node) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = ArrayMesh.new()
@@ -357,7 +367,7 @@ func _material(sheet: int, blend: int, tex: Texture2D) -> ShaderMaterial:
 	if not _materials.has(key):
 		var sh := Shader.new()
 		sh.code = GsDepth.with_funcs(SHADER.replace("BLEND", BLENDS[blend]).replace("COLOUR_MAX", "%.7f" % COLOUR_MAX)
-				.replace("LIGHT_ONLY", LIGHT_CODE if blend == LIGHT else "").replace("NEAR_FADE_W", "%.1f" % GsDepth.NEAR_FADE))
+				.replace("LIGHT_ONLY", LIGHT_CODE if blend == LIGHT else "").replace("GS_OUT", OUTS[blend]).replace("NEAR_FADE_W", "%.1f" % GsDepth.NEAR_FADE))
 		var mat := ShaderMaterial.new()
 		mat.shader = sh
 		mat.render_priority = StageFx.EFFECT_PRIORITY

@@ -86,10 +86,10 @@ const WAVE_SHADER := """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
 uniform sampler2D tex : filter_linear, repeat_disable;
+GS_DEPTH_FUNCS
 void fragment() {
-	vec4 t = texture(tex, UV);
-	ALBEDO = t.rgb * COLOR.rgb;
-	ALPHA = t.a * COLOR.a;
+	ALBEDO = gs_added(texture(tex, UV), COLOR + GS_STORED).rgb;
+	ALPHA = 1.0;
 }
 """
 
@@ -440,7 +440,7 @@ func draw(host: StageFx, parent: Node, sprites: Dictionary) -> void:
 func _fan_mesh(parent: Node, tex: Texture2D) -> MeshInstance3D:
 	var mat := ShaderMaterial.new()
 	var sh := Shader.new()
-	sh.code = WAVE_SHADER
+	sh.code = GsDepth.with_funcs(WAVE_SHADER)
 	mat.shader = sh
 	mat.render_priority = StageFx.EFFECT_PRIORITY
 	mat.set_shader_parameter("tex", tex)

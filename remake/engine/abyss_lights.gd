@@ -1,5 +1,5 @@
 class_name AbyssLights
-extends RefCounted
+extends ModelLights
 ## Abyss's five dark lights on his opponent (docs/formats/root-a4.md 4.1 "The lights of tasks"; B03 addresses) [C code]: the
 ## load of his model (0x1e0f5c: fighter id 0x26) makes five child tasks of it (FUN_00165e88), which live as long as the model and
 ## put their lights on the other side's channel (init FUN_00165b10, update FUN_00165cf0, end FUN_00165e58):
@@ -32,7 +32,6 @@ class Shade:
 var side := 0                              # Abyss's bout side
 var body: Callable                         # () -> Vector3: his slot SLOT
 var distance: Callable                     # () -> float: his +0x3b30, the fighters' distance
-var shades: Array[Shade] = []
 
 
 func _init(bout_side: int, body_at: Callable, distance_of: Callable) -> void:
@@ -41,21 +40,13 @@ func _init(bout_side: int, body_at: Callable, distance_of: Callable) -> void:
 	distance = distance_of
 
 
-## The model unloaded: the lights off the list (FUN_00165e58).
-func end(lights: StageLights) -> void:
-	for s in shades:
-		lights.drop(s)
-	shades.clear()
-	lights.tasks.erase(self)
-
-
 func step(lights: StageLights) -> void:
 	if shades.is_empty():
 		for i in POINTS + 1:
 			shades.append(_shade(i, lights.rng))
 	var at: Vector3 = body.call()
 	var d: float = distance.call()
-	for s in shades:
+	for s: Shade in shades:
 		lights.hold(s)
 		s.phase[0] = StageLights._fmod1(s.phase[0] + lights.rng.tt_float() * BREATH_RATE)
 		StageLights.sf(s.obj, 0x44, StageLights.sin_t(s.phase[0]) * BREATH + BREATH_MID)

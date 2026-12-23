@@ -876,6 +876,13 @@ background"), whose dither and 5-bit rounding the port leaves out (the state com
 frame background's colours go into RGBAQ truncated (FUN_0011aa20: VMULi 255, VFTOI0), as the port's `StageBackground.gs`
 does [C code + state, 2026-11-28].
 
+**The shifts of the added layers** [C picture, 2026-12-24]: each `>> 7` cuts a fraction, so a pile of faint additive layers comes out darker than
+its sum in floats. The effects' shaders (`GsDepth.funcs`: `gs_added` for ALPHA 0x48, `gs_taken` for 0x42; the sprites, strips, streaks,
+waves, glare, trails, the select's smoke and `FxDraw`) compute the modulate and the blend's share in the GS's integers. Under the 23 floor glows of
+Inferno's flames the port was 6 / 10 / 7 levels too bright in floats (R / G / B at the patch between his feet, state `strong_001403_d6`); with the
+integers the median difference is a level at most wherever the flames shine, on three states (`tools/test_flame_capture.py` `SC3_FLAME_STATES`; `tests/render_fx_layers.gd` with a display). Left in floats: the
+mix 0x44, whose shift also takes the frame's colour, and the stages' and fighters' own additive layers, one or two deep [L].
+
 ## 4. Text and fonts
 
 * **Text pipeline**: every string is looked up through `sc3_text_get` (`FUN_001907f8(text_id, language)`) with `text_id = bank << 24 | index`; banks registered per language in `0x3dd720 + (lang*16 + bank)*4` (`FUN_00191a20`). Bank 6 = the embedded 551-string system bank (ja/en), the 8 tables of the a2 language file fill banks 0-7 (`FUN_00191a90`); language 2 falls back to 1. [C]

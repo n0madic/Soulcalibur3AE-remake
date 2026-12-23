@@ -108,6 +108,13 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     force_fighters; Ivy's two-matrix samplers, Lizardman's slot 9); start it on
 #                                                     the attract, no pad is written; `summary FILE`; replay: SC3_TRAIL_CAPTURE
 #                                                     tests/test_trail_capture.gd)
+#   tools/flame_capture.py capture --frames 2000 --timeout 240 --force 18 --out work/captures/flame_attract1.json
+#                                                     (Inferno's flames, stage-geometry.md 3.1 type 18: he is put into the next
+#                                                     attract bout, start it right after the emulator; per tick his tasks (flames,
+#                                                     floor glows, the pool with its particles, the four lights), matrix arrays,
+#                                                     hits and the VSync count; `summary FILE`; replay: SC3_FLAME_CAPTURE
+#                                                     tests/test_inferno_flames.gd; the port's pictures of Inferno's save states:
+#                                                     SC3_FLAME_STATES tools/test_flame_capture.py)
 #   tools/legend_capture.py capture --seconds 1000 --out work/captures/legend_screens2.json   (from the attract: free play, the
 #                                                     mode select's LEGEND, a Legend run whose bouts the human wins (the computer's
 #                                                     life set to 1); per frame the battle globals, the load's intro, the help window,

@@ -62,7 +62,8 @@ const COVERAGE_GAPS: PackedStringArray = []
 ## game's start probe FUN_001c2980 on the collision table, FightStart.start_floor) falls at once, all of stages outside the arcade's
 ## stage grid (not in the grid, the random stage table or a home stage): no floor polygon under P2's point (0474, stage 27), two
 ## levels (0488 / 0495, stage 28: P2 starts on a platform 11.2 m up and P1 has no floor), or a table that does not reach the start
-## points (0592, stage 35: column -1) [L: an event-script or story start places them; no capture].  The check keeps the list exact.  Regression: with the highest polygon over the point as the
+## points (0592, stage 35: column -1: in the game too the fighters fall there and fight on at the lower bound y = -40, [C capture
+## light_lightning0592.json, a bout forced onto it]; the others [L]: an event script places them).  The check keeps the list exact.  Regression: with the highest polygon over the point as the
 ## start floor, stage 14 (0250 / 0257) and stage 26 (0442 .. 0463) started the fighters on a polygon 14 m up and they dropped; the game's
 ## probe takes the cell's first floor (y 0.004, captured on 0250).
 const DROP_AT_START := ["stage_0474.glb", "stage_0488.glb", "stage_0495.glb", "stage_0592.glb"]

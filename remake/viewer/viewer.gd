@@ -117,7 +117,8 @@ var env_off := false                # --env=off: no gloss pass on the fighters
 var light_off := false              # --light=off: the fighters under FighterLight.PLAIN_BLOCK, the stage on its vertex colours alone,
 									# no fog, no shadows
 var lights: StageLights             # the stage's light list and evaluator (extras.sc3_lights, root-a4.md 4.1)
-var side_lights: Array = [null, null]   # AbyssLights by bout side
+var side_lights: Array = [null, null]   # ModelLights by bout side (AbyssLights, InfernoLights)
+var side_flames: Array = [null, null]   # InfernoFlames by bout side
 var effect_lights: EffectLights     # the effect lights on that list and the fighters' light dimming (1007 .. 1019, the sparks)
 var stage_shade: StageShade         # the stage's VU1 vertex lighting (extras.sc3_light, stage-geometry.md 4.2)
 var shadows := ShadowVolumes.new()  # the fighters' shadow volumes (ShadowRS, docs/05 3 "Shadows")
@@ -865,6 +866,9 @@ func _side_files(r: FighterRig) -> void:
 		fx.resource_id = bout.m.s16(fm.f + WeaponTable.F_LAYER_ID)
 		fx.fighter_id = bout.m.s16(fm.f + MotionVM.F_ID)
 		fx.trail_springs = WeaponTrail.bone_springs(r.extras.get("sc3_swing", {}).get("springs", []))
+	if side_flames[r.side]:
+		(side_flames[r.side] as InfernoFlames).end()
+	side_flames[r.side] = InfernoFlames.of_extras(r.extras, bout.vm.rng)
 	audio.side_setup(r)
 
 
@@ -1127,6 +1131,8 @@ func _vm_tick() -> void:
 	cameras.step()                                        # the GameCamera after the fighters' tasks (docs/05 3.2), the director
 	for r in rigs:                                        # the model tasks after them: FUN_001e1c20's draw flags (the battle
 		_show_drawn(r.node, r.fm.f)                       # start, the replay's camera distance, the showcase's, a3 command 4008)
+	for r in rigs:                                        # .. and their children, Inferno's flames
+		_flame_frame(r)
 	for s in rigs.size():
 		var fx: FighterFx = fxs[s]
 		if fx == null or fx_off:
@@ -1144,6 +1150,16 @@ func _vm_tick() -> void:
 			if code >= 0 and stage_anim:
 				stage_anim.break_group(code, br.at, br.power, camera.global_transform)
 	_spark_step()
+
+
+## One tick of the flames of side `r`'s model.
+func _flame_frame(r: FighterRig) -> void:
+	var fl: InfernoFlames = side_flames[r.side]
+	if fl == null or fx_off:
+		return
+	fl.step(func(slot: int) -> Vector3: return r.slot_world(slot).origin, r.fm.m.s32(r.fm.f + HitSparks.F_COMBO_COUNT),
+			func(x: float, z: float) -> float: return _ground(x, z).x, vm_frames, r.fm.m.s32(r.fm.f + RoundFlow.F_SHOWN) != 0)
+	fl.draw(self, camera.global_transform, tan(deg_to_rad(camera.fov) * 0.5))
 
 
 ## The command line's fighter's pose evaluation in the tick (Bout.step): its held status values first (--value, --mech=S,P),
@@ -1754,24 +1770,31 @@ func _setup_lights(stage_extras: Dictionary) -> void:
 		_setup_effect_lights()
 
 
-## The lights a fighter's model brings (FUN_00165e88 at its load): Abyss's dark ones on the other side's channel, those of the
-## model it replaces gone with it, none for a side without a model (the demonstration's absent P2).
+## The lights a fighter's model brings at its load: Abyss's dark ones on the other side's channel (FUN_00165e88), those of Inferno's
+## flames on both (FUN_002f0880).  Those of the model it replaces go with it, none for a side without a model (the demonstration's
+## absent P2).
 func _side_lights(r: FighterRig) -> void:
 	_end_side_lights(r.side)
 	if lights == null or r.fm == null:
 		return
 	var m := r.fm.m
 	var f := r.fm.f
-	if m.s16(f + MotionVM.F_ID) != AbyssLights.FIGHTER or m.s32(f + BattleLoad.F_LOADED) == 0:
+	if m.s32(f + BattleLoad.F_LOADED) == 0:
 		return
-	side_lights[r.side] = AbyssLights.new(r.side, func() -> Vector3: return r.slot_world(AbyssLights.SLOT).origin,
-			func() -> float: return m.f32(f + AiVm.F_DIST))
+	match m.s16(f + MotionVM.F_ID):
+		AbyssLights.FIGHTER:
+			side_lights[r.side] = AbyssLights.new(r.side, func() -> Vector3: return r.slot_world(AbyssLights.SLOT).origin,
+					func() -> float: return m.f32(f + AiVm.F_DIST))
+		InfernoLights.FIGHTER:
+			side_lights[r.side] = InfernoLights.new(r.slot_world)
+		_:
+			return
 	lights.tasks.append(side_lights[r.side])
 
 
 func _end_side_lights(of: int) -> void:
 	if side_lights[of]:
-		(side_lights[of] as AbyssLights).end(lights)
+		(side_lights[of] as ModelLights).end(lights)
 		side_lights[of] = null
 
 

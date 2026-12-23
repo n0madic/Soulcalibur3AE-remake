@@ -1390,6 +1390,29 @@ def png_rgba(b64):
     return np.asarray(Image.open(io.BytesIO(base64.b64decode(b64))))
 
 
+class FlameExtrasTests(unittest.TestCase):
+    """flame_extras: the textures of an effect object of type 18 in a fighter's model (Inferno's)."""
+
+    @staticmethod
+    def model(typ: int) -> bytes:
+        m = bytearray(0x200)
+        struct.pack_into('<I', m, A.NODE_TABLE, 0x100)
+        struct.pack_into('<BBBBIff', m, 0x100, A.NODE_OBJECT, 2, 0, typ, 0x140, 0.0, 0.0)
+        struct.pack_into('<IIII', m, 0x110, 6, 0x1230, 6, 0x1300)
+        return bytes(m)
+
+    def test_the_two_textures_in_the_record_s_order(self):
+        texs = [dict(pos=0x300, rgba=np.full((2, 2, 4), 7, np.uint8)), dict(pos=0x230, rgba=np.full((4, 8, 4), 9, np.uint8))]
+        real, A.parse_header = A.parse_header, lambda m: dict(node_count=1, pack_start=0x1000)
+        try:
+            got = S.flame_extras(self.model(S.FX_FLAMES), texs)
+            other = S.flame_extras(self.model(4), texs)
+        finally:
+            A.parse_header = real
+        self.assertEqual(got['textures'], [base64.b64encode(S.png_bytes(t['rgba'])).decode('ascii') for t in (texs[1], texs[0])])
+        self.assertEqual(other, {})
+
+
 class FxPackTests(unittest.TestCase):
     """fx_pack_gltf: sprite id = descriptor + 1, the trail sprites once per palette (TEX0.CBP + p, 4 p for PSMT8)."""
 

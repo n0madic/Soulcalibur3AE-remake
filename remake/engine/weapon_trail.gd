@@ -142,8 +142,9 @@ void fragment() {
 		discard;                                  // a triangle with a vertex off the GS's coordinates
 	}
 	vec4 t = texture(tex, UV);
-	float a_s = t.a * COLOR.a * 2.0;
-	ALBEDO = t.rgb * COLOR.rgb * (src.x + src.y * a_s);
+	float a_s = gs_as(t.a, (COLOR.a + GS_STORED) * 2.0) / 128.0;
+	vec3 c = gs_cs(t.rgb, COLOR.rgb + GS_STORED) * (src.x + src.y * a_s);
+	ALBEDO = (dst.y == 0.0 ? floor(c) : c) / 255.0;    // the shift of a share that does not hang on Cd (GsDepth.funcs)
 	ALPHA = 1.0 - (dst.x + dst.y * a_s);
 }
 """

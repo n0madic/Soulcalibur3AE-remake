@@ -246,7 +246,7 @@ void fragment() {
 		discard;                                  // a triangle with a vertex off the GS's coordinates
 	}
 	vec4 t = texture(tex, UV);
-	ALBEDO = t.rgb * COLOR.rgb * gain * (t.a * COLOR.a * 2.0);
+	ALBEDO = gs_added(t, vec4((COLOR.rgb + GS_STORED) * gain, (COLOR.a + GS_STORED) * 2.0)).rgb;
 	ALPHA = 1.0;
 }
 """

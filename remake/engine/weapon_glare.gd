@@ -118,7 +118,7 @@ void fragment() {
 	}
 	// vertex colours reach the shader as 8-bit unorm (0 .. 1): the records' colours are <= 1 and the alphas <= 0.55
 	vec4 t = texture(tex, UV);
-	ALBEDO = t.rgb * COLOR.rgb * (t.a * COLOR.a);
+	ALBEDO = gs_added(t, COLOR + GS_STORED).rgb;
 }
 """
 

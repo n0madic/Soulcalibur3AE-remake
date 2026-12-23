@@ -116,7 +116,12 @@ static func turned_box(half: Vector2, turn: float) -> Vector2:
 
 
 ## The GLSL of `field`, `depth`, `scaled_w`, `biased_w` and of a clip position at a given view depth (every name
-## prefixed gs_: the shaders' uniforms, such as `bias`, stay apart).
+## prefixed gs_: the shaders' uniforms, such as `bias`, stay apart), and of a fragment's colour and alpha for a texel t and a vertex
+## colour f (1 = the GS's 0x80) in the GS's integers: `gs_cs` / `gs_as` the modulate Ct Cf >> 7, At Af >> 7 (at most 255); `gs_added` for
+## blend_add what ALPHA 0x48 adds, Cs As >> 7; `gs_taken` for blend_sub what 0x42 takes, -(-Cs As >> 7); `gs_mixed` for blend_mix the
+## plain product (0x44's (Cs - Cd) As >> 7 hangs on Cd).  A mesh's COLOR is stored in 8 bits, cut: GS_STORED, half a step, brings its
+## 0.5 back to 0x40 (a MultiMesh's and CUSTOM0 hold floats).  Regression: in floats every additive layer left up to a level more than
+## the game's, 7 .. 10 levels under the many glows of Inferno's flames (state strong_001403_d6, tools/test_flame_capture.py).
 static func funcs() -> String:
 	return """
 float gs_field(float gs_z) {
@@ -146,6 +151,22 @@ const vec4 GS_NOWHERE = vec4(2.0, 2.0, 0.0, 1.0);
 bool gs_lost(mat4 gs_proj, vec3 gs_p, vec2 gs_half) {
 	vec2 gs_at = (abs(gs_p.xy) + gs_half) * abs(gs_proj[1][1]) * vec2(%.9f, %.9f);
 	return -gs_p.z < %.2f || max(gs_at.x, gs_at.y) >= -gs_p.z;
+}
+const float GS_STORED = 0.5 / 255.0;
+vec3 gs_cs(vec3 gs_ct, vec3 gs_cf) {
+	return min(floor(floor(gs_ct * 255.0 + 0.01) * floor(gs_cf * 128.0 + 0.01) / 128.0), vec3(255.0));
+}
+float gs_as(float gs_at, float gs_af) {
+	return min(floor(floor(gs_at * 128.0 + 0.5) * floor(gs_af * 128.0 + 0.01) / 128.0), 255.0);
+}
+vec4 gs_added(vec4 gs_t, vec4 gs_f) {
+	return vec4(floor(gs_cs(gs_t.rgb, gs_f.rgb) * gs_as(gs_t.a, gs_f.a) / 128.0) / 255.0, 1.0);
+}
+vec4 gs_taken(vec4 gs_t, vec4 gs_f) {
+	return vec4(ceil(gs_cs(gs_t.rgb, gs_f.rgb) * gs_as(gs_t.a, gs_f.a) / 128.0) / 255.0, 1.0);
+}
+vec4 gs_mixed(vec4 gs_t, vec4 gs_f) {
+	return vec4(min(gs_t.rgb * gs_f.rgb, vec3(1.0)), gs_t.a * gs_f.a);
 }
 """ % [FTOI4, INT_MAX_F32, Z_WRAP, Z_WRAP, B, A, NEAR, A, B, NEAR, A, B, NEAR, 1.0 / reach(1.0).x, 1.0 / reach(1.0).y, NEAR]
 

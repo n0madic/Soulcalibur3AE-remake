@@ -248,7 +248,7 @@ code; counts = records in the 65 stage containers, a4 slots in brackets):
 | 14 | 0x291080 | `SplashMng` | 3 (0088, 0202, 0536) | **falling-water streaks** from point pairs with splash sprites where they land; `a` / `b` = the manager's / a faucet's cap (below; ported) |
 | 15 | 0x168c50 | `ｻﾞﾌﾞﾝﾎﾞｽ` ("splash boss") | 1 (0102) | the cannon shot / splash controller of 0102: its points are the shot triples (start, mid, target) [C code; 3.1 "Cannon splashes"] |
 | 16 | 0x15b018 | `raftctrl` | 0 | raft movement (singleton) [L]: tasks 0x4b1860 / 0x4b1830 (updates FUN_0015b2e0 / FUN_0015ba50, on the instance motion's frame); no stage has a record |
-| 18 | 0x2f0e38 | `FLAME`, `KN_FLAME` | 0 | flames on 21 bones of a fighter (colours per fighter id 0x13 / 0x2b / 0x2c) [L] |
+| 18 | 0x2f0e38 | `FLAME`, `KN_FLAME` | 0 (1 in a fighter's model: a5/0104) | **Inferno's flames** [C code; C capture]: 23 flames on his bones, their particles, floor glows and four lights (below; ported) |
 | 19 | 0x2e6ed0 | `SnowM`, `Snow` | 10 (0054, 0061, 0310, 0324, 0331, 0400, 0474) | falling particles (snow / ash / embers), `a` = count, `b` = fall speed x 60 [C code] (3.3; ported) |
 | 21 | 0x15be08 | `FallCtrl` | 9 (0400, 0414) | rocks falling from a box when it comes into view [C code] (3.3; ported) |
 | 22 | 0x16bb78 | `ﾒﾃｵｽﾄﾗｲｸ` ("meteor strike"), `MeteoSun` | 2 (0324, 0331) | **meteor strike** [C code; L for the roles]: no drawing of its own. Init FUN_0016b4c8 (vtable 0x4b2490) copies up to 6 points over defaults ((285, 250, 215), (0.106, 0.858, 2.279), (4, 0.5, 1), (0.267, 0.95, 4.852), (18, 1, 1), (4, 0.05, 0)), `a` = the flash's fade seconds, `b` = the light's rise seconds (2.5 / 0.3 when 0, rates 1 / 60a, 1 / 60b; FUN_0016b448), point 0 / 360 = three heading thresholds (turns). Update FUN_0016b710 follows the translation of the world matrix of the model matrix table +0x40 entry 0 (a node the stage animation flies), heading = atan2(z, x) of its direction: below threshold y it arms, below z it plays sound 0xce (FUN_0027c460) and starts a flash that fades at 1 / 60a a frame; it places stage sound slot 3 at the meteor x 0.018 and moves slot 2 between random points. `MeteoSun` (FUN_0016ab30 / FUN_0016ac80 / FUN_0016af88, vtable 0x4b2430) recolours and re-aims the first lights of kind 9 in the light list 0x39bb70 (channels 0x80000001 / 0x80000002) by the heading and the flash. Ported (`StageFx.meteor_update`, `StageLights.meteo_*`, matches a capture; 3.3 "Meteor strike"), its strike sound too; the sound slots it moves are not |
@@ -262,6 +262,35 @@ code; counts = records in the 65 stage containers, a4 slots in brackets):
 | 64 | 0x2f2288 | `FeatherM`, `Feather` | 0 | feathers [L] |
 | 65 | 0x2f6f30 | `GrassM`, `Grass` | 1 (0522) | **drifting grass blades** in the view of a bout's first frames (below; around the camera all the time after the `Twister` of command 5007) |
 | 68 | 0x15eca8 | `StgSnd` | 22 (0000, 0040, 0074, 0088, 0236, 0270, 0310, 0372, 0428) | **stage sound** [C code]: `a` = mode 0..4 (0 timed one-shots at points or model matrices, 1 one-shots on a matrix's swing reversal, 2 the music level by distance, 3 / 4 move a sound slot: to the point nearest the eye / from point 0 to point 1), `b` = the sound 0xca + 2 b (modes 0..2) or the slot (`FUN_0027c898(stage id, slot)`, modes 3 / 4); at most 8 entries a stage. Ported (3.3 "Stage sounds", `StageSound`) |
+
+**Inferno's flames (type 18)** [C code (B03); C capture `flame_attract1.json`, 2026-12-24]. The loader runs over a fighter's model too
+(0x1e0f34: `FUN_00117318` when the fighter's `+0x535c` is 0, which every normal load makes it), and one record of the DVD's fighters is an
+effect object: Inferno's a5/0104, chunk 0, node 22, with no points and two textures, an 8 x 8 flip-book of 256 x 256 (UV table 0x43a520)
+and a floor glow of 32 x 32. The constructor FUN_002f0880 makes, under his model's task:
+
+* **23 flames** `KN_FLAME` (FUN_002ef810, update FUN_002efbe8), one on each matrix slot 2 .. 0x16 and two halfway between the slots
+  15 / 16 and 19 / 20: a sprite (draw type 3, ALPHA `Cs x As + Cd`, colour (1, 0.47, 0.3) at alpha 1.6995) of half size `0.25 + 0.05 r`, 0.05 more on 15, 16, 19 and 20.
+  Its base is the bone (his current matrix array) + half its half size in y: at once for the slots 2, 0x10 and 0x14, 0.3 of the way
+  a frame for the others, which come from the origin on the first frame he is drawn. It sways about the base by `0.1 x (sin p,
+  (sin q + 1) / 2, sin s)`, the phases stepping 0.001, 0.01 and 0.0033 turns a frame. While he takes hits (`+0x3a58` > 0) each new
+  hit draws a push `0.03 + 0.02 r` that adds to the sway and falls by 0.0025 a frame (at most 0.8), and the bases follow by 0.1 only (0.4 for the three; the two
+  between go to the slots 0x17 / 0x18 themselves); after the hits and a wait of up to 20 frames the sway falls back to 0.1 along a cosine in 30.
+  The cell moves on every third frame (the VSync count 0x398f90 + 1 a multiple of 3); after a row of 8 a new row and mirror are drawn;
+* a **pool of 184 particles** `child` (init FUN_002ef180, update FUN_002ef638): every flame starts one at its place when the count is a
+  multiple of 3 (FUN_002ef530: the first spent one). Its velocity, drawn once at the load, is up to 0.005 m sideways and 0.01 m up a frame; half
+  size = alpha x 0.15, the alpha falls from 1.133 by 0.04167 a frame, 8 steps of three frames long, colour (1, 0.67, 0.5). All start spent for their first 8 steps;
+* a **glow** `FLR` on the floor under each flame (FUN_002eed50, update FUN_002eefe0): a flat quad (draw type 20) of side
+  `3 x 0.84975 x 0.33 / (height / 2 + 0.5)`, colour (0.55, 0.275, 0.125) at half of 0.84975; 10 m below the floor when the flame is under it;
+* **four lights** on both fighters (`root-a4.md` 4.1 "The lights of tasks").
+
+While he is not drawn (`+0x2334` = 0) the flames, the pool and the glows stand still undrawn, but for the pool's init and first
+update at the load; the lights go on. The constructor's other colour sets (fighter ids 0x2b, 0x2c, any other) belong to no model of the arcade.
+The port: `extras.sc3_flames` of `fighter_0104.glb` (`sc3_gltf.flame_extras`), `engine/inferno_flames.gd`. On the capture (1,193 one-step
+frames, 92 pushes) every flame, glow, particle and light equals the game's within 2e-4 (`tests/test_inferno_flames.gd`, `SC3_FLAME_CAPTURE`; the random
+draws are taken from the frames), and on three save states of attract bouts on 0040 the port's flames, drawn where the picture's
+own sprite packets put them (`flame_capture.of_packets`; the state's tasks are a cell further), equal the game's picture: 92 .. 100% of the pixels
+they light are within 16 levels of it (92.5 .. 98.9% within 8 where they add more than 32), every median within a level; without the flames none of those above 32 is
+(`states_inferno/strong_*.json`, `tests/render_state.gd`'s `_flames_` pictures, `SC3_FLAME_STATES` of `tools/test_flame_capture.py`) [C picture].
 
 None of these objects except the wind changes the fight. `a4_parse.stage_objects` decodes the records; the remake runs the wind and the lens flare (3.3).
 

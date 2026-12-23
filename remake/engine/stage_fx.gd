@@ -183,9 +183,9 @@ void fragment() {
 	if (lost > 0.0) {
 		discard;                                  // a triangle with a vertex off the GS's coordinates
 	}
-	vec4 t = texture(tex, UV);
-	ALBEDO = t.rgb * COLOR.rgb;
-	ALPHA = t.a * COLOR.a;
+	vec4 o = gs_added(texture(tex, UV), COLOR + GS_STORED);
+	ALBEDO = o.rgb;
+	ALPHA = o.a;
 }
 """
 ## World billboards (draw types 3 / 5): INSTANCE_CUSTOM = (half width, half height, turn, cell + 256 x flips) over a
@@ -196,7 +196,7 @@ void fragment() {
 ## `near_fade`: FUN_00110d30's / FUN_001167e0's alpha x w below w = GsDepth.NEAR_FADE (their float colours).
 const BILLBOARD_SHADER := """
 shader_type spatial;
-render_mode unshaded, BLEND, depth_draw_never, cull_disabled;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
 uniform sampler2D tex : filter_linear;
 uniform vec2 grid = vec2(1.0);
 uniform bool mirror = false;
@@ -226,9 +226,9 @@ void fragment() {
 	vec2 uv = mirror ? vec2(1.0) - abs(local_uv * 2.0 - vec2(1.0)) : local_uv;
 	if ((flips & 1) != 0) { uv.x = 1.0 - uv.x; }
 	if ((flips & 2) != 0) { uv.y = 1.0 - uv.y; }
-	vec4 t = texture(tex, (cell0 + uv) / grid);
-	ALBEDO = t.rgb * COLOR.rgb;
-	ALPHA = t.a * COLOR.a * fade;
+	vec4 o = gs_added(texture(tex, (cell0 + uv) / grid), vec4(COLOR.rgb, COLOR.a * fade));
+	ALBEDO = o.rgb;
+	ALPHA = o.a;
 }
 """
 const TINT := Color(0.13333333, 0.099999994, 0.06666666, 0.065)   # FUN_0015ac70: the flare's screen tint per visibility x a
@@ -580,8 +580,7 @@ func _snow_mesh(parent: Node, sn: Dictionary) -> MultiMeshInstance3D:
 		mm.set_instance_color(i, Color(1, 1, 1, 0))
 	var mat := ShaderMaterial.new()
 	var sh := Shader.new()
-	sh.code = GsDepth.with_funcs(BILLBOARD_SHADER.replace("BLEND", "blend_mix" if sn.get("mix", false) else "blend_add")
-			.replace("NEAR_FADE_W", "%.1f" % GsDepth.NEAR_FADE))
+	sh.code = _blended(BILLBOARD_SHADER.replace("NEAR_FADE_W", "%.1f" % GsDepth.NEAR_FADE), sn.get("mix", false))
 	mat.shader = sh
 	mat.set_shader_parameter("tex", sn.tex)
 	mat.set_shader_parameter("grid", sn.get("grid", Vector2.ONE))
@@ -594,10 +593,15 @@ func _snow_mesh(parent: Node, sn: Dictionary) -> MultiMeshInstance3D:
 	return mi
 
 
+## An additive shader's code, `mix`: with the blend (Cs - Cd) As + Cd instead.
+static func _blended(code: String, mix: bool) -> String:
+	return GsDepth.with_funcs(code.replace("blend_add", "blend_mix").replace("gs_added(", "gs_mixed(").replace("COLOR + GS_STORED", "COLOR") if mix else code)
+
+
 func _quad_mesh(parent: Node, tex: Texture2D, mix := false, code := RAIN_SHADER) -> MeshInstance3D:
 	var mat := ShaderMaterial.new()
 	var sh := Shader.new()
-	sh.code = GsDepth.with_funcs(code.replace("blend_add", "blend_mix") if mix else code)
+	sh.code = _blended(code, mix)
 	mat.shader = sh
 	mat.set_shader_parameter("tex", tex)
 	var mi := MeshInstance3D.new()
@@ -1866,7 +1870,7 @@ void fragment() {
 		discard;                                  // a triangle with a vertex off the GS's coordinates
 	}
 	vec4 t = texture(tex, UV);
-	ALBEDO = t.rgb * t.a * COLOR.a * 2.0;
+	ALBEDO = gs_added(t, vec4(vec3(1.0), (COLOR.a + GS_STORED) * 2.0)).rgb;
 	ALPHA = 1.0;
 }
 """

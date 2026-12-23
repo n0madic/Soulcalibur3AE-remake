@@ -671,7 +671,7 @@ func _effect_draw_order() -> void:
 	# the records give 59.7); draw type 3 (FUN_00112028, the inhale) has none
 	var bm := bb.material_override as ShaderMaterial
 	check(bm.get_shader_parameter("near_fade") == true and bm.shader.code.contains("fade = near_fade ? min(-c.z / 1.0, 1.0) : 1.0;")
-			and bm.shader.code.contains("ALPHA = t.a * COLOR.a * fade;"), "the billboards' near fade: alpha x w below w = 1")
+			and bm.shader.code.contains("vec4(COLOR.rgb, COLOR.a * fade)"), "the billboards' near fade: alpha x w below w = 1")
 	var ih := StageFx.new({}).billboards(host, tex, 2, false, Vector2.ONE, false, false)
 	check((ih.material_override as ShaderMaterial).get_shader_parameter("near_fade") == false, "draw type 3: no near fade")
 	_priority(WeaponGlare._mesh(host, tex, WeaponGlare.STRIP_BIAS, false), late, "the weapon glare's mesh")

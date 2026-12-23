@@ -29,6 +29,8 @@ extends SceneTree
 ## (the port picture over the state's stage in its own materials, lit by channel 0's block, through StageGlow) and
 ## <state>_glowmask_<age>.png (8-bit grey, 640 x 448: the GS alpha StageGlow's scene grid reads for each pixel, the alpha test's
 ## input; tools/glow_capture.py `compare --mask`, the pairs of tools/test_glow_capture.py).
+## With Inferno's flames in the state (the extract's `flames`, tools/flame_capture.py `of_memory`) also <state>_flames_<age>.png: the scene
+## picture with InfernoFlames' draws of the flames, particles and floor glows of the picture's frame (tools/test_flame_capture.py).
 ## `tools/state_capture.py compare` aligns them with the game's picture.  The env passes (program 3) are bound as the viewer
 ## binds them (FighterRig.env_passes).  It renders, so it runs with a display, not headless:
 ##   SC3_STATE_CAPTURE=<abs json>[,...] godot --path remake --script res://tests/render_state.gd
@@ -211,8 +213,9 @@ func _render(path: String) -> void:
 			push_error("render_state: P%d's previous array 0x%x is not the one before its current 0x%x" % [rig.ch, int(rig.f.prev),
 					int(rig.f.cur)])
 			failures += 1
+	var flames := _flames(data.get("flames"), rigs)
 	var covers := {}                                 # age -> the alpha of its port and nored pictures (_cover_picture)
-	for variant in ["port", "nored", "side", "depth"] + (["scene"] if lit else []) + (["glow"] if glow else []):
+	for variant in ["port", "nored", "side", "depth"] + (["scene"] if lit else []) + (["flames"] if lit and flames else []) + (["glow"] if glow else []):
 		for rig in rigs:
 			if variant == "depth":
 				_depth(rig)
@@ -222,9 +225,12 @@ func _render(path: String) -> void:
 		if stage != null:
 			stage.visible = variant == "side"
 		if lit != null:
-			lit.visible = variant in ["scene", "glow"]
+			lit.visible = variant in ["scene", "flames", "glow"]
 			_show_passes(lit, variant == "glow")
-		var full: bool = variant in ["scene", "glow"]     # a whole frame: the background under everything
+		if flames:
+			flames.shown = variant == "flames"
+			flames.draw(vp, cam.global_transform, CENTRE.y / fy)
+		var full: bool = variant in ["scene", "flames", "glow"]     # a whole frame: the background under everything
 		cam.environment = sky if full else null
 		vp.transparent_bg = not full
 		for rig in rigs:
@@ -246,7 +252,7 @@ func _render(path: String) -> void:
 				if variant == "port" and not collapsed.is_empty():
 					print("render_state: P%d 0x%x collapses %s" % [rig.ch, array, collapsed])
 			shadow_pass.hide_volumes()
-			if shadows != null and variant in ["port", "nored", "scene", "glow"]:
+			if shadows != null and variant in ["port", "nored", "scene", "flames", "glow"]:
 				shadow_pass.show_volumes(ShadowVolumes.gs_kept(shadows.volumes(age), view_floats, fy), shadows.colour())
 			for i in 3:
 				await RenderingServer.frame_post_draw
@@ -275,8 +281,44 @@ func _render(path: String) -> void:
 	if lit != null:
 		lit.visible = false
 	await RenderingServer.frame_post_draw
+	if flames:
+		flames.end()
 	vp.queue_free()
 	await process_frame
+
+
+## The state's flames on the textures of the fighter that brings them (`rigs`' extras), null without.
+static func _flames(of: Variant, rigs: Array) -> InfernoFlames:
+	if not of is Dictionary:
+		return null
+	for rig in rigs:
+		var fl := InfernoFlames.of_extras(rig.extras, GameRng.seeded(0))
+		if fl == null:
+			continue
+		var drawn: Dictionary = of.get("picture", {})          # those the picture's frame drew: the state's tasks have stepped on
+		if drawn.get("flames", []).size() != fl.flames.size():
+			drawn = of
+		for i in fl.flames.size():
+			var f := fl.flames[i]
+			var s: Array = drawn.flames[i]
+			f.at = Vector3(s[0], s[1], s[2])
+			f.half = s[3]
+			f.cell = int(s[5])
+			f.mirror = int(s[6]) != 0
+			var near: Array = of.glows.reduce(func(a: Array, b: Array) -> Array:
+				return a if Vector2(a[0] - s[0], a[2] - s[2]).length() <= Vector2(b[0] - s[0], b[2] - s[2]).length() else b)
+			fl._glow(f, near[1])
+		for s: Array in drawn.sparks:
+			var p := InfernoFlames.Spark.new()
+			p.at = Vector3(s[0], s[1], s[2])
+			p.half = s[3]
+			p.alpha = s[4]
+			p.cell = int(s[5])
+			p.mirror = int(s[6]) != 0
+			p.shown = true
+			fl.sparks.append(p)
+		return fl
+	return null
 
 
 ## The fighter glb of (id, k) with the weapon the game draws on it (`WeaponAttach.drawn_path`), lit by `ch`'s block.
@@ -330,7 +372,8 @@ func _fighter(vp: Node, f: Dictionary, sl: StageLights, ch: int, pl: Dictionary,
 	var draws := draws_of(ex)
 	draws.add_sub = add_sub_of(node, env)
 	return {node = node, skel = skel, slots = slots, f = f, light = fl, env = env, ch = ch, block = _picture_block(sl, ch, pl),
-			bright = _picture_brightness(pl, ch, FighterLight.brightness(sl.ev, ch)), draws = draws, spins = spins}
+			bright = _picture_brightness(pl, ch, FighterLight.brightness(sl.ev, ch)), draws = draws, spins = spins,
+			extras = ex}
 
 
 ## The animated floats of a fighter's and its weapon's models at the picture's frame (`models`: the extract's, tools/model_anims.py,

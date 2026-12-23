@@ -301,7 +301,7 @@ func _abyss_step(tasks: Array, a: Dictionary, b: Dictionary, n: Dictionary, bad:
 	for t in tasks:
 		var ta := _b(a.tasks[t])
 		var i := ta.decode_s32(0x58)
-		var sh := al.shades[i]
+		var sh: AbyssLights.Shade = al.shades[i]
 		sl.drop(sh)
 		sh.obj = _light(ta, SHADE_AT)
 		sh.phase[0] = ta.decode_float(0x2c)

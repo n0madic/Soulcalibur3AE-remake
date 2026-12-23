@@ -347,7 +347,7 @@ channel 1, all equal. Findings of the port:
 * The clamp bounds -1..0 (dominant +8) and 0..1 (specular f30) are register leftovers in the decompile [L].
 
 **The lights of tasks** [C code; C capture, 2026-12-24]. Besides the stage's table, the effects (`motion-commands.md` 5), the
-lightning and the meteor (`stage-geometry.md` 3.3), two more owners put light objects of their own on the lists. Both write +0x4a = 1
+lightning and the meteor (`stage-geometry.md` 3.3), three more owners put light objects of their own on the lists. All write +0x4a = 1
 and link their objects again whenever a table's reset took them off; their updates run after the fighters' draws added the channel
 points and before the evaluation (0236's distances below are to the same mean that the evaluation takes). Addresses A10 = B03.
 
@@ -366,12 +366,20 @@ points and before the evaluation (0236's distances below are to the same mean th
   range 1.5 in each of the four diffuse groups, at slot 3 of his current matrix array, and an ambient while the fighters stand within
   3 m (`d` = his `+0x3b30`): value `(2 - max(d - 1, 0)) / 4`, so 0.5 up to 1 m, 0.25 at 2 m and 0 at 3 m. Each level +0x44 is
   `0.75 + 0.25 sin p`, p stepping by a draw / 32 a frame. The opponent darkens beside him; he does not.
+* **Inferno's flames** (`stage-geometry.md` 3.1 type 18; FUN_002f0618 for fighter id 0x13, through a task of his model that ends itself
+  at once; tasks init FUN_002f0240, update FUN_002f0378, end FUN_002f05e8, the light object at +0x90): four kind-8 point lights of
+  range 3, one a diffuse group, on **both** fighters' channels. Their places are the rows 0x4d8750 in matrices of his model:
+  (0.4, 0, 0.2) in slot 5, (0, 0.4, 0) in slot 14, (0.2, 0.4, 0) in slot 3 and (0.5, 0, 0) in slot 14, each swaying by
+  `0.1 x (sin a, (cos a + cos b) / 2, sin b)`; the colours (HSV) have the hues 0.1, 0.2, 0.15, 0.25 and the saturations 0.85, 0.8, 0.85, 0.8, both
+  breathing by 0.05, and the value 3. The four phases step by a draw x 1/16, 1/32, 1/8 and 1/16 a frame, while he is not drawn too.
 
-The port: `engine/clip_lights.gd`, `engine/abyss_lights.gd` (`StageLights.tasks`). Checked on `light_abyss0236.json` (P1 Abyss on
+The port: `engine/clip_lights.gd`, `engine/abyss_lights.gd`, `engine/inferno_lights.gd` (`StageLights.tasks`). Checked on `light_abyss0236.json` (P1 Abyss on
 0236) and `light_abyss0040.json` (P2 Abyss on 0040), `tools/light_capture.py --fighters ... --tasks 0x4b21f0,0x4b2250,0x4b2220,0x4b2280`: 2,885
 steps of Abyss's lights, 596 of the two point lights and 424 of the dark copies equal the game's within 1e-4
 (`tests/test_task_lights.gd`, `SC3_TASK_LIGHTS_CAPTURE`; the random draws are taken from the phases), and the blocks they lead to equal it too: channels 0
-and 2 on all 544 steps, channel 1 on the 436 whose point was read (`tests/test_stage_lights.gd`, `SC3_LIGHT_CAPTURE`).
+and 2 on all 544 steps, channel 1 on the 436 whose point was read (`tests/test_stage_lights.gd`, `SC3_LIGHT_CAPTURE`). Inferno's
+four: 4,904 light steps of `flame_attract1.json`, and the blocks on `light_inferno0040.json` (P1 Inferno, `--fighters 0x13,1 --force 2`): channels 0 and 2 on all 257 steps,
+channel 1 on the 173 with its point.
 
 ### 4.2 The fog [C code (B03) + C data + C state; 2026-12-22]
 

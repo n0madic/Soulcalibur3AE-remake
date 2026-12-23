@@ -52,6 +52,7 @@ from PIL import Image, ImageFilter
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import a4_parse  # noqa: E402
 import draw_records  # noqa: E402
+import flame_capture  # noqa: E402
 import glow_capture  # noqa: E402
 import light_packets  # noqa: E402
 import model_anims  # noqa: E402
@@ -330,6 +331,10 @@ def extract(path: str, build: str = 'B03', a4dir: str | None = None, a5dir: str 
         out['shadow'] = shadow_tasks(ee)
         out['panel'] = profile_panel(ee)
         out['draws'] = draw_records.extract(ee, build)
+        out['flames'] = fl = flame_capture.of_memory(ee)   # Inferno's (stage-geometry.md 3.1 type 18), else None
+        if fl and out['draws']['picture']:                 # `picture`: those the picture's frame drew
+            across = f32(ee, ctx + draw_records.CTX_FOCAL) * f32(ee, ctx + draw_records.CTX_ASPECT)
+            fl['picture'] = flame_capture.of_packets(out['draws']['picture'], rows(out['viewproj']), rows(out['proj']), across)
         out['picture_light'] = light_packets.picture_blocks(ee, out)
         if a5dir:                                     # the fighters' and weapons' op 8 floats, gears and flickers (model_anims)
             out['models'] = model_anims.fighter_models(ee, a5dir)

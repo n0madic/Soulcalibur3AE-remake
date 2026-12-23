@@ -907,6 +907,9 @@ def fighter_gltf(char_bytes, name='fighter', voice_alt=None):
     if env_list:
         ex['sc3_env'] = env_list
         info['env_passes'] = len(env_list)
+    flames = flame_extras(ch[0], tex)
+    if flames:
+        ex['sc3_flames'] = flames
     ex['sc3_light'] = dict(materials=lit)
     info['lit_materials'] = len(lit)
     g.scene([root])
@@ -1410,6 +1413,7 @@ FX_TYPES = {0, 2, 4, 7, 13, 14, 15, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 65, 
 #   runs (petals, lightning, lens flare, fireflies, wisps, breath, water splashes, SplashMng streams, grass, 0102's cannon shot textures, particles, rocks, the meteor, vortex,
 #   flip-book strips, rain, wave sheets), hands to remake/engine/fighter_fx.gd (the smoke textures) or to remake/engine/stage_sound.gd
 #   (68, the stage sound objects)
+FX_FLAMES = 18                            # Inferno's flames, the one effect object of a fighter's model (`flame_extras`)
 FX_TABLES = {2, 22, 23, 68}                # the lightning, the meteor and the stage sounds read the model's weight-word / matrix tables (model_tables)
 
 
@@ -1512,6 +1516,17 @@ def stage_fx_extras(st, descs, by_pos) -> dict[str, Any]:
     if any(o['type'] in FX_TABLES for o in objs):
         out['model_tables'] = st.get('model_tables') or dict(words=[], mats=[])
     return out
+
+
+def flame_extras(model: bytes, textures: list[dict[str, Any]]) -> dict[str, Any]:
+    """extras.sc3_flames of a fighter whose model holds an effect object of type 18 (Inferno's a5/0104 alone; stage-geometry.md 3.1,
+    remake/engine/inferno_flames.gd): the PNGs (base64) of its two textures, the flames' 8 x 8 cells and the floor glow; {} without one."""
+    h = a4_parse.parse_header(model)
+    by_pos = {h['pack_start'] + t['pos']: t for t in textures}
+    for o in a4_parse.stage_objects(model, h):
+        if o['type'] == FX_FLAMES:
+            return dict(textures=[base64.b64encode(png_bytes(by_pos[off]['rgba'])).decode('ascii') for _, off in o['textures']])
+    return {}
 
 
 def env_vectors(mesh, k):
