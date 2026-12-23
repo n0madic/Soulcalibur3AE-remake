@@ -394,7 +394,7 @@ func _reel_meteor() -> void:
 		n += 1
 		var meteo := w.lights.meteo
 		if w.loading.vs_posed and vs_lights < 0:
-			vs_lights = w.lights.lights.size()
+			vs_lights = w.lights.lights.size() - (w.side_lights[0] as AbyssLights).shades.size()   # the table's own
 		if r.load != null and not r.load.stage_in():       # the load ends with the round's BattleLoad gone
 			early += int(not meteo.is_empty())
 			continue

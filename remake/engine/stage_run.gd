@@ -80,9 +80,11 @@ func _init(ex: Dictionary, stage_id: int, node: Node, anim: StageAnim, lights: S
 	stage_sound = StageSound.new(id, objs.filter(func(o): return int(o.type) == StageSound.TYPE), fx.model_mats)
 	fx.stage_sound = stage_sound
 	if GameFlow.current:                                # the game's one state of each generator: the flow's
-		for o in [anim, fx, stage_sound, haze, wind, smoke]:
+		for o in [anim, fx, stage_sound, haze, wind, smoke, lights]:
 			if o:
 				o.share(GameFlow.current.rng)
+	if lights:
+		ClipLights.attach(anim, lights)
 	anim.stage_id = id
 	anim.sound_slots = stage_sound.slots
 	var bank := String(ex.get("sc3_sound", {}).get("bank", ""))

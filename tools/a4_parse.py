@@ -791,7 +791,8 @@ def gimmick_players(m, h):
     T first: 1 T x M^-1 (the scene's instance motion), 2 T x the matrix of the kind-3 mover `mover` (u16 +6), 3 T x mover x
     M^-1; 4 plays once.  A weight A > 0 is the radius of the view test
     FUN_0016c3f8.  Type 16 records (`switched`) are the same players that run only between the motion-script commands 0x1395
-    (FUN_0028add8: on) and 0x1396 (FUN_0028ae20: off) of context 2 with their byte 5 as the id (the same byte is the variant).  Returns [dict(index, variant, mover, array, base, end, rate, frame0, radius, weight_word, matrix, bones [(slot,
+    (FUN_0028add8: on) and 0x1396 (FUN_0028ae20: off) of context 2 with their byte 5 as the id (the same byte is the variant).
+    Type 7 (`lighted`, only on it) carries two point lights at its element 9 (remake/engine/clip_lights.gd).  Returns [dict(index, variant, mover, array, base, end, rate, frame0, radius, weight_word, matrix, bones [(slot,
     parent)], clips [gimmick_clip])]."""
     out = []
     offs = struct.unpack_from('<%dI' % h.get('node_count', 0), m, NODE_TABLE)
@@ -811,6 +812,8 @@ def gimmick_players(m, h):
                         rate=rate * 60.0, frame0=frame0, radius=max(g['weight_a'], 0.0), weight_word=g['weight_word'],
                         matrix=[float(x) for x in struct.unpack_from('<16f', m, o + 0x10)], bones=bones, clips=clips,
                         switched=g['type'] == GIMMICK_SWITCHED))
+        if g['type'] == GIMMICK_LIGHTED:
+            out[-1]['lighted'] = True
     return out
 
 

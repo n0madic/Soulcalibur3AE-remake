@@ -58,7 +58,7 @@ var faders := {}                        # light index -> LigtCtrl state {s98, s9
 ## STG_MDL (DAT_004196b4 [B03]) lives: FUN_00144118 makes a light's LigtCtrl (its child) only then, else leaves +0x18 at 0 and the
 ## list's next update asks again.  A flow bout's viewer holds it off until its stage load's case 3 (BoutViewer._stage_in).
 var stage_model := true
-var rng := GameRng.new()
+var rng := GameRng.seeded(0)          # its own until the host's (`share`)
 var game_paused := false                # DAT_0039955b
 var _free: Array[int] = []              # slots of removed task lights (remove_light)
 var generation := 0                     # reset()'s count: a task light's index taken before the last reset is stale
@@ -279,6 +279,12 @@ func link(li: int, mask: int) -> void:
 	l.encode_u16(0x8, m | (mask & 0xffff))
 	if m == 0 and mask & 0xffff != 0:
 		order.push_front(li)
+
+
+## The host's generators from now on (the game's one state of each, stage-geometry.md 3.1 "Random numbers"): the faders', the
+## light tasks' and MeteoSun's draws.
+func share(shared: GameRng) -> void:
+	rng = shared
 
 
 # ------------------------------------------------------------------------------------------------ the stage's table
@@ -687,15 +693,68 @@ func _lgt_apply() -> void:
 var meteo := {}                         # {slots: [li, li], blocks: [P, P] (24 floats), state, copies: [Copy], factor}
 
 
-## A child task of MeteoSun (vtable 0x4b2460): its light object (task +0x70) and where the list holds it.
-class Copy:
+## A task's own light object and where the list holds it.
+class Held:
 	extends RefCounted
 	var obj: PackedByteArray            # the light object, the task's own: a reset unlinks it, it stays the task's
 	var li := -1                        # its index in `lights` while `gen` is the list's generation
 	var gen := -1
-	var mask := BG_MASK                 # task +0x54: 0x80000001 / 0x80000006
+	var mask := BG_MASK                 # its channels
+
+
+## A dark copy of a stage's ambient light: MeteoSun's child tasks (vtable 0x4b2460) and ClipLights' (0x4b1c20 [B03]).
+class Copy:
+	extends Held
 	var value := 0.0                    # task +0x68: the source's value
-	var k := 0                          # its block: task +0x58 = MeteoSun +0x8c / +0xec (P[7] of block k)
+	var k := 0                          # MeteoSun's block: task +0x58 = MeteoSun +0x8c / +0xec (P[7] of block k)
+
+
+static func dark_copy(src: PackedByteArray, channels: int, block := 0) -> Copy:
+	var cp := Copy.new()
+	cp.obj = dark_ambient(gv(src, 0xa0))
+	cp.mask = channels
+	cp.value = gf(src, 0xa8)
+	cp.k = block
+	return cp
+
+
+## The ambient light object (kind 5) of a task that takes light away: enabled, dark (+0xd), its colour the HSV `hsv`.
+static func dark_ambient(hsv: Vector4) -> PackedByteArray:
+	var l := new_light()
+	l.encode_u16(0x4a, 1)
+	_on(l)
+	l[0x37] = PRIORITY[5]
+	l[0x35] = 5
+	sf(l, 0x44, 1.0)
+	l[0x34] = 0x40
+	sv(l, 0xa0, hsv)
+	l[0xd] = 1
+	return l
+
+
+## The light tasks of the scene besides LgtLight and MeteoSun (ClipLights, AbyssLights), each with `step(lights)`: `step` runs
+## them after the draws' channel points and before the update [C capture light_abyss0236.json].  They keep no reference to the
+## list: it holds them.
+var tasks: Array = []
+
+
+## A task's light back on its channels whenever it is off them (each task's update starts so); true when it was off.
+func hold(h: Held) -> bool:
+	if h.gen != generation:
+		h.li = add_light(h.obj, h.mask)
+		h.gen = generation
+		return true
+	if not linked(h.li, h.mask):
+		link(h.li, h.mask)
+		return true
+	return false
+
+
+## A task's end: its light off the list.
+func drop(h: Held) -> void:
+	if h.gen == generation:
+		remove_light(h.li, h.mask)
+	h.gen = -1
 
 
 func meteo_create(m: Dictionary) -> void:
@@ -742,8 +801,8 @@ func _meteo_find(mask: int, bp: PackedFloat32Array) -> int:
 	return -1
 
 
-## FUN_0016a898: the first kind-5 light of the channel that is no copy (+0x4a == 0).
-func _meteo_ambient(mask: int) -> int:
+## FUN_0016a898 / FUN_001651f0 [B03]: the first kind-5 light of the mask's channel that is the table's, no task's (+0x4a == 0).
+func table_ambient(mask: int) -> int:
 	var ch := 0
 	while mask & (1 << ch) == 0:
 		ch += 1
@@ -779,30 +838,13 @@ func meteo_step(m: Dictionary, hidden := false) -> void:
 		meteo.slots[k] = li
 	if int(meteo.slots[0]) < 0 or int(meteo.slots[1]) < 0:
 		for cp: Copy in meteo.copies:                             # FUN_00128ed8 on each child: its exit at once, +0x30 - 1
-			if cp.gen == generation:
-				remove_light(cp.li, cp.mask)
+			drop(cp)
 		meteo.copies.clear()
 	elif meteo.copies.is_empty():                                 # no child task (+0x30): the AMBIENT copies
 		for k in 2:
-			var src := _meteo_ambient(masks[k])
-			if src < 0:
-				continue
-			var cp := Copy.new()
-			cp.obj = new_light()
-			var c := cp.obj
-			c.encode_u16(0x4a, 1)
-			_on(c)
-			c[0x37] = PRIORITY[5]
-			c[0x35] = 5
-			sf(c, 0x44, 1.0)
-			c[0x34] = 0x40
-			for o in 0x10:
-				c[0xa0 + o] = lights[src][0xa0 + o]
-			c[0xd] = 1                                            # a dark light
-			cp.mask = BG_MASK if k == 0 else FIGHTER_MASK
-			cp.value = gf(lights[src], 0xa8)
-			cp.k = k
-			meteo.copies.append(cp)
+			var src := table_ambient(masks[k])
+			if src >= 0:
+				meteo.copies.append(dark_copy(lights[src], BG_MASK if k == 0 else FIGHTER_MASK, k))
 	for k in 2:
 		if int(meteo.slots[k]) >= 0:
 			_meteo_light(m, meteo.slots[k], meteo.blocks[k])
@@ -813,11 +855,7 @@ func meteo_step(m: Dictionary, hidden := false) -> void:
 	if hidden:
 		return
 	for cp: Copy in meteo.copies:                                 # FUN_0016a978: back on its channels whenever it is off them
-		if cp.gen != generation:
-			cp.li = add_light(cp.obj, cp.mask)
-			cp.gen = generation
-		elif not linked(cp.li, cp.mask):
-			link(cp.li, cp.mask)
+		hold(cp)
 		sf(cp.obj, 0xa8, cp.value * float(meteo.blocks[cp.k][7]))
 
 
@@ -1885,10 +1923,12 @@ func _scale(o: int, k: float) -> void:
 	sv(ev, o, xyz(gv(ev, o), k))
 
 
-## One frame: the light updates, then every channel marked in +0x1890 (FUN_00147e70), then what sc3_frame resets after the
-## draws: the marks, the levels (1), the points (FUN_00145190) and the view-correction marks (+0x154).
+## One frame: the scene's light tasks, the light updates, then every channel marked in +0x1890 (FUN_00147e70), then what
+## sc3_frame resets after the draws: the marks, the levels (1), the points (FUN_00145190) and the view-correction marks (+0x154).
 func step() -> void:
 	frame += 1
+	for t in tasks.duplicate():
+		t.step(self)
 	update_lights()
 	var m := ev.decode_u32(0x1890) & 0xffff
 	for ch in CHANNELS:

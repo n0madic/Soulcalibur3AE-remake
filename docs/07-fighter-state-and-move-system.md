@@ -555,8 +555,8 @@ after a vsync stores the vsync counter `0x399590` [B03 `0x398f90`] into `0x3db68
 `0x399588` [`0x398f88`] rises in the VSync interrupt, the vsync counter in the next tick's first step (FUN_0012fd70 [B03]), and that tick
 begins before the interrupt, a median of 9.9 ms before it (up to 18.5), while the state is still below 0; by the interrupt it has
 moved the wind root, but never a fighter's words (pads, places, matrix arrays, `+0x4388`: 0 of the 1,173 ticks of an attract bout)
-[C live, 2026-12-23]. A capture of fighters may so take the state below 0 for the tick's end; `tools/intro_capture.py`, which reads the
-stage's tasks and the wind root, waits for the end itself (`tick_end`). On the eleven older
+[C live, 2026-12-23]. A capture of fighters may so take the state below 0 for the tick's end; `tools/intro_capture.py` and
+`tools/light_capture.py`, which read the stage's tasks, the wind root and the lights, wait for the end itself (`tick_end`). On the eleven older
 captures of `--ai` on disk every frame that this section and 1.10 call torn, or read before the update, is such a read or follows one
 (`test_ai_vm.gd` checks each).
 `tools/motion_capture.py` waits for the end of the tick since (`tick_done`; its captures hold `whole`: true), and none of its frames

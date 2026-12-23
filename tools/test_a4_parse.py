@@ -950,6 +950,8 @@ class RealFiles(unittest.TestCase):
         self.assertEqual(sum(len(p) for _, p in players.values()), 90)        # 82 of type 0, 7 of type 16 (switched), 1 of type 7
         self.assertEqual(sorted((s, len([p for p in pls if p['switched']])) for s, (_, pls) in players.items()
                                 if any(p['switched'] for p in pls)), [(522, 5), (592, 1), (688, 1)])
+        self.assertEqual([(s, p['index']) for s, (_, pls) in sorted(players.items()) for p in pls if p.get('lighted')],
+                         [(236, 14)])                               # type 7: engine/clip_lights.gd's two lights
         for slot, index, frame in ((270, 39, 0), (564, 33, 0), (522, 11, 0), (14, 44, 63), (40, 109, 0)):
             m, pls = players[slot]
             pl = next(p for p in pls if p['index'] == index)

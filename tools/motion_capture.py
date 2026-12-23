@@ -357,10 +357,27 @@ def tick_done(r: dict[Any, bytes]) -> bool:
     """Whether the tick was over when batch `r` read its `tick_words`: sc3_frame waits for its frame time (its idle wait stored the VSync counter,
     FUN_00155520) or for the VSync after it (the frame state below 0).  The next tick begins in that second wait (its first step
     counts the VSync counter on) and has moved the wind root when the VSync comes, but never a fighter's words (0 of 1173 ticks of a
-    bout): tools/intro_capture.py `tick_end` is for the rest.  Regression: two equal reads alone let ticks through that stood still
+    bout): `tick_end` is for the rest.  Regression: two equal reads alone let ticks through that stood still
     between them, torn frames in the AI's captures (docs/07 1.7 "Frames read inside the tick")."""
     state, vsync, idle = (r[('tick', a)] for a in TICK_WORDS)
     return struct.unpack_from('<b', state, 1)[0] < 0 or idle == vsync
+
+
+def tick_end(pine, shift: int = -0x600) -> bytes:
+    """Waits for the end of the tick that runs; its VSync count, which the next tick's first step counts on (FUN_0012fd70) before the
+    VSync itself comes.  The end: the idle wait has stored the count, or (a tick with no time left) the frame state goes below 0
+    while the count is still the one it ran at.  Regression: the state alone took the next tick's start for the wait, and the
+    wind root was read between its two new emitters (load_tasks0074.json).  `shift`: the build's data shift (B03)."""
+    ran = None
+    while True:
+        b = Batch()
+        tick_words(b, shift)
+        r = b.run(pine)
+        state, vsync, idle = (r[('tick', a)] for a in TICK_WORDS)
+        if struct.unpack_from('<b', state, 1)[0] >= 0:
+            ran = vsync
+        if idle == vsync or ran == vsync and struct.unpack_from('<b', state, 1)[0] < 0:
+            return vsync
 
 
 def idle_read(pine, b: Batch, p1: int, counter: int, shift: int) -> dict[Any, bytes] | None:

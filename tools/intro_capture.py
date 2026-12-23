@@ -33,7 +33,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from light_capture import LIGHT_SIZE, NODE_LIGHT, NODE_NEXT, NODE_SIZE, TASK_VTABLE  # noqa: E402
-from motion_capture import TICK_WORDS, tick_done, tick_words  # noqa: E402
+from motion_capture import TICK_WORDS, tick_done, tick_end, tick_words  # noqa: E402
 from pine_dump import WRITE32, Pine  # noqa: E402
 from stage_capture import BUILDS as STAGE, MOVER_ENTRY, force_stage  # noqa: E402
 from swing_capture import Batch, read  # noqa: E402
@@ -205,23 +205,6 @@ def tick_over(pine):
     b = Batch()
     tick_words(b, SH)
     return tick_done(b.run(pine))
-
-
-def tick_end(pine):
-    """Waits for the end of the tick that runs; its VSync count, which the next tick's first step counts on (FUN_0012fd70) before the
-    VSync itself comes.  The end: the idle wait has stored the count, or (a tick with no time left) the frame state goes below 0
-    while the count is still the one it ran at.  Regression: the state alone took the next tick's start for the wait, and the
-    wind root was read between its two new emitters (load_tasks0074.json)."""
-    ran = None
-    while True:
-        b = Batch()
-        tick_words(b, SH)
-        r = b.run(pine)
-        state, vsync, idle = (r[('tick', a)] for a in TICK_WORDS)
-        if struct.unpack_from('<b', state, 1)[0] >= 0:
-            ran = vsync
-        if idle == vsync or ran == vsync and struct.unpack_from('<b', state, 1)[0] < 0:
-            return vsync
 
 
 def scene_sample(pine):

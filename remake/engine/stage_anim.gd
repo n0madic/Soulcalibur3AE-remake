@@ -91,6 +91,8 @@ var _faded := PackedFloat32Array()
 var mem := {}                           # matrix address -> Transform3D (file matrices, overwritten by (0x11) stores)
 var world := {}                         # world-matrix address -> Transform3D
 var weights := {}                       # weight-word address -> float
+var stepped := false                    # the node records' tasks are made (the first `step`)
+var hidden := false                     # the model of the last `step` is not shown yet (its `drawn`): ClipLights wait
 var flags := 0
 var rng: GameRng                        # the host's generators (`share`), the object's own until then
 var warnings := 0
@@ -138,7 +140,7 @@ func _init(extras: Dictionary, seed_value := 0) -> void:
 		players.append({"array": int(pl.array), "base": int(pl.base), "end": int(pl.end), "buf": 0, "variant": int(pl.variant),
 			"mover": int(pl.get("mover", 0)), "rate": float(pl.rate), "frame": float(pl.frame0), "clip": 0, "radius": float(pl.radius), "word": int(pl.weight_word),
 			"matrix": engine_matrix(pl.matrix), "bones": pl.bones, "clips": clips, "done": false,
-			"switched": bool(pl.get("switched", false)), "on": false})
+			"switched": bool(pl.get("switched", false)), "on": false, "lighted": bool(pl.get("lighted", false))})
 	for mv in extras.get("movers", []):
 		var paths := []
 		for p in mv.paths:
@@ -517,6 +519,8 @@ static func _skin_arrays(sk: Dictionary, s: int, material: Material) -> void:
 ## the model's draw FUN_00103cd8) only when the model is `drawn`: a battle load makes the tasks at its stage load's case 3 and
 ## draws the model from the frame the stage is shown (STG_MDL +0x69), 6 frames later (stage-geometry.md 3.1 "Every scene").
 func step(dt: float, camera: Transform3D, view_frustum: Array = [], target_points: Array = [], drawn := true) -> void:
+	stepped = true
+	hidden = not drawn
 	cam_world = camera
 	cam_pos = camera.origin
 	cam_fwd = -camera.basis.z.normalized()

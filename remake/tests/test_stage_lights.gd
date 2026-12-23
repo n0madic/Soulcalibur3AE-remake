@@ -938,9 +938,14 @@ static func _half_evaluated(prev: Dictionary, f: Dictionary) -> bool:
 ## +0x700 holds the mean of the last channel whose point had more than one model: channel 2's unless it had one.
 ## Channel `ch`'s point of frame `f` when the read caught its sums (evaluator +0x600 + 0x10 ch) with the fighter's two draws in
 ## (the body's slot 1 and the weapon's slot 0x17, FUN_00115d70 -> FUN_00147cc0 [C PCSX2x6 probe, 2026-11-27]): (mean, 1), else
-## w 0.
+## w 0.  A read at the tick's end holds the shadow task's slot 3 too, added after the evaluation (FUN_001fbd18 [B03]): the
+## captures with `body` (2026-12-24) give it to take off again.
 static func _own_point(f: Dictionary, ch: int) -> Vector4:
 	var v := StageLights.gv(_b(f.eval), StageLights.POINTS + 0x10 * ch)
+	if v.w == 3.0 and f.has("body"):
+		var s: Dictionary = f.body[ch - 1]
+		var r: Array = s.rows[int(s.index)]
+		v -= Vector4(r[0], r[1], r[2], 1.0)
 	if v.w != 2.0:
 		return Vector4.ZERO
 	return Vector4(v.x / 2.0, v.y / 2.0, v.z / 2.0, 1.0)
@@ -984,11 +989,11 @@ func _rig(a: Dictionary, b: Dictionary, addrs: Array, index: Dictionary) -> Stag
 					fl.append([li, _b(it.light_bytes)])
 					sl.set_meta("late_faders", fl)
 				late[li] = int(it.light)
-			# an effect light: as frame b has it (kind 8 with +0x48 bit 0, EffectLights; the stage's kind-8 torches have 0x600;
-			# one already listed when the capture began sits among the stage lights' addresses, light_attract9 step 0)
+			# a task's light: as frame b has it (an ambient or a point light with +0x4a: EffectLights, ClipLights, AbyssLights and
+			# the dark copies, tests/test_task_lights.gd; the stage's have 0 there, but for the loader's second A-SPEC light; one
+			# already listed when the capture began sits among the stage lights' addresses, light_attract9 step 0)
 			var lb := _b(it.light_bytes)
-			if li < 0 or (li >= addrs.size() and not late.has(li)) \
-					or (StageLights.kind_of(lb) == 8 and lb.decode_u32(0x48) & 1 != 0):
+			if li < 0 or (li >= addrs.size() and not late.has(li)) or (lb.decode_u16(0x4a) != 0 and StageLights.kind_of(lb) != 1):
 				if li < 0:
 					li = sl.lights.size()
 					index[int(it.light)] = li

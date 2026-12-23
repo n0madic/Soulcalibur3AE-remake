@@ -16,7 +16,10 @@ frame stamps).  Blocks are stored raw (base64).  B03 = A10 data - 0x600 (docs/10
 
     python3 -I tools/light_capture.py capture --frames 300 --out work/captures/light_attract.json [--build B03]
         [--force STAGE [--layout N]]   (an attract bout on that stage; 35 = a4/0592 with lightning, LgtLight read every frame)
-        [--tasks 0x4b2490,...]          (tasks found by their A10 vtable and read every frame; 18 = a4/0324 has the meteor)
+        [--tasks 0x4b2490,...]          (tasks found by their A10 vtable and read every frame; 18 = a4/0324 has the meteor,
+                                         13 = 0236 the two point lights 0x4b2250 of its clip player 0x4b2280 and their dark
+                                         copies 0x4b2220; Abyss his five dark lights 0x4b21f0)
+        [--fighters 0x26,0x1]           (that attract bout between these fighter ids: 0x26 = Abyss)
     python3 -I tools/light_capture.py summary work/captures/light_attract.json
 """
 import argparse
@@ -29,6 +32,7 @@ import time
 from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from motion_capture import tick_end  # noqa: E402
 from pine_dump import Pine  # noqa: E402
 from swing_capture import BUILDS as FIGHTERS, F_COUNTER, Batch, read  # noqa: E402
 
@@ -48,7 +52,11 @@ NODE_NEXT, NODE_LIGHT, NODE_SIZE = 0x18, 0x30, 0x40
 LIGHT_SIZE = 0xf0
 EVAL_SIZE = 0x1a00
 F_ROOT = 0x4420
+F_DISTANCE = 0x3b30                      # the fighters' distance
+F_ARRAY, F_ARRAYS, ARRAY_SIZE = 0xb90, 0x54d0, 0x4000  # the newest matrix array's index, the three arrays
+BODY_ROW = 3 * 0x40 + 0x30               # slot 3's translation: the matrix 1 of the body's model task, whose array starts at slot 2
 MAX_NODES = 64
+POOL_MARGIN = 32                         # nodes read past the ones on the lists at the start
 STAMPS = 0x18d4                          # evaluator +0x18d4 + 4 ch: the frame each channel was last evaluated on
 CAM_ANGLES = 0x5d0                       # render context +0x5d0 / +0x5d4: the camera's pitch and yaw (turns)
 # the evaluation's outputs for channels 0..2, read again to close a frame: slot states (+0x174 + 0x30 ch), blocks (+0x910 + 0xc0 ch),
@@ -61,12 +69,13 @@ def u32(b, o):
 
 
 def frame_clean(blk, end) -> bool:
-    """Neither the tick nor an evaluation ran while the frame was read: the counter, the stamps, the camera angles and the
-    evaluation's outputs read again at the end (`end`) equal the frame's reads (`blk`)."""
+    """Neither the tick nor an evaluation ran while the frame was read: the counter, the stamps, the camera angles, the
+    evaluation's outputs and the watched tasks read again at the end (`end`) equal the frame's reads (`blk`)."""
     ev = blk['eval']
     return (blk['c1'] == end['c2'] and end['stamps'] == ev[STAMPS:STAMPS + 0x40]
             and end['cam'] == blk['ctx'][CAM_ANGLES:CAM_ANGLES + 8]
-            and all(end[('out', o)] == ev[o:o + size] for o, size in EVAL_OUT))
+            and all(end[('out', o)] == ev[o:o + size] for o, size in EVAL_OUT)
+            and all(v == blk[k] for k, v in end.items() if k[0] == 't'))
 
 
 def addrs(build):
@@ -94,6 +103,23 @@ def lights(pine, lists, channels=CHANNELS, rd=read):
     return obj, out
 
 
+def walk_pool(heads: bytes, pool: bytes, base: int, channels: int = CHANNELS) -> dict[int, list[tuple[int, int, bytes]]] | None:
+    """{channel: [(node, light, node bytes)]} of the lists whose head pointers are `heads`, from the bytes `pool` read at `base`;
+    None when a node lies outside them."""
+    out = {}
+    for ch in range(channels):
+        node, items = u32(heads, 4 * ch), []
+        while node and len(items) < MAX_NODES:
+            o = node - base
+            if not 0 <= o <= len(pool) - NODE_SIZE:
+                return None
+            nb = pool[o:o + NODE_SIZE]
+            items.append((node, u32(nb, NODE_LIGHT), nb))
+            node = u32(nb, NODE_NEXT)
+        out[ch] = items
+    return out
+
+
 def find_tasks(pine, vtables, lo=HEAP[0], hi=HEAP[1], step=0x40000):
     """Tasks whose vtable (+0x4c) is one of `vtables` (data addresses of the build), by a scan of EE RAM."""
     want = set(vtables)
@@ -117,6 +143,7 @@ def capture(pine, build, frames, timeout, vtables=()) -> dict[str, Any]:
     ctx = u32(read(pine, A['ctx_ptr'], 4), 0)
     objs = sorted({i['light'] for ch in range(LIGHT_CHANNELS) for i in chans.get(ch, []) if i['light']})
     nodes = sorted({i['node'] for ch in range(LIGHT_CHANNELS) for i in chans.get(ch, [])})
+    pool = (min(nodes) - POOL_MARGIN * NODE_SIZE, max(nodes) + POOL_MARGIN * NODE_SIZE)   # the nodes' pool: one block of NODE_SIZE steps
     view_ptr = u32(read(pine, ctx + 0x44c, 4), 0)
     head = read(pine, ctx + SCENE[0], 8)
     scene = [u32(head, 0), u32(head, 4)]
@@ -125,10 +152,16 @@ def capture(pine, build, frames, timeout, vtables=()) -> dict[str, Any]:
     tasks = find_tasks(pine, [v + shift for v in vtables]) if vtables else {}
     seen, out, torn, t0 = set(), [], 0, time.time()
     while len(out) < frames and time.time() - t0 < timeout:
+        tick_end(pine, shift)
         b = Batch()
         b.add('c0', p1 + F_COUNTER, 4)
         b.add('roots', p1 + F_ROOT, 0x10)
         b.add('roots2', p2 + F_ROOT, 0x10)
+        for s, f in enumerate((p1, p2)):
+            b.add(('dist', s), f + F_DISTANCE, 4)
+            b.add(('array', s), f + F_ARRAY, 4)
+            for i in range(3):
+                b.add(('body', s, i), f + F_ARRAYS + ARRAY_SIZE * i + BODY_ROW, 0x10)
         b.add('eval', ev, EVAL_SIZE)
         b.add('ctx', ctx, CTX_SIZE)
         b.add('globals', A['view_globals'], VIEW_GLOBALS)
@@ -142,12 +175,19 @@ def capture(pine, build, frames, timeout, vtables=()) -> dict[str, Any]:
             b.add('lgt', lgt, LGT_SIZE)
         for t in tasks:
             b.add(('t', t), t, TASK_SIZE)
-        for o in objs:
-            b.add(o, o, LIGHT_SIZE)
-        for o in nodes:
-            b.add(('n', o), o, NODE_SIZE)
-        b.add('c1', p1 + F_COUNTER, 4)
+        b.add('heads', lists_obj, 4 * LIGHT_CHANNELS)
+        b.add('pool', pool[0], pool[1] - pool[0])
         blk = b.run(pine)
+        now = walk_pool(blk['heads'], blk['pool'], pool[0], LIGHT_CHANNELS)
+        if now is None:                                       # a node past the pool's known part: read more of it
+            pool = (pool[0] - POOL_MARGIN * NODE_SIZE, pool[1] + POOL_MARGIN * NODE_SIZE)
+            torn += 1
+            continue
+        b = Batch()                                           # the lists change (effect lights come and go)
+        for o in sorted({i[1] for items in now.values() for i in items} | set(objs)):
+            b.add(o, o, LIGHT_SIZE)
+        b.add('c1', p1 + F_COUNTER, 4)
+        blk.update(b.run(pine))
         if u32(blk['ctx'], 0x44c) != view_ptr:                 # the view matrix moved: read it again, the frame is not clean
             view_ptr = u32(blk['ctx'], 0x44c)
             blk['view'] = read(pine, view_ptr, 0x40) if view_ptr else b''
@@ -158,17 +198,18 @@ def capture(pine, build, frames, timeout, vtables=()) -> dict[str, Any]:
             for i, sp in enumerate(scene):
                 blk[('s', i)] = read(pine, sp, 0x40) if sp else b''
             blk['c1'] = b''
-        _, now = lights(pine, A['lists'], LIGHT_CHANNELS)     # the lists change (effect lights come and go)
         e = Batch()                                           # clean: neither the tick nor an evaluation ran during the reads
         e.add('c2', p1 + F_COUNTER, 4)
         e.add('stamps', ev + STAMPS, 0x40)
         e.add('cam', ctx + CAM_ANGLES, 8)                   # the camera moves at the end of a tick, after the evaluation
         for o, size in EVAL_OUT:
             e.add(('out', o), ev + o, size)
+        for t in tasks:
+            e.add(('t', t), t, TASK_SIZE)
         end = e.run(pine)
         clean = frame_clean(blk, end)
-        frame_lists = {str(c): [dict(node=i['node'], light=i['light'], node_bytes=i['node_bytes'], light_bytes=i['light_bytes'])
-                                for i in now.get(c, [])] for c in range(LIGHT_CHANNELS)}
+        frame_lists = {str(c): [dict(node=n, light=l, node_bytes=base64.b64encode(nb).decode(),
+                                     light_bytes=base64.b64encode(blk[l]).decode()) for n, l, nb in now[c]] for c in range(LIGHT_CHANNELS)}
         n = u32(blk['c0'], 0)
         if blk['c1'] == b'' or n != u32(blk['c1'], 0):
             torn += 1
@@ -181,7 +222,11 @@ def capture(pine, build, frames, timeout, vtables=()) -> dict[str, Any]:
                         globals=base64.b64encode(blk['globals']).decode(), sun=base64.b64encode(blk['sun']).decode(),
                         view=base64.b64encode(blk['view']).decode(),
                         lights={'%x' % o: base64.b64encode(blk[o]).decode() for o in objs},
-                        nodes={'%x' % o: base64.b64encode(blk[('n', o)]).decode() for o in nodes}, lists=frame_lists, clean=clean))
+                        nodes={'%x' % o: base64.b64encode(blk['pool'][o - pool[0]:o - pool[0] + NODE_SIZE]).decode() for o in nodes},
+                        lists=frame_lists, clean=clean))
+        out[-1]['distance'] = [struct.unpack('<f', blk[('dist', s)])[0] for s in range(2)]
+        out[-1]['body'] = [dict(index=u32(blk[('array', s)], 0), rows=[list(struct.unpack('<4f', blk[('body', s, i)])) for i in range(3)])
+                           for s in range(2)]
         if lgt:
             out[-1]['lgt'] = base64.b64encode(blk['lgt']).decode()
         if all(scene):
@@ -219,6 +264,9 @@ def main(argv):
     c.add_argument('--out', required=True)
     c.add_argument('--force', type=int, help='STAGE: put the next attract bout on this stage id (tools/stage_capture.py)')
     c.add_argument('--layout', type=int, default=0)
+    c.add_argument('--fighters', type=lambda v: [int(x, 0) for x in v.split(',')],
+                   help='ID,ID: both fighters of that attract bout (tools/pad_script.py force_fighters_early; run it right after '
+                   'the emulator)')
     c.add_argument('--settle', type=float, default=8.0, help='seconds to wait after forcing before the capture starts')
     c.add_argument('--tasks', default='', help='A10 vtables of tasks to read every frame (e.g. 0x4b2490,0x4b2430,0x4b2460: the '
                    'meteor, MeteoSun and its AMBIENT copies)')
@@ -231,6 +279,10 @@ def main(argv):
         return 0
     pine = Pine()
     try:
+        if a.fighters:
+            from pad_script import force_fighters_early
+            if not force_fighters_early(pine, dict(fighters=a.fighters), a.timeout):
+                raise RuntimeError('no attract bout picked in %.0f s' % a.timeout)
         if a.force is not None:
             from stage_capture import force_stage
             print('forced stage %d over %d' % (a.force, force_stage(pine, a.build, a.force, a.timeout, a.layout)))

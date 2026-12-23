@@ -117,6 +117,7 @@ var env_off := false                # --env=off: no gloss pass on the fighters
 var light_off := false              # --light=off: the fighters under FighterLight.PLAIN_BLOCK, the stage on its vertex colours alone,
 									# no fog, no shadows
 var lights: StageLights             # the stage's light list and evaluator (extras.sc3_lights, root-a4.md 4.1)
+var side_lights: Array = [null, null]   # AbyssLights by bout side
 var effect_lights: EffectLights     # the effect lights on that list and the fighters' light dimming (1007 .. 1019, the sparks)
 var stage_shade: StageShade         # the stage's VU1 vertex lighting (extras.sc3_light, stage-geometry.md 4.2)
 var shadows := ShadowVolumes.new()  # the fighters' shadow volumes (ShadowRS, docs/05 3 "Shadows")
@@ -936,6 +937,7 @@ func _reload_side(s: int, motions: String, weapon: String) -> void:
 	if not env_off:
 		_rig_env(r)
 	_rig_light(r)
+	_side_lights(r)
 	if not glares.is_empty():
 		if glares[s]:
 			(glares[s] as WeaponGlare).detach()
@@ -1742,8 +1744,35 @@ func _setup_lights(stage_extras: Dictionary) -> void:
 	stage_fx.lights = lights
 	if not stage_fx.lightning.is_empty() and not stage_fx.waiting:   # FUN_00159dc8 creates LgtLight with the first lightning
 		lights.lgt_create()                                           # record (a bout's load: at its stage load, _stage_in)
+	if bout:
+		lights.share(bout.vm.rng)                      # before the first draw of LgtLight's and the faders'
+	if stage_anim:
+		ClipLights.attach(stage_anim, lights)
+	for r in rigs:
+		_side_lights(r)
 	if rig.fm and bout:
 		_setup_effect_lights()
+
+
+## The lights a fighter's model brings (FUN_00165e88 at its load): Abyss's dark ones on the other side's channel, those of the
+## model it replaces gone with it, none for a side without a model (the demonstration's absent P2).
+func _side_lights(r: FighterRig) -> void:
+	_end_side_lights(r.side)
+	if lights == null or r.fm == null:
+		return
+	var m := r.fm.m
+	var f := r.fm.f
+	if m.s16(f + MotionVM.F_ID) != AbyssLights.FIGHTER or m.s32(f + BattleLoad.F_LOADED) == 0:
+		return
+	side_lights[r.side] = AbyssLights.new(r.side, func() -> Vector3: return r.slot_world(AbyssLights.SLOT).origin,
+			func() -> float: return m.f32(f + AiVm.F_DIST))
+	lights.tasks.append(side_lights[r.side])
+
+
+func _end_side_lights(of: int) -> void:
+	if side_lights[of]:
+		(side_lights[of] as AbyssLights).end(lights)
+		side_lights[of] = null
 
 
 ## The effect lights and the dimming on the stage's light list: owner drawn (+0x22d0's +0x69: the side's node shown), the
@@ -2386,6 +2415,8 @@ func _unhandled_input(event: InputEvent) -> void:
 func _exit_tree() -> void:
 	if pad_log and pad_log_path != "" and not pad_log.save(pad_log_path):
 		push_warning("cannot write the pad record %s" % pad_log_path)
+	for r in rigs:                                        # the models go: their lights off the list, which their fighters hold too
+		_end_side_lights(r.side)
 	if bout:                                              # a scene change (a reload, the flow's return): the bout frees
 		if GameFlow.current and bout.round.bgm == GameFlow.current.bgm:
 			bout.round.bgm.bind(null)                     # the game's BGM back to the flow's words and frame

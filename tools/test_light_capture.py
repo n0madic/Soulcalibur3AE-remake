@@ -8,6 +8,7 @@ the old blocks and slot states and still passed (light_attract7 frames 1431 / 15
 closing re-read of the evaluation's outputs (`EVAL_OUT`) now marks such a frame not clean.
 """
 import os
+import struct
 import sys
 import unittest
 from typing import Any
@@ -58,6 +59,37 @@ class FrameClean(unittest.TestCase):
         blk, end = reads(self.ev)
         end['stamps'] = b'\x01' + end['stamps'][1:]
         self.assertFalse(L.frame_clean(blk, end))
+
+
+class Tasks(unittest.TestCase):
+    def test_a_task_moved(self):
+        blk, end = reads(bytes(L.EVAL_SIZE))
+        blk[('t', 0x1000)] = end[('t', 0x1000)] = b'\x01' * 8
+        self.assertTrue(L.frame_clean(blk, end))
+        end[('t', 0x1000)] = b'\x02' * 8
+        self.assertFalse(L.frame_clean(blk, end))
+
+
+class WalkPool(unittest.TestCase):
+    BASE = 0x7d0000
+
+    def pool(self, links: dict[int, int]) -> bytes:
+        out = bytearray(L.NODE_SIZE * 4)
+        for i, nxt in links.items():
+            struct.pack_into('<I', out, L.NODE_SIZE * i + L.NODE_NEXT, nxt)
+            struct.pack_into('<I', out, L.NODE_SIZE * i + L.NODE_LIGHT, 0x1000 * (i + 1))
+        return bytes(out)
+
+    def test_the_lists_from_one_block_of_nodes(self):
+        a = [self.BASE + L.NODE_SIZE * i for i in range(4)]
+        out = L.walk_pool(struct.pack('<3I', a[2], 0, a[1]), self.pool({2: a[0], 0: 0, 1: a[3], 3: 0}), self.BASE, 3)
+        assert out is not None
+        self.assertEqual({c: [(n, l) for n, l, _ in items] for c, items in out.items()},
+                         {0: [(a[2], 0x3000), (a[0], 0x1000)], 1: [], 2: [(a[1], 0x2000), (a[3], 0x4000)]})
+
+    def test_a_node_outside_the_block(self):
+        self.assertIsNone(L.walk_pool(struct.pack('<I', self.BASE + L.NODE_SIZE * 4), self.pool({}), self.BASE, 1))
+        self.assertIsNone(L.walk_pool(struct.pack('<I', self.BASE - L.NODE_SIZE), self.pool({}), self.BASE, 1))
 
 
 if __name__ == '__main__':

@@ -314,7 +314,7 @@ channel 1, all equal. Findings of the port:
   changed). FUN_00144228 ends with `+0xe0 x= +0x44` (FUN_00102eb0, `vmulx.xyzw`: w too), which only these lights change.
 * The channel point: every lit model draw (FUN_00115b08, FUN_00115d70, FUN_00116050, FUN_001fc200) adds the translation row of
   its world matrix (+0x30) with FUN_00147cc0 and queues the channel's block; the evaluation divides by the count and keeps the mean
-  of the last channel with more than one model at +0x700. A fighter's channel point is the mean of two models: the body's draw adds matrix slot 1 (the hips' height, about 1 m; slot 0 is the placement on the floor) and the weapon's slot 0x17 (`buki_1`) of the fighter's current matrix array (+0xb94) [C PCSX2x6 probe, 2026-11-27: in attract bouts the sums +0x610 / +0x620 read with the count 2 were exactly twice the mean of those two slots for both fighters].  In the fight phase a third lit draw adds slot 3 (0.13 from slot 1; every fighter of the probe, exactly) after the evaluation: the sums read with the count 2 equal +0x700 (channel 2's mean) on 675 / 376 / 84 reads of `light_attract8/7/6` (the others hold the next frame's first draws), those with the count 3 never (0 of 53 / 22 / 3) [C capture, 2026-11-27], so the third model never enters the point and the viewer's two-point mean is the game's.  `tests/test_stage_lights.gd` uses the count-2 reads as channel 1's point (`_own_point`) and checks its block too (light_attract6/7/8: 5 / 51 / 51 steps, equal); frame b's sums can already hold the next frame's draws, so the rig clears them before it adds the points.
+  of the last channel with more than one model at +0x700. A fighter's channel point is the mean of two models: the body's draw adds matrix slot 1 (the hips' height, about 1 m; slot 0 is the placement on the floor) and the weapon's slot 0x17 (`buki_1`) of the fighter's current matrix array (+0xb94) [C PCSX2x6 probe, 2026-11-27: in attract bouts the sums +0x610 / +0x620 read with the count 2 were exactly twice the mean of those two slots for both fighters].  In the fight phase a third call, not a model's draw but the fighter's shadow task (`ChkLand`, FUN_001fc200 [B03 FUN_001fbd18]), adds slot 3 (0.13 from slot 1; every fighter of the probe, exactly) after the evaluation: the sums read with the count 2 equal +0x700 (channel 2's mean) on 675 / 376 / 84 reads of `light_attract8/7/6` (the others hold the next frame's first draws), those with the count 3 never (0 of 53 / 22 / 3) [C capture, 2026-11-27], so the third model never enters the point and the viewer's two-point mean is the game's.  `tests/test_stage_lights.gd` uses the count-2 reads as channel 1's point (`_own_point`) and checks its block too (light_attract6/7/8: 5 / 51 / 51 steps, equal); frame b's sums can already hold the next frame's draws, so the rig clears them before it adds the points.
 * FUN_00115d70 (the fighters' draw) also marks its channel in +0x154 (FUN_00148080); FUN_001480b8 then enables the view correction
   of FUN_00145378: within 2 of the camera (context +0x480) the ambient is lifted and the first two diffuse colours dimmed.
 * `sc3_frame` resets after the draws: +0x1890 = 0x80000000, the levels +0x1894.. = 1, the points (FUN_00145190), +0x154 = 0.
@@ -345,6 +345,33 @@ channel 1, all equal. Findings of the port:
 * A fresh evaluator starts with the channel levels +0x1894.. at 1 (every `sc3_frame` leaves them there before an evaluation);
   zeroed levels made the first evaluation's ambient almost black (0.02 instead of 0.27 on 0216).
 * The clamp bounds -1..0 (dominant +8) and 0..1 (specular f30) are register leftovers in the decompile [L].
+
+**The lights of tasks** [C code; C capture, 2026-12-24]. Besides the stage's table, the effects (`motion-commands.md` 5), the
+lightning and the meteor (`stage-geometry.md` 3.3), two more owners put light objects of their own on the lists. Both write +0x4a = 1
+and link their objects again whenever a table's reset took them off; their updates run after the fighters' draws added the channel
+points and before the evaluation (0236's distances below are to the same mean that the evaluation takes). Addresses A10 = B03.
+
+* **0236's treasure light** (gimmick type 7, `stage-geometry.md` 3.1): the kind-8 point lights `bgLight` (channel 0, range 100,
+  intensity 0.04) and `huLight` (channels 1 and 2, range 90, intensity 0.15), init FUN_00165938, update FUN_001652a8. With `lean` = z
+  of the light's last evaluated direction (+0xb0) in this frame's view and `k = intensity x ((lean + 1) / 2 + 1)`: position = the
+  player's element 9 + (`0.4 k sin c`, `0.25 k sin s`, `0.4 k cos c`); value = rest x clamp(`1 + g x (0.75 below 0, 0.125 above)`,
+  0, 8) with `g = k sin f`; saturation = rest x (`1 - g x (0.5 below 0, 0.125 above) + 0.05 sin c`), clamped to 1. The phases s, f and
+  c (turns) step by a random draw x 1/11, 1/5 and 1/13 a frame. `huLight` also makes a dark copy of the fighters' own ambient for each of their
+  channels (FUN_00165780): while the light shines into the view (`lean < 0`) it takes value x `-sin(lean / 4)` away, fully within 15 m
+  of the channel point, falling to nothing at 20 m. All of it waits while the stage is hidden (the task flag 0x800):
+  in a battle load the tasks are there from the stage's step on, their lights on the lists only from the stage shown on
+  [C capture `load_tasks0236.json`; `tools/test_intro_capture.py`], in the order the port's lists have too.
+* **Abyss's dark lights** (FUN_00165e88 at the load of the model of fighter id 0x26; init FUN_00165b10, update FUN_00165cf0, end
+  FUN_00165e58): five child tasks of his model with dark lights (+0xd = 1) on the **opponent's** channel: a kind-8 point light of
+  range 1.5 in each of the four diffuse groups, at slot 3 of his current matrix array, and an ambient while the fighters stand within
+  3 m (`d` = his `+0x3b30`): value `(2 - max(d - 1, 0)) / 4`, so 0.5 up to 1 m, 0.25 at 2 m and 0 at 3 m. Each level +0x44 is
+  `0.75 + 0.25 sin p`, p stepping by a draw / 32 a frame. The opponent darkens beside him; he does not.
+
+The port: `engine/clip_lights.gd`, `engine/abyss_lights.gd` (`StageLights.tasks`). Checked on `light_abyss0236.json` (P1 Abyss on
+0236) and `light_abyss0040.json` (P2 Abyss on 0040), `tools/light_capture.py --fighters ... --tasks 0x4b21f0,0x4b2250,0x4b2220,0x4b2280`: 2,885
+steps of Abyss's lights, 596 of the two point lights and 424 of the dark copies equal the game's within 1e-4
+(`tests/test_task_lights.gd`, `SC3_TASK_LIGHTS_CAPTURE`; the random draws are taken from the phases), and the blocks they lead to equal it too: channels 0
+and 2 on all 544 steps, channel 1 on the 436 whose point was read (`tests/test_stage_lights.gd`, `SC3_LIGHT_CAPTURE`).
 
 ### 4.2 The fog [C code (B03) + C data + C state; 2026-12-22]
 

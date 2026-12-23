@@ -759,7 +759,8 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   (`engine/gs_fog.gd`, root-a4.md 4.2; the fighters and weapons take no fog;
   `viewer_0008_stage0102_vertex_light_off_on.png`); `--light=off` leaves the stage on its vertex colours alone. The lightning's `LgtLight` re-colours the lights
   (`viewer_0008_stage0592_lightning_light.png`: before a strike / during its flash), and so does the meteor of 0324 / 0331
-  (`MeteoSun`, `viewer_0008_stage0324_meteor_light.png`: far, approaching, the strike's flash).
+  (`MeteoSun`, `viewer_0008_stage0324_meteor_light.png`: far, approaching, the strike's flash). Two owners add lights of their own: 0236's treasure
+  (`engine/clip_lights.gd`) and Abyss, who darkens his opponent within 3 m (`engine/abyss_lights.gd`; root-a4.md 4.1 "The lights of tasks").
   Colours are multiplied and blended like the GS does, in their stored gamma values: every shader writes the frame buffer's
   values and `engine/gamma_frame.gd` (`GammaFrame`, a CompositorEffect on each 3D camera) decodes the frame once after the
   transparent pass (docs/05 3.5):

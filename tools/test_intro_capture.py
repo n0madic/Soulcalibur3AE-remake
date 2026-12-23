@@ -5,7 +5,7 @@
 
 SC3_LOAD_TASKS=<`intro_capture.py capture --attract --force STAGE --tasks` json files, comma-separated>: what a battle load does to
 the stage's tasks, the lights and the wind root (docs/formats/stage-geometry.md 3.1 "The stage's clocks in a battle load"),
-`load_tasks0344.json`, `load_tasks0324.json` and `load_tasks0074.json`.
+`load_tasks0344.json`, `load_tasks0324.json`, `load_tasks0074.json` and `load_tasks0236.json` (its two point lights).
 """
 import json
 import os
@@ -141,6 +141,9 @@ VS_KINDS = [5, 4, 2, 7, 7, 7, 7, 2, 1]   # the fighters' channels under the VS t
 VS_SCALE = 0.2
 SUN_COPY = 0x4b1e60                      # MeteoSun's AMBIENT copies (FUN_0016a978), their light objects at COPY_LIGHT
 COPY_LIGHT = 0x70
+LAMP, LAMP_LIGHT = 0x4b1c50, 0x90        # 0236's point lights (FUN_001652a8), their light objects at LAMP_LIGHT
+LAMP_COPY = 0x4b1c20                     # huLight's dark copies (FUN_00165780), at COPY_LIGHT
+POINT = 8
 AMBIENT = 5
 HIDDEN = 0x800                           # a task's flag: not drawn, the copies' update returns at once
 DRAWN_ONCE = {0x4bbcf8, 0x4bbd28, 0x4bbb18}   # the rain with its splashes and the snow: their init writes the flags without 0x800
@@ -154,6 +157,7 @@ class LoadTasksTests(unittest.TestCase):
         for path in os.environ['SC3_LOAD_TASKS'].split(','):
             with open(path) as f:
                 records = json.load(f)
+            self.records = records
             frames = [x for x in records if x['profile'] == 2]
             self.after = next(x for x in records if x['wind_whole'] and x['profile'] == 1 and x['frame'] > frames[-1]['frame'])
             made = next(i for i, x in enumerate(frames) if x['load'][1] == STAGE_IN)
@@ -198,6 +202,21 @@ class LoadTasksTests(unittest.TestCase):
                     self.assertEqual([len(ch) for ch in on], [len(copies) // 2] * 3, 'one on the stage\'s, one on both fighters\'')
                     self.assertTrue(all(k == AMBIENT for ch in on for _, k in ch))
                     self.assertEqual([[l[0:2] for l in ch if l[0] not in copies] for ch in x['lights']], stage)
+
+    def test_the_point_lights_of_0236_wait_for_the_stage_to_show(self):
+        for name, frames, _, made in self.loads():
+            with self.subTest(name):
+                has = any(t[4] == LAMP for t in frames[made]['tasks'])
+                self.assertEqual(has, '0236' in name)
+                counts = {}
+                for x in (x for x in self.records if has and x['whole'] and x['frame'] >= frames[made]['frame'] and x['tasks']):
+                    hidden = {bool(t[2] & HIDDEN) for t in x['tasks'] if t[4] == LAMP}
+                    self.assertEqual(len(hidden), 1)
+                    own = {t[0] + LAMP_LIGHT for t in x['tasks'] if t[4] == LAMP} | {t[0] + COPY_LIGHT for t in x['tasks'] if t[4] == LAMP_COPY}
+                    on = [[l[1] for l in ch if l[0] in own] for ch in x['lights']]
+                    self.assertEqual(on, [[], [], []] if hidden == {True} else [[POINT], [AMBIENT, POINT], [AMBIENT, POINT]])
+                    counts[hidden.pop()] = True
+                self.assertEqual(len(counts), 2 if has else 0, 'seen hidden and shown')
 
     def test_the_wind_root_takes_the_stages_emitters_a_step_after_the_stage(self):
         for name, frames, posed, made in self.loads():
