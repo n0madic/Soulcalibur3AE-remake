@@ -209,19 +209,19 @@ static func ee_ln(x: float) -> float:
 	var q := EeMem.div(StageAnim.fpu_add(m, -_bits(LN_ROOT)), StageAnim.fpu_add(m, _bits(LN_ROOT)))
 	var e := _mul(float(((d & 0x7f800000) >> 22) - 0xfd), _bits(LN_2))
 	var q2 := _mul(q, q)
-	var t := StageAnim.chop_add(_bits(LN_C3), _mul(q2, _bits(LN_C5)))
-	t = StageAnim.chop_add(_bits(LN_C1), _mul(t, q2))
-	return StageAnim.chop_add(e, _mul(StageAnim.fpu_add(q, q), t))
+	var t := StageAnim.fpu_add(_bits(LN_C3), _mul(q2, _bits(LN_C5)))
+	t = StageAnim.fpu_add(_bits(LN_C1), _mul(t, q2))
+	return StageAnim.fpu_add(e, _mul(StageAnim.fpu_add(q, q), t))
 
 
 ## FUN_00100d88: e ^ x.
 static func ee_exp(x: float) -> float:
 	var n := int(_mul(x, _bits(EXP_SCALE)))
-	var r := StageAnim.chop_add(x, -_mul(float(n), _bits(LN_2)))
+	var r := StageAnim.fpu_add(x, -_mul(float(n), _bits(LN_2)))
 	var r2 := _mul(r, r)
 	var den := StageAnim.fpu_add(1.0, _mul(r2, _bits(EXP_D2)))
-	var num := StageAnim.chop_add(_mul(_bits(EXP_N4), _mul(r2, r2)), _mul(r2, _bits(EXP_N2)))
-	num = StageAnim.chop_add(num, 1.0)
+	var num := StageAnim.fpu_add(_mul(_bits(EXP_N4), _mul(r2, r2)), _mul(r2, _bits(EXP_N2)))
+	num = StageAnim.fpu_add(num, 1.0)
 	var s := StageAnim.fpu_add(_mul(-0.5, r), EeMem.div(num, den))
 	s = StageAnim.fpu_add(EeMem.div(r, s), 1.0)
 	var odd := n & 1

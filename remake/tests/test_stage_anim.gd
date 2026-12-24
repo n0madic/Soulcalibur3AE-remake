@@ -709,6 +709,7 @@ func _conversions() -> void:
 	check(StageAnim.chop_add(1.0, -1e-20) == 0.9999999403953552 and StageAnim.chop_add(-1.0, 1e-20) == -0.9999999403953552,
 		"chop_add: a rest below the double's precision still rounds toward zero")
 	check(StageAnim.chop_add(1.0, 1e-20) == 1.0, "chop_add: a rest away from zero is dropped")
+	_fpu_sums()
 	# FUN_00101098 of an eagle of 0014: T = identity with 1.355e-20 at row 3 z; the tiny term pulls the translation one ulp
 	# toward zero (Godot's product, rounded to nearest, keeps 37.5)
 	var tv := Transform3D(Basis(Vector3(1, 0, 0), Vector3(0, 1, 0), Vector3(0, 0, -1)), Vector3(0, 0, 37.5))
@@ -716,6 +717,45 @@ func _conversions() -> void:
 	check(StageAnim.chop_mul(tv, tt).origin == Vector3(0, 0, 37.499996185302734) and (tv * tt).origin.z == 37.5,
 		"chop_mul: T x V rounds toward zero term by term")
 	check(StageAnim.chop_mul(tv, Transform3D.IDENTITY) == tv, "chop_mul: identity")
+
+
+## fpu_add against FPU_ADD_SUB written out word by word.  Regression: its fast path took a sum of two terms of one sign as the caller's
+## doubles, and yaw_rows(0.1) went one step off; both terms are float32 first, a constant's double too.
+func _fpu_sums() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var off := 0
+	for i in 20000:
+		var a := rng.randf_range(-1.0, 1.0) * pow(2.0, rng.randi_range(-6, 6))
+		var b := rng.randf_range(-1.0, 1.0) * pow(2.0, rng.randi_range(-30, 6))
+		if i % 3 != 0:                               # doubles (randf_range's values are float32, as most callers' terms are)
+			a /= 3.0
+			b /= 3.0
+		off += int(var_to_bytes(StageAnim.fpu_add(a, b)) != var_to_bytes(_fpu_sum(a, b)))
+	check(off == 0, "fpu_add gives FPU_ADD_SUB's words (%d of 20000 off)" % off)
+	check(StageAnim.fpu_add(0.1, 0.0) == StageAnim.f32(0.1), "a double term is taken as float32 first")
+
+
+static func _fpu_sum(a: float, b: float) -> float:
+	var ab := PackedFloat32Array([a, b]).to_byte_array()
+	var w := [ab.decode_u32(0), ab.decode_u32(4)]
+	var d: int = ((w[0] >> 23) & 0xff) - ((w[1] >> 23) & 0xff)
+	var small := 1 if d > 0 else 0                 # the term with the smaller exponent
+	if absi(d) >= 25:
+		w[small] &= 0x80000000
+	elif absi(d) > 1:
+		w[small] &= (0xffffffff << (absi(d) - 1)) & 0xffffffff
+	ab.encode_u32(0, w[0])
+	ab.encode_u32(4, w[1])
+	var x := ab.decode_float(0)
+	var y := ab.decode_float(4)
+	var s := x + y                                   # two float32 30 binades apart at most: exact in a double
+	var out := StageAnim.f32(s)
+	if absf(out) > absf(s):
+		var o := PackedFloat32Array([out]).to_byte_array()
+		o.encode_u32(0, o.decode_u32(0) - 1)
+		out = o.decode_float(0)
+	return out
 
 
 ## Record 4 turns a matrix channel about y at +4 turns / s; op 0x41 applies it in the node's local frame (M x current).

@@ -918,9 +918,9 @@ static func _mul(a: float, b: float) -> float:
 
 ## div.s: to the nearest float32 (the emulator's quotients and square roots round to the nearest, its divide rounding mode, while
 ## its products and sums chop, as BattleRules / Legend found; the mood's mean +0x162c equals the game's on every frame of
-## ai_standard1.json only so, the area distances of AiArea too).
+## ai_standard1.json only so, the area distances of AiArea too).  x / 0 is the largest float: a channel standing still (rate 0) could give a NaN.
 static func _div(a: float, b: float) -> float:
-	return EeMem.f(a / b)
+	return EeMem.div(a, b)
 
 
 static func _add(a: float, b: float) -> float:

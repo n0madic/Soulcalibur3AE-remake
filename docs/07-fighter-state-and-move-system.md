@@ -710,7 +710,9 @@ Findings:
   to the nearest** while its products and sums round toward zero: the distances `+0x20 / +0x24` came out 1 .. 2 bits high with the
   root and the inverse length chopped; only the nearest root and quotient give the game's on all frames (PCSX2 runs division and
   square root under their own rounding mode, nearest by default) [C capture]. The port's `FUN_001030f8` (`AiThink.flat_length`)
-  takes its root to the nearest too.
+  takes its root to the nearest too. A quotient by zero is the EE's largest float, not an infinity (`EeMem.div`): the mood's mean divides
+  by a span from a byte of the rules and two tactics by a motion channel's rate, and with a 0 there the port's infinity could become a NaN in the
+  products after it (corrected 2026-12-24) [C code].
 * **Tactic updates set `+0x16c4` too** (`FUN_00247cd0`, `FUN_00247eb8` (action 0x23), `FUN_00249c68`, `FUN_0024ae48`, `FUN_0024bfa8`,
   `FUN_0024cca0`, `FUN_0024e4c8`) [C code]: both attract frames are action 0x23 with o's flag 0x39 clear.
 * **Other code draws the AI's generators first on some ticks.** The generators move by ~600 .. 3000 draws a tick [C capture]. Two of

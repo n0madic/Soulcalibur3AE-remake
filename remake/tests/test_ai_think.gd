@@ -293,6 +293,9 @@ func _mood() -> void:
 	t.mood(b)
 	check(m.s32(b + AiThink.B_MOOD) == 2 and m.s32(b + AiThink.B_MOOD_COUNT) == 1 and t.vm.rng.ai_turn == turn,
 		"mood: the same mood draws nothing and counts")
+	# regression: x / 0 gave an infinity, and 0 times it a NaN; div.s gives the largest float
+	check(AiThink._div(1.0, 0.0) == EeMem.FMAX and AiThink._div(-1.0, 0.0) == -EeMem.FMAX and AiThink._mul(0.0, AiThink._div(1.0, 0.0)) == 0.0,
+		"div.s by zero: the largest float")
 	# the clock both soon and early: moods 2 then 3 in the frame, two draws each
 	m.w32(b + AiThink.B_MOOD, 0)
 	m.w32(b + AiThink.B_MOOD_SOON, 40)

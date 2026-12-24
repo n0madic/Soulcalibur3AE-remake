@@ -18,6 +18,9 @@ const HOOK_WORDS := [0x00, 0x04, 0x08, 0x0c, 0x10, 0x14, 0x18, 0x60]
 ## Frame pairs per capture with a frame read before its round start (_read_before_round_start), left out of the check: a new
 ## bout's first tick in ai_ability2 (one) and ai_ability3 (two frames of it), docs/06 section 12.
 const EARLY_KNOWN := {"ai_ability2.json": 1, "ai_ability3.json": 2}
+## Frames per capture read while FUN_002fbe50 ran (_read_inside_stats): the counters written, the events not yet.  The check goes on
+## from the port's result there, which the game's next frame must confirm.
+const LATE_KNOWN := {"ai_cervantes.json": 1, "ai_rare1.json": 2}
 
 var failures := 0
 
@@ -32,6 +35,7 @@ func _initialize() -> void:
 	_flow()
 	_tick_order()
 	_ability_events()
+	_late_unit()
 	var paths := OS.get_environment("SC3_STATS_CAPTURE")
 	if paths == "":
 		print("capture check skipped (SC3_STATS_CAPTURE not set)")
@@ -503,6 +507,30 @@ func _stats_diff(x: EeMem, y: EeMem, f: int, skip: Array) -> PackedStringArray:
 	return out
 
 
+## True when frame `game` was read while FUN_002fbe50 ran: every word that is not the port's (`now`) is the frame before's (`was`) still.
+func _read_inside_stats(now: EeMem, game: EeMem, was: EeMem) -> bool:
+	for f in [P1, P2]:
+		for o in range(BattleStats.BASE, BattleStats.END, 4):
+			if now.u32(f + o) != game.u32(f + o) and game.u32(f + o) != was.u32(f + o):
+				return false
+	return true
+
+
+## regression: three frames (LATE_KNOWN) read inside the statistics counted as the port's errors
+func _late_unit() -> void:
+	var mems := range(3).map(func(_i: int) -> EeMem: return _bout().vm.m)          # the port's frame, the game's, the one before
+	for m: EeMem in mems:
+		for f in [P1, P2]:
+			for o in range(BattleStats.BASE, BattleStats.END, 4):
+				m.w32(f + o, 0)
+	mems[0].w32(P1 + BattleStats.EVENTS, 8)
+	mems[0].w32(P1 + BattleStats.RECORDS, 1)
+	mems[1].w32(P1 + BattleStats.RECORDS, 1)
+	check(_read_inside_stats(mems[0], mems[1], mems[2]), "the events not written yet: read inside the statistics")
+	mems[1].w32(P1 + BattleStats.EVENTS, 4)
+	check(not _read_inside_stats(mems[0], mems[1], mems[2]), "other events than the port's: an error")
+
+
 ## True when captured frame `fr` was read inside its tick before FUN_002fb6d0: phase 1's first frame of a running world
 ## whose block still holds what that function clears then.
 func _read_before_round_start(cap: Dictionary, fr: Dictionary) -> bool:
@@ -525,12 +553,16 @@ func _capture(path: String) -> void:
 		return
 	var verbose := OS.get_environment("SC3_STATS_VERBOSE").to_int()
 	var frames: Array = cap.frames
-	var n := {"ran": 0, "equal": 0, "events": 0, "idle": 0, "same": 0, "early": 0}
+	var n := {"ran": 0, "equal": 0, "events": 0, "idle": 0, "same": 0, "early": 0, "late": 0}
 	var phases := {}
 	var seen := 0                                      # event bits that rose in the capture
 	var shown := 0
 	var was := BoutHarness.frame_mem(cap, frames[0])
+	var late := false                                  # the frame before was read inside its statistics: `was` is the port's
 	for i in range(1, frames.size()):
+		var unproven := late
+		late = false
+		var ran_equal := false
 		var now := BoutHarness.frame_mem(cap, frames[i])
 		var next := (int(frames[i].counter) == int(frames[i - 1].counter) + 1 and int(frames[i].set) == int(frames[i - 1].set))
 		var early := next and (_read_before_round_start(cap, frames[i - 1]) or _read_before_round_start(cap, frames[i]))
@@ -551,6 +583,12 @@ func _capture(path: String) -> void:
 					for d in _stats_diff(now, game, f, []):
 						diff.append("P%d %s" % [1 if f == P1 else 2, d])
 					seen |= game.u32(f + BattleStats.EVENTS_ON)
+				late = not diff.is_empty() and not unproven and _read_inside_stats(now, game, was)
+				if late:
+					n.late += 1
+					was = now
+					continue
+				ran_equal = diff.is_empty()
 				n.ran += 1
 				n.equal += int(diff.is_empty())
 				phases[phase] = int(phases.get(phase, 0)) + 1
@@ -574,9 +612,12 @@ func _capture(path: String) -> void:
 					shown += 1
 					print("%s frame %d (counter %d, phase %d, idle): %s" % [name, i, int(frames[i].counter), phase,
 							", ".join(diff.slice(0, 8))])
+		if unproven:
+			check(ran_equal, "%s frame %d: the game's next frame confirms the port's statistics of one read inside them" % [name, i])
 		was = BoutHarness.frame_mem(cap, frames[i])
 	print("%s: FUN_002fbe50 equal on %d of %d frames (phases %s, event bits seen 0x%x); idle frames unchanged %d of %d; " % [
-			name, n.equal, n.ran, phases, seen, n.same, n.idle] + "%d pairs read before a round start, left out" % n.early)
+			name, n.equal, n.ran, phases, seen, n.same, n.idle] + "%d pairs read before a round start, left out; %d frames read inside their statistics" % [n.early, n.late])
+	check(not late and n.late <= int(LATE_KNOWN.get(name, 0)), "%s: %d frames read inside their statistics" % [name, n.late])
 	check(n.early <= int(EARLY_KNOWN.get(name, 0)), "%s: %d pairs read before a round start" % [name, n.early])
 	check(n.ran > 0 and n.equal == n.ran, "%s: every frame's statistics" % name)
 	check(n.same == n.idle, "%s: no change outside the statistics' frames" % name)

@@ -22,6 +22,7 @@ func _init() -> void:
 	_profiles()
 	_knockback()
 	_stage_push_unit()
+	_extents_unit()
 	_stage_loaded_unit()
 	_ground_unit()
 	_mass_unit()
@@ -59,6 +60,7 @@ func _init() -> void:
 	_director_unit()
 	_throw_count_unit()
 	_displacement_unit()
+	_stretch_unit()
 	_attack_start_unit()
 	_hit_counters_unit()
 	_tira_mood_unit()
@@ -288,6 +290,45 @@ static func _push_table(wall_class: int) -> PackedByteArray:
 			t.encode_float(o + 0x30 + 4 * c, n[c])
 		t.encode_float(o + 0x3c, 0.0 if floor else 2.0)
 	return t
+
+
+## The body's extents (StagePush.extents, FUN_001bc238; docs/06 8.0.2): an end grows with the pose at once, holds for 41 frames and then
+## goes toward 0.1 by a 60th of the way a frame; a growth starts the frames again, an equal pose does not; a turn sets the ends and
+## leaves the count.
+func _extents_unit() -> void:
+	var vm := _vm()
+	var f := MotionVM.P1
+	vm.m.alloc(MotionVM.g(StagePush.FRAME) & ~0xf, 0x10)
+	var sp := StagePush.new(vm)
+	sp.statics(false)
+	var end := MotionVM.g(StagePush.EXTENT_ENDS[3][0])
+	var count := MotionVM.g(StagePush.EXTENT_COUNTS[3])
+	var probe := vm.m.s32(MotionVM.g(StagePush.PROBE_TABLE) + 0x20 * (StagePush.EXTENT_LIST[0] - 0x20) + 0x10)
+	var stand := func(z: float) -> void:                      # every slot at the placement, the first probe's `z` before it
+		for s in WorldStep.SLOTS:
+			var a := f + WorldStep.ARRAYS + WorldStep.SLOT * s
+			for k in 3:
+				vm.m.wf(a + 0x14 * k, 1.0)
+			vm.m.wf(a + 0x38, z if s == probe else 0.0)
+	stand.call(1.0)
+	sp.extents(f)
+	check(vm.m.f32(end) == 1.0 and vm.m.s32(count) == 0, "the front grows with the pose: %.3f, %d" % [vm.m.f32(end), vm.m.s32(count)])
+	for k in 41:
+		sp.extents(f)
+	check(vm.m.f32(end) == 1.0 and vm.m.s32(count) == 41, "an equal pose is no growth, the front stands: %.3f, %d" % [vm.m.f32(end), vm.m.s32(count)])
+	stand.call(0.5)
+	sp.extents(f)
+	check(is_equal_approx(vm.m.f32(end), 1.0 - 0.9 / 60.0), "the 42nd frame draws it in: %.5f" % vm.m.f32(end))
+	stand.call(1.2)
+	sp.extents(f)
+	check(vm.m.f32(end) == EeMem.f(1.2) and vm.m.s32(count) == 0, "a growth starts the frames again: %.3f, %d" % [vm.m.f32(end), vm.m.s32(count)])
+	stand.call(0.5)
+	for k in 41:
+		sp.extents(f)
+	check(vm.m.f32(end) == EeMem.f(1.2), "and the front stands as long: %.5f" % vm.m.f32(end))
+	vm.m.wf(f + 0x43d4, 0.2)
+	sp.extents(f)
+	check(vm.m.f32(end) == 0.5 and vm.m.s32(count) == 41, "a turn sets it: %.3f, %d" % [vm.m.f32(end), vm.m.s32(count)])
 
 
 ## The stage push (StagePush, FUN_001c0128 / FUN_001c0b30) on a synthetic table: the root probe crossed a solid wall since
@@ -838,6 +879,48 @@ func _hit_load_unit() -> void:
 		for e in tables[k].shapes["0x210"]:
 			got.append(vm.m.u16(int(e[0]) + 0xc))
 	check(got == [1, 0, 1, 0, 1, 0], "the frame's activity reads back under the overlapping copies: %s" % [got])
+	vm.m.wf(0x01b00000 + 0x50, 0.25)                             # a radius HitTest._low set in this step ...
+	_hit_save(vm, tables, 0, 1)
+	var next := _vm()
+	_hit_load(next, tables, 0, 2, [])
+	check(next.m.f32(0x01b00000 + 0x50) == 0.25, "... is the next step's, not the copy's")
+	hit_last = ""
+	_hit_ends_unit()
+
+
+## Regression: the free run started on the per-bout copy's end points of the capsules (any frame's), so its first step swept them across
+## the arena and touched: `_hit_shapes` puts the last frame's there, in the pair the next step does not write.
+func _hit_ends_unit() -> void:
+	var vm := _vm()
+	var arrays := []
+	for k in 2:
+		var s := 0x01b00000 + 0x100 * k
+		var b := PackedByteArray()
+		b.resize(0x90)
+		b.encode_u8(0xe, HitTest.CAPSULE)
+		for c in 3:
+			b.encode_float(0x20 + 4 * c, 1.0)
+			b.encode_float(0x30 + 4 * c, 2.0)
+			for pair in 4:
+				b.encode_float(0x40 + 0x10 * pair + 4 * c, 99.0)
+		vm.m.add(s, b)
+		vm.m.w32([MotionVM.P1, MotionVM.P2][k] + WorldStep.OWNER + HitTest.LIST, s)
+		var a := 0x01b10000 + 0x100 * k
+		vm.m.alloc(a, 0x40)
+		for c in 3:
+			vm.m.wf(a + 0x14 * c, 1.0)
+			vm.m.wf(a + 0x30 + 4 * c, 10.0 * (k + 1))
+		arrays.append(a)
+	for toggle in 2:
+		vm.m.w32(MotionVM.g(HitTest.TOGGLE), toggle)
+		_hit_shapes(vm, arrays, HitTest.new(vm, null))
+		check(vm.m.u32(MotionVM.g(HitTest.TOGGLE)) == toggle, "the captured toggle stays")
+		for k in 2:
+			var a := 0x01b00040 + 0x100 * k + 0x20 * toggle
+			check(vm.m.v3(a) == Vector3.ONE * (10 * k + 11) and vm.m.v3(a + 0x10) == Vector3.ONE * (10 * k + 12),
+					"P%d's capsule starts from its last frame's end points: %s %s" % [k + 1, vm.m.v3(a), vm.m.v3(a + 0x10)])
+			for o in [0, 0x10]:
+				vm.m.put_v3(a + o, Vector3.ONE * 99.0)
 
 
 ## HitReact's reaction-table lookup by hit side and the damage pool (06-combat-logic.md 8.0.9).
@@ -2325,6 +2408,7 @@ func _capture() -> void:
 	var files := {}
 	var steps := 0
 	var skipped := 0
+	var apart := 0
 	var limit := OS.get_environment("SC3_MOTION_STEPS").to_int()
 	var shake_on := world_on and react_on and _in_ranges(granges, CameraDirector.VIEWS + CameraShake.STEPS)   # hits start shakes too
 	var shake_phase := _shake_phases(cap, granges) if shake_on else {}
@@ -2333,6 +2417,7 @@ func _capture() -> void:
 			break
 		var fa: Dictionary = frames[i]
 		var fb: Dictionary = frames[i + 1]
+		step_round = _stretch_after(step_round, fa, fb)
 		if int(fb.counter) != int(fa.counter) + 1 or int(fa.set) != int(fb.set):
 			continue
 		var tables: Array = cap.tables[int(fa.set)]
@@ -2341,6 +2426,9 @@ func _capture() -> void:
 			continue
 		var vm := _load(cap, fa, tables, franges, granges, a5, files)
 		var nxt := _load(cap, fb, tables, franges, granges, a5, files)
+		if nxt.gs32(FRAME_COUNT) - vm.gs32(FRAME_COUNT) > FRAMES_APART:
+			apart += 1
+			continue
 		_take_view(vm, fa)
 		var ext := _external(vm, nxt)
 		var lives := [vm.m.f32(MotionVM.P1 + 0x3a0c), vm.m.f32(MotionVM.P2 + 0x3a0c)]   # the hit log's life before the step
@@ -2357,7 +2445,6 @@ func _capture() -> void:
 		_human_pads(vm.m, nxt.m)
 		anchor_before = [vm.m.u32(MotionVM.P1 + 0x20a4), vm.m.u32(MotionVM.P2 + 0x20a4)]
 		vm.trace = int(fb.counter) == trace_at and (trace_set < 0 or int(fb.set) == trace_set)
-		step_round = 0 if int(fb.set) != cur_set else step_round + int(int(fb.counter) < step_counter)
 		cur_set = int(fb.set)
 		step_counter = int(fb.counter)
 		for a in SCENE_WORDS:                        # the scene's update at the tick's head: the phase machine's round words
@@ -2386,6 +2473,9 @@ func _capture() -> void:
 		vm.fighter_step(MotionVM.P1, active[MotionVM.P1])
 		_posed(vm, nxt, MotionVM.P1)                     # P1's pose of this frame is evaluated before P2's task runs
 		vm.fighter_step(MotionVM.P2, active[MotionVM.P2])
+		if world_on:                                     # the trainer's drawn class too, set between the fighters' tasks and the world step
+			for f in [MotionVM.P1, MotionVM.P2]:
+				classes_drawn += int(_take_class(vm, f, nxt.m.s32(f + HIT_CLASS)))
 		clean_step = ext == ""
 		no_world_step = false
 		if world_on and _world_ready(cap, franges):      # the world task (priority 150), then the 2ND tasks (200 / 201)
@@ -2415,6 +2505,8 @@ func _capture() -> void:
 				vm.m.f32(MotionVM.P2 + 0x16f0), vm.m.f32(MotionVM.P2 + 0x16f4)]
 		if world_on:
 			_hit_save(vm, cap.tables[int(fb.set)], int(fb.set), int(fb.counter))
+		if stage != null and not no_world_step and nxt.gs16(RoundFlow.G_WORLD) != 0:      # else the ground pass did not run
+			_floor_bits(nxt, faces, int(fb.counter))
 		steps += 1
 		if ext != "":
 			external[ext] = external.get(ext, 0) + 1
@@ -2427,7 +2519,8 @@ func _capture() -> void:
 		if stats[k][0] or stats[k][2]:
 			print("  %s: %d / %d, clean %d / %d" % [k, stats[k][0], stats[k][1], stats[k][2], stats[k][3]])
 	print("  not ported: ", vm_unknown)
-	print("  falls drawn by the game's generator (DRAWN_FALLS): ", falls_drawn)
+	print("  pairs with the game elsewhere between them (FRAMES_APART): ", apart)
+	print("  falls drawn by the game's generator (DRAWN_FALLS): ", falls_drawn, ", hit classes (_take_class): ", classes_drawn)
 	if world_on and react_on:
 		print("  hit log events (docs/09 section 9.1): game %d, the port's equal %d (clean %d / %d), the port's own %d, in steps without the game's world step %d" % [
 				hit_ev.game, hit_ev.equal, hit_ev.equal_clean, hit_ev.game_clean, hit_ev.port_only, hit_ev.no_world])
@@ -2448,6 +2541,11 @@ func _capture() -> void:
 				world_blended, ", without a world step: ", world_skipped,
 				", stage tables: ", world_stage.keys())
 	check(steps > 0, "capture steps")
+	if floor_bits.still > 0:
+		print("  floor heights under the placement and the feet of fighters standing still: %d, %d equal bit for bit" % [floor_bits.still,
+				floor_bits.equal])
+		check(floor_bits.equal == floor_bits.still, "the floor query gives the game's heights bit for bit (%d of %d)" % [
+				floor_bits.equal, floor_bits.still])
 	if shake_on:
 		print("  camera shake: %d steps, %d equal (%d of them read before the frame's update, or on from such a read); " % [
 				shakes.steps, shakes.equal, shakes.shifted]
@@ -2458,7 +2556,55 @@ func _capture() -> void:
 	_reset_capture(cap, franges, granges, a5, files)
 
 
+var floor_bits := {still = 0, equal = 0}
+
+
+## The floors of the contact entries 0 .. 2 (the placement, the feet) from the captured arrays against the captured ones, on the frames
+## the fighter does not move (its world step leaves the array where the query read it), but the feet that the leg pass has since put
+## elsewhere (the entry's height over slot 0, +0x10, is another one now).  Regression: the crossing of the plane was rounded
+## to the nearest, one step of 7.6 um off on half of the frames, and the gravity ramp began on another frame (stats_just1 set 0, 159).
+func _floor_bits(nxt: MotionVM, faces: Array, frame: int) -> void:
+	var sp := _stage_push(nxt, faces)
+	if sp == null:
+		return
+	var gp := GroundPass.new(nxt, sp)
+	for f in [MotionVM.P1, MotionVM.P2]:
+		if nxt.m.f32(f + 0x44b0) != 0.0 or nxt.m.f32(f + 0x44b8) != 0.0 or not _arrays_settled(nxt, f) or _blended(nxt, f):
+			continue
+		var at := range(3).map(func(i: int) -> int: return f + GroundPass.CONTACTS + 0x18 * i + 4)
+		var want := at.map(func(a: int) -> int: return nxt.m.u32(a))
+		var over := at.map(func(a: int) -> float: return nxt.m.f32(a + 0xc))
+		gp.feet(f, nxt.m.u32(f + GroundPass.CONTACTS + 4 * 0x32))
+		for i in 3:
+			if i > 0 and absf(nxt.m.f32(at[i] + 0xc) - over[i]) > 1e-6:
+				continue
+			var same: bool = nxt.m.u32(at[i]) == want[i]
+			floor_bits.still += 1
+			floor_bits.equal += int(same)
+			if not same and verbose > 0:
+				print("  floor %d:%d P%d entry %d: 0x%x vs game 0x%x" % [cur_set, frame, 1 if f == MotionVM.P1 else 2, i, nxt.m.u32(at[i]), want[i]])
+
+
+## The stretch of its set that frame `fb` belongs to, `fa` the frame before it in the capture and `round_no` that one's: the restarts of the
+## set's frame counter, as _free_run counts them.  Regression: counted over the steps taken, a stretch of two frames went uncounted (the
+## continue's in ai_standard2 set 1), and SC3_WORLD_POSES found no poses of the rounds after it.
+static func _stretch_after(round_no: int, fa: Dictionary, fb: Dictionary) -> int:
+	if int(fb.set) != int(fa.set):
+		return 0
+	return round_no + int(int(fb.counter) < int(fa.counter))
+
+
+func _stretch_unit() -> void:
+	var fr := [[0, 1], [0, 2], [1, 5], [1, 6], [1, 1], [1, 2], [1, 1], [1, 2]].map(func(a: Array) -> Dictionary: return {set = a[0], counter = a[1]})
+	var got := [0]
+	for i in range(1, fr.size()):
+		got.append(_stretch_after(got[-1], fr[i - 1], fr[i]))
+	check(got == [0, 0, 0, 0, 1, 1, 2, 2], "a set's stretches by its counter's restarts: %s" % [got])
+
+
 const FRAME_COUNT := 0x399590
+const FRAMES_APART := 60                   # two frames whose counters follow each other are no step past this (ai_exact2 set 3: the continue's
+                                           # screen, 469 frames between counter 1 of phase 4 and counter 2 of phase 5)
 const SHAKE_TORN := {"shake_slams1.json": 1}   # frame 888 of set 0, read in the middle of the update: its step counted, its value not
 var shakes := {steps = 0, equal = 0, shifted = 0, game = 0, started = 0, own = 0}
 
@@ -2616,7 +2762,9 @@ const SCENE_WORDS := [MotionVM.G_PHASE, RoundFlow.G_PHASE_TIME, RoundFlow.G_RESU
 var vm_unknown := {}
 var falls_drawn := 0                      # falls the game's generator drew otherwise, taken from the capture (_take_fall)
 var classes_drawn := 0                    # ... and hit classes (_take_class)
-var counts_taken := 0                     # counts of an extent's last growth taken from the capture (_take_counts)
+var ties_taken := 0                       # ties of an extent's growth the game settled the other way (_take_ties)
+var tie_most := 0.0                       # m: the widest of them
+var spheres_late := {}                    # frame -> how many frames late its body spheres were read (_settle_spheres)
 var world_on := OS.get_environment("SC3_WORLD") != ""   # SC3_WORLD=1: run the ported world step (WorldStep) before the compare
 var react_on := OS.get_environment("SC3_REACT") != ""   # SC3_REACT=1 (with SC3_WORLD): then the 2ND tasks' hit reaction (HitReact)
 var stats_on := false                      # this step runs the battle statistics (a capture that holds their block)
@@ -2631,9 +2779,14 @@ var hit_ev := {game = 0, game_clean = 0, equal = 0, equal_clean = 0, port_only =
 ## The game's hit events the one-step check finds equal in the port (2026-10-31): capture file -> count.  The attract demo's
 ## life rules of frame 1357 are AttractDirector's; what is missing are two contacts of motion_world4 (23:643, 23:1120: pairs 2 cm
 ## short of touching, the capture check's band, docs/09 9.1) and, in motion_world2, the port's own early contact (5:320).  motion_pads1 holds the scripted bouts of tools/pad_scenarios.json
-## (docs/09 9.2); motion_pads3 its wall and ring-out bouts (`place`, stage D).
+## (docs/09 9.2); motion_pads3 its wall and ring-out bouts (`place`, stage D).  From shake_slams1 on every event of the game but the eleven
+## that follow the captured arrays or are written from outside the step (docs/09 9.1 "On the captures of December").
 const HIT_FLOORS := {"motion_world2.json": 68, "motion_world4.json": 152, "motion_pads1.json": 67, "motion_pads3.json": 23,
-		"shake_slams1.json": 23, "stats_pads1.json": 49, "stats_slams1.json": 26, "stats_just1.json": 5, "stats_restart1.json": 4}
+		"shake_slams1.json": 23, "stats_pads1.json": 49, "stats_slams1.json": 26, "stats_just1.json": 5, "stats_restart1.json": 4,
+		"motion_pads4.json": 99, "motion_joints8.json": 77, "motion_rounds1.json": 2, "ai_ability3.json": 41, "ai_astaroth.json": 34,
+		"ai_attract4.json": 70, "ai_cervantes.json": 7, "ai_exact2.json": 9, "ai_exact3.json": 58, "ai_exact4.json": 42, "ai_exact6.json": 36,
+		"ai_hwang.json": 17, "ai_nightmare.json": 10, "ai_rare1.json": 48, "ai_rare2.json": 55, "ai_standard2.json": 23,
+		"ai_training3.json": 69, "ai_xianghua.json": 14}
 var hits_shown := 0
 var hits_verbose := OS.get_environment("SC3_HITS_VERBOSE").to_int()   # list this many differing hit events
 
@@ -2689,7 +2842,7 @@ func _world(vm: MotionVM, nxt: MotionVM, tables: Array, stage: StagePush) -> voi
 	ws.ground.blend = false                      # the captured arrays already carry the game's blend (regression: blended twice)
 	ws.hits = HitTest.new(vm, ws.ground.floor_src)
 	ws.resolve = HitResolve.new(vm)
-	_hit_shapes(vm, nxt, tables, ws.hits)
+	_hit_shapes(vm, fs.map(func(f: int) -> int: return nxt.m.u32(f + 0xb98)), ws.hits)
 	for f in fs:
 		if _blended(nxt, f):
 			clean_step = false
@@ -2763,6 +2916,7 @@ static func _pairs(ws: WorldStep) -> Array:
 
 
 var hit_active := {}                      # shape address -> its activity (+0xc) after the last step of this run of frames
+var hit_radius := {}                      # ... and its radius +0x50, which HitTest._low leaves as it last set it
 var hit_last := ""                         # "set:counter" of that step
 
 
@@ -2773,6 +2927,7 @@ var hit_last := ""                         # "set:counter" of that step
 func _hit_load(vm: MotionVM, tables: Array, set_id: int, counter: int, act: Array) -> void:
 	if not hit_last.begins_with("%d:" % set_id) or int(hit_last.get_slice(":", 1)) > counter:
 		hit_active.clear()                       # another bout
+		hit_radius.clear()
 	for k in 2:
 		for e in (tables[k] as Dictionary).get("shapes", {}).get("0x210", []):
 			vm.m.add(int(e[0]), Marshalls.base64_to_raw(e[1]))
@@ -2797,6 +2952,8 @@ func _hit_load(vm: MotionVM, tables: Array, set_id: int, counter: int, act: Arra
 				vm.m.w16(a + 0xc, hit_active[a])
 			else:
 				vm.m.w16(a + 0xc, Marshalls.base64_to_raw(shp[i][1]).decode_u16(0xc))
+			if hit_radius.has(a):                    # regression: the copy's, of any frame, kept a foot 5 cm larger and it touched (ai_cervantes 218)
+				vm.m.w32(a + 0x50, hit_radius[a])
 
 
 ## The shapes' activity after our step against the game's frame k + 1.
@@ -2818,6 +2975,8 @@ func _hit_save(vm: MotionVM, tables: Array, set_id: int, counter: int) -> void:
 		for lst in ["0x200", "0x210"]:
 			for e in (tables[k] as Dictionary).get("shapes", {}).get(lst, []):
 				hit_active[int(e[0])] = vm.m.u16(int(e[0]) + 0xc)
+				if lst == "0x210" and vm.m.u8(int(e[0]) + 0xe) == HitTest.SPHERE:
+					hit_radius[int(e[0])] = vm.m.u32(int(e[0]) + 0x50)
 	hit_last = "%d:%d" % [set_id, counter]
 
 
@@ -2881,18 +3040,17 @@ static func _blended(nxt: MotionVM, f: int) -> bool:
 			and nxt.m.u8(f + GroundPass.RING_OUT) == 0
 
 
-## The hit shapes (loaded before the step, _hit_load).  The capsules' last end point pair comes from the previous array (+0xb98), the toggle set so that this step's
-## pair is the other one.
-static func _hit_shapes(vm: MotionVM, nxt: MotionVM, tables: Array, ht: HitTest) -> void:
-	vm.m.add_under(MotionVM.g(HitTest.TOGGLE) & ~0xf, PackedByteArray([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]))
-	vm.m.w32(MotionVM.g(HitTest.TOGGLE), 1)
-	for f in [MotionVM.P1, MotionVM.P2]:
-		var prev := nxt.m.u32(f + 0xb98)
-		for s in ht.shapes(f + WorldStep.OWNER):
+## The hit shapes (loaded before the step, _hit_load): the capsules' last end points come from `arrays`, each fighter's matrix array of the frame
+## before (the per-bout copy's are any frame's), in the pair the captured toggle names; the step takes the other one.  Regression: the toggle
+## was set to 1 on every step, so half of the steps cut the swept quad along its other diagonal and touched what the game's missed
+## (ai_training3 set 2, frame 1413).
+static func _hit_shapes(vm: MotionVM, arrays: Array, ht: HitTest) -> void:
+	if not vm.m.has(MotionVM.g(HitTest.TOGGLE), 4):
+		vm.m.alloc(MotionVM.g(HitTest.TOGGLE), 4)
+	for k in 2:
+		for s in ht.shapes([MotionVM.P1, MotionVM.P2][k] + WorldStep.OWNER):
 			if vm.m.u8(s + 0xe) == HitTest.CAPSULE:
-				vm.m.w32(MotionVM.g(HitTest.TOGGLE), 1)
-				ht.update(s, prev)
-	vm.m.w32(MotionVM.g(HitTest.TOGGLE), 1)
+				ht.update(s, arrays[k])
 
 
 static func _pos(vm: MotionVM, f: int) -> Vector3:
@@ -3260,19 +3418,63 @@ static func _take_fall(vm: MotionVM, f: int, game: int) -> bool:
 ## StagePush.extents counts the frames since each end of a body last grew and lets it shrink after 40.  A stance that comes round again
 ## reaches its last end within a rounding error, so whether it grew hangs on the last bits of the pose: the game's own (0.24 um in
 ## set 4 of ai_exact6, its sums cut toward zero), or the port's (about 1 um, the bones in the engine's floats).  40 frames on, the end
-## would be some millimetres off and a wall's push with it.  So where an end equals the game's (EXTENT_TIE) and its count does not, the game's
-## count is put in; an end that differs is left alone.  Returns how many were.
-static func _take_counts(vm: MotionVM, blob: PackedByteArray, granges: Array) -> int:
+## would be some millimetres off and a wall's push with it.  So on such a tie, the pose's end within EXTENT_TIE of the standing one, the game's
+## word is taken: it grew or it did not.  Any other difference of the counts stays the port's.
+## `_ends_before`: each side's ends of the pose about to be pushed, and the standing ends and counts, before the world step.
+static func _ends_before(vm: MotionVM, floors: StagePush) -> Array:
+	return [0, 1].map(func(side: int) -> Dictionary:
+		return {reach = floors.reach([MotionVM.P1, MotionVM.P2][side]),
+				ends = range(4).map(func(i: int) -> float: return vm.m.f32(MotionVM.g(StagePush.EXTENT_ENDS[i][0]) + 0x10 * side)),
+				counts = range(4).map(func(i: int) -> int: return vm.m.s32(MotionVM.g(StagePush.EXTENT_COUNTS[i]) + 4 * side))})
+
+
+## Returns how many ties the game settled the other way in frame `c`.
+func _take_ties(vm: MotionVM, floors: StagePush, before: Array, by_counter: Dictionary, c: int, last: int, granges: Array) -> int:
 	var n := 0
-	for i in EXTENT_ENDS.size():
-		for side in 2:
-			var count: int = StagePush.EXTENT_COUNTS[i] + 4 * side
-			var end: int = EXTENT_ENDS[i] + 0x10 * side
-			var game := _cap_u32(blob, granges, count)
-			if vm.m.u32(MotionVM.g(count)) != game and absf(vm.m.f32(MotionVM.g(end)) - _cap_f32(blob, granges, end)) < EXTENT_TIE:
-				vm.m.w32(MotionVM.g(count), game)
-				n += 1
+	for side in 2:
+		for i in 4:
+			var was: float = before[side].ends[i]
+			var count: int = before[side].counts[i]
+			var at := MotionVM.g(StagePush.EXTENT_COUNTS[i]) + 4 * side
+			var grown := vm.m.s32(at) == 0
+			if absf(before[side].reach[i] - was) >= EXTENT_TIE or not grown and vm.m.s32(at) != count + 1:      # (a turn sets no count)
+				continue
+			var theirs := _game_grew(vm, by_counter, c, last, granges, i, side)
+			if theirs < 0 or (theirs == 1) == grown:
+				continue
+			vm.m.wf(MotionVM.g(StagePush.EXTENT_ENDS[i][0]) + 0x10 * side, was)
+			vm.m.w32(at, count)
+			floors.move_end(i, side, before[side].reach[i], theirs == 1)
+			tie_most = maxf(tie_most, absf(before[side].reach[i] - was))
+			n += 1
 	return n
+
+
+## Whether end `i` of `side` grew in the game's frame `c`: 1, 0, or -1 when no captured frame tells.  A frame lost or read late takes the
+## next one's count, which reaches back to its last growth.
+static func _game_grew(vm: MotionVM, by_counter: Dictionary, c: int, last: int, granges: Array, i: int, side: int) -> int:
+	for t in range(c, last + 1):
+		var fr: Dictionary = by_counter.get(t, {})
+		if fr.is_empty():
+			continue
+		var g := _unz(fr.g)
+		if t == c and _late_counts(vm, g, granges):
+			continue
+		var grew := t - _cap_u32(g, granges, StagePush.EXTENT_COUNTS[i] + 4 * side)
+		return -1 if grew > c else int(grew == c)
+	return -1
+
+
+## Whether the globals were read a frame late: every count is one more than the port's, or 0.
+static func _late_counts(vm: MotionVM, blob: PackedByteArray, granges: Array) -> bool:
+	var more := 0
+	for i in 4:
+		for side in 2:
+			var game := _cap_u32(blob, granges, StagePush.EXTENT_COUNTS[i] + 4 * side)
+			if game != 0 and game != vm.m.u32(MotionVM.g(StagePush.EXTENT_COUNTS[i]) + 4 * side) + 1:
+				return false
+			more += int(game != 0)
+	return more > 1
 
 
 ## The hit class of fighter `f` this frame (MotionVM.hit_class) where the game's generator drew one of its two rolls otherwise (they
@@ -3503,7 +3705,7 @@ static func _snapshots(frames: Array, ranges: Array) -> Dictionary:
 ## the frame after the fight's first tick.  On the captures of --exact (2026-12-23) both computer players' bouts follow the game
 ## to their ends: every pad, every action, every hit.  ai_exact6 holds all six CPU modes of the training, ai_exact3 four of them (its
 ## sets 0 and 4 lost ticks that its stub did not keep: a longer gap than its ring, a player's press).  Set 4 of ai_exact6, 1333 ticks of
-## RANDOM GUARD, follows to its end (the counts of _take_counts from the game).  The captures without
+## RANDOM GUARD, follows to its end (the ties of _take_ties as the game settled them).  The captures without
 ## the snapshots leave the game early (sets 5 and 10 of ai_attract3, ai_attract4's three): the port cannot know how often the
 ## idle wait drew the generators between two ticks.  docs/08 5.1, phase 6.
 const FREE_AI_FLOORS := {"ai_attract3.json": {5: [29, 30, 30, 62], 10: [2, 4, 3, 33], 15: [25, 25, 25, 25]},
@@ -3512,11 +3714,7 @@ const FREE_AI_FLOORS := {"ai_attract3.json": {5: [29, 30, 30, 62], 10: [2, 4, 3,
 		"ai_exact3.json": {1: AI_WHOLE, 2: AI_WHOLE, 3: AI_WHOLE, 5: AI_WHOLE},     # the training's CPU modes, both dummies among them
 		"ai_exact4.json": {4: AI_WHOLE, 9: AI_WHOLE, 13: AI_WHOLE},                 # the attract
 		"ai_exact6.json": {0: AI_WHOLE, 1: AI_WHOLE, 2: AI_WHOLE, 3: AI_WHOLE, 4: AI_WHOLE, 5: AI_WHOLE}}
-## The ends of the body's extents (StagePush.EXTENTS: the word of each id 45 .. 48 that grows) and the most, in metres, that the port's may
-## lie off the game's while the count of frames since it last grew is taken from the game (_take_counts).
-const EXTENT_ENDS := [StagePush.EXTENTS + 8, StagePush.EXTENTS + 0x30, StagePush.EXTENTS + 0x60, StagePush.EXTENTS + 0x98]
-const EXTENT_TIE := 1e-5
-const COUNTS_MOST := 40                    # ... in one free run (35 in the worst): more is a fault of the counting, not of the last bits
+const EXTENT_TIE := 5e-6                   # m: the pose's end this near the standing one is a tie (_take_ties): the pose's float error
 ## The frames a capture's sets follow the game from their fight phase (2026-11-01): capture file -> set -> [positions within
 ## 1 cm, motion ids, the hit log]; the hit log differs first after the positions in all four.  Stage D1: set 15's motion ids
 ## 248 -> 569 (the layer yaw +0x9c of pose_yaw), the hit logs of sets 10 / 23 90 -> 167 and 128 -> 176 (the hit counters' reset).
@@ -3672,6 +3870,7 @@ func _free_run() -> void:
 	mood_carry = []                                  # Tira's mood clock past the hold: the fight starts long after the spawn
 	_mood_clocks(vm, franges, set_id, int(frames[0].counter))
 	_hit_load(vm, cap.tables[set_id], set_id, int(frames[0].counter), frames[0].get("act", []))
+	_hit_shapes(vm, [MotionVM.P1, MotionVM.P2].map(func(f: int) -> int: return vm.m.u32(f + 0xb94)), HitTest.new(vm, null))
 	var bout := BoutHarness.new_bout(vm)
 	bout.legs_on = OS.get_environment("SC3_FREE_LEGS") != "off"   # SC3_FREE_LEGS=off: no LegIK (which slots it moves)
 	bout.floors = _stage_push(vm, [vm.m.f32(MotionVM.P1 + 0x43d4), vm.m.f32(MotionVM.P2 + 0x43d4)])
@@ -3728,6 +3927,8 @@ func _free_run() -> void:
 	var hits_equal := 0                            # of them equal in the port before the log's first difference
 	var compared := 0
 	var worst := 0.0
+	var worst_high := [0.0, 0]                     # the height's, m, and its frame
+	var spheres := []                              # the captured spheres off the port's, waiting for its next frames (_free_body)
 	for c in range(first + 1, last + 1):
 		var fr: Dictionary = by_counter.get(c, {})
 		var blobs := []
@@ -3769,18 +3970,20 @@ func _free_run() -> void:
 				var after := _next_frame(by_counter, c, last)
 				if vm.m.u16(MotionVM.ch(f, 1) + NEXT_MOTION) != falls[k] and not after.is_empty():      # ... and a fall drawn in it
 					falls_drawn += int(_take_fall(vm, f, _cap_u32(_unz(after["p%d" % (k + 1)]), franges, MotionVM.ch(0, 1) + NEXT_MOTION - 2) >> 16))
+		var ends_before := _ends_before(vm, bout.floors) if bout.floors != null else []
 		bout.world_step()
 		for k in 2:
 			(rigs[k] as FighterRig).apply_world_slots(bout.world)
 			(rigs[k] as FighterRig).swing_frame(Vector3.ZERO, func(p: Vector3) -> float: return bout.floors.floor_at(p.x, p.z)[0] if bout.floors else 0.0)
-		if not fr.is_empty():
-			counts_taken += _take_counts(vm, _unz(fr.g), cap.global_ranges)
+		if bout.floors != null:
+			ties_taken += _take_ties(vm, bout.floors, ends_before, by_counter, c, last, cap.global_ranges)
 		var port_ev := [{}, {}]
 		for e in bout.hits.entries.slice(logged):
 			port_ev[int(e.side)] = e
 		logged = bout.hits.entries.size()
 		if fr.has("body") and not _late_body(by_counter.get(c - 1, {}), fr, by_counter.get(c + 1, {})):
-			_free_body(bout.world, fr, franges, marks, c)
+			_free_body(bout.world, fr, franges, spheres, c)
+		_settle_spheres(bout.world, spheres, marks, c)
 		# the attract director's life drop of P2 (AttractDirector) is in the next tick's head, which the port has already run
 		var dropping := RoundFlow.in_demo(vm) and vm.gs32(RoundFlow.G_PHASE) == 2 and vm.gs32(RoundFlow.G_PHASE_TIME) == AttractDirector.DROP_FRAME
 		if dropping and int(port_ev[1].get("type", 0)) == 0:
@@ -3834,6 +4037,9 @@ func _free_run() -> void:
 			var d := Vector2(vm.m.f32(f + 0x4420) - _cap_f32(blobs[k], franges, 0x4420),
 					vm.m.f32(f + 0x4428) - _cap_f32(blobs[k], franges, 0x4428)).length()
 			worst = maxf(worst, d)
+			var high := absf(vm.m.f32(f + 0x4424) - _cap_f32(blobs[k], franges, 0x4424))
+			if high > worst_high[0]:
+				worst_high = [high, c]
 			if d > 0.01 and marks["pos 1 cm"] < 0:
 				marks["pos 1 cm"] = c
 			if d > 0.1 and marks["pos 10 cm"] < 0:
@@ -3905,11 +4111,11 @@ func _free_run() -> void:
 					print("  first damage word off at %d: P%d +0x%x 0x%x vs game 0x%x" % [c, k + 1, a, vm.m.u32(f + a), _cap_u32(blobs[k], franges, a)])
 		if c - first in [10, 60, 300, 600]:
 			print("  after %d frames: worst position %.3f m so far, marks %s" % [c - first, worst, marks])
-	print("free run of set %d: frames %d .. %d, %d compared; first differences (frame): %s; worst position %.3f m; hit log %d of the game's %d events equal before its first difference; falls drawn by the game %d; classes %d; growth counts %d; unported %s" % [
-			set_id, first, last, compared, marks, worst, hits_equal, hits_game, falls_drawn, classes_drawn, counts_taken, vm.unknown.keys()])
+	_settle_spheres(bout.world, spheres, marks, last, true)
+	print("free run of set %d: frames %d .. %d, %d compared; first differences (frame): %s; worst position %.3f m, height %.4f m at %d; %d frames' spheres read late; hit log %d of the game's %d events equal before its first difference; falls drawn by the game %d; classes %d; growth ties %d, %.1f um at most; unported %s" % [
+			set_id, first, last, compared, marks, worst, worst_high[0], worst_high[1], spheres_late.size(), hits_equal, hits_game, falls_drawn, classes_drawn, ties_taken, 1e6 * tie_most, vm.unknown.keys()])
 	check(compared > 0, "the free run compared frames")
 	check(marks["motion"] < 0 or marks["motion"] > first + 1, "the first frame's motions follow the game")
-	check(counts_taken <= COUNTS_MOST, "%d growth counts taken from the game" % counts_taken)
 	var capture := OS.get_environment("SC3_MOTION_CAPTURE").get_file()
 	var floors: Array = (FREE_FLOORS.get(capture, {}) as Dictionary).get(set_id, [])
 	var names := ["pos 1 cm", "motion", "hits"]
@@ -4107,10 +4313,10 @@ func _free_ai_compare(bout: Bout, fr: Dictionary, cap: Dictionary, marks: Dictio
 
 ## SC3_FREE with a capture that holds `body` (motion_world5.json on, docs/08 5.1): the world centres of the body spheres in this
 ## frame's body push against the game's shape objects (32 bytes each: the centre, then the previous one), which only the push
-## updates, so they are the pose as the push saw it, before its shift and the leg IK.  Marks the first frame a sphere is more
-## than 1 cm off and prints it; SC3_FREE_BODY=<counter> prints every sphere's error for that frame and the two around it,
+## updates, so they are the pose as the push saw it, before its shift and the leg IK.  A side with a sphere more than 1 cm off
+## goes to `off` for _settle_spheres; SC3_FREE_BODY=<counter> prints every sphere's error for that frame and the two around it,
 ## SC3_FREE_BODY_ALL=1 a line a frame and fighter: the root's error and every sphere's (mm, by its place in the list).
-func _free_body(world: WorldStep, fr: Dictionary, franges: Array, marks: Dictionary, c: int) -> void:
+func _free_body(world: WorldStep, fr: Dictionary, franges: Array, off: Array, c: int) -> void:
 	var around := OS.get_environment("SC3_FREE_BODY")
 	var show := around != "" and absi(c - around.to_int()) <= 1
 	for k in 2:
@@ -4133,12 +4339,33 @@ func _free_body(world: WorldStep, fr: Dictionary, franges: Array, marks: Diction
 			if show:
 				print("  body %d P%d sphere %2d slot %2d: port (%.3f %.3f %.3f) game (%.3f %.3f %.3f) error %.4f" % [c, k + 1, i, slot,
 						kept[i].x, kept[i].y, kept[i].z, g.x, g.y, g.z, e])
-			if e > 0.01 and marks["body 1 cm"] < 0:
-				marks["body 1 cm"] = c
-				print("  first body sphere off by 1 cm at %d: P%d sphere %d (slot %d) port %s game %s" % [c, k + 1, i, slot, kept[i], g])
+			if e > SPHERE_OFF and (off.is_empty() or off[-1].frame != c or off[-1].side != k):
+				off.append({frame = c, side = k, words = words, said = "P%d sphere %d (slot %d) port %s game %s" % [k + 1, i, slot, kept[i], g]})
 		if OS.get_environment("SC3_FREE_BODY_ALL") != "":
 			var pe := Vector2(pp.x - gpos.x, pp.z - gpos.z)
 			print("  bodyerr %d P%d root %.1f spheres%s rel%s" % [c, k + 1, 1000.0 * pe.length(), per, rel])
+
+
+const SPHERE_OFF := 0.01                   # m
+const READ_LATE := 3                       # frames: the longest a read ran behind the tick it was noted for
+
+## The sides of `off` whose captured spheres are all where the port's stand in a later frame, `c` now, were read late (the push had
+## already moved on: the frame's neighbours are missing from the capture, so _late_body cannot tell); a side not found within
+## READ_LATE frames is a difference.
+func _settle_spheres(world: WorldStep, off: Array, marks: Dictionary, c: int, end := false) -> void:
+	for p: Dictionary in off.duplicate():
+		var kept: Dictionary = world.centres.get([MotionVM.P1, MotionVM.P2][p.side], {})
+		var words: PackedByteArray = p.words
+		if c > p.frame and not kept.is_empty() and kept.keys().all(func(i: int) -> bool:
+				return 32 * i + 12 > words.size() or (kept[i] as Vector3).distance_to(Vector3(words.decode_float(32 * i),
+						words.decode_float(32 * i + 4), words.decode_float(32 * i + 8))) < SPHERE_OFF):
+			spheres_late[p.frame] = c - p.frame
+			off.erase(p)
+		elif end or c - p.frame >= READ_LATE:
+			if marks["body 1 cm"] < 0:
+				marks["body 1 cm"] = p.frame
+				print("  first body sphere off by 1 cm at %d: %s" % [p.frame, p.said])
+			off.erase(p)
 
 
 ## A word of the captured globals (A10 address) of frame `fr`.

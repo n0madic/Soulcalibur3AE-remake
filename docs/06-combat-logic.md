@@ -614,11 +614,22 @@ Skeleton/bone matrices (`model+0x80`, 0x40 bytes per bone) are produced by `0x1c
 * The step ends with the hit detection FUN_001b8d80 (both fighters in state 5) and `sc3_hit_resolve_contacts` per fighter.
 * **Its arithmetic** [C code; C capture, 2026-12-23]: add.s, sub.s, mul.s and VU0 round toward zero, div.s and sqrt.s to the nearest, a
   result below 2^-126 is a zero with its sign; the sines and cosines are FUN_00100ae0's, the lengths on the floor FUN_001030f8's
-  (mula.s / madd.s). The body push (FUN_001b8950, the spheres' overlap FUN_001b7b98), the follow, the average move `+0x44a0`, the
+  (mula.s / madd.s). A sum of the FPU's accumulator (mula.s, adda.s, madda.s, madd.s) rounds like add.s, the smaller term cut
+  to one bit below the larger one's last (`StageAnim.fpu_add`), not like the VU's [C capture, 2026-12-24: of 24 readings of the floor's
+  height only this one gives the captured words]. The body push (FUN_001b8950, the spheres' overlap FUN_001b7b98), the follow, the average move `+0x44a0`, the
   impulses of a hit (FUN_001e4830) and the knockback (FUN_001e6ac0 / FUN_001e6ca0) run so in the port (`WorldStep`, `HitReact`,
   `MotionVM.knockback_push`) and give the captured words bit for bit; the root's motion: `formats/animation.md` 2.2 "The root in the
   game's arithmetic". The push itself reads the posed arrays, which the port poses in the engine's floats, so its frames part by a
   median of 0.1 .. 0.5 um, 18 um at most. On two of `stats_pads1`'s frames that decides whether a point touches a wall: 1 mm, for one frame.
+
+* **The floor's height** [C code; C capture, 2026-12-24]: the query (FUN_001bb0f0 -> `sc3_plane_height` 0x1bb018, FUN_001bb4c8 for the
+  casts) crosses the segment from y = 100 to y = -100 with the polygon's plane, t = (n.a + d) / (n.a - n.b), and VU0 takes the point as
+  (a - a t) + b t (FUN_00103050), so a height is a multiple of 2^-17 m, 7.6 um. The port rounded the crossing to the nearest and lay one
+  step off on most frames; a foot's height over the floor against 0 starts the gravity ramp (8.0.3), which began on another frame and
+  moved an idle fighter by 0.8 mm (`stats_just1`, `stats_restart1`). Now the floors under the placement and the feet of fighters
+  standing still are the captured ones bit for bit: all 95,334 on 23 captures, without the feet the leg pass has put elsewhere since the query (`_floor_bits` of `test_motion_vm.gd`; `StagePush._plane_t`, `_between`). The
+  edges' tests (sub.s, mul.s) and the casts' cross products (vopmula / vopmsub) run so too where a point is nearer to an edge than the
+  rounding; a double decides the others.
 
 ### 8.0.2 Stage push (2026-10-18) **[C code; C on the capture]**
 The fighters against the stage's collision table (`formats/stage-geometry.md` 6), which the game keeps as it is in RAM: FUN_001be820
@@ -1302,7 +1313,10 @@ frames, on a training capture of every CPU mode (`ai_training2.json`) on all 368
 `ai_training3` and the new `ai_ability3` (2026-12-23) on all 4276, 5049, 3687 and 3117; the first four captures' event bits together
 are 0x6fb9 [C capture].  Four scripted captures and `ai_rare2` (2026-12-23; 5590, 3184, 588, 443 and 3996 frames, all equal)
 raise the rest: 2 (`stats_just1`, the scenario `just_impact`), 4 (`stats_pads1` set 3, `counter_trade`: flag 0x2d on both), 0x40 (`stats_slams1`, the slams), 0x20000
-(`stats_restart1`, `combo_restart`: a hit on the very frame the stunned opponent's script asks for the guard again, query 0x2d) and 0x1000 (`ai_rare2`) [C capture; corrected: "not seen"].  Left out are the pairs with a new bout's first tick
+(`stats_restart1`, `combo_restart`: a hit on the very frame the stunned opponent's script asks for the guard again, query 0x2d) and 0x1000 (`ai_rare2`) [C capture; corrected: "not seen"].  On all 19 captures of 2026-12-23 with the
+block it is equal on 53,451 of 53,451 frames (2026-12-24); three more (`ai_rare1` two, `ai_cervantes` one) were read while the function ran, its frame
+counters written and its events not: there the check goes on from the port's block, which the game's next frame confirms each time (`LATE_KNOWN`)
+[C capture].  Left out are the pairs with a new bout's first tick
 read inside it (one in `ai_ability2.json`, two in `ai_ability3.json`): the capture read the fighters inside tick 1, after its
 motion update and before its statistics update, so the block still holds the previous bout's counters (the clip time is 1.0 as
 on `ai_stats1.json`'s tick-1 frames, whose block is already cleared) [L].  The test finds them as frames of phase 1, time 0,

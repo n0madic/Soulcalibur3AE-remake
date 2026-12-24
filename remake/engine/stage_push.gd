@@ -46,6 +46,9 @@ const EXTENT_COUNTS := [0x426a28, 0x426a30, 0x426a38, 0x426a40]   # + side * 4, 
 const SPLASHED := 0x426a48                # + side * 4 (s32): the water splash ran (FUN_001bab58), `splash_word`
 const ANGLE_FRAME := 0x425bd0             # + side * 4
 const LAST_FACING := 0x425b88             # + side * 4 (FUN_001bc238)
+const EDGE_NEAR := 1e-5                   # relative: products this near are compared as the FPU rounds them (_beside)
+const PLANE_NEAR := 2e-6                  # the same of a sum's terms (_segment_hit, _inside)
+const EXTENT_HOLD := 0x28                 # frames an end holds without growth
 const EXTENT_PROBES := 0x425b60           # the probes FUN_001bc238 measures the body with (-1 ends)
 const PROBE_TABLE := 0x424a90             # ids 0x20 .. 0x2c: {offset vec4, slot, scale index} 0x20 bytes
 const EXTENTS := 0x424cb0                 # ids 0x2d .. 0x30: 3 vec4 each (side 0, side 1, the default); id 0x31 reads TIPS
@@ -431,23 +434,37 @@ static func _cell(d: PackedByteArray, rec: int, cells: int, z: float) -> int:
 
 ## The (x, z) in the triangle (x0, z0) .. (x2, z2) (FUN_001bb0f0's edge signs).
 static func _holds(x0: float, z0: float, x1: float, z1: float, x2: float, z2: float, x: float, z: float) -> bool:
-	var b3 := (z2 - z1) * (x - x1) < (x2 - x1) * (z - z1)
-	if ((z1 - z0) * (x - x0) < (x1 - x0) * (z - z0)) != b3:
-		return false
-	return b3 == ((z0 - z2) * (x - x2) < (x0 - x2) * (z - z2))
+	var b3 := _beside(x1, z1, x2, z2, x, z)
+	return _beside(x0, z0, x1, z1, x, z) == b3 and b3 == _beside(x2, z2, x0, z0, x, z)
 
 
-## sc3_plane_height / FUN_001ba748: where segment a-b crosses the plane (normal n, d = w), null when parallel or outside the
-## segment.
-static func _cross(n: Vector3, w: float, a: Vector3, b: Vector3):
-	var da := n.dot(a)
-	var den := da - n.dot(b)
+## (bz - az) (x - ax) < (bx - ax) (z - az), sub.s and mul.s.  A double decides it but where the products are nearer than their rounding.
+static func _beside(ax: float, az: float, bx: float, bz: float, x: float, z: float) -> bool:
+	var p := (bz - az) * (x - ax)
+	var q := (bx - ax) * (z - az)
+	if absf(p - q) > EDGE_NEAR * (absf(p) + absf(q)):
+		return p < q
+	return StageAnim.chop(StageAnim.fpu_add(bz, -az) * StageAnim.fpu_add(x, -ax)) < StageAnim.chop(StageAnim.fpu_add(bx, -ax) * StageAnim.fpu_add(z, -az))
+
+
+## sc3_plane_height / FUN_001ba748 / FUN_001bb4c8: how far along a-b (0 .. 1) the plane (normal n, d = w) is crossed; -1 when parallel or
+## outside the segment.
+static func _plane_t(n: Vector3, w: float, a: Vector3, b: Vector3) -> float:
+	var da := StageAnim.fpu_dot(n, a)
+	var den := StageAnim.fpu_add(da, -StageAnim.fpu_dot(n, b))
 	if absf(den) < 1e-6:
-		return null
-	var t := (da + w) / den
-	if t < 0.0 or t > 1.0:
-		return null
-	return a + (b - a) * t
+		return -1.0
+	var t := EeMem.f(StageAnim.fpu_add(da, w) / den)
+	return t if t >= 0.0 and t <= 1.0 else -1.0
+
+
+## FUN_00103050's sum (vmulaw, vmsubax, vmaddx) of one coordinate: (a - a t) + b t.
+static func _between(a: float, b: float, t: float) -> float:
+	return StageAnim.chop_add(StageAnim.chop_add(a, -StageAnim.chop(a * t)), StageAnim.chop(b * t))
+
+
+static func _along(a: Vector3, b: Vector3, t: float) -> Vector3:
+	return Vector3(_between(a.x, b.x, t), _between(a.y, b.y, t), _between(a.z, b.z, t))
 
 
 ## The normal (+0x30; the plane's d follows at +0x3c) of the polygon at offset o of the table bytes `d`.
@@ -460,8 +477,8 @@ static func _normal(d: PackedByteArray, o: int) -> Vector3:
 static func _height(d: PackedByteArray, o: int, x: float, z: float) -> float:
 	if d.decode_u32(o + 0x1c) & 0xf != 0:
 		return d.decode_float(o + 4)
-	var c = _cross(_normal(d, o), d.decode_float(o + 0x3c), Vector3(x, 100.0, z), Vector3(x, -100.0, z))
-	return (c as Vector3).y if c != null else NONE
+	var t := _plane_t(_normal(d, o), d.decode_float(o + 0x3c), Vector3(x, 100.0, z), Vector3(x, -100.0, z))
+	return _between(100.0, -100.0, t) if t >= 0.0 else NONE
 
 
 ## The polygons of the (x, z) cell's list whose triangle holds (x, z), in the list's order (none outside the grid or the cells):
@@ -495,6 +512,9 @@ func _under(x: float, z: float) -> Array[int]:
 ## FUN_001bb0f0: the floor polygon under (x, z) of the column's first cell range: mode 0 skips ring-out (12) and water (4),
 ## 1 skips ring-out, 2 takes ring-out but still skips water (B03 FUN_001bb0c8); kind-3 polygons (word +0xc & 7) answer only modes 3 .. 5 (height 0).  [height, polygon].
 func floor_query(x: float, z: float, mode: int) -> Array:
+	var at := Vector2(x, z)                # float32
+	x = at.x
+	z = at.y
 	for p in _under(x, z):
 		var o := p - _tb
 		var w := _td.decode_u32(o + 0xc)
@@ -575,25 +595,58 @@ func break_code_at(x: float, z: float) -> int:
 ## the triangle (edge cross products of one sign).  Returns t or -1.
 static func _segment_hit(d: PackedByteArray, o: int, a: Vector3, b: Vector3) -> float:
 	var n := _normal(d, o)
-	var da := n.dot(a)
-	var den := da - n.dot(b)
-	if absf(den) < 1e-6:
+	var w := d.decode_float(o + 0x3c)
+	# most polygons are missed by more than the rounding: no need for the game's sums
+	var ax := n.x * a.x
+	var ay := n.y * a.y
+	var az := n.z * a.z
+	var bx := n.x * b.x
+	var by := n.y * b.y
+	var bz := n.z * b.z
+	var num := ax + ay + az + w
+	var span := ax - bx + ay - by + az - bz
+	var noise := PLANE_NEAR * (absf(ax) + absf(ay) + absf(az) + absf(bx) + absf(by) + absf(bz) + absf(w))
+	if absf(num) > absf(span) + 2.0 * noise or (absf(num) > noise and absf(span) > noise and (num < 0.0) != (span < 0.0)):
 		return -1.0
-	var t := (da + d.decode_float(o + 0x3c)) / den
-	if t < 0.0 or t > 1.0:
+	var t := _plane_t(n, w, a, b)
+	if t < 0.0:
 		return -1.0
-	var q := a + (b - a) * t
 	var v0 := Vector3(d.decode_float(o), d.decode_float(o + 4), d.decode_float(o + 8))
 	var v1 := Vector3(d.decode_float(o + 0x10), d.decode_float(o + 0x14), d.decode_float(o + 0x18))
 	var v2 := Vector3(d.decode_float(o + 0x20), d.decode_float(o + 0x24), d.decode_float(o + 0x28))
-	var c0 := (v1 - v0).cross(q - v0)
-	var c1 := (v2 - v1).cross(q - v1)
-	if c0.dot(c1) < 0.0:
-		return -1.0
-	var c2 := (v0 - v2).cross(q - v2)
-	if c1.dot(c2) < 0.0 or c0.dot(c2) < 0.0:
-		return -1.0
-	return t
+	var in_it := _inside(v0, v1, v2, a.lerp(b, t))
+	if in_it == 0:
+		in_it = 1 if _inside_cut(v0, v1, v2, _along(a, b, t)) else -1
+	return t if in_it > 0 else -1.0
+
+
+## The point q of the triangle's plane inside it: 1, outside: -1, nearer to an edge's line than the rounding: 0.
+static func _inside(v0: Vector3, v1: Vector3, v2: Vector3, q: Vector3) -> int:
+	var e := [v1 - v0, v2 - v1, v0 - v2]
+	var r := [q - v0, q - v1, q - v2]
+	var c := [e[0].cross(r[0]), e[1].cross(r[1]), e[2].cross(r[2])]
+	var off := q.length() + v0.length() + v1.length() + v2.length()
+	var res := 1
+	for k in 3:
+		var j := (k + 1) % 3
+		var near_k: float = PLANE_NEAR * e[k].length() * off
+		var near_j: float = PLANE_NEAR * e[j].length() * off
+		var dot: float = c[k].dot(c[j])
+		if absf(dot) <= near_k * c[j].length() + near_j * c[k].length() + near_k * near_j:
+			res = mini(res, 0)
+		elif dot < 0.0:
+			return -1
+	return res
+
+
+## The same as FUN_001bb4c8 sums it (vsub, vopmula / vopmsub, the FPU's accumulator).
+static func _inside_cut(v0: Vector3, v1: Vector3, v2: Vector3, q: Vector3) -> bool:
+	var c0 := StageAnim._chop_cross(StageAnim._chop_sub3(v1, v0), StageAnim._chop_sub3(q, v0))
+	var c1 := StageAnim._chop_cross(StageAnim._chop_sub3(v2, v1), StageAnim._chop_sub3(q, v1))
+	if StageAnim.fpu_dot(c0, c1) < 0.0:
+		return false
+	var c2 := StageAnim._chop_cross(StageAnim._chop_sub3(v0, v2), StageAnim._chop_sub3(q, v2))
+	return StageAnim.fpu_dot(c1, c2) >= 0.0 and StageAnim.fpu_dot(c2, c0) >= 0.0
 
 
 ## FUN_001bb780: segment a-b through grid column `col` (its second cell range; with `both` the first range too, before it):
@@ -639,7 +692,7 @@ func cast(col: int, a: Vector3, b: Vector3, both: bool, skip1: int, skip2: int) 
 				k += 2
 				i = d.decode_u16(k)
 			if hit >= 0:
-				return [hit, a + (b - a) * best, best]
+				return [hit, _along(a, b, best), best]
 			c += dir
 	return [-1, Vector3.ZERO, 1.0]
 
@@ -717,14 +770,29 @@ func shift(f: int, d: Vector3) -> void:
 		m.wf(a + WorldStep.SLOT * s + 0x38, m.f32(a + WorldStep.SLOT * s + 0x38) + d.z)
 
 
-## FUN_001bc238: the body's extents in the placement's frame over EXTENT_PROBES (and 0): ids 45 (back, min z), 46 (max x),
-## 47 (min x), 48 (front, max z).  A turn over 0.11 since last frame sets them; otherwise they only grow, and relax toward
-## +-0.1 by 1/60 a frame once 40 frames passed without growth.
+## The ends of the body's extents, ids 45 (back, min z), 46 (max x), 47 (min x), 48 (front, max z): the word of each and its sign.
+const EXTENT_ENDS := [[EXTENTS + 8, -1], [EXTENTS + 0x30, 1], [EXTENTS + 0x60, -1], [EXTENTS + 0x98, 1]]
+
+
+## FUN_001bc238: the body's extents in the placement's frame over EXTENT_PROBES (and 0).  A turn over 0.11 since last frame sets
+## them; otherwise they only grow, and relax toward +-0.1 by 1/60 a frame once 40 frames passed without growth.
 func extents(f: int) -> bool:
 	var side := m.s8(f + 0x22c0)
 	var face := m.f32(f + 0x43d4)
 	var turned := absf(m.f32(g(LAST_FACING) + 4 * side) - face) > 0.11
 	m.wf(g(LAST_FACING) + 4 * side, face)
+	var ends := reach(f)
+	for i in 4:
+		var a := g(EXTENT_ENDS[i][0]) + 0x10 * side
+		if turned:
+			m.wf(a, ends[i])
+		else:
+			move_end(i, side, ends[i], (ends[i] - m.f32(a)) * EXTENT_ENDS[i][1] > 0.0)
+	return turned
+
+
+## The four ends of fighter `f`'s pose, in the order of EXTENT_ENDS.
+func reach(f: int) -> Vector4:
 	var inv := xf(f, 0).affine_inverse()
 	var lo := Vector2.ZERO
 	var hi := Vector2.ZERO
@@ -734,25 +802,22 @@ func extents(f: int) -> bool:
 		lo = Vector2(minf(lo.x, p.x), minf(lo.y, p.z))
 		hi = Vector2(maxf(hi.x, p.x), maxf(hi.y, p.z))
 		k += 4
-	var slots := [[EXTENTS + 8, lo.y, -1], [EXTENTS + 0x30, hi.x, 1], [EXTENTS + 0x60, lo.x, -1], [EXTENTS + 0x98, hi.y, 1]]
-	for i in 4:
-		var a := g(slots[i][0]) + 0x10 * side
-		var v: float = slots[i][1]
-		if turned:
-			m.wf(a, v)
-			continue
-		var grow: int = slots[i][2]
-		var c := g(EXTENT_COUNTS[i]) + 4 * side
-		if (v > m.f32(a)) if grow > 0 else (v < m.f32(a)):
-			m.wf(a, v)
-			m.w32(c, 0)
-		else:
-			var n := m.s32(c)
-			m.w32(c, n + 1)
-			if n > 0x28:
-				var cur := m.f32(a)
-				m.wf(a, cur + (0.099999994 * grow - cur) / 60.0)
-	return turned
+	return Vector4(lo.y, hi.x, lo.x, hi.y)
+
+
+## A frame of end `i` of `side` without a turn: grown to `v`, or its count goes on.
+func move_end(i: int, side: int, v: float, grown: bool) -> void:
+	var a := g(EXTENT_ENDS[i][0]) + 0x10 * side
+	var c := g(EXTENT_COUNTS[i]) + 4 * side
+	if grown:
+		m.wf(a, v)
+		m.w32(c, 0)
+		return
+	var n := m.s32(c)
+	m.w32(c, n + 1)
+	if n > EXTENT_HOLD:
+		var cur := m.f32(a)
+		m.wf(a, cur + (0.099999994 * EXTENT_ENDS[i][1] - cur) / 60.0)
 
 
 ## FUN_001bfaa0: the stage push of both fighters after the body push (`pushed`: the bodies touched, the wall's push then

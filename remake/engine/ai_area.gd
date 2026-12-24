@@ -140,10 +140,10 @@ static func build(m: EeMem, key: int) -> void:
 		if i != 0:
 			var dir := _sub(_vec(m, p), _vec(m, p - 0x10))
 			_put(m, e + E_DIR, dir)                         # its w (1 - 1) is the inverse length's word
-			m.wf(e + E_INV, EeMem.f(1.0 / _length(dir)))
+			m.wf(e + E_INV, EeMem.div(1.0, _length(dir)))
 			var to_centre := _sub(_vec(m, AT), _vec(m, p - 0x10))
 			var from_centre := _sub(_vec(m, p), _vec(m, AT))
-			m.w8(e + E_PAST, 1 if _dot(dir, to_centre) < 0.0 or _dot(dir, from_centre) < 0.0 else 0)
+			m.w8(e + E_PAST, 1 if StageAnim.fpu_dot(dir, to_centre) < 0.0 or StageAnim.fpu_dot(dir, from_centre) < 0.0 else 0)
 		angle = VuTrig.atan_t(StageAnim.fpu_add(m.f32(p + 8), -m.f32(AT + 8)), StageAnim.fpu_add(m.f32(p), -m.f32(AT)))
 		if angle < 0.0:
 			angle = StageAnim.fpu_add(angle, 1.0)
@@ -213,10 +213,10 @@ static func distance_of(m: EeMem, p: Vector3, out: int) -> float:
 	var q := Vector3.ZERO
 	if m.u8(e + E_PAST) == 1:
 		where = 0                                         # past the edge's end
-		if _dot(d, dir) < 0.0:
+		if StageAnim.fpu_dot(d, dir) < 0.0:
 			where = -1                                    # before its start
 			q = _sub(p, _point(m, m.s16(e + E_PREV)))
-			if 0.0 < _dot(q, dir):
+			if 0.0 < StageAnim.fpu_dot(q, dir):
 				where = 1
 	var v: float
 	if where > 0:
@@ -263,11 +263,6 @@ static func _sub(a: Vector3, b: Vector3) -> Vector3:
 	return Vector3(StageAnim.chop_add(a.x, -b.x), StageAnim.chop_add(a.y, -b.y), StageAnim.chop_add(a.z, -b.z))
 
 
-## FUN_00102e60 (mula.s / madda.s / madd.s).
-static func _dot(a: Vector3, b: Vector3) -> float:
-	return StageAnim.chop_add(StageAnim.chop_add(StageAnim.chop(a.x * b.x), StageAnim.chop(a.y * b.y)), StageAnim.chop(a.z * b.z))
-
-
 ## FUN_001030b0 (the same accumulator, sqrt.s: to the nearest, as the emulator's div.s; the distances equal the game's only so).
 static func _length(a: Vector3) -> float:
-	return EeMem.f(sqrt(_dot(a, a)))
+	return EeMem.f(sqrt(StageAnim.fpu_dot(a, a)))

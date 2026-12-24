@@ -423,12 +423,33 @@ The four contacts the one-step check missed after the demo rule, all in `motion_
 * 23:643 P1 (a clean step; type 5) and 23:1120 P1 (type 4): the pair scan (every shape pair of both fighters against the game's
   contact masks of the same step) finds the pairs that decide them just short of touching in the port: 23:643 a body sphere
   (r 0.19) 1.95 cm from the opponent's weapon quad, 23:1120 a sphere / quad pair 0.7 cm out and two sphere pairs. This is the
-  capture check's band: its hit-mask differences are at most 2 cm, in both directions (about 0.1 % of the pairs), because the
-  arrays are read at frame end rather than at hit time **[L]**. Not a port defect that a one-step check can tell apart.
+  capture check's band: its hit-mask differences are at most 2 cm, in both directions (about 0.1 % of the pairs).  Two causes were found
+  in the check later (2026-12-24, that capture is gone): it cut the weapon's swept quad along its other diagonal on half of the steps
+  (DAT_00424a84, below), which moves a quad by centimetres and explains both misses **[L]**, and the captured arrays hold the leg
+  pass's bones **[C capture]**.
 * 5:320 `motion_world2` (the port's contact one frame early): the free run of set 5, which has no injected state, has the
   game's guard at 245 and the hit at 321, so the early contact is the same band **[C: free run]**.
 
 The 2 events left (23:643, 23:1120) are the floor of `HIT_FLOORS`.
+
+**On the captures of December** (2026-12-24) [C capture] the one-step check finds 818 of the game's 829 hit events
+equal field by field on 23 captures (the packed ones and `shake_slams1`; `HIT_FLOORS`), after three things of a shape that a per-bout copy
+does not hold were put right in it:
+
+* the capsules' current end-point pair, DAT_00424a84, toggles every frame and with it the diagonal that cuts the swept quad into two
+  triangles.  The check had it at 1 on every step; it keeps the captured word now (`_hit_shapes`, `_hit_ends_unit`), and
+  `ai_training3` set 2 lost a touch at frame 1413 that the game does not have;
+* the end points of the frame before come from that frame's matrix array;
+* the radius +0x50 of the shins' and feet's spheres (layers 6 / 7), which FUN_001b8d80 writes only while its low rule applies, keeps
+  its last value from step to step (`hit_radius`): a copy's foot, 5 cm too large, touched at `ai_cervantes` 218.
+
+What is left is the check's, not the port's.  Three events (`motion_pads4` 4:430, the same bout in `stats_pads1` 2:430,
+`motion_joints8` 1:488) and four touches of the port's own (`motion_pads4` 2:1181 = `stats_pads1` 0:1181, `ai_exact3` 4:248,
+`ai_training3` 4:1182) follow the captured arrays, which hold the leg pass's bones; with `SC3_WORLD_POSES`, on the arrays the poses write,
+all of them are the game's.  Eight events are written from outside the step: the life `tools/motion_capture.py --ability` puts into both
+fighters (`ai_ability3` 4:157, 9:157) and the round start's placement (`motion_joints8` 8:2, 13:2: phase 1, time 0 to 1).  RANDOM GUARD's
+drawn hit class (`07` 1.14) is taken from the capture between the fighters' tasks and the world step (`_take_class`), and a pair of
+frames whose count DAT_00399590 lies further apart (`FRAMES_APART`: the continue's screen between them) is no step.
 
 ### 9.2 Scripted bouts (phase 3 stage C, 2026-10-31)
 
@@ -617,7 +638,8 @@ free run on the captured pads alone gives the game's positions, motion ids, live
   standing guard's automatic impact, `+0x40` the throw victim's automatic escape, flag 0x55 keeps the ring-out walls solid for a
   knocked-away fighter until it lies down).
 * The hit log's open differences from section 9.1: only the two band cases (23:643, 23:1120) and the early contact at
-  `motion_world2` 5:320, which the pair scan and the free run put inside the capture check's 2 cm band.
+  `motion_world2` 5:320, which the pair scan and the free run put inside the capture check's 2 cm band; on the captures on disk
+  every difference is explained (9.1 "On the captures of December").
 * The scripted bouts' gaps (9.3): no capture of guard impact (0xc / 0x12; needs another fighter's guard-impact stance), forced
   recover and the other battle-rule-only types.  ~~The wall sliding of `motion_pads3` set 1 differs from the game by up to 1 cm~~: closed 2026-12-23, the wall
   scenarios of `motion_pads4` (set 6) and `shake_slams1` follow the game to their ends.

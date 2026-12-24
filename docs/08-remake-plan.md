@@ -516,10 +516,22 @@ Open after phase 5's loop, by what takes it ("finishing N": the finishing stage 
   grew (FUN_001bc238, `06` 8.0.2) and lets it shrink after 40. A stance that comes round again reaches its last extent within a rounding
   error, so the last bits of the pose decide the count: at frame 1003 of set 4 P2's front grew for the last time by 0.24 um, less than the
   port's float error there (1.4 um), the port saw the growth one frame early, the extent was 3.6 mm shorter 40 frames on, the wall's push
-  at frame 1045 3.5 mm different and a knock-back at frame 1408 0.2 mm longer. The free runs therefore take the game's count wherever the
-  extent itself equals the game's (within 10 um, `_take_counts`; the "growth counts" of the run's line: none in 25 of the 64 runs, 35 in the worst); with it
-  both rounds of set 4 are equal to their ends [C capture, 2026-12-24]. The pose bit for bit in GDScript would cost about 2.6 ms a tick (23 us a matrix product with the VU's cuts).
-  `ai_exact3`, taken before the tool kept every tick's pads, holds four of the six (sets 1, 2, 3, 5): its set 0 lost more ticks in a row
+  at frame 1045 3.5 mm different and a knock-back at frame 1408 0.2 mm longer. The free runs therefore settle such a tie, the pose's end within
+  5 um of the standing one, as the game did (`_take_ties`; the "growth ties" of the run's line: 208 in 34 of the 61 whole runs, 2.0 um apart at most), and only a tie: with the 40 frames made 39 or
+  the count not started again they part by 3 cm .. 2 m. With it both rounds of set 4 are equal to their ends [C capture, 2026-12-24]. The pose bit for bit in GDScript would cost about 2.6 ms a tick (23 us a matrix product with the VU's cuts).
+  A second threshold of the same kind: at frame 525 of
+  `ai_exact3` set 3 P1's ankle comes down 3 um beside the edge of two floor polygons 7 mm apart in height. The game's foot, 4.3 um further on (3 um of
+  drift over 340 frames), is on the higher one, which the port's floor query gives at that point too; the port's own is on the lower one, starts to sink a
+  frame early and stands 5 mm lower for a frame (529), 0.1 mm twelve frames on. The run's line gives the largest difference in height
+  since then. A third: a point past a wall's plane is put 1 mm before it (FUN_001c0b30), so a touch decided by the pose's last bits moves
+  both bodies by a millimetre: at frame 1447 of `ai_standard2` set 1's last round P1's head goes 1.4 um past wall 308 in the port and not
+  in the game. At frame 1410 of `ai_exact6` set 4's second round P2's weapon stands in the corner of the walls 184 and 179, 0.18 mm before the second one; the 0.35 mm of
+  drift gathered by then put the game's 0.07 mm past it, so the game pushes the bodies 1.1 mm once more and the port does not. The corner's next
+  touches take most of it back: 0.05 and 0.15 mm at frame 1415. `motion_pads4` set 6 has no such jump: along the wall both fighters stand at the drift grows from
+  0.02 mm at frame 1000 to 0.2 / 0.4 mm at 1300 and 0.5 mm at the end, its largest steps (0.05 .. 0.12 mm, across the wall) on frames a body's or weapon's
+  point touches that wall [C capture]: each push starts from a turn toward the other fighter that follows the drift [L]. Each step from the game's own places is
+  within 0.11 mm (`SC3_WORLD_POSES`) in both [C capture, 2026-12-24]. The body spheres that lay more than 1 cm off on single frames of sets 1 .. 3 were read one to three frames late: they are
+  the port's of those frames (`_settle_spheres`) [C capture, 2026-12-24]. `ai_exact3`, taken before the tool kept every tick's pads, holds four of the six (sets 1, 2, 3, 5): its set 0 lost more ticks in a row
   than the stub's ring held (16, now 32), in its set 4 a player's press fell into ticks no read settled in (851 .. 854).
 * Fixed in the same stages: the pose blend of command 14 blended the bones twice where it moved the placement
   (`formats/animation.md` 2.3, `fighter_pose.gd`), and the test harness posed a free run's fighters with another fighter's

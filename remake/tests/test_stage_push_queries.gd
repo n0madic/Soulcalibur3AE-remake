@@ -100,10 +100,48 @@ func _compare(name: String, table: PackedByteArray, split: bool) -> void:
 			hits += int(c[0] >= 0)
 		var bo := sp.bounce(a, b)
 		check(_same(bo, ref.bounce(sp, a, b)), "%s bounce(%s, %s): %s vs %s" % [name, a, b, bo, ref.bounce(sp, a, b)])
+	_edges(name, sp, ref, rng)
 	check(sp._td == sp._copy if split else sp._copy.is_empty(), "%s: the queries read %s" % [name,
 			"the copy" if split else "the region"])
 	check(floors > SAMPLES and hits > 20, "%s: the samples reach floors (%d) and walls (%d)" % [name, floors, hits])
 	print("%s: %d samples, %d floors, %d wall hits" % [name, SAMPLES, floors, hits])
+
+
+## Points on the polygons' edges and segments through them or ending on their planes, moved by a few steps of a float32: there the
+## queries' filters in doubles must hand over to the game's own sums (StagePush._beside, _segment_hit).
+func _edges(name: String, sp: StagePush, ref: Ref, rng: RandomNumberGenerator) -> void:
+	var m := sp.m
+	var h := m.u32(StagePush.g(StagePush.GRID))
+	var polys := m.s16(h + 0x1e)
+	var near := func(v: float) -> float:          # a zero stays: the EE has no denormals beside it
+		if v == 0.0:
+			return v
+		var b := PackedByteArray([0, 0, 0, 0])
+		b.encode_float(0, v)
+		b.encode_u32(0, maxi(b.decode_u32(0) + rng.randi_range(-3, 3), 0))
+		return b.decode_float(0)
+	var sides := [0, 0]
+	var hits := [0, 0]
+	for k in SAMPLES:
+		var p := sp._grid(3) + 0x40 * rng.randi_range(0, polys - 1)
+		var e := rng.randi_range(0, 2)
+		var q: Vector3 = m.v3(p + 0x10 * e).lerp(m.v3(p + 0x10 * ((e + 1) % 3)), rng.randf())
+		q = Vector3(near.call(q.x), near.call(q.y), near.call(q.z))
+		var o := p - sp._tb
+		var d := sp._td
+		var v := range(3).map(func(c: int) -> Vector3: return m.v3(p + 0x10 * c))
+		var holds := StagePush._holds(v[0].x, v[0].z, v[1].x, v[1].z, v[2].x, v[2].z, q.x, q.z)
+		check(holds == ref._inside(p, q.x, q.z), "%s edge: _holds(polygon %d, %s) %s" % [name, (p - sp._grid(3)) / 0x40, q, holds])
+		sides[int(holds)] += 1
+		check(_same(sp._under(q.x, q.z), ref.under(q.x, q.z)), "%s edge: _under(%f, %f)" % [name, q.x, q.z])
+		var by := Vector3(rng.randf_range(-1.5, 1.5), rng.randf_range(-1.5, 1.5), rng.randf_range(-1.5, 1.5))
+		for seg in [[q - by, q + by], [q, q + by], [q - by, q]]:
+			var t := StagePush._segment_hit(d, o, seg[0], seg[1])
+			var w := ref._segment_hit(p, seg[0], seg[1])
+			check(_same(t, w), "%s edge: _segment_hit(polygon %d, %s) %.9f vs %.9f" % [name, (p - sp._grid(3)) / 0x40, seg, t, w])
+			hits[int(t >= 0.0)] += 1
+	check(mini(sides[0], sides[1]) > SAMPLES / 20 and mini(hits[0], hits[1]) > SAMPLES / 20,
+			"%s: the edge samples fall on both sides (%s, segments %s)" % [name, sides, hits])
 
 
 ## A table replaced at the same address (a new stage) is read anew: EeMem.version moved, StagePush._layout again.
@@ -256,24 +294,37 @@ class Ref:
 		return base + 0x40 * cur
 
 	func _inside(p: int, x: float, z: float) -> bool:
-		return StagePush._holds(m.f32(p), m.f32(p + 8), m.f32(p + 0x10), m.f32(p + 0x18), m.f32(p + 0x20), m.f32(p + 0x28), x, z)
+		var on := range(3).map(func(k: int) -> bool:
+			var a := p + 0x10 * k
+			var b := p + 0x10 * ((k + 1) % 3)
+			var lhs := StageAnim.chop(StageAnim.fpu_add(m.f32(b + 8), -m.f32(a + 8)) * StageAnim.fpu_add(x, -m.f32(a)))
+			return lhs < StageAnim.chop(StageAnim.fpu_add(m.f32(b), -m.f32(a)) * StageAnim.fpu_add(z, -m.f32(a + 8))))
+		return on[0] == on[1] and on[1] == on[2]
 
-	func plane_cross(p: int, a: Vector3, b: Vector3):
+	## The plane's crossing step by step, no early miss.
+	func plane_t(p: int, a: Vector3, b: Vector3) -> float:
 		var n := m.v3(p + 0x30)
-		var da := n.dot(a)
-		var den := da - n.dot(b)
+		var da := _dot(n, a)
+		var den := StageAnim.fpu_add(da, -_dot(n, b))
 		if absf(den) < 1e-6:
-			return null
-		var t := (da + m.f32(p + 0x3c)) / den
-		if t < 0.0 or t > 1.0:
-			return null
-		return a + (b - a) * t
+			return -1.0
+		var t := EeMem.f(StageAnim.fpu_add(da, m.f32(p + 0x3c)) / den)
+		return t if t >= 0.0 and t <= 1.0 else -1.0
+
+	static func _dot(a: Vector3, b: Vector3) -> float:
+		return StageAnim.fpu_add(StageAnim.fpu_add(StageAnim.chop(a.x * b.x), StageAnim.chop(a.y * b.y)), StageAnim.chop(a.z * b.z))
+
+	static func along(a: Vector3, b: Vector3, t: float) -> Vector3:
+		var q := Vector3.ZERO
+		for c in 3:
+			q[c] = StageAnim.chop_add(StageAnim.chop_add(a[c], -StageAnim.chop(a[c] * t)), StageAnim.chop(b[c] * t))
+		return q
 
 	func _height(p: int, x: float, z: float) -> float:
 		if m.u32(p + 0x1c) & 0xf != 0:
 			return m.f32(p + 4)
-		var c = plane_cross(p, Vector3(x, 100.0, z), Vector3(x, -100.0, z))
-		return (c as Vector3).y if c != null else StagePush.NONE
+		var t := plane_t(p, Vector3(x, 100.0, z), Vector3(x, -100.0, z))
+		return along(Vector3(x, 100.0, z), Vector3(x, -100.0, z), t).y if t >= 0.0 else StagePush.NONE
 
 	func under(x: float, z: float) -> Array[int]:
 		var out: Array[int] = []
@@ -324,26 +375,20 @@ class Ref:
 		return StagePush.RING_KEEP
 
 	func _segment_hit(p: int, a: Vector3, b: Vector3) -> float:
-		var n := m.v3(p + 0x30)
-		var da := n.dot(a)
-		var den := da - n.dot(b)
-		if absf(den) < 1e-6:
+		var t := plane_t(p, a, b)
+		if t < 0.0:
 			return -1.0
-		var t := (da + m.f32(p + 0x3c)) / den
-		if t < 0.0 or t > 1.0:
-			return -1.0
-		var q := a + (b - a) * t
-		var v0 := m.v3(p)
-		var v1 := m.v3(p + 0x10)
-		var v2 := m.v3(p + 0x20)
-		var c0 := (v1 - v0).cross(q - v0)
-		var c1 := (v2 - v1).cross(q - v1)
-		if c0.dot(c1) < 0.0:
-			return -1.0
-		var c2 := (v0 - v2).cross(q - v2)
-		if c1.dot(c2) < 0.0 or c0.dot(c2) < 0.0:
-			return -1.0
-		return t
+		var q := along(a, b, t)
+		var v := [m.v3(p), m.v3(p + 0x10), m.v3(p + 0x20)]
+		var c := range(3).map(func(k: int) -> Vector3: return _cross(_sub(v[(k + 1) % 3], v[k]), _sub(q, v[k])))
+		return t if _dot(c[0], c[1]) >= 0.0 and _dot(c[1], c[2]) >= 0.0 and _dot(c[2], c[0]) >= 0.0 else -1.0
+
+	static func _sub(a: Vector3, b: Vector3) -> Vector3:
+		return Vector3(StageAnim.chop_add(a.x, -b.x), StageAnim.chop_add(a.y, -b.y), StageAnim.chop_add(a.z, -b.z))
+
+	static func _cross(a: Vector3, b: Vector3) -> Vector3:
+		return _sub(Vector3(StageAnim.chop(a.y * b.z), StageAnim.chop(a.z * b.x), StageAnim.chop(a.x * b.y)),
+				Vector3(StageAnim.chop(a.z * b.y), StageAnim.chop(a.x * b.z), StageAnim.chop(a.y * b.x)))
 
 	func _cell_index(base: int, count: int, z: float) -> int:
 		var lo := 0
@@ -413,7 +458,7 @@ class Ref:
 							hit = i
 					k += 2
 				if hit >= 0:
-					return [hit, a + (b - a) * best, best]
+					return [hit, along(a, b, best), best]
 				c += dir
 		return [-1, Vector3.ZERO, 1.0]
 

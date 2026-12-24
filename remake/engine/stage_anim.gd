@@ -233,24 +233,36 @@ static func f32(x: float) -> float:
 
 
 const MIN_NORMAL := 1.1754943508222875e-38   # 2^-126: the EE has no denormals, a smaller result is a signed zero
+const TWO_32 := 4294967296.0
+const FLOAT_TOP := TWO_32 * TWO_32 * TWO_32 * TWO_32               # 2^128 (products: the parser rounds long literals)
+const FLOAT_MOST := 16777215.0 * TWO_32 * TWO_32 * TWO_32 * 256.0  # the largest float32
 
+
+static var _word: PackedByteArray = PackedByteArray([0, 0, 0, 0, 0, 0, 0, 0])      # chop's double, fpu_add's two floats
 
 ## The EE's FPU and VU0 round toward zero (stage-geometry.md 3.1, the movers): `x` is the exact result of an operation on
-## float32 values, or the double nearest to it with `err` = exact - x; -> the float32 next to it toward zero.
+## float32 values, or the double nearest to it with `err` = exact - x; -> the float32 next to it toward zero (the double's low 29
+## mantissa bits go).
 static func chop(x: float, err := 0.0) -> float:
-	var f := f32(x)
-	if absf(f) < MIN_NORMAL:
-		return f * 0.0
-	if absf(f) > absf(x) or (f == x and err != 0.0 and (err > 0.0) != (x > 0.0)):
+	if absf(x) < MIN_NORMAL:
+		return x * 0.0
+	if absf(x) >= FLOAT_TOP:
+		return x if is_nan(x) else signf(x) * FLOAT_MOST
+	_word.encode_double(0, x)
+	_word.encode_u32(0, _word.decode_u32(0) & 0xe0000000)
+	var f := _word.decode_double(0)
+	if f == x and err != 0.0 and (err > 0.0) != (x > 0.0):
 		var b := PackedFloat32Array([f]).to_byte_array()
 		b.encode_u32(0, b.decode_u32(0) - 1)
 		return b.decode_float(0)
 	return f
 
 
-## a + b of two float32 values rounded toward zero (the rest of the double sum by Knuth's two-sum).
+## a + b of two float32 values rounded toward zero (the rest of the double sum, where there is one, by Knuth's two-sum).
 static func chop_add(a: float, b: float) -> float:
 	var s := a + b
+	if s - a == b and s - b == a:
+		return chop(s)
 	var v := s - a
 	return chop(s, (a - (s - v)) + (b - v))
 
@@ -259,25 +271,31 @@ static func chop_add(a: float, b: float) -> float:
 ## exponent keeps only its mantissa bits from (difference - 1) up (only its sign from a difference of 25), then the sum rounds
 ## toward zero.  It equals chop_add but where the dropped bits matter: a difference keeps the larger magnitude (the select
 ## preview's smoke 2.0833323 - 0.0952381 = 1.98809421, not chop_add's 1.98809409: smoke_select5.json, docs/04 2.2.2).
-## The FPU's add.s / sub.s go through fpu_add (the life rate and update, the Legend levels and EXP change, the AI's and the
-## effects', the movers' t), VU0's adds (vadd / vmadd: no such step) and mula.s / madd.s through chop_add (the movers'
-## splines FUN_001036a8, their d FUN_00102e18 and length, the matrices).
+## Every sum of the FPU goes through fpu_add (the life rate and update, the Legend levels and EXP change, the AI's and the
+## effects', the movers' t), those of its accumulator too (madda.s / madd.s: the floor's height, docs/06 8.0 "Its arithmetic"); VU0's
+## (vadd / vmadd: no such step) through chop_add (the movers' splines FUN_001036a8, their d FUN_00102e18, the matrices).
 static func fpu_add(a: float, b: float) -> float:
-	var ab := PackedFloat32Array([a, b]).to_byte_array()
-	var x := ab.decode_u32(0)
-	var y := ab.decode_u32(4)
+	_word.encode_float(0, a)                                   # many callers hand on a double (a constant, a product not cut yet)
+	_word.encode_float(4, b)
+	var x := _word.decode_u32(0)
+	var y := _word.decode_u32(4)
+	if (x ^ y) & 0x80000000 == 0:                            # no difference: the dropped bits lie below the sum's
+		return chop_add(_word.decode_float(0), _word.decode_float(4))
 	var d := ((x >> 23) & 0xff) - ((y >> 23) & 0xff)
 	if d >= 25:
-		y &= 0x80000000
-	elif d > 1:
-		y &= (0xffffffff << (d - 1)) & 0xffffffff
-	elif d <= -25:
-		x &= 0x80000000
+		return _word.decode_float(0)
+	if d <= -25:
+		return _word.decode_float(4)
+	if d > 1:
+		_word.encode_u32(4, y & (0xffffffff << (d - 1)))
 	elif d < -1:
-		x &= (0xffffffff << (-d - 1)) & 0xffffffff
-	ab.encode_u32(0, x)
-	ab.encode_u32(4, y)
-	return chop_add(ab.decode_float(0), ab.decode_float(4))
+		_word.encode_u32(0, x & (0xffffffff << (-d - 1)))
+	return chop(float(_word.decode_float(0)) + _word.decode_float(4))
+
+
+## a . b through the FPU's accumulator (mula.s x, madda.s y, madd.s z).
+static func fpu_dot(a: Vector3, b: Vector3) -> float:
+	return fpu_add(fpu_add(chop(a.x * b.x), chop(a.y * b.y)), chop(a.z * b.z))
 
 
 static func _chop_add3(a: Vector3, b: Vector3) -> Vector3:
@@ -298,11 +316,6 @@ static func _chop_cross(a: Vector3, b: Vector3) -> Vector3:
 		Vector3(chop(a.z * b.y), chop(a.x * b.z), chop(a.y * b.x)))
 
 
-## x^2 + y^2 + z^2 through the FPU accumulator (mula.s / madda.s / madd.s).
-static func _chop_dot(a: Vector3) -> float:
-	return chop_add(chop_add(chop(a.x * a.x), chop(a.y * a.y)), chop(a.z * a.z))
-
-
 ## FUN_00101098 (vmulax / vmadday / vmaddaz / vmaddw): the Godot product a * b (engine rows: b x a) rounded toward zero; row i
 ## of the result = ((a0 b_ix + a1 b_iy) + a2 b_iz) + a3 b_iw with the affine w column (0, 0, 0, 1) of b.
 static func chop_mul(a: Transform3D, b: Transform3D) -> Transform3D:
@@ -318,7 +331,7 @@ static func chop_mul(a: Transform3D, b: Transform3D) -> Transform3D:
 
 ## FUN_00103000: a x rsqrt.s(1, |a|^2).
 static func _chop_normalized(a: Vector3) -> Vector3:
-	return _chop_scale3(a, chop(1.0 / chop(sqrt(_chop_dot(a)))))
+	return _chop_scale3(a, chop(1.0 / chop(sqrt(fpu_dot(a, a)))))
 
 
 ## FUN_001009b8: sine of an angle in turns.
@@ -686,7 +699,7 @@ func _run_mover(mv: Dictionary, frames: float) -> void:
 				m.origin[k] = pos[k]
 	if (fl & MOVER_TURN_MASK) == MOVER_TURN:
 		var d := _chop_sub3(mv.prev, pos)
-		if chop(sqrt(_chop_dot(d))) > MOVER_STILL:            # FUN_001030b0
+		if chop(sqrt(fpu_dot(d, d))) > MOVER_STILL:            # FUN_001030b0
 			var x := _chop_cross(Vector3.UP, d)
 			m.basis = Basis(_chop_normalized(x), _chop_normalized(_chop_cross(d, x)), _chop_normalized(d))   # rows x, y, z
 	mem[int(mv.target)] = m

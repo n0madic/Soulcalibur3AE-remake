@@ -190,7 +190,7 @@ func feet(f: int, mode: int) -> void:
 					fl = m.f32(p + 4 * 0x13)
 				elif i == 7:
 					var o4 := _slot(f, 4).origin
-					fl = _floor((t.origin.x + o4.x) * 0.5, (t.origin.z + o4.z) * 0.5) + add
+					fl = _floor(StageAnim.fpu_add(t.origin.x, o4.x) * 0.5, StageAnim.fpu_add(t.origin.z, o4.z) * 0.5) + add
 				else:
 					fl = _floor(t.origin.x, t.origin.z) + add
 				kind = -1

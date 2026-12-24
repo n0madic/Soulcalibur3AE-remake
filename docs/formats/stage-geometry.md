@@ -2020,7 +2020,7 @@ then ntri  x 64 B  polygons     { 3 x { f32 x, y, z; u32 attr },  f32 nx, ny, nz
 ```
 * **Run-time use** [C code, 2026-10-18]: the game reads the table as it is (FUN_001bbb48: header, rows, cells, polygons). A column's
   first cell range (`a`, `b`) holds the floors the floor queries scan (FUN_001bb0f0 / sc3_stage_ground_query: the first triangle under
-  (x, z) whose kind, word +0xc & 7, is not 3, in mode 0 also not surface class 12 or 4, in mode 1 not 12, in mode 2 not 4; height from the plane, or
+  (x, z) whose kind, word +0xc & 7, is not 3, in mode 0 also not surface class 12 or 4, in mode 1 not 12, in mode 2 not 4; height from the plane (in steps of 7.6 um, `06-combat-logic.md` 8.0 "The floor's height"), or
   vertex 0's y when +0x1c & 0xf; the first in the cell's list, not the highest: the start placement too, `06-combat-logic.md` 2.3), the second (`c`, `d`) the walls
   the stage push casts against (FUN_001bb780, `06-combat-logic.md` 8.0.2). Floors are kind 0 (kind 3 = the ring-edge bands, read only
   by the level and the modes 3..5); walls kind 1 with surface class 12 (ring-out walls: stop a fighter unless knocked away), 13 (edge
