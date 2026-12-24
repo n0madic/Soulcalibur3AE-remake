@@ -4,7 +4,9 @@ extends SceneTree
 ##
 ##   godot --headless --path remake --script res://tests/test_screen_fade.gd
 ##
-## The frame counts and levels are those of the EE's float32 add.s (rounding toward zero), worked out by hand from the code.
+## The frame counts and levels are those of the EE's float32 add.s (rounding toward zero), worked out by hand from the code.  With
+## SC3_DIM_CAPTURE=<absolute path of tools/dim_capture.py json> (work/captures/dim_attract1.json) the dims at two attract bouts'
+## ends too, brightness by brightness, with the display's hold.
 
 var failures := 0
 
@@ -14,6 +16,8 @@ func _initialize() -> void:
 	_to_color()
 	_keep()
 	_dim()
+	_hold()
+	_captured()
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
 
@@ -116,3 +120,50 @@ func _dim() -> void:
 	check(t.brightness == 0.0 and not t.dimming, "end_dim: black at once")
 	t.undim()
 	check(t.brightness == 1.0 and t.black() == 0.0, "undim: the full picture")
+
+
+## Regression: the port went on drawing the scene under a dim; the game shows no new picture until the dim is over
+## (DAT_00398f5c, FUN_001a6028: with more than one frame).
+func _hold() -> void:
+	var s := ScreenFade.new()
+	s.dim(1)
+	check(not s.hold, "a dim of one frame holds nothing")
+	s.dim(30)
+	check(s.hold, "a dim holds the picture")
+	while s.dim_step():
+		check(s.hold, "... to the black (%.3f)" % s.brightness)
+	check(not s.hold, "... and lets it go with its end")
+	s.undim()
+	s.dim(30)
+	s.end_dim()
+	check(not s.hold, "end_dim lets it go")
+	s.dim(30)
+	s.undim()
+	check(not s.hold, "undim lets it go")
+
+
+func _captured() -> void:
+	var path := OS.get_environment("SC3_DIM_CAPTURE")
+	if path == "":
+		print("capture comparison skipped (set SC3_DIM_CAPTURE)")
+		return
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	check(data is Array and not data.is_empty(), "the capture %s reads" % path)
+	for d in data if data is Array else []:
+		var want := [[1.0, true]]
+		for p in d.polls:
+			var e := [EeMem.f(float(p.bright)), int(p.hold) != 0]   # (Godot's JSON reads some floats a bit off)
+			if e[0] != want[-1][0] or int(p.dimming) == 0:
+				want.append(e)
+			if int(p.dimming) == 0:
+				break
+		var s := ScreenFade.new()
+		s.dim(30)
+		var got := [[s.brightness, s.hold]]
+		while true:
+			var on := s.dim_step()
+			if not on or s.brightness != got[-1][0]:
+				got.append([s.brightness, s.hold])
+			if not on:
+				break
+		check(got == want, "the dim's brightnesses and hold as the game's (%d steps, the game's %d)" % [got.size(), want.size()])

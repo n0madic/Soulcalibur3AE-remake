@@ -216,6 +216,7 @@ const MATCH_WIN := 3                      # a human's match won (5 after the run
 const MATCH_LOSS := 4
 const MATCH_CLEARED := 5
 const MATCH_VERSUS := 1
+const RESULT_CODES := [MATCH_WIN, MATCH_LOSS, MATCH_CLEARED]   # phase 5's result task (sc3_phase5_handler)
 const VERSUS_MODE := 0xd
 const TROPHY_MODES := [1, 3, 0xb, 0xd, 0x12, 0x19, 0x1a, 0x1b]   # FUN_001b1168 [B03]'s FUN_001e5ba8 (the incumbent's record)
 const RUN_BATTLES := {1: 9, 2: 9, 4: 9, MODE_LEGEND: 8}   # DAT_0041a6e0 by mode (StandardRun / LegendRun.BATTLES)
@@ -320,6 +321,9 @@ var on_reload := Callable()               # (sides: Array of bool) -> void: phas
                                           # fighter for each marked side and puts his pack and weapon on the side's fighter;
                                           # without it (a bare Bout, a captured memory) the round goes on at once
 var on_shadows := Callable()              # () -> void: ShadowRS (sc3_shadowrs_task_create): both sides' shadow volumes built anew
+var on_result_task := Callable()          # () -> Object: phase 5's result task in the Legend mode (`_start_result_task`), the host's: an
+                                          # object with done() and end(), which the host steps
+var result_task: Object                   # DAT_005231bc: the running one, else null
 var on_match_end := Callable()            # () -> bool: phase 5's end with the match decided (`next_round`): the arcade's flow may keep
                                           # the bout on in phase 8 or 9 (GameFlow.bout_done over a bout on screen), then true
 var circled := 0                          # phase 8: the loser its frame 0 set the director's mode 6 on, 0 none (the host's camera)
@@ -690,6 +694,8 @@ func release() -> void:
 	on_all_sounds = Callable()
 	on_system_sounds = Callable()
 	on_match_end = Callable()
+	on_result_task = Callable()
+	result_task = null
 	on_eyelids = Callable()
 	step_fighters = Callable()
 	load = null
@@ -1272,6 +1278,11 @@ func _holds(k: int) -> bool:
 	return m.s16(fighters[k] + WINS) >= m.s32(fighters[k] + NEEDED)
 
 
+## The side that holds its rounds, -1 for none or both (a draw).
+func match_winner() -> int:
+	return -1 if _holds(0) == _holds(1) else 0 if _holds(0) else 1
+
+
 ## sc3_round_end_decide's end (B03 0x1b0474 ..) for the sides `won` that took the round of the result `res`: the round's winner
 ## and loser, side 1 when side 0 did not take it; after a draw none, or the one side the draw gave its last round.  No side holds
 ## its rounds (in training they do at the time up alone, both): nothing more.  Both hold them:
@@ -1610,7 +1621,9 @@ func skip_prompt_y() -> int:
 ## Phase 5 (FUN_001ade30): at its frame 0 the ring-out / water flags off, the result task (`_result_text`) and the length
 ## (FUN_001ad970: the victory motions' time, `victory`); from its frame 10 a button ends the wait (FUN_001b0ac0); at its end
 ## (FUN_001ad448, the standard scene) the match ends at `rounds` wins, else the next round.  A challenger's stop (the result lock)
-## lets the frame 0 run (its fades and sliders locked) and then holds the phase: no skip and no end [C code: B03 0x1ade70].
+## lets the frame 0 run (its fades and sliders locked) and then holds the phase: no skip and no end.  While the Legend mode's
+## result task runs (`result_task`) the phase does nothing else; the frame it is done in ends it (its +0xe = 4) and goes on to the
+## skip and the length.  [C code: B03 0x1ade70; C capture legend_screens2.json: BATTLE RESULT from the phase's frame 0]
 func next_round() -> void:
 	var t := vm.gs32(G_PHASE_TIME)
 	if t == 0:
@@ -1619,20 +1632,27 @@ func next_round() -> void:
 		bgm.fade(-1.0, BGM_RESULT, BGM_FADE, false)
 		_sliders(SLIDER_RESULT)
 		_result_text()
+		_start_result_task()
 		victory()
 	if vm.gs32(G_RESULT_LOCK) != 0:
 		skip_pressed = false
 		return
+	if result_task != null:                          # FUN_002bc650
+		if not result_task.done():
+			skip_pressed = false
+			return
+		result_task.end()
+		result_task = null
 	if t >= SKIP_AFTER and t < vm.gs32(G_HOLD) and skip_pressed:   # FUN_001b0ac0: a button ends the wait
 		m.w32(MotionVM.g(G_PHASE_TIME), vm.gs32(G_HOLD))
 		t = vm.gs32(G_HOLD)
 	skip_pressed = false
 	if t < vm.gs32(G_HOLD):
 		return
-	var held := [_holds(0), _holds(1)]                   # both (a draw): the sudden death's round
-	if held[0] != held[1]:
+	var won := match_winner()                            # -1 (a draw both sides hold): the sudden death's round
+	if won >= 0:
 		match_over = true
-		winner = 0 if held[0] else 1
+		winner = won
 	if match_over and ending != null and winner == vm.gs8(G_HUMAN_SIDE):
 		match_over = false                               # the run's last battle won: FUN_001ad488's ending, then the match end
 		set_phase(EndingScene.PHASE)
@@ -1643,6 +1663,15 @@ func next_round() -> void:
 			match_over = false                              # the flow runs its phase 8 / 9 over the bout
 		return
 	set_phase(NEXT_ROUND)
+
+
+## Phase 5's result task at its frame 0 (sc3_phase5_handler): in the Legend mode, outside the special bouts (DAT_0041971c) and
+## without a challenger's lock, once a side won the match (the codes 3 .. 5): the battle counted and scored (FUN_003003e8,
+## FUN_00301740), then BATTLE RESULT (FUN_002bb758 kind 2), all the host's.  [C code]
+func _start_result_task() -> void:
+	if vm.gs16(HitReact.G_MODE_ID) == MODE_LEGEND and vm.gs8(G_SPECIAL) == 0 and vm.gs32(G_RESULT_LOCK) == 0 \
+			and vm.gs8(G_MATCH_CODE) in RESULT_CODES and on_result_task.is_valid():
+		result_task = on_result_task.call()
 
 
 ## Phase 8's frame 0 on the bout (FUN_001ae378 [B03]; the count, the texts and the music are GameFlow's): a loser over a ring-out
@@ -1679,8 +1708,9 @@ func challenge_stop() -> void:
 	m.w16(MotionVM.g(G_HUD), 0)
 
 
-## sc3_scene_goto on the battle (FUN_00199dc0 [B03] ends its task): no load, phase or replay narrator runs any more while the
-## picture dims to the next scene; the fighters' own tasks go on.  [C code]
+## sc3_scene_goto on the battle (FUN_00199dc0 [B03] ends its task): nothing of the bout runs any more, the fighters neither (their
+## frame counters stand from the goto on), while the held picture dims to the next scene (ScreenFade.hold).  The host stops its
+## ticks with it.  [C capture dim_attract1.json]
 func leave() -> void:
 	left = true
 

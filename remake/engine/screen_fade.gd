@@ -11,8 +11,9 @@ extends RefCounted
 ## * The brightness (`dim` = FUN_001a6028, from sc3_scene_goto's delay and the next battle's reload; `dim_step` = FUN_001a60c8,
 ##   which the scenes' updates call first and wait on): DAT_0041a75c (and +0x54 of DAT_00393bb0, the factor of the whole picture)
 ##   from its value (at most 1, at least 0.001) down by value / frames a frame; below 0 it holds 0 with the colour black for 3
-##   frames, then ends.  It clears the colour's fade.
-## The port draws the brightness as black at 1 - `brightness` and the colour over it (game/arcade.gd).  Not ported: the draw
+##   frames, then ends.  It clears the colour's fade.  A dim of more than one frame holds the display (`hold`): FUN_0010ef68 sends
+##   no frame out while DAT_00398f5c is set, so the last picture alone darkens and the tasks go on unseen [C capture, 2026-12-25].
+## The port draws the brightness as black at 1 - `brightness` and the colour over it, over the held picture under `hold` (game/arcade.gd).  Not ported: the draw
 ## state words FUN_001a6840 / FUN_001a6870 / FUN_001a68a8 (DAT_0041a774, DAT_00523140..: the GS frame copy of the white fade).
 ## The picture cross-fade X-Fade (the intro's last frame blended over the new one at an attract bout's cut, and the other phases'): CrossFade
 ## (docs/05 3.3 "The picture cross-fade"), drawn by game/arcade.gd over the curtain and under these fades.
@@ -36,6 +37,7 @@ var done := false                         # DAT_0041a73c: a fade to the colour e
 var white := 0                            # DAT_0041a778: 2 for a fade to white (the GS copy's draw), 1 under a dim, else 0
 var brightness := 1.0                     # DAT_0041a75c (+0x54)
 var dimming := false                      # DAT_00421d88
+var hold := false                         # DAT_00398f5c as a dim of more than one frame sets it: no new picture is shown until it is over
 var dim_rate := 0.0                       # DAT_00421d8c
 var dim_count := 0                        # DAT_0041a744
 var curtain: Curtain                      # the game's curtain (GameFlow.curtain), which a battle load opens; null outside the arcade
@@ -112,6 +114,8 @@ func dim(frames: int) -> void:
 	dim_rate = f(-b / maxi(frames, 1))
 	dim_count = 0
 	stop()
+	if frames > 1:
+		hold = true
 
 
 ## FUN_001a60c8: one frame of the dim; true while it runs (the scenes wait on it).
@@ -128,6 +132,7 @@ func dim_step() -> bool:
 		return true
 	dimming = false
 	dim_rate = 0.0
+	hold = false
 	return false
 
 
@@ -140,6 +145,7 @@ func end_dim() -> void:
 	color = Color(0, 0, 0)
 	dimming = false
 	dim_rate = 0.0
+	hold = false
 
 
 ## FUN_001a7d08 [A10 0x1a7cc8]'s fade (the battle load calls it with its music): a dimmed picture fades in from black in
@@ -166,6 +172,7 @@ func undim() -> void:
 	brightness = 1.0
 	dimming = false
 	dim_rate = 0.0
+	hold = false
 
 
 ## The black over the picture (1 - brightness) and the colour's share drawn this frame.

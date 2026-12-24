@@ -129,6 +129,12 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #   work/captures/states_select/smoke_1.p2s .. smoke_5.p2s: save states of the character select while a preview comes in
 #                                                     (their screenshots a frame or two older than the memory): the smoke's draw
 #                                                     records and the fighters' light (docs/04 2.2.2 "The smoke")
+#   tools/dim_capture.py capture --out work/captures/dim_attract1.json --states work/captures/states_dim --slots 5,6
+#                                                     (the attract without a pad: the dims at two bouts' ends, each poll's scene,
+#                                                     brightness, display hold and frame counter of P1, and a state saved at two
+#                                                     brightnesses; the slots' own states are overwritten; `pictures FILE` compares
+#                                                     the states' screenshots; replay: SC3_DIM_CAPTURE test_screen_fade.gd,
+#                                                     tools/test_dim_capture.py; docs/05 3.3)
 #   tools/legend_capture.py capture --seconds 1000 --out work/captures/legend_screens2.json   (from the attract: free play, the
 #                                                     mode select's LEGEND, a Legend run whose bouts the human wins (the computer's
 #                                                     life set to 1); per frame the battle globals, the load's intro, the help window,

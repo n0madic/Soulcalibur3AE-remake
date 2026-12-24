@@ -48,6 +48,10 @@ var select := false                        # the arcade's: the character select 
 var fight := false                         # the arcade's: a bout runs (the macros shown; elsewhere a macro's G or A would act)
 var menu := false                          # a menu is open (the tree paused): the controls play it
 var menu_hit := Callable()                 # the arcade's: (viewport point) -> true where a touch is the open menu's
+var old_share := 0.0:                      # the arcade's: the share of the screen's light an older picture has (its dim's hold, the
+	set(v):                                # cross-fade), with these controls already in it (`over_old`)
+		old_share = v
+		self_modulate.a = over_old(0.0 if menu else v)
 var gamepad := false                       # AUTO: a joypad played since the last touch
 var mobile := OS.has_feature("mobile")     # the safe area and the physical size (desktops: the window, the short side's share)
 var sent: Array[InputEventJoypadButton] = []   # the last batch of events sent (the tests read them)
@@ -208,6 +212,7 @@ func _process(_delta: float) -> void:
 func step() -> void:
 	Pad.displaced = settings.touch_controls == DeviceSettings.TOUCH_ON
 	menu = is_inside_tree() and get_tree().paused
+	old_share = old_share
 	_safe_age += 1
 	if _safe_age >= SAFE_POLL:                 # a turn by 180 degrees moves the cutout to the other side, the window's size the same
 		_safe_age = 0
@@ -223,6 +228,14 @@ func step() -> void:
 		_publish()
 		_place_bars()
 	_flush()
+
+
+## How strong the controls are drawn (1: as usual) over an older picture of the screen that has them in it and `share` of its
+## light: together with the picture's own copy a control at rest (ALPHA a) then covers a of its pixels, a x share x (1 - k a) +
+## k a = a, whatever the share (regression: over a held picture every control showed twice, brighter than before and after it).
+static func over_old(share: float) -> float:
+	var s := clampf(share, 0.0, 1.0)
+	return (1.0 - s) / (1.0 - ALPHA * s)
 
 
 ## Every finger let go: no bit held, the screens' buttons released.

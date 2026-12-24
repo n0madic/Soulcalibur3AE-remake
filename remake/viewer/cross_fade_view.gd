@@ -89,6 +89,18 @@ func _process(_delta: float) -> void:
 	queue_redraw()
 
 
+## The share of the screen the copy has: all of it under the hold, else what the fading sprites leave of the new picture.
+func share() -> float:
+	if fade == null or _tex == null:
+		return 0.0
+	if fade.hold:
+		return 1.0
+	var through := 1.0
+	for a in fade.alphas():
+		through *= 1.0 - minf(CrossFade.gs_alpha(a), 1.0)
+	return 1.0 - through
+
+
 func _draw() -> void:
 	if fade == null or _tex == null:
 		return

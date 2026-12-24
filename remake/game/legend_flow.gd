@@ -5,7 +5,7 @@ extends Control
 ## intro, both sides' levels and Diagrams, and the help window: LegendLoad, LoadHelp; Bout.legend: one round on a 50-second clock
 ## with both sides' skills; its BoutSetup.flow brings the result back, BoutViewer.flow_result), the BATTLE RESULT screen and the change of a beaten or winning Legend record
 ## (phase 5's result task RankKaBa, engine/legend_result.gd, with its change screen KaSUpDo, engine/legend_change.gd: windows,
-## sprites and texts drawn over the bout's last frame, docs/05 4.6), after battle 8 the summary (engine/legend_summary.gd,
+## sprites and texts drawn over the live victory scene, docs/05 4.6: `over_bout`), after battle 8 the summary (engine/legend_summary.gd,
 ## LegendSummary: the count, the congratulations, the name entry and the registration, the hint; on the parchment with its
 ## title window, ResultsView).  The state is LegendRun's (engine/legend_run.gd), the table LegendTable's, saved after every
 ## change (synchronously, LegendTable.SAVE_PATH) [port: the game's table lives in the battery-backed RAM].
@@ -58,6 +58,7 @@ var summary: LegendSummary                # after battle 8 on its own (under the
 var results_title: GameWindow             # ... its title window (ResultsScreen.title_window, the Legend kind)
 var letters: BattleText                   # this screen's texts: the result's or the summary's draws; on its own also their letters
 var image: Image                          # the bout's last frame (BoutViewer.flow_result.image), null none
+var overlay := false                      # phase 5's result task over the bout on the screen (`over_bout`): the viewer steps it
 var won := false
 var message := ""
 var launcher: Callable                    # starts a bout (its BoutSetup): the viewer, or a test's
@@ -125,6 +126,7 @@ func setup() -> void:
 	bg.color = BG
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bg.visible = not overlay
 	add_child(bg)
 	still = TextureRect.new()
 	still.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -149,6 +151,8 @@ func setup() -> void:
 	letters = BattleText.new(null)
 	if not launcher.is_valid():
 		launcher = _launch_viewer
+	if overlay:
+		return
 	_args()
 	var gf := _flow()
 	if gf and gf.legend_run and gf.take_legend_resume():  # after a versus the champion won (GameFlow._resume)
@@ -196,6 +200,8 @@ static func run_arg(value: String) -> bool:
 
 
 func _process(delta: float) -> void:
+	if overlay:
+		return
 	_acc = minf(_acc + delta, TICK * 4)
 	while _acc >= TICK and is_inside_tree():
 		_acc -= TICK
@@ -305,18 +311,49 @@ func words() -> Dictionary:
 	return {"battle": run.battle, "boss": run.rank, "final": run.battle > LegendRun.BATTLES - 1}
 
 
-## The bout's result (BoutViewer.flow_result): FUN_003003e8, the soul points (FUN_00301740), then phase 5's result task (RankKaBa,
-## LegendResult: on the flow under the arcade, its LEVEL UP on this screen's letters on its own) with its change screen
-## (FUN_002bf650: LegendChange) over the bout's last frame.
+## The bout's result (BoutViewer.flow_result): its result task ran over the bout (`over_bout`: "scored"), the run goes on; without
+## a bout (--skip-bouts, a test) the result task over the result's picture.
 func bout_done(res: Dictionary) -> void:
 	out = false
 	BoutViewer.flow_result = {}
-	won = res.get("won", false)
-	run.finish_battle(won)
-	run.score(won, res)
+	if res.get("scored", false):
+		_next()
+		return
 	image = res.get("image") as Image
 	if still:
 		still.texture = ImageTexture.create_from_image(image) if image else null
+	_start_result(res)
+
+
+## Phase 5's result task over the bout on the screen, made at the phase's frame 0 (RoundFlow.on_result_task) of the result `res`:
+## these screens in the viewer's `layer`, stepped by its ticks; `done` and `end` are the phase's (RoundFlow.next_round).
+## Regression: they opened after the whole victory scene, over the bout's last picture.
+static func over_bout(layer: Node, res: Dictionary) -> LegendFlow:
+	var f: LegendFlow = (load(SCENE) as PackedScene).instantiate()
+	f.overlay = true
+	layer.add_child(f)
+	f.setup()                                          # (once: _ready's too)
+	f._start_result(res)
+	return f
+
+
+## FUN_002bc650: the result task is over.
+func done() -> bool:
+	return result == null or result.done()
+
+
+## The phase kills it (its +0xe = 4).
+func end() -> void:
+	_end_result()
+	visible = false
+
+
+## FUN_003003e8, the soul points (FUN_00301740), then the result task (RankKaBa, LegendResult: on the flow under the arcade, its
+## LEVEL UP on this screen's letters on its own) with its change screen (FUN_002bf650: LegendChange).
+func _start_result(res: Dictionary) -> void:
+	won = res.get("won", false)
+	run.finish_battle(won)
+	run.score(won, res)
 	var gf := _flow()
 	result = LegendResult.new(run, gf, null if gf else letters)
 	result.make_change = func(k: int) -> Object: return LegendChange.new(run, k, _flow())
@@ -345,7 +382,7 @@ func step() -> void:
 		State.RESULT:
 			frame += 1
 			result.step(pad, held)
-			if result.done():
+			if result.done() and not overlay:
 				_result_done()
 		State.SUMMARY:
 			frame += 1
@@ -361,6 +398,13 @@ func step() -> void:
 ## The result task's end (FUN_002bf358, phase 5 killing it): the table written after a record's change [port], then what the
 ## battle leads to (FUN_001ad488): the next battle or the summary.
 func _result_done() -> void:
+	_end_result()
+	_next()
+
+
+func _end_result() -> void:
+	if result == null:
+		return
 	result.end()
 	if result.change:
 		table.save(save_path)
@@ -368,7 +412,6 @@ func _result_done() -> void:
 	if still:
 		still.texture = null
 	image = null
-	_next()
 
 
 ## A key of the screen (the result screens, the change screen and the summary's name entry take the player's pad); `physical` its
@@ -479,7 +522,7 @@ func _show(advance := false) -> void:
 		var scene := []
 		match state:
 			State.RESULT:
-				scene = result.draws(letters.font)
+				scene = result.draws(letters.font) if result else []
 			State.SUMMARY:
 				scene = summary.draws(letters.font)
 		letters.draws = scene + letters.draws
@@ -509,6 +552,8 @@ func _draw_art() -> void:
 	var r := BoutHud.fit_rect(art.size)
 	match state:
 		State.RESULT:
+			if result == null:                         # the phase ended it
+				return
 			var xf := Transform2D(0, r.size / BoutHud.SCREEN, 0, r.position)
 			var sf := SysFont.shared()
 			art.draw_set_transform_matrix(xf)

@@ -620,7 +620,7 @@ The tracks' transform by the render context's matrix (DAT_00398a08 +0x414; FUN_0
 the file asks for it (`ThrowCamera.scene_inverse`, 2026-12-22; `formats/stage-geometry.md` 7 "The tracks that move with the stage"). Not
 ported: the view matrix FUN_00132138.
 
-### 3.3 The screen fades (2026-11-24) [C code; B03 addresses (scene code A10 = B03 - 0x40, data A10 = B03 + 0x600); not compared with a capture]
+### 3.3 The screen fades (2026-11-24) [C code; B03 addresses (scene code A10 = B03 - 0x40, data A10 = B03 + 0x600); the dim and its hold compared with a capture 2026-12-25]
 
 Two fades lie over the whole picture; neither belongs to a scene's task.
 
@@ -629,6 +629,14 @@ Two fades lie over the whole picture; neither belongs to a scene's task.
   fade (FUN_001a5fc8). FUN_001a60c8 steps it. The scenes call it first in their updates and return while it runs. Below 0 it holds 0
   with the colour black for 3 frames, then ends. `sc3_scene_goto(id, delay)` dims through FUN_00199dc0 with max(delay, 1), so the
   next scene waits for the dim. FUN_001a5ff0 puts the brightness back to 1. [C]
+* **The dim holds the display** (DAT_00398f5c, the X-Fade's hold too): FUN_001a6028 with more than one frame sets it, FUN_0010ef68
+  sends no new picture out while it is set, FUN_001a60c8 clears it at the dim's end over a black quad of the whole screen. So a
+  scene that is left keeps its last picture on the display, darkening by 1 / 30 of the start's light a frame, whatever runs behind
+  it. [C code; C capture, 2026-12-25, `dim_attract1.json` of `tools/dim_capture.py`: the ends of two attract bouts, scene 8 -> 0xa.
+  The brightness stands at 1 for one more frame, then falls 0.9667 .. 0.0333, 0; the hold is 1 all along and clears with the
+  dim's flag; the scene word is the next scene's from the first frame, whose task waits for the dim; the fighters' frame counters
+  stand still: nothing of the bout runs after its `sc3_scene_goto`. The pictures of the states saved at brightness 0.8 and 0.3333
+  are one picture times 0.421 (the brightness words' ratio 0.417), correlation 0.991 and 0.993]
 * **The colour** (FUN_001a5d38(r, g, b, mode, frames)): a quad of the colour +0xb0 .. +0xb8 (r < 0 keeps the colour) whose share
   DAT_0041a74c moves by 1 / frames a frame (frames 0: one frame).
   * Mode 1 fades to the colour: from 0 when a colour is passed (white: DAT_0041a778 = 2), else from where it is.
@@ -672,7 +680,12 @@ to 0xd with 0x1e (and FUN_00199dc0(0x1e) again). [C]
 
 Ported: `remake/engine/screen_fade.gd` (`ScreenFade`, the four functions and FUN_001a5d20 / FUN_001a5fc8 / FUN_001a5ff0) as
 `GameFlow.screen`:
-* `goto` dims over its delay;
+* `goto` dims over its delay (every brightness and the hold equal to the capture, `tests/test_screen_fade.gd` with
+  `SC3_DIM_CAPTURE`);
+* the hold (`ScreenFade.hold`, 2026-12-25): `game/arcade.gd` keeps the last picture drawn over the scenes, texts, curtain and
+  cross-fade from the dim's start to its end and darkens it alone (`Arcade._hold`), and a bout's viewer runs no tick more once
+  its scene is left (`RoundFlow.left`) [corrected: the port drew the next load's VS picture under the next battle's dim, and the
+  fighters went on under a scene's];
 * the port's next scene starts when the delay has run out (the old scene stands still meanwhile, `GameFlow.goto`) and takes the
   dim's end at once (`end_dim`: without its 3 black frames) [L];
 * every scene's fade in runs at its frame 0 (`GameFlow._fade_in`, the table above);
@@ -688,14 +701,12 @@ Ported: `remake/engine/screen_fade.gd` (`ScreenFade`, the four functions and FUN
   own frame (`BoutViewer._flow_return`, after the arcade's, whose covers then still had the bout on screen), so that frame drew
   no scene and no cover, the engine's grey clear colour, at every bout's end (the attract's, the demonstrations', a won Standard
   battle's between YOU WIN and the next VS screen; seen on the window's frames through a magenta clear colour).  It now holds the
-  bout's last picture (the result's image, or the one `Arcade._change` takes of a bout still on the screen, as the game's display keeps the bout's last frame [L]), the dark background where
+  bout's last picture (the result's image, or the one `Arcade._change` takes of a bout still on the screen, as the game's display keeps the bout's last frame), the dark background where
   none was taken (a headless run) [C port; `tests/test_arcade_frame.gd`];
 * between a won Standard battle and the next (FUN_001acca8 [B03 0x1acce8]: the dim, then the reload in scene 8): the bout's last
-  frame, then the next load's VS picture (the loading task's sprite from its state 0) with the fighters hidden, dimming to black
-  over 30 frames while the dim holds the counter at -1, then counter 0's set-up with the fighters and the fade in from black
-  [L: the code's order, not captured; the port shows this, `ScreenFade` on `RoundFlow.screen`].  The port draws the VS texts
-  there too (FUN_0019fd40 before the dim's wait), where the game draws them only once the next stage is in (`DAT_0041a6d0`),
-  which the port's stage, in before the bout, always is: open (a capture of a Standard battle's next load would tell).
+  frame, held and dimmed to black over 30 frames while the dim holds the counter at -1 (what the next load draws meanwhile, its
+  VS picture and texts, stays unseen), then counter 0's set-up with the fighters and the fade in from black [C code: the same
+  FUN_001a6028; L: not captured at this change].
 
 The port's fighters are ready at the load's frame 0, where the game's counter starts 20 / 31 frames in. So a load whose fighters
 are hidden takes FUN_001a7d08's fade and the set-up's in one frame, and the 60-frame restart from the colour does not come [L].
@@ -1611,7 +1622,12 @@ and the help window's text class (WinTex, vtable 0x4b9938) has the empty `0x3877
   `helpwnd`, ported with the select (`select/select_view_2d.gd`).
 
 **BATTLE RESULT** (`RankKaBa`, class 0x4d7568, vtable 0x4b6cb0; phase 5's result manager `FUN_002bb758` kind 2; init
-`FUN_002bf2a8`, states `FUN_002bf880`, update `FUN_002bfbc8`, draw `FUN_002c0ff8`) [C code]: 18 states with a timer and a Start
+`FUN_002bf2a8`, states `FUN_002bf880`, update `FUN_002bfbc8`, draw `FUN_002c0ff8`) [C code].  It lies over the live victory scene:
+`sc3_phase5_handler` [B03 0x1ade70] makes it at its frame 0, before the scene, and waits for it with every later frame [C capture,
+`legend_screens2.json`: its timer has run once at the phase's time 0 and goes with the phase's; the next load, or the summary's
+scene 0x36 after battle 8, comes right after its end].  Ported so (2026-12-25): `RoundFlow.on_result_task`, `LegendFlow.over_bout`
+in the viewer's HUD layer, the battle scored at the scene's start [corrected: the port played the whole victory scene, then opened the
+result over its last picture].  18 states with a timer and a Start
 lock each (`FUN_002bf880`; 0: the rows slide in 50 frames, 2: the count 300, 4: the guide 600, 6: the points 1800, the windows'
 states 0xa / 0xc 300 with a lock of 90 after a 50-frame slide out).  The title window "BATTLE RESULT" (0x60000d2, style 6, `FUN_002bcb90`); the 17 bonus rows
 (`FUN_002c1290`, names `FUN_002fe538`) from y 93, 22 apart, one column at x 170 or two at x 16 and 336 past 8 rows, each sliding

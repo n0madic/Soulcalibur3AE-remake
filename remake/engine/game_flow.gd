@@ -606,7 +606,7 @@ func step_offer(s: int) -> bool:
 func goto(id: int, delay := FADE, dim := true) -> void:
 	next_scene = id
 	fade = maxi(delay, 0)
-	if live_bout != null:                          # the battle's task ends; its fighters go on under the dim
+	if live_bout != null:                          # the battle's task ends, its fighters stand under the dim
 		live_bout.round.leave()
 	if dim:
 		screen.dim(maxi(delay, 1))

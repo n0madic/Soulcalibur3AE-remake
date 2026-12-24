@@ -138,7 +138,7 @@ P1 picks the own fighter, then, with a fresh 40 seconds, the Legend to challenge
 P2's pad does nothing); the Legend panel shows the Lv and name of the record of the fighter under the choosing cursor with its face in the
 extra cell 0x1e; `--pick` confirms the first pick. The run (`game/legend.tscn`, `game/legend_flow.gd` over `engine/legend_run.gd`
 and `engine/legend_table.gd`) plays 8 battles: an intro with both fighters' Lv and stats, the bout in the viewer (`Bout.legend`, a stage
-of the random stage table; the viewer goes back to the run when the match is over, `BoutViewer.flow_result`), BATTLE RESULT (the soul
+of the random stage table; the viewer goes back to the run when the match is over, `BoutViewer.flow_result`), BATTLE RESULT over the live victory scene (the soul
 points counted into the EXP, Enter / Space counts the rest at once), the status points (W / S row, A / D lower / raise, Enter distributes
 the rest as the game does), after a record battle the notice or the strengthen / weaken (power-up) choice, after battle 8 the summary (RankKarm,
 `engine/legend_summary.gd`: the rows' slide, the SOUL POINTS count, the Diagram; a run that registers gets CONGRATULATIONS and the

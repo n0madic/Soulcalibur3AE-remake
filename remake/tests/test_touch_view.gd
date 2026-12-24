@@ -43,6 +43,7 @@ func _run() -> void:
 	_menu_items()
 	_notes()
 	_playback()
+	_over_old()
 	await _select_help()
 	change_scene_to_file(ENTRY)
 	var arc: Node
@@ -437,6 +438,36 @@ func _playback() -> void:
 		check(not ARCADE.touch_playback(f, phase), "a bout's phase 0x%x: the full controls (4: K turns the replay's camera)" % phase)
 	f.scene = GameFlow.STAFF
 	check(ARCADE.touch_playback(f), "the staff roll: playback")
+
+
+## Regression: over a held or cross-fading picture of the screen, which has the controls in it, they were drawn once more at full
+## strength.  A control's own colour keeps its share ALPHA of the pixel at every share of the old picture.
+func _over_old() -> void:
+	for k in 11:
+		var share := k / 10.0
+		var live := TouchView.ALPHA * TouchView.over_old(share)
+		check(is_equal_approx(TouchView.ALPHA * share * (1.0 - live) + live, TouchView.ALPHA), "the controls over an old picture's share %.1f" % share)
+	var v := _new_view()
+	v.old_share = 1.0
+	check(v.self_modulate.a == 0.0, "an old picture alone: its own controls")
+	v.menu = true
+	v.old_share = 1.0
+	check(v.self_modulate.a == 1.0, "a menu: the controls that play it")
+	v.menu = false
+	v.old_share = 0.0
+	check(v.self_modulate.a == 1.0, "no old picture")
+	v.free()
+	var x := CrossFadeView.new()
+	var f := CrossFade.new()
+	x.fade = f
+	check(x.share() == 0.0, "no copy taken: no old picture")
+	x._tex = ImageTexture.create_from_image(Image.create_empty(2, 2, false, Image.FORMAT_RGB8))
+	f.hold = true
+	check(x.share() == 1.0, "the hold: the copy alone")
+	f.hold = false
+	check(x.share() == 0.0, "no sprite: the new picture")
+	x.fade = null
+	x.free()
 
 
 ## The arcade on a phone: no F2 hint, the controls on their layer, the pause menu with DEVICE OPTIONS from the pause button.

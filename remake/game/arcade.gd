@@ -63,7 +63,9 @@ var _acc := 0.0
 var _coins := PackedInt32Array([0, 0])
 var _bg: ColorRect
 var _still: TextureRect                    # the last bout's frame behind scene 8's phases where no bout runs on under them
-var _held: TextureRect                     # the bout's last frame in the frame its viewer left (`_viewer_left`)
+var _held: TextureRect                     # the picture the display holds under a dim (`_hold`), over everything but the fades
+var _held_black := 0.0                     # the black already in it
+var _held_dimmed := false                  # a dim held it last frame
 var _last: Image                           # the picture of the bout `_change` leaves (null: none taken)
 var _drew_bout := false                    # `_render` set this frame's covers with a bout's viewer on screen
 var _title: TitleView                      # the title's (or the mode select's) stage while the scene runs
@@ -90,6 +92,8 @@ var screen_fit: ScreenFit                  # the picture's shape on the screen (
 var pause_on_focus_out := OS.has_feature("mobile")   # the app's leaving the screen pauses the game (desktops' windows lose the
                                                      # focus all the time: a shot or a bench run from a shell would stop)
 var _shown: Image
+var _drawn_black := 0.0                    # the black over the last frame's picture (`_render`)
+var grab := Callable()                     # () -> Image: the last picture drawn, a test's
 var _render_problem: Control               # RenderCheck's reason over everything, the game stopped (null: none)
 var _shot := ""
 var _shot_frames := 120
@@ -198,6 +202,7 @@ func start(args := OS.get_cmdline_user_args(), debug := OS.is_debug_build()) -> 
 		_xfade = CrossFadeView.new()
 		add_child(_xfade)
 		move_child(_xfade, _fade.get_index())
+	move_child(_held, _fade.get_index())
 	_bind_views()
 	if _hint == null and DeviceSettings.keyboard:         # it names a key: the desktops' only
 		_hint = SettingsHint.new()
@@ -222,6 +227,7 @@ func _add_touch() -> void:
 	touch.pause_pressed.connect(escape)
 	touch.menu_hit = _menu_hit
 	top.add_child(touch)
+	RenderingServer.frame_pre_draw.connect(_touch_share)
 	get_tree().root.add_child.call_deferred(top)
 
 
@@ -429,7 +435,7 @@ func _touch_frame() -> void:
 	var v := cur as BoutViewer
 	var phase := v.bout.round.phase() if v != null and v.bout != null else -1
 	touch.playback = touch_playback(flow, phase)
-	touch.fight = v != null and not _over_bout()
+	touch.fight = v != null and not _over_bout() and (v.bout == null or v.bout.round.result_task == null)
 	touch.select = cur != null and cur.scene_file_path == SELECT
 
 
@@ -709,9 +715,6 @@ func _run_files(l: Dictionary) -> BoutSetup:
 func _render() -> void:
 	var cur := get_tree().current_scene
 	_drew_bout = cur is BoutViewer
-	if _held.visible:
-		_held.visible = false
-		_held.texture = null
 	var legend := cur != null and cur.scene_file_path == LEGEND      # its screens stand (frozen under a challenger's window)
 	var over_bout := _over_bout() and not legend and not cur is BoutViewer   # (a bout on the screen runs on under them)
 	var on_screen := (flow.scene not in [GameFlow.BATTLE, GameFlow.LOAD] or over_bout) and not legend
@@ -738,13 +741,53 @@ func _render() -> void:
 	_text.show_frame(flow.text)
 	_curtain.show_frame()
 	var sf := flow.screen
-	_fade.color = Color(sf.color, clampf(sf.shown, 0.0, 1.0))
-	_dim.color = Color(0, 0, 0, sf.black())
+	_hold(sf, between)
+	_fade.color = Color(sf.color, 0.0 if _held.visible else clampf(sf.shown, 0.0, 1.0))   # (a held picture has it)
+	var lit := 1.0 - sf.black()
+	_dim.color = Color(0, 0, 0, 1.0 - minf(lit / maxf(1.0 - _held_black, ScreenFade.DIM_MIN), 1.0) if _held.visible else 1.0 - lit)
+	_touch_share()
+
+
+## How much of an older picture, the controls in it, the screen shows (TouchView.old_share); again right before the frame is
+## drawn: a bout's cross-fade steps after this node.
+func _touch_share() -> void:
+	if touch != null and _xfade != null:
+		touch.old_share = 1.0 - _dim.color.a if _held.visible else _xfade.share()
+
+
+## The display's hold (ScreenFade.hold, DAT_00398f5c [B03]): from a dim's start the last picture drawn stays up and darkens, the
+## scene that made it running on unseen (its sounds go on) [C capture dim_attract1.json], and over scene 8 without a bout on the
+## screen (`between`: a viewer gone, the next one or the Legend run's scene not there yet) the last bout's.  Without a picture (a
+## headless run) the scene or the dark background shows as it is.
+func _hold(sf: ScreenFade, between: bool) -> void:
+	if sf.hold and _held.texture == null:
+		_hold_picture(_picture_now(), _drawn_black)
+	elif not sf.hold and (not between or _held_dimmed):      # the dim's end: black, then what the next scene draws
+		_held.visible = false
+		_held.texture = null
+	_held_dimmed = sf.hold
+	if not sf.hold:
+		_drawn_black = sf.black()
+
+
+func _hold_picture(img: Image, black: float) -> void:
+	if img == null or img.is_empty():
+		return
+	_held.texture = ImageTexture.create_from_image(img)
+	_held.visible = true
+	_held_black = black
+
+
+## The last picture drawn, null where there is none (a headless run; tests put their own `grab` in).
+func _picture_now() -> Image:
+	if grab.is_valid():
+		return grab.call()
+	return null if DisplayServer.get_name() == "headless" else get_viewport().get_texture().get_image()
 
 
 ## The frame's end: a bout's viewer that left the tree in this frame (BoutViewer._flow_return from its own frame, after this
 ## autoload's `_render` set the covers with the bout on screen, or by `_change`) leaves the frame no scene to draw.  Its last
-## picture (`_last`, or the result's image) holds the frame, as the game's display keeps the bout's last frame [L], else (a
+## picture (`_last`, or the result's image) holds the frame, unless the display holds one already (`_hold`), else (a
 ## headless run takes no picture) the dark background.  Regression: that frame showed the engine's grey clear colour at every bout's end (the attract's, a won Standard
 ## battle's before the next VS screen; tests/test_arcade_frame.gd).
 func _viewer_left() -> void:
@@ -752,11 +795,9 @@ func _viewer_left() -> void:
 		return
 	var img: Image = _last if _last else BoutViewer.flow_result.get("image")
 	_last = null
-	if img and not img.is_empty():
-		_held.texture = ImageTexture.create_from_image(img)
-		_held.visible = true
-	else:
-		_bg.visible = true
+	if _held.texture == null:
+		_hold_picture(img, _drawn_black)
+	_bg.visible = _bg.visible or _held.texture == null
 
 
 ## The title's stage (TitleView) from the title's start, led by TITLE_LEAD frames, then stepped once a game frame (GameFlow.title_time);

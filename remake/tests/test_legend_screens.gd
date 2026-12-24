@@ -49,6 +49,8 @@ const L_TARGET := 1
 const L_ANSWER := 2
 const R_IDLE := 6                          # the result tuple's +0x78
 const RESULT_RUN_AT := 10
+const PHASE_VICTORY := 5
+const ROWS_TIME := 49                     # the result's timer after its first update
 const SHOW := 4                            # the differences printed per screen
 
 var failures := 0
@@ -277,6 +279,7 @@ func _result(i0: int) -> void:
 				print("  change frame %d: port %s, game %s" % [f.frame, ct, f.get("change", [])])
 	check(bad == 0 and n > 0, "battle %d: BATTLE RESULT as the game's (%d frames, states %s, %d off)"
 			% [run.battle, n, states.keys(), bad])
+	_over_victory(i0, run.battle)
 	var shown := false
 	for i in range(i0, frames.size()):
 		if frames[i].result.is_empty():
@@ -284,6 +287,28 @@ func _result(i0: int) -> void:
 		shown = shown or not frames[i].get("change", []).is_empty()
 	check(c_bad == 0 and (c_n > 0) == shown, "battle %d: the change screen as the game's (%d frames, states %s, %d off)"
 			% [run.battle, c_n, c_states.keys(), c_bad])
+
+
+## BATTLE RESULT runs with phase 5 (RoundFlow._start_result_task, next_round): its timer has run once at the phase's frame 0, and
+## the phase is over with it.
+func _over_victory(i0: int, battle: int) -> void:
+	var off := 0
+	var n := 0
+	var i := i0
+	while i < frames.size() and not frames[i].result.is_empty():
+		var g: Array = frames[i].g
+		if int(g[G_PHASE]) == PHASE_VICTORY and int(g[G_TIME]) >= 0 and int(g[G_TIME]) < ROWS_TIME:
+			var at := ROWS_TIME - int(g[G_TIME])
+			n += 1
+			if not frames[i].result.any(func(r: Array) -> bool: return absf(float(r[1]) - at) <= 1.0):   # (a poll before the update)
+				off += 1
+		i += 1
+	check(int(frames[i0].g[G_PHASE]) == PHASE_VICTORY and n > ROWS_TIME / 2 and off == 0,
+			"battle %d: the result's timer goes with phase 5's (%d frames, %d off)" % [battle, n, off])
+	var after := mini(i + 1, frames.size() - 1)
+	check(int(frames[after].g[G_PROFILE]) != PROFILE_BATTLE or int(frames[after].g[G_PHASE]) != PHASE_VICTORY
+			or int(frames[after].scene) != GameFlow.BATTLE,      # battle 8: scene 0x36, the battle's words stand
+			"battle %d: the phase is over with it (%s)" % [battle, frames[after].g])
 
 
 ## The game's `kind` task is gone after the frame `i` (one frame either way: a poll of the frame `i` or `i + 1` may precede the

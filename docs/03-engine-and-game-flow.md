@@ -471,7 +471,7 @@ both sides' Lv `FUN_003004d8` and four stats `FUN_002ff1d0` as two Diagrams; the
 curtain and fades in (`FUN_001f1bf8`, `FUN_001a5d38(-1, -1, -1, 2, 0x3c)`, `FUN_001a7d08`) when the reload set `DAT_005231b8`;
 the reload `FUN_001a8b50` itself creates the bout's `KARMANBO` (the bonus messages and the combo bonus of the soul points, `FUN_002fcb20`, `06` 12.2).  The round end gives 3
 (the human won, `DAT_0041a0dc` + 1) or 4, 5 for battle 8 (`DAT_0041a0e0` = 8; `FUN_0019bf68(1)`); **phase 5** (`sc3_phase5_handler`)
-then runs `FUN_003003e8`, the soul points `FUN_00301740` and **the result task** `FUN_002bb758` (the result manager of kind 2 with
+then runs, at its frame 0 and before the victory scene, `FUN_003003e8`, the soul points `FUN_00301740` and **the result task** `FUN_002bb758` (the result manager of kind 2 with
 the init `FUN_002bc4f8`; its `RankKaBa` is BATTLE RESULT, the status points, the change screen and the name entry, `04` 2.2.2), waits
 for it (`FUN_002bc650`) while no challenger's window runs (`DAT_0041974c` 0), and dispatches (`FUN_001ad488`): 3 -> the next battle
 `FUN_001acce8`, 4 -> `DAT_0041a0dc` + 1 and `FUN_001acce8`, 5 -> scene 0x36 (the summary, `RankKarm`), then scene 0x10.  The class
@@ -694,6 +694,8 @@ void (`+0x23a2`), puts the HUD off (`DAT_00419818` = 0) and starts the camera mo
 fades over the same view.  Ported (2026-12-24): the bout stays on the screen under both phases
 (`GameFlow.live_bout` / `runs_on`, `RoundFlow.continue_stand`, `BoutCameras._stop_camera`), `tests/test_live_bout.gd` [corrected:
 the port showed the bout's last frame, darkened].
+**The scene's end** stops the bout: from `sc3_scene_goto`'s frame on neither fighter moves, and the dim holds the last picture on the
+display (`05` 3.3) [C capture, 2026-12-25, `dim_attract1.json`], so the viewer ticks no more once `RoundFlow.left` is set.
 **The game over** (phase 9, `FUN_001ae680`): a 30-frame fade, `FUN_0019bf68(0)`, scene 0x10 (the password screen, whose countdown
 ends in scene 0x0a).
 **A challenger** (the join `FUN_0019ea20` -> `FUN_0019e7f8` sets `DAT_0041974c`): scene 8's `FUN_001a88d8` stops the bout's rules, not the

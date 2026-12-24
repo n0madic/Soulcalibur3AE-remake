@@ -181,6 +181,7 @@ var xfade_view: CrossFadeView         # a bout outside the arcade's game: its ro
 var common_kh11 := PackedByteArray()   # the common KH11 (a5/0000 chunk 0, `common_table`)
 var stage_light_table := PackedByteArray()   # the stage's light table (extras.sc3_lights), back at the load's end
 var legend_enter := 1                  # a Legend bout: 1 when the human side enters too (BoutSetup.legend_enter, RoundFlow)
+var legend_screens: LegendFlow            # a Legend run's bout: phase 5's result task (`_result_task`)
 var legend_need := 0                   # a Legend bout: the EXP the run still needs for its record (BoutSetup.legend_need,
                                        # LoadHelp.need_of: the battle-8 help text)
 var loading := BattleLoadView.new(self)   # a game's new battle: the load's screen, its VS scene and its tasks' sprites and windows
@@ -758,6 +759,8 @@ func _setup_vm() -> void:
 			(g as WeaponGlare).attach(self)
 	if not legend_stats.is_empty():                      # the Legend mode's bout (game mode 0x1b): this fighter the human
 		bout.legend(legend_stats, side, int(legend_hud.get("rank", 0)))
+		if flow_scene != "" and LegendFlow.run != null and LegendFlow.out:
+			bout.round.on_result_task = _result_task
 		bout.karma.eye = game_eye                        # the last frame's view (FUN_0022c5b0)
 		if karma_hud == null and battle_hud:
 			karma_hud = LegendKarmaHud.new()
@@ -984,6 +987,24 @@ func _match_goes_on() -> bool:
 	return true
 
 
+## A flow's bout is over (the match, or an attract bout by its director): it returns (`_flow_return`); true then.
+func _match_ended() -> bool:
+	if flow_scene == "" or not (bout.round.match_over or bout.director.over):
+		return false
+	_flow_return()
+	return true
+
+
+## Phase 5's result task in a Legend run's bout (RoundFlow.on_result_task): BATTLE RESULT over the live victory scene, stepped
+## from this tick on (`_vm_tick`).  The match has no winner yet: the side that holds its rounds.
+func _result_task() -> Object:
+	var r := _result()
+	r.winner = bout.round.match_winner()
+	r.won = r.winner == 0
+	legend_screens = LegendFlow.over_bout(hud_layer, r)
+	return legend_screens
+
+
 ## The flow that started this bout takes the match's result back (FUN_00301740's inputs: the human side 0's win, the clock's
 ## seconds DAT_00419794 [A10 0x419d94], the life and its scale, the round result DAT_0041974a [A10 0x419d4a]; the winner side,
 ## -1 when an attract bout's director ended it first) and the last frame, which the arcade shows until the flow's next scene.
@@ -1021,7 +1042,7 @@ func _result() -> Dictionary:
 	return {"won": bout.round.winner == 0, "winner": bout.round.winner, "time": bout.round.seconds(),
 		"end": m.s16(MotionVM.g(RoundFlow.G_RESULT)), "code": bout.vm.gs8(RoundFlow.G_MATCH_CODE), "life_scale": m.f32(MotionVM.P1 + RoundFlow.LIFE_SCALE),
 		"life": m.f32(MotionVM.P1 + RoundFlow.LIFE), "life2": m.f32(MotionVM.P2 + RoundFlow.LIFE), "run": bout.run_state(),
-		"karma": bout.karma.counter if bout.karma else 0,
+		"karma": bout.karma.counter if bout.karma else 0, "scored": legend_screens != null,
 		"ending": bout.round.ending != null and bout.round.ending.started}
 
 
@@ -1105,8 +1126,7 @@ func _vm_tick() -> void:
 	if camera != null:
 		bout.vm.view = StageTex.engine_view(camera.global_transform)   # the frame before's: the camera steps after the fighters
 	bout.step(pads, poses)
-	if flow_scene != "" and (bout.round.match_over or bout.director.over):
-		_flow_return()
+	if _match_ended():
 		return
 	var demo_over := bout.round.demo != null and bout.round.demo.over
 	if (exhibition != 0 and bout.round.ending_over or demo_over) and is_inside_tree() and get_tree().current_scene == self:
@@ -1115,6 +1135,10 @@ func _vm_tick() -> void:
 	audio.round_sounds()                                  # the narrator's line, a fighter's own bank, the frame's key-ons
 	if hitbones_on:                                       # the world task, the 2ND tasks and the round (Bout.world_step)
 		bout.world_step()
+		if _match_ended():                                # in the frame of its end, whose picture the game does not show
+			return
+	if legend_screens != null and legend_screens.result != null:
+		legend_screens.step()
 	_loading_frame()
 	_stage_clock()
 	_curtain_frame()
@@ -1679,6 +1703,8 @@ func _reset_springs() -> void:
 
 
 func _process(delta: float) -> void:
+	if bout != null and bout.round.left:                  # scene 8's task is gone (RoundFlow.leave): the picture stands
+		return
 	if bench:
 		bench.begin()
 	stage_held = 0                                        # this frame's ticks hold its stage steps (_stage_clock), no earlier

@@ -6,7 +6,9 @@ extends SceneTree
 ##
 ## Regression: the arcade closed the viewer at the match's end and at a challenger's start and showed the bout's darkened last
 ## picture under those screens, where the game's fighters stay in motion and the director's camera circles the loser (mode 6) or
-## watches the player that held the cabinet (mode 8).  The rules run on a bare Bout; the arcade's own run needs the viewer
+## watches the player that held the cabinet (mode 8).  The Legend mode's BATTLE RESULT opened after the victory scene over its last
+## picture, where the game makes it with the scene (sc3_phase5_handler), and the fighters went on under a scene's dim, where the
+## game holds the picture and stops them (dim_attract1.json).  The rules run on a bare Bout; the arcade's own run needs the viewer
 ## assets (make import): the arcade and its viewer are stepped by hand, one tick a frame.
 
 const ENTRY := "res://game/arcade.tscn"
@@ -17,13 +19,17 @@ const MATCH_TICKS := 2500                  # ticks at most from a K.O. to the ph
 const SPIN_TICKS := 60                     # ticks the camera circles before the checks
 const SPIN := 11                           # slot 3's types: the circle and the watch
 const WATCH := 7
+const LEGEND_SAVE := "user://test_live_bout.bin"
+const RESULT_ROWS := 49                    # BATTLE RESULT's timer after its first update (legend_screens2.json)
 
 var failures := 0
 var arc: Node
+var grabs := 0                             # pictures the arcade took (its `grab`)
 
 
 func _initialize() -> void:
 	_locked_victory()
+	_result_task()
 	_continue_stand()
 	_stop()
 	_event_mode()
@@ -79,6 +85,52 @@ func _locked_victory() -> void:
 	b.m.w32(MotionVM.g(RoundFlow.G_RESULT_LOCK), 0)
 	r.step()
 	check(r.match_over and r.winner == 1 and ended[0] == 1, "without the lock it ends the match, the host asked once")
+
+
+class Task:
+	extends RefCounted
+	var over := false
+	var ended := 0
+
+	func done() -> bool:
+		return over
+
+	func end() -> void:
+		ended += 1
+
+
+## Phase 5's result task (sc3_phase5_handler): made at the frame 0 of a Legend match's end alone, the phase waits for it whatever
+## the time or the pad, then ends in the frame that finds it done.
+func _result_task() -> void:
+	# [mode, match code, DAT_0041971c, lock] -> made
+	for c in [[GameFlow.MODE_LEGEND, RoundFlow.MATCH_WIN, 0, 0, true], [GameFlow.MODE_LEGEND, RoundFlow.MATCH_LOSS, 0, 0, true],
+			[GameFlow.MODE_LEGEND, RoundFlow.MATCH_CLEARED, 0, 0, true], [GameFlow.MODE_LEGEND, 0, 0, 0, false],
+			[GameFlow.MODE_LEGEND, RoundFlow.MATCH_WIN, 1, 0, false], [GameFlow.MODE_LEGEND, RoundFlow.MATCH_WIN, 0, 1, false],
+			[GameFlow.MODE_STANDARD, RoundFlow.MATCH_WIN, 0, 0, false]]:
+		var b := _bare(c[0])
+		var r := b.round
+		var made := []
+		r.on_result_task = func() -> Object:
+			made.append(r.match_winner())
+			return Task.new()
+		b.m.w16(P1 + RoundFlow.WINS, b.m.s32(P1 + RoundFlow.NEEDED))
+		b.m.w8(MotionVM.g(RoundFlow.G_WINNER), -1)     # (no victory scene: a bare bout has no motion files)
+		b.m.w8(MotionVM.g(RoundFlow.G_MATCH_CODE), c[1])
+		b.m.w8(MotionVM.g(RoundFlow.G_SPECIAL), c[2])
+		r.set_phase(5)
+		b.m.w32(MotionVM.g(RoundFlow.G_RESULT_LOCK), c[3])
+		r.step()
+		check(made == ([0] if c[4] else []) and (r.result_task != null) == c[4], "the result task of %s (%s)" % [c, made])
+		if not c[4]:
+			continue
+		var t: Task = r.result_task
+		for k in RoundFlow.NEXT_WINNER + 60:
+			r.skip_pressed = k > 20
+			r.step()
+		check(made.size() == 1 and r.phase() == 5 and not r.match_over and t.ended == 0, "the phase waits for it")
+		t.over = true
+		r.step()
+		check(t.ended == 1 and r.result_task == null and r.match_over and r.winner == 0, "it ends with the phase")
 
 
 ## Phase 8's frame 0 (FUN_001ae378) and phase 9's set-up (FUN_001ae370 for both sides).
@@ -177,6 +229,16 @@ func viewer() -> BoutViewer:
 	return v if v != null and v.is_inside_tree() and v.bout != null else null
 
 
+## The arcade takes made-up pictures from now on (a headless run has none), counted from 0; or none again.
+func _grab(on: bool) -> void:
+	grabs = 0
+	arc.grab = Callable()
+	if on:
+		arc.grab = func() -> Image:
+			grabs += 1
+			return Image.create_empty(4, 4, false, Image.FORMAT_RGB8)
+
+
 ## Ticks until `done`, at most `limit`; whether it came.
 func _until(done: Callable, limit: int) -> bool:
 	for _k in limit:
@@ -242,6 +304,18 @@ func _arcade() -> void:
 	arc.quit_to_title()
 	await process_frame
 	await _continues()
+	arc.quit_to_title()
+	await process_frame
+	await _late_challenge()
+	arc.quit_to_title()
+	await process_frame
+	await _legend()
+	arc.quit_to_title()
+	await process_frame
+	await _legend_challenge()
+	LegendFlow.run = null
+	LegendFlow.out = false
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(LEGEND_SAVE))
 	check(await BoutHarness.drain_sounds(self, root), "the sounds let go")
 	_result()
 
@@ -265,7 +339,8 @@ func _window() -> void:
 		await _tick()
 		ticks += 1
 	check(absi(ticks - GameFlow.CHALLENGE_FRAMES) <= 1, "the window's length (%d ticks)" % ticks)
-	check(viewer() == v and bout.vm.gs32(ThrowCamera.FRAME_COUNT) == frame + ticks - 1, "the bout ran under all of it")
+	var stood := bout.vm.gs32(ThrowCamera.FRAME_COUNT)
+	check(viewer() == v and stood == frame + ticks - 2, "the bout ran under all of it, to the scene's end (%d of %d)" % [stood - frame, ticks])
 	check(bout.round.phase() == 2, "the fight does not end under it (phase %d)" % bout.round.phase())
 	check(v.cameras.still_eye.distance_to(eye) > 1.0, "the camera closed in (%.2f m)" % v.cameras.still_eye.distance_to(eye))
 	check(f.saved.get("mode", -1) == GameFlow.MODE_STANDARD and f.saved.run.stats.size() > 0,
@@ -273,9 +348,14 @@ func _window() -> void:
 	check(bout.round.left and f.next_scene == GameFlow.LOAD, "the scene's task ends with the dim to the select")
 	var dimmed := 0
 	v = null                                           # (a freed viewer equals null)
+	_grab(true)
 	while viewer() != null and dimmed < 100:
+		check(bout.vm.gs32(ThrowCamera.FRAME_COUNT) == stood, "the fighters stand under the dim (dim_attract1.json)")
 		await _tick()
 		dimmed += 1
+		check(arc._held.visible == f.screen.hold, "the picture is held as long as the dim runs (tick %d)" % dimmed)
+	check(grabs == 1, "one picture taken (%d)" % grabs)
+	_grab(false)
 	check(dimmed >= GameFlow.FADE - 1 and dimmed <= GameFlow.FADE + 2, "the bout is there until the dim's end (%d ticks)" % dimmed)
 	check(f.live_bout == null and not f.bgm.vm, "the leaving viewer gives the flow its bout and its music back")
 	check(await _until(func() -> bool: return current_scene != null and current_scene.scene_file_path == arc.SELECT, LOAD_FRAMES),
@@ -340,6 +420,124 @@ func _continues() -> void:
 	check(viewer() == v and v.bout.round.phase() == RoundFlow.GAME_OVER and _slot_type(v) == SPIN, "the game over fades the same view")
 	check(await _until(func() -> bool: return f.scene == GameFlow.PASSWORD and viewer() == null, 200), "scene 0x10 without the bout")
 	check(f.live_bout == null, "the flow has no bout")
+
+
+## A challenger in the frame a won match's phase 5 starts: its victory scene runs under the lock and the window, the match does not
+## end; then the select.
+func _late_challenge() -> void:
+	var v := await _battle()
+	await _fight(v)
+	var f: GameFlow = arc.flow
+	var r := v.bout.round
+	_win(v)
+	check(await _until(func() -> bool: return r.phase() == 5 and v.bout.vm.gs32(RoundFlow.G_PHASE_TIME) < 0, MATCH_TICKS), "a won match's phase 5")
+	f.challenge(1)
+	var ticks := 0
+	while f.challenger >= 0 and ticks < 2 * GameFlow.CHALLENGE_FRAMES:
+		await _tick()
+		ticks += 1
+	check(viewer() == v and r.phase() == 5 and r.victory_view == RoundFlow.VIEW_VICTORY and v.bout.vm.gs32(RoundFlow.G_PHASE_TIME) >= ticks - 3,
+			"the victory scene runs under the window (time %d of %d)" % [v.bout.vm.gs32(RoundFlow.G_PHASE_TIME), ticks])
+	check(not r.match_over and f.saved.run.battle == 1 and f.next_scene == GameFlow.LOAD, "the match does not end, the versus select comes next")
+
+
+## Player 1 wins the match by a K.O.
+func _win(v: BoutViewer) -> void:
+	var m := v.bout.m
+	m.w32(P1 + RoundFlow.NEEDED, 1)
+	m.wf(P2 + RoundFlow.LIFE, 0.0)
+	m.w32(P2 + RoundFlow.RESULT, 1)
+
+
+## A Legend battle won: BATTLE RESULT from phase 5's frame 0 over the winner in motion, the battle scored once; its end takes the
+## run to the next battle under the held picture.
+func _legend() -> void:
+	var v := await _legend_result()
+	var f: GameFlow = arc.flow
+	var run := LegendFlow.run
+	var r := v.bout.round
+	var time := func() -> int: return v.bout.vm.gs32(RoundFlow.G_PHASE_TIME)
+	var screens := v.legend_screens
+	check(r.phase() == 5 and time.call() == 0 and int(screens.result.timer) == RESULT_ROWS,
+			"with phase 5's frame 0 (time %d, timer %.0f)" % [time.call(), screens.result.timer])
+	check(run.results == [true] and run.battle_sum(1) > 0 and screens.result.left == run.battle_sum(1) and r.winner == -1,
+			"the battle won and scored (%d points) before the match's end" % run.battle_sum(1))
+	check(viewer() == v and f.launch.is_empty() and screens.is_visible_in_tree(), "over the bout on the screen")
+	var clip := v.rigs[0].fm.frame(0)
+	var moved := false
+	for _k in SPIN_TICKS:
+		await _tick()
+		moved = moved or v.rigs[0].fm.frame(0) != clip
+	check(moved and time.call() == SPIN_TICKS and screens.result.state == LegendResult.EXP_IN, "the winner moves under it (state %d)" % screens.result.state)
+	for _k in RoundFlow.NEXT_WINNER:                        # past the phase's own length
+		await _tick()
+	check(r.phase() == 5 and not r.match_over and r.result_task == screens, "the phase waits for it")
+	var n := 0
+	var old := v.get_instance_id()
+	_grab(true)
+	v = null
+	screens = null
+	while viewer() != null and viewer().get_instance_id() == old and n < MATCH_TICKS:
+		_key(KEY_ENTER, n % 2 == 0)
+		await _tick()
+		n += 1
+	_key(KEY_ENTER, false)
+	check(run.battle >= 1 and run.results == [true], "scored once")
+	var held := 0
+	n = 0
+	while viewer() == null and n < LOAD_FRAMES:
+		held += int(arc._held.visible)
+		if f.screen.hold and f.screen.brightness < 1.0:   # (from the arcade's first frame of the dim)
+			check(arc._held.visible and arc._fade.color.a == 0.0 and is_equal_approx(arc._dim.color.a, f.screen.black()),
+					"the held picture dims (brightness %.2f)" % f.screen.brightness)
+		await _tick()
+		n += 1
+	check(viewer() != null and run.battle == 2 and run.results == [true] and held >= GameFlow.FADE - 2 and grabs == 1,
+			"the next battle after the dim over one held picture (%d frames held, %d taken)" % [held, grabs])
+	check(not arc._held.visible, "no picture is held over the next battle's load")
+	_grab(false)
+
+
+## A Legend battle fought and won in the arcade, to the tick its BATTLE RESULT opens; its viewer.
+func _legend_result() -> BoutViewer:
+	LegendFlow.save_path = LEGEND_SAVE
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(LEGEND_SAVE))
+	var f: GameFlow = arc.flow
+	f.player = 0
+	f.in_game = true
+	f.start_mode(GameFlow.MODE_LEGEND)
+	for _i in GameFlow.FADE + 1:
+		f.step(PackedInt32Array([0, 0]))
+	f.take_launch()
+	LegendFlow.begin(self, 1, 0, 36)
+	check(await _until(func() -> bool: return viewer() != null, LOAD_FRAMES), "a Legend battle loads")
+	var v := viewer()
+	await _fight(v)
+	_win(v)
+	check(await _until(func() -> bool: return v.legend_screens != null, MATCH_TICKS), "BATTLE RESULT opens")
+	return v
+
+## A challenger over BATTLE RESULT: the screen stands (its own test of the window), the winner goes on under it and the phase waits;
+## then the versus select, the Legend game kept for its resumption.
+func _legend_challenge() -> void:
+	var v := await _legend_result()
+	var f: GameFlow = arc.flow
+	for _k in SPIN_TICKS:
+		await _tick()
+	var timer: float = v.legend_screens.result.timer
+	var clip := v.rigs[0].fm.frame(0)
+	f.challenge(1)
+	var ticks := 0
+	var moved := false
+	var stood := true
+	while f.challenger >= 0 and ticks < 2 * GameFlow.CHALLENGE_FRAMES:
+		await _tick()
+		ticks += 1
+		moved = moved or v.rigs[0].fm.frame(0) != clip
+		stood = stood and v.legend_screens.result.timer == timer
+	check(stood and moved and v.bout.round.phase() == 5 and not v.bout.round.match_over,
+			"the result stands under a challenger's window, the winner goes on (%d ticks)" % ticks)
+	check(f.next_scene == GameFlow.LOAD and f.saved.legend_run != null and f.saved.legend_battle == 1, "the versus select next, battle 1 kept")
 
 
 func _key(k: Key, down: bool) -> void:
