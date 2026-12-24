@@ -76,7 +76,7 @@ class Pillar extends FxTask:
 	const JITTER := 0.125
 	const TURN := 0.0625
 	const POLAR_TURN := 1.75                               # class 0x4b5f20 (FUN_002a7048): the sheet's disc about its centre
-	const POLAR_STEP := 0.08325
+	const POLAR_STEP := 0.08324999
 	const POLAR_LOW := 0.015625
 	var bone: Callable
 	var frame := Transform3D.IDENTITY                      # +0x80

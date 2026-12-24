@@ -32,7 +32,7 @@ const CORNER_TURNS := [0.166, 0.083]       # the two inner points of each corner
 const PULSE_FRAMES := 600.0                # the panel's +0xf0: 600 down by 1 a frame in state 3 (FUN_003873f0)
 const PULSE := Vector2(0.125, 0.875)       # the grey's red and green x sin(t / 600 turns) x 0.125 + 0.875 (blue not)
 const GREY := 0xe0 / 255.0                 # FUN_001905d8(0xff): 0xffe0e0e0, the ring's inner colour and the text's
-const STYLE3_COLOUR := Color(0, 0, 0, 0.6725)   # FUN_002c74b0: style 3's colours A and B when the block leaves them at -1
+const STYLE3_COLOUR := Color(0, 0, 0, 0.67249995)  # FUN_002c74b0: style 3's colours A and B when the block leaves them at -1
 const TOP := 12.0                          # WinTex +0x80 (block +0x50): the first line's offset from the top
 const LINE_GAP := 4.0                      # WinTex +0x84 (block +0x48): between lines
 const TEXT_PAD := 24.0                     # FUN_002d5068: the vertical centring measures the text + 24
@@ -50,7 +50,7 @@ const BAR_SWING := 0.35                    # the centre's x: (sin(t / 120 turns)
 const BAR_PULL := 0.765                    # the top and bottom middles' x pulled this much to the centre's
 const BAR_DIM := 0.332999974               # D: the colour x this (0x3eaa7ef9, all four), its alpha x 0.875 more
 const BAR_DIM_ALPHA := 0.875
-const BAR_SAT := Vector2(0.66, 0.33)       # the centre's saturation (of the colour), the side middles' (of D)
+const BAR_SAT := Vector2(0.65999997, 0.32999998)  # the centre's saturation (of the colour), the side middles' (of D)
 const GS_ALPHA := 255.0 / 128.0            # FUN_00125128 / FUN_00124d88 scale the colours by 255, alpha too (GS 0x80 = 1)
 const SOUND_OPEN := 0xe                    # FUN_002d0e40 / FUN_002d0e90: the panel's open and close (`panel_sound`)
 const SOUND_CLOSE := 0xf
@@ -67,9 +67,9 @@ enum { STYLE_FRAMED = 1, STYLE_RING = 3, STYLE_TITLE = 6 }
 const UNSET := Color(0, 0, 0, -1)          # a block colour left at -1: the style's
 ## FUN_002c74b0's colours for a block colour left at -1 (and the panels' inits FUN_002d2a58 / FUN_002d17f8 / FUN_002d3f48).
 const STYLE_COLOURS := {
-	STYLE_FRAMED: [Color(0, 0, 0, 0.6725), Color(0, 0, 0.5, 0.6725)],
+	STYLE_FRAMED: [Color(0, 0, 0, 0.67249995), Color(0, 0, 0.5, 0.67249995)],
 	STYLE_RING: [STYLE3_COLOUR, STYLE3_COLOUR],
-	STYLE_TITLE: [Color(0, 0, 0, 0.6725), Color(0, 0, 0, 0)],
+	STYLE_TITLE: [Color(0, 0, 0, 0.67249995), Color(0, 0, 0, 0)],
 }
 ## The frame sprites' texture: the set 0x42ef80 (a2/0006, WeaponGlare.sprites: id = descriptor + 1), descriptor 2 (144 x 24)
 ## for style 1 (FUN_002d3010: FUN_001fd8f0(0x42ef80, task, 2)), 4 for style 6 (FUN_002d3fc8).

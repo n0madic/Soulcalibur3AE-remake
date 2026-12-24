@@ -59,7 +59,7 @@ const TWICE_CENTS := [0.0, -100.5]       # (cut to whole cents, VoiceMix.request
 const SCREEN_PAN := 25                   # fighter_pan's value off the screen
 const SCREEN_PAN_SCALE := 0.39999998
 const HEARD_SLOT := 5                    # FUN_0027d3c8 [B03]: the matrix slot and the point of it a fighter is heard at
-const HEARD_POINT := Vector3(0.118, 0.0, 0.038)
+const HEARD_POINT := Vector3(0.11799999, 0.0, 0.038)
 
 var dir := DIR
 var table: Array = []                   # [[bank, sub, index, name]] by SE id

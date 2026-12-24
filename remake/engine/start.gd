@@ -13,7 +13,7 @@ const HALF := 1.6999999                 # 0x3fd99999: half distance between the 
 const HALF_SPECIAL := 1.3599998         # DAT_00419d1c = 1 or 2
 const HALF_ARG := [0.48, 0.79999995, 1.5, 2.5]     # distance argument 0..3
 const FAR := 30.0                       # |x| or |z| beyond: x = -side * half, z = 0
-const PROBE := 0.1                      # floor probe radius (FUN_001c2980)
+const PROBE := 0.099999994              # floor probe radius (FUN_001c2980)
 const FLOOR_MIN := -0.5                 # a lower floor reads as 0
 const BACK_TURNED := 0.5                # battle rule 0x4f of the side (BattleRules)
 ## Facing offsets by the facing argument 1..6 (P1, P2), DAT_00523790 / 94.
@@ -63,7 +63,7 @@ static func stage_of_path(path: String) -> Vector2i:
 ## 0.1 m), which puts the fighters HALF metres either side of the origin along x, facing each other.  FUN_001aef88 does not bound the
 ## stage id, so the game reads other tables' bytes as the records of the ids 40, 41 and 48 .. 51 (the console-only arenas, no arcade
 ## path reaches them, docs/04 3.2): there is nothing to port, and an arbitrary centre would only put the fighters off the arena.
-const DEFAULT_START := [0.5, 0.0, 0.0, 0.1, 0.0]
+const DEFAULT_START := [0.5, 0.0, 0.0, 0.099999994, 0.0]
 
 ## Row of the stage start table for a stage id and layout (FUN_001aef48), -1 when the stage has none (place(-1) is the fallback).
 static func start_row(id: int, layout := 0) -> int:

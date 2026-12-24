@@ -621,6 +621,14 @@ Skeleton/bone matrices (`model+0x80`, 0x40 bytes per bone) are produced by `0x1c
   `MotionVM.knockback_push`) and give the captured words bit for bit, and so does the stage push (8.0.2 "The push's arithmetic"); the root's
   motion: `formats/animation.md` 2.2 "The root in the game's arithmetic". The push itself reads the posed arrays, which the port poses in the engine's floats, so its frames part by a
   median of 0.1 .. 0.5 um, 18 um at most. On two of `stats_pads1`'s frames that decides whether a point touches a wall: 1 mm, for one frame.
+* **Its constants** [C code; C data, 2026-12-24]: the game's compiler cuts a decimal's float32 instead of rounding it: 0.1 is
+  0x3dcccccc, not 0x3dcccccd. Of the decimals of up to three digits whose two readings differ, the code holds the cut word 1730 times and the
+  rounded one 25 times: 0.3 (FUN_00158328, FUN_00298660), 0.4 (FUN_00279b00, FUN_002d1988), 0.6 (FUN_0037a4d0, FUN_0037a908, FUN_0037aba0), 0.67
+  (FUN_001f4d18), 1.1 and 17.6 (FUN_0012c988, FUN_0013c5b8 .. FUN_0013c978: the render context's aspect), and 1.1 in the lens flare (FUN_00159f80,
+  FUN_0015a340) [B03]. In the static data 1652 are cut; the 94 rounded ones that were found lie in the body's hit shapes (0x4c41f0 .. 0x4c43f8) and a
+  sound library's rate tables (0x4af618 .. 0x4af8bc). Some tables are cut by more than the last bit (0.075 as 0x3d999998 in the petals' shadow, 0.2 as
+  0x3e4ccccb in the sprite system's body vectors): a table's value is the image's word, never its decimal. The constants the port takes from the game hold these
+  words (`remake/tests/test_game_words.gd`, with `SC3_B03_IMAGE` against the image's tables).
 
 * **The floor's height** [C code; C capture, 2026-12-24]: the query (FUN_001bb0f0 -> `sc3_plane_height` 0x1bb018, FUN_001bb4c8 for the
   casts) crosses the segment from y = 100 to y = -100 with the polygon's plane, t = (n.a + d) / (n.a - n.b), and VU0 takes the point as

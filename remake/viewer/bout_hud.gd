@@ -66,7 +66,7 @@ const LIFE_UP := -8.0
 const LIFE_SLANT := 12.0
 const LIFE_LONG := 214.0
 const LIFE_UV := [Vector2(0.78125, 0.625), Vector2(0.78125, 0.625), Vector2(0.78125, 0.8125), Vector2(0.78125, 0.8125)]
-const LIFE_STOPS := [1.0, 1.2, 1.41, 1.62, 1.83, 2.04, 2.25, 2.5]   # DAT_004c4738: life per 240 thresholds
+const LIFE_STOPS := [1.0, 1.1999999, 1.41, 1.6199999, 1.8299999, 2.04, 2.25, 2.5]  # DAT_004c4738: life per 240 thresholds
 const LIFE_RGB := [Vector3(0, 230, 0), Vector3(48, 192, 144), Vector3(32, 32, 255), Vector3(32, 128, 240),
 		Vector3(128, 160, 192), Vector3(176, 192, 224), Vector3(240, 240, 248), Vector3(240, 240, 248)]   # DAT_00429f90
 const LEGEND_HUE := 0.375
@@ -76,7 +76,7 @@ const HSV_VALUE := 0.9
 const CHIP_KIND := 3                         # the bar kind that spawns a falling piece
 const CHIP_STORE := 2                        # the bar kind that stores the loss for a recoverable piece
 const CHIP_UV := [Vector2(0.765625, 0.625), Vector2(0.765625, 0.625), Vector2(0.859375, 0.8125), Vector2(0.859375, 0.8125)]
-const CHIP_COLOUR := Color(0.984, 0.203, 0.175)
+const CHIP_COLOUR := Color(0.98399997, 0.203, 0.175)
 const CHIP_FALL := 4                         # the chip's motions: a plain fall
 const CHIP_FLY := 6                          # (+0x2390) flies outward and spins
 const CHIP_SLIDE := 7                        # (+0x2383) slides down and in
@@ -90,7 +90,7 @@ const BURST_UV := [Vector2(1, 0), Vector2(0, 0), Vector2(1, 1), Vector2(1, 0)]
 const KEEP_SHAKE_T := 0.049999997            # +0x178 a frame
 const KEEP_SHRINK := 0.5                     # +0x17c at the start of the shrink, then + 0.15 a frame
 const KEEP_SHRINK_STEP := 0.14999999
-const KEEP_FADE := 0.6                       # the vertices' alpha while it shrinks (0x3f199999)
+const KEEP_FADE := 0.59999996                # the vertices' alpha while it shrinks (0x3f199999)
 const KEEP_WAIT := 90.0                      # frames after a K.O. (life below the KO line +0x3a14) before it shrinks
 const KEEP_CLASS := 1                        # it shakes while the fighter's hit class +0x3a68 is above this
 const SMOKE_FRAMES := 7                      # +0x26
@@ -153,7 +153,7 @@ const MARK_Y := 5.0
 const MARK_SIZE := Vector2(18, 32)
 const GEM_WON := Rect2(0.6640625, 0.0, 0.03515625, 1.0)
 const GEM_EMPTY := Rect2(0.69921875, 0.0, 0.03515625, 1.0)
-const MARK_FADE := 0.15
+const MARK_FADE := 0.14999999
 const MARK_CAP := 8
 const MARK_CAP_MODES := [1, 3, 0xb, 0xd, 0x12, 0x19, 0x1a]
 const GLOW_COLOURS := [Color(0.75, 0.75, 1.0), Color(1.0, 0.25, 0.25)]
@@ -163,8 +163,8 @@ const GLOW_FRAMES := 300.0
 
 # Timer (FUN_002dcb30)
 const TIMER_SCALE := Vector2(0.5, 0.65)
-const TIMER_WIDE := 0.4
-const TIMER_INF_SCALE := Vector2(0.8, 0.55)
+const TIMER_WIDE := 0.39999998
+const TIMER_INF_SCALE := Vector2(0.79999995, 0.54999995)
 const TIMER_INF := "\u0090\u0091"
 const TIMER_SPACING := -5.0
 const TIMER_MAX := 999
@@ -173,7 +173,7 @@ const TIMER_RED := 2
 const TIMER_BLINK := 10.0
 
 # Name (FUN_002ddd20)
-const NAME_SCALE := Vector2(0.7, 1.1)
+const NAME_SCALE := Vector2(0.7, 1.0999999)
 const NAME_FIT := 105.69994
 const NAME_PALETTE := 14
 const NAME_X := [-244.0, 246.0]
@@ -595,13 +595,13 @@ func _chip(m: EeMem, s: int, f: int, length: float, at: Vector2) -> void:
 ## FUN_002dbb28 (one frame of each chip) and the burst's fade (0x38b000: alpha = frames left x 0.2).
 func _chips_step() -> void:
 	for c in chips:
-		c.t += 0.05
+		c.t += 0.049999997
 		c.vy += c.t * 0.02
 		c.pos.y += c.vy
 		if c.kind == CHIP_FLY:
-			c.spin += c.t * 0.002 * (1.0 / (c.length * 0.05))
+			c.spin += c.t * 0.0019999999 * (1.0 / (c.length * 0.049999997))
 			c.pos.x += side_sign(c.side)
-			c.vy += 0.1
+			c.vy += 0.099999994
 		c.n += 1
 	chips = chips.filter(func(c): return chip_alpha(c.t) >= 0.0)
 	for b in bursts:
@@ -864,7 +864,7 @@ func _draw_add() -> void:
 		var v := PackedVector2Array()
 		for p in b.v:
 			v.append(b.pos + p)
-		_strip(_add, TEX_BURST, v, BURST_UV, Color(1, 1, 1, b.life * 0.2))
+		_strip(_add, TEX_BURST, v, BURST_UV, Color(1, 1, 1, b.life * 0.19999999))
 
 
 ## The battle start's texts of this frame (RoundFlow): the music title's text id (0 none) and whether the skip prompt shows, in

@@ -6,7 +6,7 @@ extends RefCounted
 ## shipped packs), so the root's motion and yaw run in the game's own arithmetic: the VU's and FPU's sums and products,
 ## rounded toward zero.
 
-const FINE := 6.25e-5                     # metres per step of a clip with header flag 0x4000
+const FINE := 0.000062499996              # metres per step of a clip with header flag 0x4000
 const FINE_WORD := 0x3883126e             # ... as the game multiplies
 const COARSE := 16                        # a clip without the flag steps 1 mm = 16 fine steps
 const COARSE_WORD := 0x3a83126e

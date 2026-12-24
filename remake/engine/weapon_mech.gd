@@ -32,7 +32,7 @@ const SPIN_FAST := [3.846154, 0.38461536]   # mode 2
 const SPIN_AHEAD := [6.3950114, 10.637593]  # mode 0: the coast reaches the full turn
 const CUT_RATE := 0.526315749             # 0x3f06bca1: the scissors' phase a frame, x dt
 const CUT_STEP := 0.03                   # 0x3cf5c28f: the opening a frame
-const CUT_OPEN := 0.6                    # 0x3f19999a
+const CUT_OPEN := 0.59999996                    # 0x3f199999
 const STARE_LIMIT := 0.79999995
 const EPS := 9.999999e-13
 

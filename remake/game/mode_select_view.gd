@@ -30,8 +30,8 @@ const BRIGHT_DEPTH := 2.0
 const DARK_DEPTH := 5.0
 const GLOW_DEPTH := [2.0, 1.0]             # made at 2, moved to 1 by the first move
 ## The glow's colour by item (sc3_modeselect_update; the set-up's (1, 0.2, 0.2) whatever the start).
-const GLOW_COLOURS := [Color(0.2, 1, 0.2), Color(1, 0.2, 0.2), Color(0.2, 0.2, 1)]
-const GLOW_START := Color(1, 0.2, 0.2)
+const GLOW_COLOURS := [Color(0.19999999, 1, 0.19999999), Color(1, 0.19999999, 0.19999999), Color(0.19999999, 0.19999999, 1)]
+const GLOW_START := Color(1, 0.19999999, 0.19999999)
 ## The update's numbers are float32 (the EE's adds: StageAnim.fpu_add), so the pulse falls 16 frames and rises 26.
 const PULSE_START := 0.699999988079071     # FUN_00292c28: +0xd8 = 0x3f333333, falling (+0xdc = 1)
 const PULSE_STEP := 0.019999999552965164   # 0.02
@@ -49,12 +49,12 @@ const TIMER_AT := Vector2(320, 108)            # FUN_00292540(320, 108, 0.7, 0.7
 ## The Legend panel (FUN_00292708(240, 148, 320, 160) -> FUN_00292760): a style-1 window of anim kind 1 in (0, 0, 0, 0.6),
 ## closed at once; its face FUN_002920a8(x + 278, y + 60, 0.1, 56, 48, the faces, DAT_004686e0[id] + (k & 1), shadow on).
 const PANEL_RECT := Rect2(240, 148, 320, 160)
-const PANEL_COLOUR := Color(0, 0, 0, 0.6)
+const PANEL_COLOUR := Color(0, 0, 0, 0.59999996)
 const FACE_AT := Vector2(278, 60)
 const FACE_SIZE := Vector2(56, 48)
-const FACE_DEPTH := 0.1
+const FACE_DEPTH := 0.099999994
 const SHADOW_OFFSET := Vector2(8, 8)       # FUN_00292448: a black quad of the sprite's size 8 px right and down, alpha 0.6 x its
-const SHADOW_ALPHA := 0.6
+const SHADOW_ALPHA := 0.59999996
 const SHADOW_DEPTH := 30.0
 ## DAT_004686e0: the face frame of each fighter id (the select's cells' frames, SelectView2D.FACES), + (k & 1).
 const FACE_BY_ID := [0, 14, 16, 18, 20, 22, 24, 26, 28, 30, 0, 32, 34, 36, 38, 40, 0, 42, 44, 0, 46, 48, 50, 52, 0, 0, 54, 0, 0,

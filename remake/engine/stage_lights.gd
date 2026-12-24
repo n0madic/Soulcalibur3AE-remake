@@ -30,7 +30,7 @@ const FACTOR_FADE := 0xcc               # + 4 ch: the select's previews and stag
 const SLOT_STATE := 0x174               # + 0x30 ch: 4 x {main node, weight, step}
 const HUE_LUMA := [0.509804, 0.972549, 0.862745, 0.894118, 0.27451, 0.568627, 0.509804]   # 0x3926f0
 const ATTENUATION := [Vector3(0.25, 0.5, 1.0), Vector3(0.175, 0.375, 1.0), Vector3(0.125, 0.25, 1.0)]   # 0x39bbb0
-const SHADOW_CURVE := [0.0, 0.11914, 0.26259, 0.42063, 0.52275, 0.56651, 0.59325, 0.61027, 0.62, 0.62]   # 0x4be6f8
+const SHADOW_CURVE := [0.0, 0.11914, 0.26259, 0.42062998, 0.52274996, 0.56650996, 0.59325, 0.61026996, 0.61999995, 0.61999995]  # 0x4be6f8
 const PRIORITY := [0, 1, 3, 4, 5, 6, 3, 3, 3, 3, 2]   # 0x39bb90[kind]: AMBIENT 6, CONSTANT 5, lights 3, A-SPEC 1
 const BG_MASK := 0x80000001             # the background's lights (bgLight)
 const FIGHTER_MASK := 0x80000006        # the fighters' (huLight), channels 1 and 2
@@ -969,7 +969,7 @@ func update_lights() -> void:
 		_fader_run(i)
 	for li in order.duplicate():
 		_update_light(lights[li], li)
-	sf(ev, 0x164, 0.1)
+	sf(ev, 0x164, 0.099999994)
 
 
 func _update_light(l: PackedByteArray, li: int) -> void:
@@ -1342,7 +1342,7 @@ func evaluate(ch: int) -> void:
 		var k := 0 if list.size() > 0 else -1
 		while k >= 0 and int(list[k].prio) > 6:
 			k = next_node(ch, k)
-		sv(ev, blk + 0xa0, Vector4(0.1, 0.1, 0.1, 1.0))
+		sv(ev, blk + 0xa0, Vector4(0.099999994, 0.099999994, 0.099999994, 1.0))
 		j = next_node(ch, k) if k >= 0 else -1
 	var top := -1                                           # iStack_dc
 	var have_const := false
@@ -1489,7 +1489,7 @@ func _slots(ch: int, blk: int, head: Variant, smooth: bool, f35: float) -> void:
 						var id := int(n.light) + 1                 # a node's identity: its light index + 1
 						if prev_main != id:
 							ev.encode_s32(st, id)
-							sf(ev, st + 8, 0.05)
+							sf(ev, st + 8, 0.049999997)
 							if l[0x48] == 0:
 								sf(ev, st + 4, 0.0)
 								if prev_main != 0:
@@ -1499,7 +1499,7 @@ func _slots(ch: int, blk: int, head: Variant, smooth: bool, f35: float) -> void:
 										sf(ev, st + 8, (pd + 1.0) * 0.023958331 + 0.0020833332)
 									else:
 										sf(ev, st + 4, 0.0)
-										sf(ev, st + 8, -0.05)
+										sf(ev, st + 8, -0.049999997)
 							else:
 								sf(ev, st + 4, 1.0)
 						main_dir = dl
@@ -1631,7 +1631,7 @@ func _dominant(ch: int, blk: int, head: Variant, smooth: bool, f35: float, back:
 				sf(ev, lv_o, 1.0)
 		elif d0 < g:
 			g = d0
-		g = clampf3(g, 0.1, 1.0)
+		g = clampf3(g, 0.099999994, 1.0)
 		sf(ev, lv_o, clampf3(gf(ev, lv_o) + 0.041666668, 0.0, 1.0))
 	g *= gf(ev, dm + 0x14)
 	var acc := Vector4.ZERO
@@ -1691,7 +1691,7 @@ func _dominant(ch: int, blk: int, head: Variant, smooth: bool, f35: float, back:
 	sf(ev, 0x160, 0.0)
 	var vd := clampf3(dot3(view_dir, rot3(view, neg)), -0.95, 1.0)
 	sf(ev, dm + 0x1c, vd)
-	var f29 := 0.85 - vd * 0.74999994 * vd if vd < 0.0 else 0.84999996
+	var f29 := 0.84999996 - vd * 0.74999994 * vd if vd < 0.0 else 0.84999996
 	f29 = clampf3((-0.14999999 - sdir.y) * 0.58823526 + f29, 0.0, 0.9)
 	if ch > 0 and gf(ev, 0x164) < f29:
 		sf(ev, 0x164, f29)
@@ -1742,7 +1742,7 @@ func _track_dominant(dm: int, n: Dictionary, l: PackedByteArray, old_flag: int) 
 
 func _shadow_colour(ch: int, f33: float, f23: float, all_lights: bool, f35: float, f34: float, g: float, smooth: bool) -> float:
 	var amb := _amb_hsv
-	amb.z = clampf3(amb.z + f33, 0.0, 0.2)
+	amb.z = clampf3(amb.z + f33, 0.0, 0.19999999)
 	var c := hsv2rgb_clamped(amb)
 	c = Vector4(c.x * 0.79999995, c.y * 0.79999995, c.z * 0.79999995, c.w)
 	var mn := minf(minf(c.x, c.y), c.z)
@@ -1790,8 +1790,8 @@ func _specular(ch: int, blk: int, neg: Vector4, el: float, yaw: float, g: float,
 			var y := yaw
 			var f29 := gf(l, 0x4c)
 			if 0.0 < f24:
-				e *= clampf3(1.0 - (f24 + f24), 0.05, 1.0)
-				y += clampf3(f24, 0.0, 0.2)
+				e *= clampf3(1.0 - (f24 + f24), 0.049999997, 1.0)
+				y += clampf3(f24, 0.0, 0.19999999)
 				var d := dir_of(e, y)
 				neg = Vector4(-d.x, -d.y, -d.z, 0.0)
 				sf(l, 0x6c, f24)

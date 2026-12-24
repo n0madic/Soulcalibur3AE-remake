@@ -213,13 +213,13 @@ func body_classes(f: int) -> void:
 	var b := -_pitch(f, s2 + 0x20)
 	m.wf(f + 0x43b0, b)
 	var h := 0.1875 if b - m.f32(f + 0x43b8) >= 0.0 else 0.0625
-	m.wf(f + 0x43c0, 1.0 if h > 0.1 else -1.0)
+	m.wf(f + 0x43c0, 1.0 if h > 0.099999994 else -1.0)
 	m.wf(f + 0x43b4, m.f32(f + 0x43ac))
 	m.w16(f + 0x43aa, ((int(EeMem.f(m.f32(f + 0x43b0) + h) * 4096.0) >> 10) & 3) + 4)
 	var a := _pitch(f, s2)
 	m.wf(f + 0x43ac, a)
 	h = 0.1875 if a - m.f32(f + 0x43b4) >= 0.0 else 0.0625
-	m.wf(f + 0x43bc, 1.0 if h > 0.1 else -1.0)
+	m.wf(f + 0x43bc, 1.0 if h > 0.099999994 else -1.0)
 	m.w16(f + 0x43a8, (int(EeMem.f(m.f32(f + 0x43ac) + h) * 4096.0) >> 10) & 3)
 
 

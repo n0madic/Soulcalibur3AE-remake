@@ -46,7 +46,7 @@ const CURSOR_HALF := Vector2(29, 25)       # FUN_0025c9e0
 const CURSOR_FRAMES := [4, 5]              # P1 magenta, P2 cyan (10 green for a computer side)
 const CURSOR_UP := 2.0                     # FUN_0025d160: on the cell 2 px up
 const CURSOR_PHASE := 50.765               # P2's pulse starts this many frames later
-const CURSOR_PULSE := Vector2(0.45, 1.1)   # FUN_0025cf10: colour = cos x 0.45 + 1.1 (all four channels; >1 brightens)
+const CURSOR_PULSE := Vector2(0.45, 1.0999999)  # FUN_0025cf10: colour = cos x 0.45 + 1.1 (all four channels; >1 brightens)
 const LABEL_FRAME := 13                    # the 64 x 64 label sheet: column = side, rows P1 / P2, LGD, LC, LG, CPU
 const LABEL_OFFSET := Vector2(11, -21)     # FUN_0025cce0: x -11 for P1, +11 for P2
 const LABEL_HALF := Vector2(16, 6)
@@ -89,7 +89,7 @@ const NAME_FIT := 250.0
 const NAME_GAP := 8.0
 const NAME_PALETTE := 14
 const NAME_SHADOW_PALETTE := 12
-const NAME_COLOUR := Color(1.2, 1.2, 1.0)
+const NAME_COLOUR := Color(1.1999999, 1.1999999, 1.0)
 const NAME_SHADOWS := [[Vector2(2, 3), 0.75], [Vector2(3, 4.5), 0.25]]   # x mirrored for P2
 ## SUBFACE (FUN_0025be98 state 4): the mirror pick's second face, the second player's costume, behind the cell, pulsing half a
 ## period later.
@@ -112,7 +112,7 @@ const STAGE_NAME_LOW := Vector3(200, -32, 14)              # y >= 200: - 32, els
 const STAGE_NAME_RATE := 0.5
 const STAGE_NAME_BAND_PAD := 6.0
 const STAGE_NAME_BAND_DY := -3.0
-const STAGE_NAME_BAND_RGB := 0.1
+const STAGE_NAME_BAND_RGB := 0.099999994
 ## B03 0x4552b0: stage cell -> its point (x, y) on the map, about STAGE_NAME_ORIGIN.
 const STAGE_MAP := {0: Vector2(-157, -54), 1: Vector2(-219, -4), 2: Vector2(230, 7), 3: Vector2(220, 13), 6: Vector2(-212, -57),
 	7: Vector2(-28, 19), 8: Vector2(-184, 1), 9: Vector2(-184, -42), 10: Vector2(53, 17), 11: Vector2(153, -6),
@@ -141,14 +141,14 @@ const DOT_END_CODE := "$b0$p0"
 const DOT_GLYPH := 0xa5
 const DOT_PALETTE := 7
 const DOT_GREY := 0.375                    # 0x3ec00000
-const DOT_DEPTH := 0.49                    # DAT_004d2498
+const DOT_DEPTH := 0.48999998              # DAT_004d2498: the double of the float 0x3efae147
 const DOT_ZOOM := 1.25                     # 0x3ff4000000000000
 const DOT_PULSE_MASK := 0x1f
 const DOT_PULSE_RATE := 0.03125
 ## B03 0x455320: the band's 14 points (x of the width, y of the height + 6), a strip; 0x528a40: their alphas.
-const STAGE_NAME_BAND := [Vector2(-0.1, 0.7), Vector2(-0.1, 0.3), Vector2(-0.06, 0.9), Vector2(-0.06, 0.1), Vector2(0, 1),
-	Vector2(0, 0), Vector2(0.5, 1), Vector2(0.5, 0), Vector2(1, 1), Vector2(1, 0), Vector2(1.06, 0.9), Vector2(1.06, 0.1),
-	Vector2(1.1, 0.7), Vector2(1.1, 0.3)]
+const STAGE_NAME_BAND := [Vector2(-0.099999994, 0.7), Vector2(-0.099999994, 0.29999998), Vector2(-0.06, 0.9),
+	Vector2(-0.06, 0.099999994), Vector2(0, 1), Vector2(0, 0), Vector2(0.5, 1), Vector2(0.5, 0), Vector2(1, 1), Vector2(1, 0),
+	Vector2(1.06, 0.9), Vector2(1.06, 0.099999994), Vector2(1.0999999, 0.7), Vector2(1.0999999, 0.29999998)]
 const STAGE_NAME_ALPHA := [0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 0.5, 0.5, 0.25, 0.25, 0.0, 0.0]
 ## The RANDOM help box (vtable 0x4b4818, FUN_00268e38 / FUN_00269388): for a side's RANDOM cell a style-3 window (GameWindow,
 ## colours (0.1, 0.1, 0.1, 0.8) / (0.2, 0.2, 0.2, 0.85), depth 0.2, the grow) centred at x 160 / 480, y 152, as wide as its widest
@@ -184,13 +184,13 @@ const HELP_DONE_HALF := 60.9523811340332   # its "?": half size 0x4273cf3d
 const HELP_DONE_ICON_DY := 24.0            # its "?": 24 px lower in the box
 const HELP_LOADING_DY := 100.0             # NOW LOADING: centred 100 px below the confirmed box's centre (+0x64)
 const HELP_ICON_RATE := 0.0078125          # +0x9c: + DAT_00398f70 / 128 turn a frame
-const HELP_ICON_PULSE := Vector2(0.1, 0.01)   # the scale's |sin t| and the turn's sin t
+const HELP_ICON_PULSE := Vector2(0.099999994, 0.01)  # the scale's |sin t| and the turn's sin t
 const HELP_TITLE_Y := 16.0
 const HELP_BODY_Y := 132.0                 # the body's first line centred 132 px below the top (FUN_00190ce8), fitted to the
                                            # widest - 6 (`#z`) like the title
 const HELP_TITLE_PALETTE := 0              # FUN_00269388: "$m$P1#z%i$b0" centred, after FUN_00190990's reset and `#C` 0xffe0e0e0
 const HELP_TEXT := Color8(0xe0, 0xe0, 0xe0)
-const HELP_COLOURS := [Color(0.1, 0.1, 0.1, 0.8), Color(0.2, 0.2, 0.2, 0.85)]
+const HELP_COLOURS := [Color(0.099999994, 0.099999994, 0.099999994, 0.79999995), Color(0.19999999, 0.19999999, 0.19999999, 0.84999996)]
 ## The mode window (FUN_0025fdd8): a style-3 window 256 x 36 at x 28 (the first side without control) or 356, y 136 (80 in the
 ## Legend mode), with the mode's name (0x6000001 .. 3) centred in the medium system font at the proportional pitch; closed at its
 ## creation (so it shrinks away in the first 6 frames), opened when the title is done (CTITLE state 5, sc3_charselect_main) and
@@ -318,7 +318,7 @@ var legend_panel: GameWindow               # the Legend panel task's window (its
 var prompt_t := 0                          # training's prompt task's +0x28: its frames
 var prompted := false                      # training's prompt task made for the player's pick
 var _xform := Transform2D.IDENTITY         # this draw's 640 x 448 frame
-var title := {state = 0, t = 0.0, alpha = 32.0, step = 0.4, scale = 10.0, fit = 1.0}
+var title := {state = 0, t = 0.0, alpha = 32.0, step = 0.39999998, scale = 10.0, fit = 1.0}
 var sf: SysFont
 var kf: KanjiFont
 
@@ -642,7 +642,7 @@ func _title_step() -> void:
 			title.step = s - 0.0019999999
 			title.scale -= s
 			if title.step < 0.0009999999:
-				title.step = 0.001
+				title.step = 0.0009999999
 			title.scale = maxf(title.scale, title.fit)
 			if u > 120.0:
 				title.state = 4

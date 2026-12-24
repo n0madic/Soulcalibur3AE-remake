@@ -120,15 +120,15 @@ func _start_floor_unit() -> void:
 		var y := FightStart.start_floor(FightStart.table_floors(_floor_table(c[0])), at)
 		check(is_equal_approx(y, c[1]), "%s: %.3f (want %.3f)" % [c[2], y, c[1]])
 	check(FightStart.start_floor(FightStart.table_floors(PackedByteArray()), at) == 0.0, "no table: the floor reads 0")
-	# regression: the probes added GDScript's double 0.1 and sin 60, not the EE's float constants; at these coordinates the two
-	# round to neighbouring floats (x + 0.1: -0.031103516 against the EE's -0.031103514)
+	# regression: the probes added GDScript's double 0.1 and sin 60, not the EE's float constants 0x3dcccccc and 0x3f5db3d7; at these
+	# coordinates the two round to neighbouring floats
 	var px := -0.131103515625
 	var pz := -0.11767578125
-	var r32 := EeMem.f(FightStart.PROBE)
+	var r32 := VuTrig.word(0x3dcccccc)
 	var q := StagePush.probe_points(px, pz, FightStart.PROBE)
-	check(q[0] == Vector2(EeMem.f(px + r32), pz) and q[0].x != EeMem.f(px + FightStart.PROBE), "probe 1 at x + f32(0.1): %.10f" % q[0].x)
+	check(q[0] == Vector2(EeMem.f(px + r32), pz) and q[0].x != EeMem.f(px + 0.1), "probe 1 at x + 0x3dcccccc: %.10f" % q[0].x)
 	var dz := EeMem.f(r32 * EeMem.f(StagePush.SIN60))
-	check(q[2].y == EeMem.f(pz + dz) and q[2].y != EeMem.f(pz + FightStart.PROBE * StagePush.SIN60), "probe 3 at z + f32(0.1) f32(sin 60): %.10f" % q[2].y)
+	check(q[2].y == EeMem.f(pz + dz) and q[2].y != EeMem.f(pz + 0.1 * sin(TAU / 6.0)), "probe 3 at z + 0x3dcccccc x 0x3f5db3d7: %.10f" % q[2].y)
 	check(q[1] == Vector2(EeMem.f(px + EeMem.f(r32 * -0.5)), EeMem.f(pz - dz)) and q[2].x == q[1].x, "probe 2 mirrors probe 3")
 	# a floor below NONE still wins when it is the highest probe (the EE keeps the first probe's height, not -40)
 	check(is_equal_approx(FightStart.table_floors(_floor_table([[-50.0, 0]])).floor3(1, 1, FightStart.PROBE), -50.0), "a floor under -40 m reads as itself")

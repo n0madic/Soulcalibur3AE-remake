@@ -162,7 +162,7 @@ func _legend() -> void:
 	if t.size() != 26:
 		return
 	check(_at(t[0]) == Vector2(64, 96) and _at(t[1]) == Vector2(67, 99) and t[0].text.palette == 14
-			and t[0].text.quads[0][0].size == Vector2(5.5, 6.5), "the name at (64, 96) on palette 14 at half scale, its copy at + 3")
+			and (t[0].text.quads[0][0].size as Vector2).is_equal_approx(Vector2(5.5, 6.5)), "the name at (64, 96) on palette 14 at half scale, its copy at + 3")
 	check(_at(t[2]) == Vector2(64, 128) and _at(t[4]) == Vector2(104, 128) and t[4].text.quads.size() == 2, "Lv. and 21 on y 128")
 	check(_at(t[6]) == Vector2(64, 162) and _at(t[8]) == Vector2(176 - 20, 162) and _at(t[18]) == Vector2(64, 222)
 			and _at(t[20]) == Vector2(176 - 30, 222), "STR .. LUC, their values right-aligned on 176")

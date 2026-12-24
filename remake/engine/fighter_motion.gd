@@ -562,7 +562,7 @@ func opp_slot2() -> Vector3:
 	return Vector3(m.f32(a), m.f32(a + 4), m.f32(a + 8)) if m.has(a, 12) else Vector3.ZERO
 
 
-const BODY_RADIUS := 0.3                  # owner +0x21c in the captures
+const BODY_RADIUS := 0.29999998           # owner +0x21c in the captures
 const STAGE_TABLE_AT := 0x01c00000        # where the stage's collision table is mapped (free EE memory)
 
 var task_2nd: HitReact

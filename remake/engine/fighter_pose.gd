@@ -423,7 +423,7 @@ const KEEP_WEIGHT := 0.999999             # the layer's slot weight above which 
 const GRIP_TILT := {9: Quaternion(0.0, 0.0, 0.2079116851091385, 0.978147566318512),     # te_r: +24 degrees about z
 		0xd: Quaternion(0.0, 0.0, -0.2079116851091385, 0.978147566318512)}            # te_l: -24 (0x3e54e6cd, 0x3f7a67e1)
 const HANDS := [9, 0xd]                   # te_r / te_l: a chain between them takes SHOULDERS
-const SHOULDERS := {7: Vector3(0.14, 0.0, 0.0), 0xb: Vector3(0.14, 0.0, 0.0)}   # kata_r / kata_l of the table B03 0x4c2b00
+const SHOULDERS := {7: Vector3(0.13999999, 0.0, 0.0), 0xb: Vector3(0.13999999, 0.0, 0.0)}  # kata_r / kata_l of the table B03 0x4c2b00
 const IK_SHOULDERS := {7: [6, 0], 0xb: [10, 1]}   # kata_r / kata_l -> [their sakotsu's slot, the IK target (HandIK.target k)]
 const F_IK := 0x1d60                      # fighter +0x1d60 = pose object +0xbe0: the IK flag (MotionVM.pose_step)
 var ik_walk := false                      # this frame's IK flag (+0x1d60 == 1), set by the host with `parent_table`

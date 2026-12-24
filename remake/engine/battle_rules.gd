@@ -57,7 +57,7 @@ const FLASH_RULES := [0x15, TIMED]        # FUN_001d5550: every fourth frame FUN
 const PUFF_SETS_A := [2, 3, 4, 5, 6, 7, 10, 11, 14, 15, 19]   # 0x4c4a08: the bone sets of the puffs (rand % 11)
 const PUFF_SETS_B := [2, 3, 4, 5, 6, 7, 10, 11]               # 0x4c4a20 (rand & 7)
 const PUFF_COLOURS_B := [96, 32, 64]                          # 0x4c4a30 (rand % 3)
-const PUFF_SCALE := 0.1                   # FUN_002139e8's arguments: scale, time, kind, colour (the sprite system)
+const PUFF_SCALE := 0.099999994           # FUN_002139e8's arguments: scale, time, kind, colour (the sprite system)
 const PUFF_TIME := 7
 
 

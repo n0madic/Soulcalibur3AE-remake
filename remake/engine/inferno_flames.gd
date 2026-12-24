@@ -17,7 +17,7 @@ const FLAME_SHEET := 0
 const GLOW_SHEET := 1
 const CELLS := Vector2i(8, 8)              # the UV table 0x43a520
 const FLAME_COLOUR := Color(1.0, 0.47, 0.29999998, 1.6995)
-const SPARK_COLOUR := Color(1.0, 0.67, 0.5, 1.133)
+const SPARK_COLOUR := Color(1.0, 0.66999996, 0.5, 1.1329999)
 const GLOW_COLOUR := Color(0.54999995, 0.27499998, 0.125, 0.84974992)
 
 const SLOT_FIRST := 2

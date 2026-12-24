@@ -182,7 +182,13 @@ func _codes() -> void:
 	st.reset()
 	check(st.font == SysFont.SMALL and st.pen == Vector2(SysFont.PEN_X, 0) and st.priority == SysFont.PRIORITY, "the reset")
 	check(SysFont.rgbaq(Color(1.5, 2.5, 0.5, 0.25), 0) == Color(1.5, 255.0 / 128.0, 0.5, 1.0), "RGBAQ clamps, alpha 1 under blend 0")
-	check(SysFont._number("3/1", 0) == [3.0, 2] and SysFont._number("-2.5x", 0) == [-2.5, 4], "literal numbers")
+	check(SysFont._number("3/1", 0) == [3.0, 2], "a literal number, its slash eaten")
+	# FUN_0011ca28's tenth is 0x3dcccccc and its steps are the EE's: "0.5" is 0x3effffff
+	var half: Array = SysFont._number("0.5/", 0)
+	check(half[0] == VuTrig.word(0x3effffff) and half[1] == 4 and SysFont._number("-0.5", 0)[0] == half[0], "\"0.5\" is %.9f, below 0 too" % half[0])
+	var neg: Array = SysFont._number("-2.5x", 0)
+	check(neg[0] == VuTrig.word(0xc01fffff) and neg[1] == 4, "\"-2.5\" goes away from 0: %.9f" % neg[0])
+	check(SysFont._number("0.12345678912/", 0)[1] == 14, "the decimals past the seventh are skipped")
 
 
 ## The round call in mode 1 round 1: the system sound 0 now, the number 0x24 frames on, 0xe 80 frames on; the task asleep 9

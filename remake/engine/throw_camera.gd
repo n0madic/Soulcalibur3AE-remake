@@ -1830,7 +1830,7 @@ func _write_keys(o: int, cam: int, eye: Vector3, target: Vector3) -> void:
 ## FUN_0022aa18: its initial state (target height 1.5, distance 10, rates 1, fov 54.77 degrees (+0x210 = 0x425b1893)).
 static func motion_init(mem: EeMem, cam: int) -> void:
 	for kv in [[0x1a8, 0.5], [0x1ac, 250.0], [0x54, 1.5], [0x60, 10.0], [0x74, 1.0], [0x78, 1.0], [0x7c, 1.0], [4, 617.67999],
-			[0x8, 1.0], [0x14, 1.0], [0x18, 5.0], [0x210, 54.7739983], [0x68, 0.3], [0x178, -0.25], [0x17c, 0.24999]]:
+			[0x8, 1.0], [0x14, 1.0], [0x18, 5.0], [0x210, 54.7739983], [0x68, 0.29999998], [0x178, -0.249999017], [0x17c, 0.249989986]]:
 		mem.wf(cam + kv[0], kv[1])                    # FUN_00131f88's base values with FUN_0022aa18's
 	for o in [0x148, 0x208, 0x1d0, 0x1c8, 0x1cc]:
 		mem.w32(cam + o, 0)

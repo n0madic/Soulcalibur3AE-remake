@@ -230,8 +230,8 @@ func _star(args: PackedInt32Array, who: Source) -> void:
 		return
 	var colour := Color(0, 0, 1)
 	if args.size() > 4 and args[4] != COLOUR_KEEP:
-		colour = colour_of(args[4], Vector4(0.0, 0.8, 1.0, 1.0), who.fx.fighter_id)
-	add(FxStar.new(who.seen(slots[0]).origin, args[2] if args.size() > 2 else 1, _half(args, 3, 0.3), colour))
+		colour = colour_of(args[4], Vector4(0.0, 0.79999995, 1.0, 1.0), who.fx.fighter_id)
+	add(FxStar.new(who.seen(slots[0]).origin, args[2] if args.size() > 2 else 1, _half(args, 3, 0.29999998), colour))
 
 
 func _beam(args: PackedInt32Array, who: Source) -> void:
@@ -306,7 +306,7 @@ func _dome(args: PackedInt32Array, who: Source) -> void:
 		return
 	var tone := FxDome.TONE
 	if args.size() > 5 and args[5] != COLOUR_KEEP:
-		tone = colour_of(args[5], Vector4(0.0, 0.8, 0.8, 1.0), who.fx.fighter_id)
+		tone = colour_of(args[5], Vector4(0.0, 0.79999995, 0.79999995, 1.0), who.fx.fighter_id)
 	for slot: int in who.slots(args[1]):
 		FxDome.create(self, who.world.bind(slot), _half(args, 2, 20.0), _half(args, 3, 2.0), _half(args, 4, 1.0), tone, _blend(args, 6))
 
@@ -316,7 +316,7 @@ func _mist(args: PackedInt32Array, who: Source) -> void:
 		return
 	var tone := Color(0, 1, 0)
 	if args[4] != COLOUR_KEEP:
-		tone = colour_of(args[4], Vector4(0.0, 0.8, 0.8, 1.0), who.fx.fighter_id)
+		tone = colour_of(args[4], Vector4(0.0, 0.79999995, 0.79999995, 1.0), who.fx.fighter_id)
 	var frames := EeMem.half(args[2])
 	# the case reads both angles as whole degrees, though the scripts pass half floats (22944 for 180): 264 degrees
 	var turn := StageAnim.rot_y(args[7] * DEGREE if args.size() > 7 else 0.0) \

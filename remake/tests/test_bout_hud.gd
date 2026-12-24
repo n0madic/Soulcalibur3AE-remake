@@ -104,7 +104,7 @@ func _timer() -> void:
 	check(t.text == "120" and is_equal_approx(t.scale.x, 0.4), "above 99 the narrow scale")
 	check(BoutHud.timer_text(1500.0, 0.0).text == "999", "at most 999")
 	t = BoutHud.timer_text(-1.0, 0.0)
-	check(t.text == BoutHud.TIMER_INF and t.scale == Vector2(0.8, 0.55), "a negative clock: the infinity glyphs")
+	check(t.text == BoutHud.TIMER_INF and t.scale == BoutHud.TIMER_INF_SCALE, "a negative clock: the infinity glyphs")
 	check(BoutHud.timer_text(5.0, 0.0).palette == 2, "under 10 s, the sine's non-negative half: red")
 	check(BoutHud.timer_text(5.0, 0.75).palette == 0xe, "under 10 s, the negative half: white")
 	check(BoutHud.timer_text(10.0, 0.0).palette == 0xe, "at 10 s: white")

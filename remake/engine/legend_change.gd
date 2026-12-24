@@ -45,7 +45,7 @@ const MUSIC_UP := 0x101                    # .. and of a power-up
 ## header the question, its items the power-up, the pad's icons (code 2: the cursor stands there at the start, no answer) and
 ## the power-down or nothing; `%s` the record's name (FUN_0036f7a8 with the record's +0x1a).
 const MAIN_AT := Vector2(320, 256)
-const MAIN_COLOUR := Color(0.03125, 0, 0, 0.6725)
+const MAIN_COLOUR := Color(0.03125, 0, 0, 0.67249995)
 const QUESTION := [0x6000094, "You have defeated the Legend Character!\n\nAdjust Legend Character\n%s's power level?"]
 const QUESTION_LAST := [0x6000097, "You cannot become a Legend Character as\nyou have not surpassed Legend Character\n%s's level."]
 const QUESTION_POWER_UP := [0x6000221, "You failed to defeat the Legend Character!\n\nPower-up the Legend Character,\n%s? "]

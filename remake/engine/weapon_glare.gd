@@ -54,7 +54,7 @@ const MIDDLE := 0.19999999                 # FUN_00297ca0: the slowing starts 0.
 const ENDS := 0.049999997                  # the target stays 5 % off either end
 const SET_MIDDLE := 0.39999998             # FUN_00298738
 const SET_FULL := 0.7                      # FUN_00298660
-const SET_FALL := 0.3
+const SET_FALL := 0.3                      # 0x3e99999a: 1 - 0.7 as the compiler folded it
 const SET_EDGE := 0.0001                   # FUN_00298260
 const BRIGHT_BASE := 0.59999996            # FUN_002962c0: +0xf4 = 0.6 + 0.4 f
 const BRIGHT_SPAN := 0.40000004

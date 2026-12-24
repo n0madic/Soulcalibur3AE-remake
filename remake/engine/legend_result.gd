@@ -166,7 +166,7 @@ const HELP_TOPS := {1: [408.0, 413.0], 2: [388.0, 392.0]}   # the lines -> the s
 const HELP_TOP := [368.0, 371.0]
 const HELP_BOTTOM := 440.0
 const HELP_MID := 220.0                    # the strip's middle: top / 2 + 220
-const HELP_ALPHAS := [1.0, 1.0, 0.85, 0.85, 0.85, 0.85, 1.0, 1.0]
+const HELP_ALPHAS := [1.0, 1.0, 0.84999996, 0.84999996, 0.84999996, 0.84999996, 1.0, 1.0]
 
 var run: LegendRun
 var flow: GameFlow:                        # the arcade's flow, held weakly

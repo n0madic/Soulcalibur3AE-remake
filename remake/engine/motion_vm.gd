@@ -1743,8 +1743,8 @@ func advance(f: int, cix: int) -> bool:
 ## FUN_001e6d10: the fighter's speed scale +0x3a38: 1 outside battle phase 2; in it the slow-down +0x3a34 ramps by the
 ## stance class's rate (value 10, table SLOW at 0x426bb8 through DAT_0041a664) while neither hit (flag 0xe) nor thrown, and
 ## +0x3a38 = (1 - +0x3a34 x the class's depth) x +0x3aa8 while value 0 is 5 and value 1 is 1.
-const SLOW := [[-0.04, 0.0], [-0.03, 0.025], [0.004, 0.1], [0.004, 0.1], [0.014, 0.1], [0.014, 0.1], [0.017, 0.175],
-		[0.017, 0.175], [0.02, 0.25]]
+const SLOW := [[-0.04, 0.0], [-0.03, 0.024999999], [0.0039999993, 0.099999994], [0.0039999993, 0.099999994],
+		[0.013999999, 0.099999994], [0.013999999, 0.099999994], [0.016999997, 0.175], [0.016999997, 0.175], [0.02, 0.25]]
 
 
 func speed_scale(f: int) -> void:

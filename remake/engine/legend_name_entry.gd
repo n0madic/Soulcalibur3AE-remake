@@ -67,7 +67,8 @@ const PRESS := 20.0                        # a key's +0x150 on a press (its char
 const SLOT_ORIGIN := Vector2(100, 120)     # FUN_002b4f70: x + 40 a slot, depth 0.997
 const SLOT_STEP := 40.0
 const SLOT_RISE := 24.0                    # FUN_002b54b8: a new character rises 24 px as it fades in
-const SLOT_FORMAT := "#c#z#A#b#Z%c"        # 0x4d7228 with 14, 0.875, 1.0, the alpha, 1, 0.998
+const SLOT_FORMAT := "#c#z#A#b#Z%c"        # 0x4d7228 with 14, 0.875, 1.0, the alpha, 1, SLOT_DEPTH
+const SLOT_DEPTH := 0.997999907            # the doubles 0x4d7238 / 0x4d7240, of the float 0x3f7f7cec
 const SLOT_PALETTE := 14
 const SLOT_SCALE := Vector2(0.875, 1.0)
 const SLOT_BOX := Rect2(-20, -24, 40, 48)  # FUN_002b5248: the current slot's box, alpha 0.125 - sin(t / 30 turn) x 0.125
@@ -583,7 +584,7 @@ func _slots_draws(sf: SysFont, st: SysFont.State, out: Array) -> void:
 	var at := _slot_at(cur)
 	if not keys.is_empty():
 		_box(out, Rect2(at + SLOT_BOX.position, SLOT_BOX.size), (int(a * 255.0) << 24) | 0x808080)
-		_text(out, sf.centred(st, at, SLOT_FORMAT, [SLOT_PALETTE, SLOT_SCALE.x, SLOT_SCALE.y, a, 1, 0.998,
+		_text(out, sf.centred(st, at, SLOT_FORMAT, [SLOT_PALETTE, SLOT_SCALE.x, SLOT_SCALE.y, a, 1, SLOT_DEPTH,
 			keys[cursor].ch]))
 	for i in LENGTH:
 		var u := _slot_at(i)
@@ -591,7 +592,7 @@ func _slots_draws(sf: SysFont, st: SysFont.State, out: Array) -> void:
 	for i in LENGTH:
 		var t := slot_pulse[i] / PULSE
 		_text(out, sf.centred(st, _slot_at(i) - Vector2(0, t * SLOT_RISE), SLOT_FORMAT, [SLOT_PALETTE, SLOT_SCALE.x,
-			SLOT_SCALE.y, 1.0 - t, 1, 0.998, slots[i]]))
+			SLOT_SCALE.y, 1.0 - t, 1, SLOT_DEPTH, slots[i]]))
 
 
 ## KeMa (FUN_002b69e8: the cursor over the current key, its COMBO DAMAGE) and the keys (their two sprites, FUN_002b7190 / 73c8 /
@@ -624,12 +625,12 @@ func _keys_draws(sf: SysFont, st: SysFont.State, out: Array) -> void:
 			NORMAL:
 				_text(out, sf.centred(st, key.pos, KEY_FORMAT, [1, 0, KEY_SCALE, KEY_SCALE, 1, 1.0 - t, 1.75, key.ch]))
 			SPACE, BACK:
-				_text(out, sf.apply(st, WIDE_FORMAT[0], [0.999, 1.0 - t, 1]))
+				_text(out, sf.apply(st, WIDE_FORMAT[0], [0.99899995, 1.0 - t, 1]))
 				var sx := LABEL_SCALE if key.kind == SPACE else 0.3125
 				_text(out, sf.apply(st, WIDE_FORMAT[1], [1, 0, sx, LABEL_SCALE, 1]))
 				_text(out, sf.centred(st, key.pos, _t(SPACE_TEXT if key.kind == SPACE else BACK_TEXT)))
 			END:
-				_text(out, sf.apply(st, "#p#c#Z#z#A#b", [1, 0, 0.999, LABEL_SCALE, LABEL_SCALE, 1.0 - t, 1]))
+				_text(out, sf.apply(st, "#p#c#Z#z#A#b", [1, 0, 0.99899995, LABEL_SCALE, LABEL_SCALE, 1.0 - t, 1]))
 				_text(out, sf.centred(st, key.pos + Vector2(0, -16), _t(END_TEXT)))
 				var button := _t(END_BUTTON)
 				var w := sf.advance(st, button).x

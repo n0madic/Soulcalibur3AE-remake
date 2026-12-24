@@ -79,10 +79,10 @@ func _unit_tests() -> void:
 	# FUN_001ed010 set-up: strength 6, period 5 s
 	var r := GameRng.seeded(0)
 	var e := StageWind.make_para(6.0, 0.1, -0.2, 5.0, false, r)
-	check(e.el0 == 0.1 and e.az0 == -0.2 and e.strength == 6.0 and e.calm == 0.666, "para base")
+	check(e.el0 == 0.1 and e.az0 == -0.2 and e.strength == 6.0 and e.calm == 0.66599995, "para base (+0xfc 0x3f2a7ef9)")
 	var want_f := [1.0 / 60, 5.0 / 60, 1.0 / 30, 5.0 / 30, 1.0 / 300, 5.0 / 300]
 	var want_j := [0.67, 0.67 * 1.4142135, 0.55, 0.55 * 1.4142153, 0.71, 1.0]
-	var want_a := [0.13, 0.13, 0.13, 0.13, 0.79, 0.79]
+	var want_a := [0.13, 0.13, 0.13, 0.13, 0.78999996, 0.78999996]   # the strength's 0x3f4a3d70
 	for k in 6:
 		check(absf(e.freq[k] - want_f[k]) < 1e-9 and absf(e.jitter[k] - want_j[k]) < 1e-6 and absf(e.amp[k] - want_a[k]) < 1e-9,
 			"para oscillator %d: %f %f %f" % [k, e.freq[k], e.jitter[k], e.amp[k]])
@@ -96,7 +96,7 @@ func _unit_tests() -> void:
 	check(StageWind.new({}, 0, true, 10).para.strength == 9.5, "the special override's 20 compressed too")
 	check(StageWind.new({"dir": [0, 0, 1], "strength": 8.0}).para.strength == 8.0, "without a mode: the record's strength")
 	var g := StageWind.make_ring(4.0, -0.2, 0.0, r)
-	check(g.calm == 0.777 and absf(g.amp[0] - 0.17) < 1e-9 and absf(g.amp[2] - 0.35) < 1e-9 and g.jitter[4] == 0.77, "ring set-up")
+	check(g.calm == 0.77699995 and absf(g.amp[0] - 0.17) < 1e-9 and absf(g.amp[2] - 0.35) < 1e-9 and g.jitter[4] == 0.77, "ring set-up")
 	check(absf(g.freq[4] - 1.0 / 22.589998) < 1e-9, "ring period")
 
 	# update: oscillators frozen (frequency 0); strength phase 0.75 = sin -1 -> negative -> calm (probability 1)
@@ -204,7 +204,7 @@ func _transient_tests() -> void:
 	check(absf(g.amp[0] - 0.042) < 1e-7 and absf(g.amp[2] - 0.026) < 1e-7 and absf(g.amp[3] - 0.29) < 1e-9, "gust amplitudes")
 	check(absf(g.freq[2] - 1.0 / 30) < 1e-6 and absf(g.freq[4] - 5.0 / 22.589998) < 1e-7, "gust frequencies")
 	check(absf(g.jitter[0] - 0.67) < 1e-6 and absf(g.jitter[2] - 0.55) < 1e-6 and absf(g.jitter[4] - 1.0) < 1e-9, "gust jitter")
-	check(g.fc == 1.5 and g.f0 == 0.05 and g.f4 == 0.4 and g.reach == 1.0 and g.left == 10.0, "horizontal preset")
+	check(g.fc == 1.5 and g.f0 == 0.049999997 and g.f4 == 0.39999998 and g.reach == 1.0 and g.left == 10.0, "horizontal preset")
 	check(near(g.vel, Vector3(0, 0, 6.0 * StageWind.GUST_SPEED), 1e-6), "gust velocity %s" % g.vel)
 	check(w.gust_force(g, g.pos) == Vector3.ZERO, "no force before the first update")
 	StageWind.update_gust(g, w.rng)
@@ -222,7 +222,7 @@ func _transient_tests() -> void:
 	for i in 20:
 		w.step()
 	check(w.gusts.is_empty(), "gust dies after its life")
-	check(w.add_gust(6.0, 0.0, 0.0, 10.0, 0.4, 0.0, Vector3.ZERO, true).fc == 1.7, "vertical preset")
+	check(w.add_gust(6.0, 0.0, 0.0, 10.0, 0.4, 0.0, Vector3.ZERO, true).fc == 1.6999999, "vertical preset (+0xfc 0x3fd99999)")
 
 	# WindLBom: defaults 8 / 30 / 10, muted when another young blast is near, radius grows by speed / 60 then x 0.94
 	w = StageWind.new({})
@@ -255,7 +255,7 @@ func _transient_tests() -> void:
 	w = StageWind.new({})
 	g = w.attack_gust([20, 50, 10], 4, 0.25, Vector3(0, 1, 0), true)
 	check(absf(g.strength - 150.0 * 0.06666666) < 1e-5 and absf(g.life - g.strength * 6.0) < 1e-4, "attack strength / life")
-	check(absf(g.el0 - 0.0555555522441864) < 1e-9 and absf(g.az0 - 0.25) < 1e-9 and g.fc == 1.7, "attack direction")
+	check(absf(g.el0 - 0.0555555522441864) < 1e-9 and absf(g.az0 - 0.25) < 1e-9 and g.fc == 1.6999999, "attack direction")
 	# regression: the move azimuth was taken from the base azimuth; the captured gusts move along the facing only
 	g = w.attack_gust([20, 50, 10], 1, 0.25, Vector3.ZERO, false)
 	check(absf(g.az0 - (0.25 - 0.1111111044883728)) < 1e-9 and near(g.vel.normalized(), Vector3(1, 0, 0), 1e-6), "attack gust moves along the facing")
@@ -276,7 +276,7 @@ func _transient_tests() -> void:
 	g = w.attack_gust_record(rec, 0.0, {0x17: Vector3(1, 2, 3)})
 	check(g != null and absf(g.strength - 200.0 * 0.06666666) < 1e-4 and g.pos == Vector3(1, 2, 3) and g.fc == 1.5, "record gust")
 	check(w.attack_gust_record(rec, 0.0, {9: Vector3.ZERO}) == null, "no origin for the slot: no gust")
-	check(w.attack_gust_record(rec.merged({"level": 0x10}, true), 0.0, {0x17: Vector3.ZERO}).fc == 1.7, "class 2: vertical preset")
+	check(w.attack_gust_record(rec.merged({"level": 0x10}, true), 0.0, {0x17: Vector3.ZERO}).fc == 1.6999999, "class 2: vertical preset")
 	# the root adds the gusts at the sample point
 	w = StageWind.new({})
 	g = w.add_gust(6.0, 0.0, 0.0, 30.0, 0.0, 0.0, Vector3.ZERO, false)

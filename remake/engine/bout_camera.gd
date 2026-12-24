@@ -125,7 +125,7 @@ func reset() -> void:
 	w(0x1f8, 0.02)
 	w(0x1f0, 0.02)
 	w(0x1f4, 0.02)
-	w(0x280, 0.8)
+	w(0x280, 0.79999995)
 	m.w32(cam + 0x278, 0)               # FUN_00228fa0(-1): no side, +0x27c the previous
 	w(0x284, 0.79999995)                # FUN_00228fd8
 	w(0x2e4, 1.0)

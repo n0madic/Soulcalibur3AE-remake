@@ -60,10 +60,10 @@ const DIR_MIN := 9.9999994e-08
 ## The light colours (HSV with the hue in sixths, saturation, value, alpha; FUN_00213bd0 and the functions' first calls).
 const LIGHT_WEAK := Vector4(0.65, 1.0, 1.0, 1.0)            # 0x5284a0
 const LIGHT_STRONG := Vector4(0.015, 1.0, 1.0, 1.0)         # 0x5284b0
-const LIGHT_MILD := Vector4(4.3, 1.0, 1.0, 1.0)             # 0x5284c0
+const LIGHT_MILD := Vector4(4.2999997, 1.0, 1.0, 1.0)       # 0x5284c0
 const LIGHT_2 := Vector4(3.8, 0.75, 0.765, 1.0)             # 0x528460
 const LIGHT_4 := Vector4(0.0, 0.0, 1.0, 1.0)                # 0x528470
-const LIGHT_3 := Vector4(4.8, 0.75, 0.765, 1.0)             # 0x528480
+const LIGHT_3 := Vector4(4.7999997, 0.75, 0.765, 1.0)       # 0x528480
 const LIGHT_5 := Vector4(3.0, 1.0, 1.0, 1.0)                # 0x528490
 const LIGHT_6_9 := Vector4(2.5, 1.0, 1.0, 1.0)              # 0x5284d0
 const LIGHT_6_10 := Vector4(3.0, 1.0, 1.0, 1.0)             # 0x5284e0

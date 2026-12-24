@@ -105,7 +105,7 @@ const END_TIMED := 4
 const SLEEP := 5
 
 const UV_GRID := 4                         # FUN_001f2650's grid table 0x43a120: 4 x 4 cells
-const SPRITE_Y_ASPECT := 1.1               # DAT_00391fa0 (1, 1.1, 1, 0.909): the sprite's half height x 1.1
+const SPRITE_Y_ASPECT := 1.0999999         # DAT_00391fa0 (1, 1.1, 1, 0.909): the sprite's half height x 1.1
 const SPRITE_ENTRY := 0x1ffe               # the sprites' ordering-table entry (FUN_00110c58 on a depth of 1 or more)
 const ALPHA_MIN := 1.0 / 128.0
 
@@ -565,7 +565,7 @@ class TextTask:
 				bt.spawn(StreakSprite.new(), 1)
 				var g := Glow.new()
 				bt.spawn(g)
-				g.setup(bt, 0.0003, self)
+				g.setup(bt, 0.00029999999, self)
 				p8c = 1
 		elif owner.v > 0:
 			p88 = c01(p88 + bt.dt * 0.055555552)
@@ -649,13 +649,13 @@ class SweepSprite:
 	func init(bt: BattleText) -> void:
 		var p := parent as TextVars
 		if kind == F30:
-			p120 = -95.55
+			p120 = -95.549995
 			p124 = 735.55
-			make(p120, p.y, 63.7, 63.7, 2, 3, true, Color(1.5, 0.38, 0.25, 0.7))
+			make(p120, p.y, 63.699997, 63.699997, 2, 3, true, Color(1.5, 0.38, 0.25, 0.7))
 		else:
 			p120 = -110.25
 			p124 = 750.25
-			make(p120, p.y, 73.5, 73.5, 2, 6, false, Color(1.0, 0.75, 0.8, 0.777))
+			make(p120, p.y, 73.5, 73.5, 2, 6, false, Color(1.0, 0.75, 0.79999995, 0.77699995))
 		e0().turn = bt.rand_float.call()
 		e0().pos.x = p120
 
@@ -665,7 +665,7 @@ class SweepSprite:
 		e1.colour.a *= 0.5
 		if kind == F00:
 			e1.scale *= 1.125
-		var x := lerpf(p120, p124, clampf(p.p84 / 0.35, 0.0, 1.1))
+		var x := lerpf(p120, p124, clampf(p.p84 / 0.35, 0.0, 1.0999999))
 		e0().pos.x = x
 		if kind == F30:
 			p.x7c = x
@@ -683,7 +683,7 @@ class StreakSprite:
 		var p := parent as TextVars
 		p128 = p.p84
 		p12c = 1.0 / (1.0 - p.p84)
-		make(p.x7c, p.y, 640.0, 183.75, 2, 3, true, Color(0.8, 0.08, 0.135, 1.0))
+		make(p.x7c, p.y, 640.0, 183.75, 2, 3, true, Color(0.79999995, 0.08, 0.13499999, 1.0))
 		e0().scale.y = 0.0
 		e0().turn = 0.0
 
@@ -692,15 +692,15 @@ class StreakSprite:
 		e1.scale *= 1.125
 		e1.colour.a *= 0.75
 		var e := e0()
-		e.pos.x = tx * 0.02 + e.pos.x * 0.98
+		e.pos.x = tx * 0.02 + e.pos.x * 0.97999996
 		n28 += 1
 		if n28 == 1:
 			e1.colour.a *= 0.25
 			e1.scale.y = 0.125
 			return
-		e.scale.y += bt.dt * (0.5 if e.scale.y < 1.0 else 0.05)
-		e.colour.a *= 0.85
-		p130 = clampf(p130 + bt.dt * 0.33, 0.0, 15.0)
+		e.scale.y += bt.dt * (0.5 if e.scale.y < 1.0 else 0.049999997)
+		e.colour.a *= 0.84999996
+		p130 = clampf(p130 + bt.dt * 0.32999998, 0.0, 15.0)
 		e.cell = int(p130)
 		if e.colour.a < ALPHA_MIN:
 			end = END_NOW
@@ -712,11 +712,11 @@ class FlareSprite:
 
 	func init(bt: BattleText) -> void:
 		var p := parent as TextVars
-		p130 = 0.333
+		p130 = 0.33299997
 		p124 = CENTRE_X
 		p128 = CENTRE_X
 		var half := (index - 3) * 64.0 + 64.0
-		make(CENTRE_X, p.y, half, half, 1, 6, false, Color(1.0, 0.65, 0.15, 0.333))
+		make(CENTRE_X, p.y, half, half, 1, 6, false, Color(1.0, 0.65, 0.14999999, 0.33299997))
 		e0().turn = bt.rand_float.call()
 		e0().scale = Vector2.ZERO
 		p12c = -0.00125 - clampf(index - 3, 0.0, 9.0) * 0.0016666666
@@ -777,7 +777,7 @@ class BarSprite:
 			p12c = 1.0 / (1.0 - p.p84)
 			make(p.x7c, p.y, 512.0, 147.0, 1, 3, true, Color(1.0, 0.25, 0.125, 1.0))
 		else:
-			make(p.x7c, p.y, 260.0, 245.0, 1, 7, false, Color(1.0, 0.25, 0.125, 0.3))
+			make(p.x7c, p.y, 260.0, 245.0, 1, 7, false, Color(1.0, 0.25, 0.125, 0.29999998))
 		var e := e0()
 		e.turn = 0.0
 		e.scale.y = 0.0
@@ -793,7 +793,7 @@ class BarSprite:
 			e.colour.a = v
 			e.scale = Vector2(v, v)
 		else:
-			p134 = c01(p134 + bt.dt * (1.0 / 70.0 if kind == DB0 else 0.00625))
+			p134 = c01(p134 + bt.dt * (1.0 / 70.0 if kind == DB0 else 0.0062499996))
 			var v := (sn(p134 - 0.25) + 1.0) * 0.5
 			e.scale.y = v
 			e.colour.a = sqrt(v)
@@ -851,14 +851,14 @@ class Glow:
 		if f5 > 0.25:
 			rgb = sn(c01((f5 - 0.25) * 1.111111) * 0.25 + 0.5) + 2.0
 		scale = clampf(scale + grow, 0.0, max_scale)
-		var q := (sn(c01(0.8 * f5) * 0.5 - 0.25) + 1.0) * 0.5
+		var q := (sn(c01(0.79999995 * f5) * 0.5 - 0.25) + 1.0) * 0.5
 		var s := sqrt(q) if q > 0.0 else 0.0
 		var f15 := sn(f14) if f14 < 0.25 else 1.0
 		shadow_a = (sn(f14 * 0.5 - 0.25) + 1.0) * 0.5
 		shadow = Vector2(cs(s * 0.27777776) * 16.0 * f15, sn(s * 0.27777776) * 4.0 * f15)
 		if f5 < 1.0:
 			var e := alpha * (sn(f5 * 0.47 + 0.25) + 1.0) * 0.375
-			bt.spawn(Echo.new(text, Vector2(x, host.y), scale, 0.007, 0.02, vx, e, 0))
+			bt.spawn(Echo.new(text, Vector2(x, host.y), scale, 0.0069999998, 0.02, vx, e, 0))
 			vx += bt.dt * 0.5
 		elif host.p88 > 0.0:
 			if not out:
@@ -871,7 +871,7 @@ class Glow:
 			shadow_a *= pow(f5, 1.5) if f5 > 0.0 else 0.0
 			var d := bt.dt * 6.0
 			var k := 0
-			for p in [[0.2, 0.5], [0.21, 0.7], [0.22, 0.9], [0.23, 1.1]]:
+			for p in [[0.19999999, 0.5], [0.21, 0.7], [0.22, 0.9], [0.22999999, 1.0999999]]:
 				for sgn in [1.0, -1.0]:
 					bt.spawn(Echo.new(text, Vector2(x, host.y), scale, 0.0, p[0], sgn * (vx + d * k), f5 * p[1], 1))
 				k += 1
@@ -916,11 +916,11 @@ class FightGlow:
 
 	func step(bt: BattleText) -> void:
 		sx = clampf(sx + grow, 0.0, cap)
-		sy = 0.33 * sx + 0.67 * sy
+		sy = 0.32999998 * sx + 0.67 * sy
 		var a := 1.0
 		var c := 1.0
 		if phase < 0.25:
-			phase += bt.dt * 0.05
+			phase += bt.dt * 0.049999997
 			c = sn(phase) + 1.0
 			a = c * 0.5
 		elif phase < 0.75:
@@ -947,11 +947,11 @@ class FightGlow:
 			sy = 0.75 * sx + 0.25 * sy
 			grow *= 1.25 * bt.dt
 			if host.p88 < 0.25:
-				var e1 := Echo.new(text, Vector2(x, host.y), sx, 0.07, 0.055, 0.0, alpha * 0.333, 1)
+				var e1 := Echo.new(text, Vector2(x, host.y), sx, 0.06999999, 0.055, 0.0, alpha * 0.33299997, 1)
 				e1.late = true
 				e1.code = code
 				bt.spawn(e1)
-				var e2 := Echo.new(text, Vector2(x, host.y), sx, 0.05, -0.03, 0.0, alpha * 0.333, 0)
+				var e2 := Echo.new(text, Vector2(x, host.y), sx, 0.049999997, -0.03, 0.0, alpha * 0.33299997, 0)
 				e2.late = true
 				e2.code = code
 				bt.spawn(e2)
@@ -1003,7 +1003,7 @@ class Echo:
 			colour.g *= 0.84999996
 			colour.b *= 0.79999995
 		elif late:
-			colour.g *= 0.92
+			colour.g *= 0.91999996
 			colour.r *= 0.83
 		else:
 			colour.g *= 0.9
@@ -1087,7 +1087,7 @@ class Banner:
 		prev_ec = ec
 		ec = c01(ec + bt.dt / 12.0)
 		if ec >= 1.0:
-			f0 = c01(f0 + bt.dt * 0.05)
+			f0 = c01(f0 + bt.dt * 0.049999997)
 			f4 = clampf(f4 + bt.dt * 0.07142857, 0.0, 2.0)
 		if f0 > 0.0:
 			if owner.v < 1:
@@ -1097,7 +1097,7 @@ class Banner:
 					end = END_NOW
 				fc = c01(fc + bt.dt / 12.0)
 				colour.r *= 0.83
-				colour.g *= 0.92
+				colour.g *= 0.91999996
 
 	func draw(bt: BattleText) -> void:
 		bt.text_reset()
@@ -1109,9 +1109,9 @@ class Banner:
 			bt.text_centred(at, text)
 			var w1 := (sn(prev[0] / 4.0 + 0.75) + 1.0)
 			bt.text_apply("$b2#A$l#z", [prev_ec * (1.0 - prev[0]) * 0.5, ((1.0 - prev_ec) * (e8 + 4.0) + 1.0 + w1 * 0.35) * fit,
-				(1.0 - prev_ec) * 4.0 + 1.0 + w1 * 0.3])
+				(1.0 - prev_ec) * 4.0 + 1.0 + w1 * 0.29999998])
 			bt.text_centred(at, text)
-		var g := ((sn(fc / 4.0 + 0.75) + 1.0) * 0.6 + f8) * 4.0
+		var g := ((sn(fc / 4.0 + 0.75) + 1.0) * 0.59999996 + f8) * 4.0
 		var s := g + 1.0
 		var pos := at + g * dir
 		if f0 > 0.0 and owner.v < 1:
@@ -1131,7 +1131,7 @@ class Banner:
 			colour.a = sn(fc / 4.0 + 0.5) + 1.0
 			bt.text_apply("$b2%C$l#z", [colour, s * fit, s])
 			bt.text_centred(pos, text)
-			var s2: float = ((sn(prev[3] / 4.0 + 0.75) + 1.0) * 0.6 + prev[2]) * 4.0 + 1.0
+			var s2: float = ((sn(prev[3] / 4.0 + 0.75) + 1.0) * 0.59999996 + prev[2]) * 4.0 + 1.0
 			colour.a = (sn(prev[3] / 4.0 + 0.5) + 1.0) * 0.5
 			bt.text_apply("$b2%C$l#z", [colour, s2 * fit, s2])
 			bt.text_centred(at, text)
@@ -1266,12 +1266,12 @@ class WinnerTask:
 			var id := bt.m.s16(f + MotionVM.F_ID)
 			late = RESULT_LATE_LONG if long_wait(id) else RESULT_LATE
 			text = "%s %s" % [bt.font.profile_name(id, Roster.name_of(id)), bt.kern(bt.text_of(T_WINS))]
-			grow = 5.75e-05
+			grow = 0.000057499998
 		elif (md == RoundFlow.MODE_RESULT_SIDES and bt.m.u8(f + F_SIDE_HUMAN) == 0) or (md != RoundFlow.MODE_RESULT_SIDES and bt.vm.gs32(MotionVM.G_HUMAN) == f):
 			code = PALETTE_GOLD
 			snd = RoundFlow.RESULT_WIN_SOUND
 			text = bt.kern(bt.text_of(T_YOU_WIN))
-			grow = 0.00015
+			grow = 0.00014999999
 		else:
 			code = PALETTE_RED
 			snd = RoundFlow.RESULT_LOSE_SOUND
@@ -1582,17 +1582,17 @@ class ChallengerBanner:
 		seconds += SECOND
 		wave = fmod(wave + SECOND, 1.0)
 		var drift := sn(wave * 0.25 + 0.75) + 1.0
-		var ghost := Color(RED, GREENS[blink], BLUES[blink], last_t * 0.6 * drift)
+		var ghost := Color(RED, GREENS[blink], BLUES[blink], last_t * 0.59999996 * drift)
 		if side == 0:
 			drift = -drift
-		pulse = PULSES[blink] * 0.3 + pulse * PULSE_KEEP
+		pulse = PULSES[blink] * 0.29999998 + pulse * PULSE_KEEP
 		var sc := pulse
 		if seconds > PULSE_FROM and sc > 1.0:
 			var k := clampf(seconds - PULSE_FROM, 0.0, PULSE_OVER)
 			sc = (sc - 1.0) * (sn(k * 0.3333333134651184 + 0.25) + 1.0) * 0.5 + 1.0
 		var pal: int = PALETTES[blink]
 		bt.text_centred(Vector2(x, Y), TEXT, [sc, sc, 1, pal, slide, lit])
-		bt.text_centred(Vector2(trail * 0.75 + x * 0.25 + drift * GHOST, Y), TEXT, [sc, sc, 3, pal, last_t * 0.6, ghost])
+		bt.text_centred(Vector2(trail * 0.75 + x * 0.25 + drift * GHOST, Y), TEXT, [sc, sc, 3, pal, last_t * 0.59999996, ghost])
 		bt.text_apply("#Z#p", [0, 0])
 		var r := ribbon()
 		for k in range(0, TRIS.size(), 3):

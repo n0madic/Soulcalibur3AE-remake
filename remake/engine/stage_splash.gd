@@ -26,7 +26,7 @@ const DROP_G_SCALE := 0.0008333333      # 1 / 1200
 const DROP_TERMINAL := 8.5
 const DROP_END := 90.0                  # the group ends 90 frames after its start once no droplet is left
 const DROP_KEEP := 70.0                 # a landing droplet holds the group's timer at most at 70
-const SPLASH_RIPPLE := [0.035, 90.0, 0.5]   # FUN_002ee500: size spread / 2, speed 0.035, 90 frames, alpha 0.5
+const SPLASH_RIPPLE := [0.034999996, 90.0, 0.5]  # FUN_002ee500: size spread / 2, speed 0.035, 90 frames, alpha 0.5
 const DROP_RIPPLE_LIFE := 20.0          # a landing droplet: size 2w, speed w, 20 frames, alpha 1
 const SPRITE_CAP := 340                 # billboards: two splashes' droplets at once
 
@@ -70,8 +70,8 @@ func _wave(a: float, b: float, delay: float, at: Vector3) -> Dictionary:
 	for k in WAVE_VERTS:
 		w.p.append(Vector3.ZERO)
 		w.alpha.append(INNER_ALPHA if k % 2 == 0 else 1.0)
-	w.st = [Vector2(0.3, 1), Vector2(0, 0), Vector2(0.7, 1), Vector2(1, 0), Vector2(0.3, 1), Vector2(0, 0), Vector2(0.7, 1),
-			Vector2(1, 0), Vector2(0.3, 1), Vector2(0, 0)]
+	w.st = [Vector2(0.29999998, 1), Vector2(0, 0), Vector2(0.7, 1), Vector2(1, 0), Vector2(0.29999998, 1), Vector2(0, 0), Vector2(0.7, 1),
+			Vector2(1, 0), Vector2(0.29999998, 1), Vector2(0, 0)]
 	var r := a * 0.125
 	w.p[1].x += r
 	w.p[3].z += r

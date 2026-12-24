@@ -41,7 +41,7 @@ func _view(rec := {}) -> ModeSelectView:
 
 func _setup() -> void:
 	var v := _view()
-	check(v.levels == [0.0, 1.0, 0.0] and v.pulse == ModeSelectView.PULSE_START and v.falling and v.glow_colour == Color(1, 0.2, 0.2)
+	check(v.levels == [0.0, 1.0, 0.0] and v.pulse == ModeSelectView.PULSE_START and v.falling and v.glow_colour == ModeSelectView.GLOW_START
 			and v.glow_depth == 2.0 and is_equal_approx(v.glow_scale, 1.0), "the set-up: STANDARD lit, the pulse 0.7 falling, the glow red")
 	check(v.panel_win.state() == GameWindow.CLOSING and v.title_win.style == GameWindow.STYLE_TITLE
 			and v.desc_win.style == GameWindow.STYLE_FRAMED and v.title_win.anim == GameWindow.ANIM_HEIGHT
@@ -96,7 +96,7 @@ func _stage() -> void:
 func _moves() -> void:
 	var v := _view()
 	v.tick(0, 20, 20)
-	check(v.menu == 0 and v.glow_colour == Color(0.2, 1, 0.2) and v.glow_depth == 1.0 and is_equal_approx(v.glow_scale, 0.95)
+	check(v.menu == 0 and v.glow_colour == ModeSelectView.GLOW_COLOURS[0] and v.glow_depth == 1.0 and is_equal_approx(v.glow_scale, 0.95)
 			and v.panel_win.frame.state == 1 and v.desc_win.text == v.description(0),
 			"LEGEND: the glow green and nearer, its scale from the level before the ramp, the panel opens, the description")
 	check(is_equal_approx(v.levels[0], 0.1) and is_equal_approx(v.levels[1], 0.9) and v.levels[2] == 0.0, "the levels ramp by 0.1 (%s)" % [v.levels])
@@ -104,7 +104,7 @@ func _moves() -> void:
 		v.tick(0, 20, 20)
 	check(v.levels == [1.0, 0.0, 0.0] and is_equal_approx(v.glow_scale, 1.0), "clamped at 1 and 0")
 	v.tick(2, 20, 20)
-	check(v.glow_colour == Color(0.2, 0.2, 1) and v.panel_win.frame.state == 6
+	check(v.glow_colour == ModeSelectView.GLOW_COLOURS[2] and v.panel_win.frame.state == 6
 			and v.desc_win.text == v.description(2) and v.description(2).contains("300"), "TRAINING: blue, the panel closes, the time")
 	var before: Array = v.levels.duplicate()
 	v.tick(1, -1, 0)
@@ -133,7 +133,7 @@ func _panel() -> void:
 		v.tick(0, 20, 20)
 	check(v.face_shown() and v.face_frame() == 15, "the window stands: the face shows, frame DAT_004686e0[1] + (3 & 1)")
 	var s: Array = v.sprites()
-	check(s[0].tex == -1 and s[0].centre == Vector2(526, 216) and s[0].colour == Color(0, 0, 0, 0.6) and s[-1].tex == -2
+	check(s[0].tex == -1 and s[0].centre == Vector2(526, 216) and s[0].colour == Color(0, 0, 0, ModeSelectView.SHADOW_ALPHA) and s[-1].tex == -2
 			and s[-1].centre == Vector2(518, 208) and s[-1].half == Vector2(28, 24), "the shadow farthest (depth 30) 8 px off, the face nearest")
 	var l := v.panel_lines()
 	check(l.size() == 7 and l[0][0] == Vector2(240, 158) and l[1][0] == Vector2(248, 192) and l[1][2] == "PLAYER" and l[2][2] == 42

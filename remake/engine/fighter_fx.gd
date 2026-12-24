@@ -139,7 +139,7 @@ const FLOOR_SLOT := 14
 const BURSTS := 1029
 const RAMP_WAIT := 160.0                  # FUN_002136a8(0.2, 60, 160): the frames before the ramp, its frames, its end
 const RAMP_TIME := 60.0
-const RAMP_END := 0.2
+const RAMP_END := 0.19999999
 const EFFECTS_CLEAR := 1031
 const STANDING := 1032
 ## FUN_00211588 [B03]: the aura of a Legend opponent (FUN_0020c0a0's arguments) and the standing trails (FUN_002178f8's).

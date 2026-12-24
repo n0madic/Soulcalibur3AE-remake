@@ -558,8 +558,8 @@ func _help_box() -> void:
 	check(v.help_box[0].is_empty(), "no box during the entry")
 	v.step()
 	var b: Dictionary = v.help_box[0]
-	check(not b.is_empty() and v.help_box[1].is_empty() and b.win.state() == 1 and b.win.colour_a == Color(0.1, 0.1, 0.1, 0.8)
-			and b.win.colour_b == Color(0.2, 0.2, 0.2, 0.85), "the RANDOM cell's box: its window opens with it")
+	check(not b.is_empty() and v.help_box[1].is_empty() and b.win.state() == 1 and b.win.colour_a == Color(0.099999994, 0.099999994, 0.099999994, 0.79999995)
+			and b.win.colour_b == Color(0.19999999, 0.19999999, 0.19999999, 0.84999996), "the RANDOM cell's box: its window opens with it")
 	check(b.w >= 180.0 and b.w <= 256.0 and is_equal_approx(b.win.rect.get_center().x, 160.0)
 			and is_equal_approx(b.win.rect.size.y, 160.0), "180 .. 256 wide, 160 tall, centred at x 160 (%s)" % b.win.rect)
 	for i in 5:

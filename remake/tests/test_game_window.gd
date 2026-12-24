@@ -90,7 +90,7 @@ func _rects() -> void:
 	var small := GameWindow.new(Rect2(0, 0, 50, 5), [Color(1, 0, 0, -1), Color(0.2, 0.2, 0.2, 0.85)])
 	check(small.rect.size == Vector2(104, 12), "the base clamps w >= 104, h >= 12")
 	check(small.colour_a == GameWindow.STYLE3_COLOUR and small.colour_b == Color(0.2, 0.2, 0.2, 0.85),
-			"a colour left at -1 takes style 3's (0, 0, 0, 0.6725)")
+			"a colour left at -1 takes style 3's (0, 0, 0, 0.67249995)")
 
 
 func _geometry() -> void:
@@ -171,8 +171,8 @@ func _styles() -> void:
 	var u := [GameWindow.UNSET, GameWindow.UNSET]
 	var fr := GameWindow.new(r, u, GameWindow.ANIM_GROW, GameWindow.STYLE_FRAMED)
 	var ti := GameWindow.new(r, u, GameWindow.ANIM_GROW, GameWindow.STYLE_TITLE)
-	check(fr.style == GameWindow.STYLE_FRAMED and fr.colour_a == Color(0, 0, 0, 0.6725) and fr.colour_b == Color(0, 0, 0.5, 0.6725)
-			and ti.colour_a == Color(0, 0, 0, 0.6725) and ti.colour_b == Color(0, 0, 0, 0)
+	check(fr.style == GameWindow.STYLE_FRAMED and fr.colour_a == Color(0, 0, 0, 0.67249995) and fr.colour_b == Color(0, 0, 0.5, 0.67249995)
+			and ti.colour_a == Color(0, 0, 0, 0.67249995) and ti.colour_b == Color(0, 0, 0, 0)
 			and GameWindow.new(r).colour_b == GameWindow.STYLE3_COLOUR, "each style's colours for a block colour of -1")
 	var a := Color(0.1, 0.2, 0.3, 0.8)
 	var b := Color(0.4, 0.5, 0.6, 0.4)

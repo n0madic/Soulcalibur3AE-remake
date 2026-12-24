@@ -11,7 +11,7 @@ extends RefCounted
 const PARCHMENT := 0x15c                   # FUN_002bc0e8: the a2 slot of the first fighter's parchment (a2 0348 .. 0374)
 const NO_PARCHMENT := 10                   # FUN_002bbe48: the index when the fighter's (FUN_001b1ac0) is below 0
 const SETUP := "#F#Z#z#W#P#p"              # 0x4d7598 after the reset (FUN_00190990): font 1, depth 0.081, scale 1, pitch on, layer 1
-const SETUP_ARGS := [1, 0.081, 1.0, 1.0, 0, 1, 1]
+const SETUP_ARGS := [1, 0.08099999, 1.0, 1.0, 0, 1, 1]
 const GREY := 0xffe0e0e0                   # FUN_001905d8(0xff): the reset's `#C` and the one after each shadow
 const BLACK := 0xff000000                  # the shadow's `#C` (0x4c0598)
 const SHADOW := Vector2(3, 3)
@@ -81,7 +81,7 @@ const LEGEND_DIAGRAM := Vector2(496, 212)  # the diagram's place (FUN_002c2a70) 
 # half 16) shows 88 out and 8 lower with its value ("$s%d" 0x4d78a8) 16 lower; the polygon a fan from c (FUN_00125128, depth
 # 0.3): c grey at alpha 0, the corners red, blue, green, yellow at alpha 1 (x 255).
 const DIAGRAM_SETUP := "#F#Z#W#P#p"
-const DIAGRAM_SETUP_ARGS := [0, 0.081, 0, 1, 1]
+const DIAGRAM_SETUP_ARGS := [0, 0.08099999, 0, 1, 1]
 const DIAGRAM_VALUE := "$s%d"
 const DIAGRAM_SHIFT := 8.0
 const DIAGRAM_REACH := 88.0
@@ -112,7 +112,7 @@ const TITLES := [[0x6000001, "STANDARD MODE"], [0x6000002, "TRAINING MODE"], [0x
 ## The panels of the Legend screens (FUN_002d8498 / FUN_002d8100 / FUN_002c6f88), _Writer.band / slant.
 const BAND_INSET := 4.0                    # the fan's rectangle, 4 pixels in
 const BAND_OUT := 32.0                     # FUN_002d8498: the ring's outer corners this far out left and right (FUN_002d8100: 0)
-const PANEL_COLOUR := Color(0, 0, 0, 0.6725)   # the screens' colour A (0x3f2c28f5), B transparent black
+const PANEL_COLOUR := Color(0, 0, 0, 0.67249995)  # the screens' colour A (0x3f2c28f5), B transparent black
 const SLANT_LEAN := 4.0                    # FUN_002c6f88: each quad's top this far right of its bottom (flags bit 1: left)
 const SLANT_GAP := 3.0                     # the stubs after the bar
 const SLANT_FADE := [1.0, 0.75, 0.5]       # the bar's and the stubs' alphas (x k)

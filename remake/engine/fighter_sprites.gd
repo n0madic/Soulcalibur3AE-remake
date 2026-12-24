@@ -148,7 +148,7 @@ const BURST_CLASSES := [0x37]
 const BURST_SPIKES := 16
 const BURST_W := [0.39999998, 0.59999996]
 const BURST_WIDTH := 0.19999999            # FUN_00208980: width = channel 2 x 0.2 x w
-const BURST_TIP := 0.1                     # FUN_00214fc0: the + corner's UV at 0.1 turn on the cell's circle
+const BURST_TIP := 0.099999994             # FUN_00214fc0: the + corner's UV at 0.1 turn on the cell's circle
 ## Descriptor flags 0x4000 (FUN_0020f0a0): task flags 0x396 = draw type 22 (FUN_001167e0): the cell mirrored into 4 quadrants
 ## (corners UV corner 0, edge midpoints corners 1 / 2, the centre corner 3).
 const DESC_MIRROR := 0x4000
@@ -216,9 +216,10 @@ const BODY_WIDTHS := [0.019999998, 0.019999998, 0.32999995, 0.32999995, 0.199999
 	0.12799999, 0.09599999, 0.19999997, 0.15999998, 0.12799999, 0.09599999, 0.29999995, 0.29999995, 0.19999997, 0.13999999,
 	0.059999995, 0.29999995, 0.19999997, 0.13999999, 0.059999995]
 ## 0x439720 per fighter id (+0x2320); ids 41 .. 231 hold 0.9.
-const FIGHTER_WIDTH := [0.9, 0.95, 0.6, 0.6, 0.8, 0.75, 0.6, 0.8, 1.0999999, 0.9, 0.95, 0.6, 0.8, 0.6, 0.95, 0.8, 0.85, 0.8,
-	1.0999999, 0.8, 0.8, 0.8, 0.6, 0.6, 0.95, 0.6, 0.75, 0.8, 0.85, 0.85, 0.9, 0.8, 1.0, 0.8, 0.6, 0.6, 0.95, 0.95, 0.95, 0.8,
-	0.6]
+const FIGHTER_WIDTH := [0.9, 0.95, 0.59999996, 0.59999996, 0.79999995, 0.75, 0.59999996, 0.79999995, 1.0999999, 0.9, 0.95,
+	0.59999996, 0.79999995, 0.59999996, 0.95, 0.79999995, 0.84999996, 0.79999995, 1.0999999, 0.79999995, 0.79999995, 0.79999995,
+	0.59999996, 0.59999996, 0.95, 0.59999996, 0.75, 0.79999995, 0.84999996, 0.84999996, 0.9, 0.79999995, 1.0, 0.79999995,
+	0.59999996, 0.59999996, 0.95, 0.95, 0.95, 0.79999995, 0.59999996]
 const FIGHTER_WIDTH_REST := 0.9
 const FIGHTER_WIDTH_IDS := 232
 const STREAK_MIN := 9.9999994e-08        # FUN_00214228: shorter vectors are not normalised (no quad)

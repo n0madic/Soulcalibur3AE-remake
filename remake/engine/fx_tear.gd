@@ -5,8 +5,8 @@ extends FxTask
 ## disc, and a stain (Stain) spreads.  With ALPHA index 4 (0x49, every call's) it only lights up what lies behind it.
 
 const GRAVITY := 0.0019999999
-const SIZE := 0.006                       # the case's defaults
-const TAIL := 0.0185
+const SIZE := 0.0059999996                # the case's defaults
+const TAIL := 0.018499998
 const RATE := 0.005
 const DRAIN := 2.5                        # on the floor the tail loses this x its rate a frame
 const SPREAD := 0.0009999999              # and the drop grows
@@ -62,7 +62,7 @@ func draw(out: FxDraw) -> void:
 ## FUN_002b2a80, FUN_002b2e50 (class 0x4b6438): the stain on the floor, a sheet that grows, comes and goes.
 class Stain extends FxTask:
 	const LIFE := 60.0
-	const GROW := 0.002
+	const GROW := 0.0019999999
 	const SHEET := 0x26
 	const LIFT := 0.0009999999
 	const CORNERS := [Vector3(-1, 0, 1), Vector3(-1, 0, -1), Vector3(1, 0, 1), Vector3(1, 0, -1)]

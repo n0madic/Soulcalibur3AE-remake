@@ -38,11 +38,11 @@ static func _fold(x: float) -> float:
 class Aura extends FxTask:
 	## Sheet, ALPHA, colour, the turn's, the half size's and the alpha's key (0x4d87b8 ..).
 	const GLOWS := [
-		[0x1e, FxDraw.SUB, Color(0, 1, 0), [0.0, 1.0, 1.0, RANDOM], [0.55, 0.75, 7.0, TRIANGLE], [0.5, 0.75, 70.0, TRIANGLE]],
+		[0x1e, FxDraw.SUB, Color(0, 1, 0), [0.0, 1.0, 1.0, RANDOM], [0.54999995, 0.75, 7.0, TRIANGLE], [0.5, 0.75, 70.0, TRIANGLE]],
 		[7, FxDraw.ADD, Color.WHITE, [0.0, 0.0, 1.0, HOLD], [0.5, 0.65, 80.0, TRIANGLE], [0.75, 1.0, 70.0, TRIANGLE]],
 		[0x1e, FxDraw.SUB, Color.WHITE, [0.0, 1.0, 1.0, RANDOM], [0.25, 0.5, 1.0, RANDOM], [0.5, 1.0, 70.0, HOLD]],
 		[7, FxDraw.ADD, Color.WHITE, [0.0, 0.0, 1.0, HOLD], [0.35, 0.45, 100.0, TRIANGLE], [0.75, 1.0, 70.0, TRIANGLE]],
-		[0x1e, FxDraw.SUB, Color.WHITE, [0.0, 1.0, 1.0, RANDOM], [0.55, 0.75, 7.0, TRIANGLE], [0.5, 0.75, 70.0, TRIANGLE]],
+		[0x1e, FxDraw.SUB, Color.WHITE, [0.0, 1.0, 1.0, RANDOM], [0.54999995, 0.75, 7.0, TRIANGLE], [0.5, 0.75, 70.0, TRIANGLE]],
 		[6, FxDraw.SUB, Color.WHITE, [0.0, 1.0, 1.0, RANDOM], [0.5, 1.0, 70.0, TRIANGLE], [1.0, 1.0, 70.0, HOLD]]]
 	var bone: Callable
 	var life := 0.0

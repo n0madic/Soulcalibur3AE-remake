@@ -3703,6 +3703,17 @@ var free_ai := OS.get_environment("SC3_FREE_AI") == "1"   # SC3_FREE_AI=1: the c
 ## SC3_FREE_FROM=intro starts the run at the round intro; SC3_FREE_FROM=<n> at the fight phase's first frame whose phase time
 ## is n or more (a late stretch of a long bout, e.g. a time up: timeup_taps1.json from 2320), its own floors (FREE_FROM_FLOORS)
 var free_from := OS.get_environment("SC3_FREE_FROM")
+## SC3_FREE_SYNC=1 puts both fighters' places and the stage push's state back on the game's after every compared frame, so each
+## frame's difference is one step's own and none gathers; the run fails when one is above SYNC_MOST (metres).  A frame behind lost
+## ones is not counted: its difference gathered over several steps.
+var free_sync := OS.get_environment("SC3_FREE_SYNC") == "1"
+const SYNC_MOST := 1.5e-5
+## Frames where the pose's rounding decides whether a point touches a wall, by capture and set (docs/08 5.1): 2 um of a
+## fighter's place (stats_pads1: of the ankle) turn each of them; ai_training3's 1602 is a 25 um step that 2 um move by 9.
+const SYNC_KNOWN := {"stats_pads1.json": {1: [620]}, "shake_slams1.json": {2: [496]}, "ai_training3.json": {4: [1602]},
+		"ai_standard2.json": {1: [760, 1329, 1447, 1575, 2360]}}
+const PLACE_WORDS := [0x4420, 0x4424, 0x4428, 0x4450, 0x4454, 0x4458, 0x4460, 0x4464, 0x4468]
+const PUSH_STATE := Vector2i(0x425be0, 0x426a60)                # the stage push's state (A10 addresses, as in the captures)
 
 ## The computer players of a free run on a capture of tools/motion_capture.py --exact: each AI step starts from the generators'
 ## states and the VSync counter the game's own step of that tick started from (`rng1` / `rng2`), since sc3_frame's idle wait draws
@@ -3996,6 +4007,9 @@ func _free_run() -> void:
 	var compared := 0
 	var worst := 0.0
 	var worst_high := [0.0, 0]                     # the height's, m, and its frame
+	var steps: Array[float] = []                             # free_sync: each compared frame's own difference
+	var step_bad := false
+	var synced := first                            # the last frame that started from the game's places
 	var spheres := []                              # the captured spheres off the port's, waiting for its next frames (_free_body)
 	for c in range(first + 1, last + 1):
 		var fr: Dictionary = by_counter.get(c, {})
@@ -4105,6 +4119,11 @@ func _free_run() -> void:
 			var d := Vector2(vm.m.f32(f + 0x4420) - _cap_f32(blobs[k], franges, 0x4420),
 					vm.m.f32(f + 0x4428) - _cap_f32(blobs[k], franges, 0x4428)).length()
 			worst = maxf(worst, d)
+			if free_sync and synced == c - 1:
+				steps.append(d)
+				if d > SYNC_MOST:
+					print("  one step %.1f um off at %d: P%d" % [1e6 * d, c, k + 1])
+					step_bad = step_bad or not (SYNC_KNOWN.get(OS.get_environment("SC3_MOTION_CAPTURE").get_file(), {}) as Dictionary).get(set_id, []).has(c)
 			var high := absf(vm.m.f32(f + 0x4424) - _cap_f32(blobs[k], franges, 0x4424))
 			if high > worst_high[0]:
 				worst_high = [high, c]
@@ -4177,11 +4196,27 @@ func _free_run() -> void:
 				if marks["damage bits"] < 0 and vm.m.u32(f + a) != _cap_u32(blobs[k], franges, a) and not (dropping and k == 1):
 					marks["damage bits"] = c
 					print("  first damage word off at %d: P%d +0x%x 0x%x vs game 0x%x" % [c, k + 1, a, vm.m.u32(f + a), _cap_u32(blobs[k], franges, a)])
+		if free_sync:
+			for k in 2:
+				var fs: int = [MotionVM.P1, MotionVM.P2][k]
+				if not _late_fighter(vm.m, fs, blobs[k], by_counter.get(c + 1, {}), k, franges):
+					for o: int in PLACE_WORDS:
+						vm.m.w32(fs + o, _cap_u32(blobs[k], franges, o))
+			var push_words := _unz(fr.g)
+			for o in range(PUSH_STATE.x, PUSH_STATE.y, 4):
+				if vm.m.has(o + int(cap.data_shift), 4):
+					vm.m.w32(o + int(cap.data_shift), _cap_u32(push_words, cap.global_ranges, o))
+			synced = c
 		if c - first in [10, 60, 300, 600]:
 			print("  after %d frames: worst position %.3f m so far, marks %s" % [c - first, worst, marks])
 	_settle_spheres(bout.world, spheres, marks, last, true)
 	print("free run of set %d: frames %d .. %d, %d compared; first differences (frame): %s; worst position %.3f m, height %.4f m at %d; %d frames' spheres read late; hit log %d of the game's %d events equal before its first difference; falls drawn by the game %d; classes %d; growth ties %d, %.1f um at most; unported %s" % [
 			set_id, first, last, compared, marks, worst, worst_high[0], worst_high[1], spheres_late.size(), hits_equal, hits_game, falls_drawn, classes_drawn, ties_taken, 1e6 * tie_most, vm.unknown.keys()])
+	if free_sync:
+		steps.sort()
+		check(not steps.is_empty() and not step_bad, "each step within %.0f um of the game" % (1e6 * SYNC_MOST))
+		print("one step at a time: %d steps, median %.2f um, 99%% %.2f um, most %.2f um" % [steps.size(), 1e6 * steps[steps.size() / 2],
+				1e6 * steps[int(steps.size() * 0.99)], 1e6 * steps[-1]])
 	check(compared > 0, "the free run compared frames")
 	check(marks["motion"] < 0 or marks["motion"] > first + 1, "the first frame's motions follow the game")
 	var capture := OS.get_environment("SC3_MOTION_CAPTURE").get_file()

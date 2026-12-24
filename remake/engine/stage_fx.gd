@@ -119,20 +119,22 @@ const TYPE_WATER := 29                  # SplashM: the water splashes of the fig
 const TYPE_CASCADE := 14                # SplashMng: falling-water streaks from point pairs (StageCascade)
 const TYPE_GRASS := 65                  # 0522: the drifting grass blades (StageGrass)
 ## FUN_0016b4c8: the meteor's six points without a record's (thresholds in degrees, the targets and swings of MeteoSun)
-const METEOR_POINTS := [Vector4(285, 250, 215, 0), Vector4(0.106, 0.858, 2.279, 0), Vector4(4, 0.5, 1, 0),
-		Vector4(0.267, 0.95, 4.852, 0), Vector4(18, 1, 1, 0), Vector4(4, 0.05, 0, 0)]
+const METEOR_POINTS := [Vector4(285, 250, 215, 0), Vector4(0.106, 0.858, 2.2789998, 0), Vector4(4, 0.5, 1, 0),
+		Vector4(0.267, 0.95, 4.8519998, 0), Vector4(18, 1, 1, 0), Vector4(4, 0.049999997, 0, 0)]
 const METEOR_SOUND := 0xce              # FUN_0016b710 at the strike, through FUN_0027c460
 const METEOR_SOUND_POINT := Vector3(-12.0, -0.5, -14.0)   # DAT_004c02a0
-const PETAL := [Vector3(-0.03, 0, -0.03), Vector3(0.063, 0, -0.03), Vector3(-0.03, 0, 0.063)]   # 0x3dcfc0
-const PETAL_SHADOW := [Vector3(-0.042, 0, -0.042), Vector3(0.075, 0, -0.042), Vector3(-0.042, 0, 0.075)]   # 0x3dd080
+const PETAL := [Vector3(-0.029999997, 0, -0.029999997), Vector3(0.06299999, 0, -0.029999997),
+		Vector3(-0.029999997, 0, 0.06299999)]  # 0x3dcfc0
+const PETAL_SHADOW := [Vector3(-0.041999996, 0, -0.041999996), Vector3(0.07499999, 0, -0.041999996),
+		Vector3(-0.041999996, 0, 0.07499999)]  # 0x3dd080
 const PETAL_LIGHT := 0.35               # Kuroko +200 = clamp(light intensity x 0.7) without the light objects (0.5 x 0.7)
-const PETAL_FLOOR := 0.0225
+const PETAL_FLOOR := 0.022499999
 const PETAL_OUT := -8.0
-const PETAL_BOX := Vector2(11.7, 8.6)   # +0x94 / +0xa4
+const PETAL_BOX := Vector2(11.7, 8.599999)  # +0x94 / +0xa4
 ## The petals' Z scales (draw record +0x28, GsDepth) [C code: A10 FUN_00163260 / FUN_00163478 / FUN_00163be8]: 0.98 from the
 ## start, then every airborne frame 1.02 within 1 m of the floor, 0.9 above y 5, else 1.0 (a petal lying on the floor keeps
 ## its last); the shadows 1.02.
-const PETAL_Z_START := 0.98
+const PETAL_Z_START := 0.97999996
 const PETAL_Z_LOW := 1.02
 const PETAL_Z_HIGH := 0.9
 const PETAL_Z_HIGH_Y := 5.0
@@ -145,16 +147,16 @@ const VORTEX_RETARGET := 5.0
 const VORTEX_REACH := 8.0
 const VORTEX_FAN: Array[Vector2] = [Vector2(0.75, 10), Vector2(0.5, 6), Vector2(0.25, 10), Vector2(0, 6), Vector2(-0.25, 10),
 		Vector2(-0.5, 6), Vector2(-0.75, 10)]   # 0x4c0040: (angle / 12 turns, distance)
-const LEAF := [Vector3(-0.3, 0, -0.3), Vector3(0.63, 0, -0.3), Vector3(-0.3, 0, 0.63)]   # 0x3dcd30
+const LEAF := [Vector3(-0.29999998, 0, -0.29999998), Vector3(0.62999994, 0, -0.29999998), Vector3(-0.29999998, 0, 0.62999994)]  # 0x3dcd30
 const LEAF_UV := [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1)]
 const FALL_MAX := 20
 const FALL_FADE := 4.0                  # alpha per second
-const WISP_HALF := Vector2(0.18, 0.25)  # 0x3e3851eb, 0x3e800000
+const WISP_HALF := Vector2(0.17999999, 0.25)  # 0x3e3851eb, 0x3e800000
 const WISP_GRID := Vector2(8, 4)
 const WISP_FADE := 0.024999999
 const WISP_TAIL_EVERY := 11.0
 const WISP_TAILS := 6                   # tail sprites per wisp
-const WISP_TAIL_HALF := 0.25 * 0.8      # 0.25 x scale 0.8
+const WISP_TAIL_HALF := 0.25 * 0.79999995  # 0.25 x scale 0.8
 const WISP_TAIL_LIFE := 64
 const RAIN_NEAR := 3.0                  # alpha z / 3 below z = 3
 const RAIN_SPLASH := 0.099999994        # point 0's x x 0.1: splash half size and growth
@@ -247,7 +249,7 @@ const NEAR_W := 0.08                    # FUN_00120cc0: w <= 0.08 is behind the 
 const SUN_SIZE := 0.11160714            # 50 / 448: sun size without a record matrix scale
 const LINES := 448.0
 const GHOST_LINES := 224.0
-const WIDE := 1.1                       # half width = 1.1 x half height (pixel aspect)
+const WIDE := 1.1                       # 0x3f8ccccd (FUN_00159f80, FUN_0015a340): half width = 1.1 x half height (pixel aspect)
 const SPIN := 0.00018518518             # 1 / 5400 turn per frame
 const TURN_FACTOR := 0.29999998
 const FPS := 60
@@ -387,7 +389,7 @@ func _vortex(o: Dictionary) -> Dictionary:
 	var vx := {p = Vector3(m[12], m[13], m[14]), v = Vector3.ZERO, target = Vector3(m[12], m[13], m[14]), timer = 0.0,
 			axis = r1.normalized(), sx = r0.length(), sy = r1.length(), sz = r2.length(), a = float(o.a), b = float(o.b), kinds = []}
 	vx.rin_top = vx.sz * 3.5 / 0.75
-	vx.rout_top = vx.sx * 1.5 / 0.2
+	vx.rout_top = vx.sx * 1.5 / 0.19999999
 	var i := 0
 	for pt in o.points:
 		var n := int(pt[0]) if pt[0] > 0.0 else 200
@@ -814,7 +816,7 @@ func snow_step(sn: Dictionary, camera: Camera3D, wind: StageWind, floor_at: Call
 		var m := 1.0
 		if stage_id == SNOW_SHIMMER_STAGE:
 			var p: Vector3 = sn.p[i]
-			m = sin((p.y - floorf(p.y)) * TAU) * 0.25 + sin(fmod(p.x * 2.7, 1.0) * TAU) * 0.25 + 0.5
+			m = sin((p.y - floorf(p.y)) * TAU) * 0.25 + sin(fmod(p.x * 2.6999998, 1.0) * TAU) * 0.25 + 0.5
 		var c := _cam_of(inv, sn.p[i])
 		if (frame + i) & 3 == 0:
 			var p: Vector3 = sn.p[i]
@@ -1004,7 +1006,7 @@ func wisp_step(wp: Dictionary, cam: Vector3) -> void:
 			t.cell += 1
 			if t.cell & 7 == 0:
 				t.cell = (rng.rand() % 3) * 8 + 8
-				t.half = 0.125 * 0.8
+				t.half = 0.125 * 0.79999995
 				t.a *= 0.5
 				t.flip = (rng.rand() & 1) | (2 if rng.rand() & 1 else 0)
 	var mm: MultiMesh = (wp.mm as MultiMeshInstance3D).multimesh if wp.mm else null
@@ -1155,9 +1157,9 @@ func vortex_step(vx: Dictionary, cam: Transform3D, dt: float) -> void:
 			var rin: float = hf * (vx.sz - vx.sx) + vx.sx
 			var r2 := r
 			if rout < r:
-				r2 = r - 0.1 * dt
+				r2 = r - 0.099999994 * dt
 			elif rin < r:
-				r2 = r - (0.1 * dt + (0.3 * dt - 0.1 * dt) * (r - rout) / (rin - rout))
+				r2 = r - (0.099999994 * dt + (0.29999998 * dt - 0.099999994 * dt) * (r - rout) / (rin - rout))
 			if r > 0.0:
 				flat *= r2 / r
 			var hn := maxf(h2 - q.sink * dt, vx.b * 0.5)
@@ -1180,14 +1182,14 @@ func vortex_step(vx: Dictionary, cam: Transform3D, dt: float) -> void:
 							q.state = 0
 							continue
 			q.rot = Basis.from_euler(q.spin * TAU) * q.rot
-			q.sv = q.sv.lerp(vel, 0.2)
+			q.sv = q.sv.lerp(vel, 0.19999999)
 			var depth: float = -(inv * (q.p as Vector3)).z
 			if depth < 1.0:
 				continue
 			var a: float = q.a if depth >= 2.5 else q.a * (depth - 1.0) / 1.5
 			var sv: Vector3 = q.sv
 			var f: Vector3 = sv.normalized() if sv.length() > 1e-9 else Vector3.FORWARD
-			var xa: Vector3 = Vector3.UP.cross(f).normalized() if absf(f.y) < 0.999 else Vector3.RIGHT
+			var xa: Vector3 = Vector3.UP.cross(f).normalized() if absf(f.y) < 0.99899995 else Vector3.RIGHT
 			var ya: Vector3 = f.cross(xa)
 			var frame3: Basis = Basis(xa, ya, f) * (q.rot as Basis)
 			var tri := []
@@ -1774,7 +1776,7 @@ func _ff_target(ff: Dictionary, q: Dictionary, mid: Vector3, sp: float, wind: St
 	else:
 		var wall := ff_wall(q.pos)
 		if float(wall[1]) < 0.5:
-			q.tv = ((q.pos as Vector3) * -0.025 + ff_push(int(wall[0]))) * (sp * (1.05 - rng.tt_float() * 0.099999994))
+			q.tv = ((q.pos as Vector3) * -0.024999999 + ff_push(int(wall[0]))) * (sp * (1.05 - rng.tt_float() * 0.099999994))
 		elif q.group_b and Vector2(q.pos.x, q.pos.z).length() < 8.5:
 			q.tv = (q.pos as Vector3).normalized() * (sp * (1.05 - rng.tt_float() * 0.099999994))
 		else:
@@ -1856,7 +1858,7 @@ const LGT_CLOUD := Vector2(70.0, 40.0)  # FUN_00157740: the record matrix's row 
 const LGT_CLOUD_DIRS: Array[Vector2] = [Vector2(0, 1.5), Vector2(1, 1.5), Vector2(1, 0.5), Vector2(1, -0.5), Vector2(0, -0.5),
 		Vector2(-1, -0.5), Vector2(-1, 0.5), Vector2(-1, 1.5)]   # 0x4bfee0
 const LGT_SPARK_DROP := 1.1519998       # FUN_001580a0: the glow sits this far below the target
-const LGT_SPARK_HALF := Vector2(4.0, 3.2)   # FUN_00159248(8, 6.4) / 2
+const LGT_SPARK_HALF := Vector2(4.0, 3.1999998)  # FUN_00159248(8, 6.4) / 2
 const LGT_SPARK_LIFE := 180             # FUN_001593f0: 3 x 60 frames (the record's end kills it first)
 const LGT_BIT_FADE := 0.95              # 0x3f733333
 const LGT_BIT_SIZE := 0.29999998
@@ -2187,7 +2189,7 @@ func _meteor(o: Dictionary) -> Dictionary:
 		var q: Array = o.points[i]
 		pts[i] = Vector4(q[0], q[1], q[2], q[3])
 	var a: float = o.a if float(o.a) > 0.0 else 2.5
-	var b: float = o.b if float(o.b) > 0.0 else 0.3
+	var b: float = o.b if float(o.b) > 0.0 else 0.29999998
 	return {points = pts, t6c = pts[0].x * 0.0027777776, t70 = pts[0].y * 0.0027777776, t74 = pts[0].z * 0.0027777776,
 			r7c = 1.0 / (a * 60.0), r84 = 1.0 / (b * 60.0), state = 0, flash = 0.0, level = 0.0, target = 1.0,
 			heading = 0.0, elev = 0.0, pos = Vector3.ZERO, prev = Vector3.ZERO, sun = false, record = o}
@@ -2397,7 +2399,7 @@ func _lgt_branches(c: Dictionary, bo: Dictionary) -> void:
 		var ang := acos(clampf(cs, -1.0, 1.0)) / TAU
 		if i < (n * 2) / 3 and ang > LGT_BRANCH_MIN and cs * (rng.tt_float() * 3.0 + 7.0) < budget:
 			var p: Vector3 = pts[i]
-			var tip: Vector3 = p + prev * (p.distance_to(bo.end) * (rng.tt_float() * 0.3 + 0.3))
+			var tip: Vector3 = p + prev * (p.distance_to(bo.end) * (rng.tt_float() * 0.29999998 + 0.29999998))
 			_lgt_bolt(c, true, bo.seg, bo.width, budget * ang, float(bo.bright) * budget / float(bo.budget), p, tip)
 		budget *= 1.0 - ang
 		i += 1

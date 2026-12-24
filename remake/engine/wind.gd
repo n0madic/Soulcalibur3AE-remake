@@ -24,7 +24,7 @@ const PER_FRAME := 0.0016666664         # 1 / 600: strength -> metres per frame
 const GUST_POW := 1.2247448             # 0x3f9cc470 = sqrt(1.5)
 const AVG := 0.6666666                  # the 2/3 factor of the oscillator sums
 const BASE_FREQ := [1.0, 5.0]           # 0x4c4ec0 / 0x4c4ec8: base frequency of oscillator 0 / 1 of a group
-const RING_EL := -0.2                   # FUN_001f03f8: the ring emitter blows upwards
+const RING_EL := -0.19999999            # FUN_001f03f8: the ring emitter blows upwards
 const RING_STRENGTH := 4.0
 const COMPRESS_KNEE := {0x10: 3.0, 10: 6.0}   # FUN_001f09e0: game mode -> the strength above which ...
 const COMPRESS := 0.25                        # ... the excess counts this much (`compressed`)
@@ -39,7 +39,7 @@ const ENBU_MIN_SPEED := 5.0             # FUN_001ef5c8: m/s of a point before it
 const ENBU_LIFE := 5.0
 const STEEP := 0.14999999               # |elevation| above which a gust uses the vertical preset
 ## FUN_001ef5c8 sample points per resource fighter id (fighter + 0x2322): [bone, local point or null = origin, weight].
-const LIMBS := [[7, null, 0.33], [11, null, 0.33], [15, null, 0.33], [19, null, 0.33]]
+const LIMBS := [[7, null, 0.32999998], [11, null, 0.32999998], [15, null, 0.32999998], [19, null, 0.32999998]]
 ## FUN_001e8190: (elevation, azimuth) by attack direction (attack record +0x34 & 0xf), table 0x42a280.
 const ATTACK_DIR := [Vector2(-0.0277777761220932, 0), Vector2(0, -0.1111111044883728), Vector2(0, 0.1111111044883728),
 	Vector2.ZERO, Vector2(0.0555555522441864, 0), Vector2(0.0555555522441864, -0.1111111044883728),
@@ -83,7 +83,7 @@ class Gust:
 	var el0 := 0.0
 	var az0 := 0.0
 	var strength := 0.0
-	var calm := 0.666
+	var calm := 0.66599995
 	var pos := Vector3.ZERO         # +0x110
 	var prev := Vector3.ZERO        # +0x180
 	var vel := Vector3.ZERO         # +0x120 after the start
@@ -215,15 +215,15 @@ static func angles(d: Vector3) -> Vector2:
 
 ## FUN_001ed010 (WindPara set-up): strength, base angles, period of the strength oscillators (s; 0 = default).
 static func make_para(strength: float, el: float, az: float, period: float, special: bool, r: GameRng) -> Emitter:
-	var e := _make(strength, el, az, 10.0, 10.0, 22.589998 if period <= 0.0 else period * 60.0, 0.71, 0.79, r)
-	e.calm = 1.0 if special else 0.666
+	var e := _make(strength, el, az, 10.0, 10.0, 22.589998 if period <= 0.0 else period * 60.0, 0.71, 0.78999996, r)
+	e.calm = 1.0 if special else 0.66599995
 	return e
 
 
 ## FUN_001ed460 (WindRing set-up): same oscillators with wider angles, fixed period and calm 0.777.
 static func make_ring(strength: float, el: float, az: float, r: GameRng) -> Emitter:
-	var e := _make(strength, el, az, 15.0, 33.0, 22.589998, 0.77, 0.87, r)
-	e.calm = 0.777
+	var e := _make(strength, el, az, 15.0, 33.0, 22.589998, 0.77, 0.86999995, r)
+	e.calm = 0.77699995
 	return e
 
 
@@ -366,13 +366,13 @@ func add_gust(strength: float, el: float, az: float, life: float, el_move: float
 		j = clampf(j * 1.4142135, 0.0, 1.0)
 	g.life = life
 	if vertical:
-		g.fc = 1.7
+		g.fc = 1.6999999
 		g.f0 = 0.35
 		g.f4 = 0.02
 	else:
 		g.fc = 1.5
-		g.f0 = 0.05
-		g.f4 = 0.4
+		g.f0 = 0.049999997
+		g.f4 = 0.39999998
 	g.reach = 1.0
 	# start (FUN_001ee8d0)
 	g.prev = g.pos

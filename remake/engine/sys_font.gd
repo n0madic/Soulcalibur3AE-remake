@@ -193,6 +193,8 @@ const BLEND_MIX := 0
 const BLEND_ADD := 1
 const BLEND_SUB := 2
 const BLENDS := [BLEND_MIX, BLEND_MIX, BLEND_ADD, BLEND_SUB, BLEND_MIX, BLEND_MIX]
+const TENTH := 0.09999999403953552        # 0x3dcccccc: FUN_0011ca28's factor per decimal
+const DECIMALS := 7                        # the decimals it takes, the further ones skipped
 const PRIORITY := 2                        # `$p0`'s and the reset's priority (FUN_0011cb58 case 'p')
 const ICON := 20.0                         # `$Q`'s icon width (FUN_0011cb58 case 0x51: the pen + 20 x the scale + 2)
 ## `$Q<n>/`'s icons 0x18 .. 0x3a (FUN_00127a60 queues them on the list B03 0x3936e8, FUN_00127c30 draws them at the list's
@@ -613,25 +615,28 @@ static func format_string(t: String, width: int, flags: int) -> String:
 	return t.right(width).lpad(width) if flags & 2 else t.left(width).rpad(width)
 
 
-## FUN_0011ca28 (FUN_0011c8c0 for the integer part): a number at `s[j]`, a trailing '/' eaten.  [value, next index]
+## FUN_0011ca28 (FUN_0011c8c0 for the integer part): a number at `s[j]`, a trailing '/' eaten, in the EE's floats: the first seven
+## decimals times a tenth's power, added away from an integer part below 0 (so "-0.5" is 0.5).  [value, next index]
 static func _number(s: String, j: int) -> Array:
 	var r := _integer(s, j, false)
-	var neg: bool = r[2]
 	j = r[1]
-	var v := float(absi(r[0]))
+	var v := float(r[0])
 	if j < s.length() and s[j] == ".":
 		j += 1
 		var scale := 1.0
 		var frac := 0
+		var n := 0
 		while j < s.length() and s[j].is_valid_int():
-			if scale > 1e-6:
-				scale *= 0.1
+			if n < DECIMALS:
+				n += 1
+				scale = StageAnim.chop(scale * TENTH)
 				frac = frac * 10 + int(s[j])
 			j += 1
-		v += frac * scale
+		var part := StageAnim.chop(frac * scale)
+		v = StageAnim.fpu_add(v, -part if v < 0.0 else part)
 	if j < s.length() and s[j] == "/":
 		j += 1
-	return [-v if neg else v, j]
+	return [v, j]
 
 
 func _font(st: State, f: int) -> void:

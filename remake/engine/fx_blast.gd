@@ -13,7 +13,7 @@ const HALF_MIN := 0.049999997
 const GREY := Color(0.5, 0.5, 0.5, 0.25)
 const DARK := Color(0.19999999, 0.19999999, 0.19999999, 0.0)
 ## FUN_002f4df8's arguments: speed, size, delay, step, life, colours, blend, count.
-const SMOKES := [[0.07, 1.0, 5.0, 0.125, 13.0, GREY, GREY, FxDraw.MIX, 10],
+const SMOKES := [[0.06999999, 1.0, 5.0, 0.125, 13.0, GREY, GREY, FxDraw.MIX, 10],
 	[0.03, 1.0, 0.0, 0.0, 13.0, Color.WHITE, Color.WHITE, FxDraw.ADD, 5],
 	[0.099999994, 0.75, 8.0, 0.125, 13.0, GREY, DARK, FxDraw.MIX, 12]]
 const LIGHTS := [[1.5, Color.WHITE], [1.0, Color(2.0, 1.0, 0.0, 1.0)]]
@@ -28,7 +28,7 @@ const CHIPS := 3
 const CHIP_SPEED := 0.19999999
 const CHIP_LIFE := 60.0
 const CHIP_GRAVITY := 0.0029999998
-const CHIP_HALF := 0.025
+const CHIP_HALF := 0.024999999
 const CHIP_FADE := 0.03333333
 const BOUNCE := 0.5
 
@@ -228,7 +228,7 @@ class Puff extends FxTask:
 
 ## FUN_002f49a8, FUN_002f49e0, FUN_002f4c98.
 class Chip extends Point:
-	const TONE := 0.3
+	const TONE := 0.29999998
 	var cell := 0
 	var turn := 0.0
 	var flips := 0

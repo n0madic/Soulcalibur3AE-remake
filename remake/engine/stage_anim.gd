@@ -1987,9 +1987,10 @@ const RINGS_DELAY := 0.0765
 const RINGS_WOBBLE := [0.0013908205, 0.0016313213]   # FUN_00167200: phases of the x / z tilts a frame
 const RINGS_TILT := 0.005555555         # 2 degrees
 const RINGS_KNEE := 0.122999996         # FUN_001672b0: rise until 0.123, then fall over the rest
-## FUN_001674c8: per element 4..0 (exponent, height, start radius, end radius); element 0 has radius 0
+## FUN_001674c8: per element 4..0 (exponent, height, start radius, end radius); element 0 has radius 0 and 0.473 of the third's
+## height
 const RINGS := [[3.0, 24.0, 2.4599998, 6.0], [1.5, 11.5, 1.3529997, 4.5], [1.0, 5.0, 1.0418097, 2.9699998],
-		[1.0, 0.0, 0.91679245, 1.9601997], [1.0, 2.365, 0.0, 0.0]]
+		[1.0, 0.0, 0.91679245, 1.9601997], [1.0, 2.3649998, 0.0, 0.0]]
 
 
 ## FUN_00168ba0 / FUN_00168c50 / FUN_00168220: the controller with its records by slot and the effect object's shot triples.

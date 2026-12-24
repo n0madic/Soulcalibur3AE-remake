@@ -236,7 +236,7 @@ static func make(rec: Array, side: int, remap := false) -> Sdw:
 	match bb:                                         # +0xbd / +0xc4 / +0xc8
 		0, 1, 2, 0xc:
 			o.ref_d = 0x12
-			o.f74 = 0.3
+			o.f74 = 0.29999998
 			o.f78 = -1.0
 		5, 6, 7:
 			o.ref_d = 0x12

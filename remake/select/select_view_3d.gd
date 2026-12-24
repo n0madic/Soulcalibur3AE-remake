@@ -31,7 +31,7 @@ const LIGHT_SUN := Vector4(0, 0, 0, 1)    # 0x39bb80 (the viewer's)
 ## The stage select (sc3_charselect_main state 6) turns sub-camera 5 about its target (FUN_00133908 / FUN_00133938): the yaw
 ## (turns) by stage id from B03 0x4d2270 plus YAW_OFFSET on a cursor move and while the stage loads (YAW_OFFSET alone from stage
 ## 0x1a and for the code 0x109), then YAW_STEP a frame, but on the stages of YAW_STILL.
-const STAGE_YAW := [0.0, 0.75, 0.0, 0.5, 0.0, 0.32, 0.5, 0.35, 0.25, 0.9, 0.4, 0.9, 0.0, 0.5, 0.95, 0.165, 0.5, 0.0, 0.0, 0.52,
+const STAGE_YAW := [0.0, 0.75, 0.0, 0.5, 0.0, 0.32, 0.5, 0.35, 0.25, 0.9, 0.39999998, 0.9, 0.0, 0.5, 0.95, 0.16499999, 0.5, 0.0, 0.0, 0.52,
 		0.5, 0.0, 0.346, 0.5, 0.0, 0.0]
 const YAW_OFFSET := -0.023999998          # 0xbcc49ba5
 const YAW_STEP := 0.00019999999           # 0x3951b717

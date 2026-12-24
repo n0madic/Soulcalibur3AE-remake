@@ -576,7 +576,7 @@ func _trail_modes() -> void:
 func _ribbon_trail() -> void:
 	near(WeaponTrail.ribbon_width(2, 0x19, true), 0.02, "mode 2 on an eye: 0.02 before resource 0x23's 0.08", 1e-9)
 	near(WeaponTrail.ribbon_width(3, 0x1a, false), 0.005, "mode 3 on an eye", 1e-9)
-	near(WeaponTrail.ribbon_width(3, 4, true), 0.025, "mode 3: 0.025, resource 0x23 aside", 1e-9)
+	near(WeaponTrail.ribbon_width(3, 4, true), 0.024999999, "mode 3: 0.025, resource 0x23 aside", 1e-9)
 	var eye := WeaponTrail.sampler_for(-1, 0x19)
 	check(eye != null and eye.matrix_slot == 64 and eye.tip_local == Vector3(0, 0, 0.019999998)
 			and eye.base_local == Vector3(0, 0, 0.009999999), "slot 0x19: eye_r's matrix slot 64, any resource")

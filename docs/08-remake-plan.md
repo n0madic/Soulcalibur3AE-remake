@@ -539,8 +539,12 @@ Open after phase 5's loop, by what takes it ("finishing N": the finishing stage 
   1416 on, under 1 um at the end. With the game's places of both fighters taken at frame 1409 the port touches that wall too.
   Half a micrometre of noise on the posed arrays spreads that round by 0.3 .. 3 mm, once by 47 mm (four seeds), so the port's difference is
   no more than the pose's rounding makes. No motion, hit, life or pad differs in any of them, and these three rounds are the only ones of the 61 in which a fighter's place ever comes 0.5 mm or more off.
-  Stepped one frame at a time from the game's own places, all 61 runs stay within 6 um of the game at every captured frame but frame 620 of `stats_pads1`
-  set 1 (0.85 mm, the wall above), so nothing in the world step but the pose's rounding is left to gather. The bones of those steps showed one more error, the lean's
+  Stepped one frame at a time from the game's own places and push state (`SC3_FREE_SYNC=1`), the 61 runs stay within 12 um of the game (median 0, 99 % of a run's steps
+  within about 3 um) on every step but eight. Seven of them end at a wall's threshold: frame 620 of `stats_pads1` set 1 (0.85 mm), 496 of `shake_slams1` set 2 (0.98 mm), 1575 and
+  2360 of `ai_standard2` set 1 (1.0 mm, 16 um) and 760, 1329 and 1447 of its last round (15 um, 44 um, 0.93 mm): 2 um on one fighter's place (on the ankle for 620) before the
+  step turn each of them. The eighth is a 25 um step at 1602 of `ai_training3` set 4, which 2 um on P2's place, either way, bring down to 15 .. 16 um. Those runs themselves stay
+  within 0.5 mm of the game but for the three rounds above [C capture, 2026-12-24]; that the pose's rounding makes the few um is [L] for all but 620, whose
+  bone was named. The bones of those steps showed one more error, the lean's
   limit over a drop (`06` 8.0.6), and `ai_exact4` set 13's frames 193 .. 240, where the torso is up to 2.6 mm off: the capture lost frame 192, so the
   check hands FUN_001e6928 a camera two frames old; the places do not move [C capture, 2026-12-24]. The body spheres that lay more than 1 cm off on single frames of sets 1 .. 3 were read one to three frames late: they are
   the port's of those frames (`_settle_spheres`) [C capture, 2026-12-24]. `ai_exact3`, taken before the tool kept every tick's pads, holds four of the six (sets 1, 2, 3, 5): its set 0 lost more ticks in a row

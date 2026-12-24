@@ -33,7 +33,7 @@ const INT_MAX_F32 := 2147483520.0       # the largest float below 2^31 (the shad
 ## sprite; their loops with +0x1f set do not (B03 0x111104 / 0x111108 `vmulz.xw` / `vmulw.yz` by vf27 against 0x111508 ..
 ## 0x111510): such a sprite is a world quad of half sizes / CONTEXT_ASPECT [C disassembly; the eighteen save states' packets,
 ## the glare's flash 1 / 1.1 x 1 / 1.0267 of the port's before, tools/test_draw_records.py].
-const CONTEXT_ASPECT := Vector2(1.1, 1.02666652)
+const CONTEXT_ASPECT := Vector2(1.1, 1.02666652)      # 0x3f8ccccd, 0x3f8369cf in every save state
 ## The same unbiased loops' near fade: a float colour's alpha x w below w = 1, after the clamp (B03 0x110f60 / 0x116a34
 ## `vmulx.w vf1,vf1,vf2`, vf2.x = w); FUN_00112028 (draw type 3) has none [C disassembly; state 798's packet, alpha 59.7 -> 56].
 const NEAR_FADE := 1.0

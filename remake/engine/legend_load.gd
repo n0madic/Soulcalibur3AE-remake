@@ -18,7 +18,7 @@ const LV := [0x6000066, "Lv."]
 const LV_AT := [Vector2(50, 324), Vector2(370, 324)]
 const LV_VALUE_X := [96.0, 416.0]
 const TEXT_SETUP := "$P1#F#Z"              # 0x4d7578 with 1 and DAT_004d7590 (0.081)
-const TEXT_ARGS := [1, 0.081]
+const TEXT_ARGS := [1, 0.08099999]
 const VALUE_SETUP := "$P0"                 # 0x4d7580
 const VALUE := "%d"                        # 0x4d7588
 
