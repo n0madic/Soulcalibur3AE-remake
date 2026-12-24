@@ -407,6 +407,14 @@ of (0, facing, 0) (FUN_00101638), whose two cosines of 0 make its rows 1.0000002
 seconds, up to 1.4e-5 frames off, and Godot's interpolation mixed that share of the next key in. The bones' own rotations and offsets stay in the
 engine's floats. Over the first 1,045 frames of `ai_exact6` set 4 the worst body slot is 0.0036 mm off, 0.0114 mm before.
 
+What the bones' rotations would take [C code; C capture, 2026-12-24, a trial on slots 2 and 14, not in the port]: a key's quaternion from its shorts x
+2^-16 (FUN_00103240, FUN_00100438 on program 7's sines), times the root's yaw quaternion for the slots 2 and 14 (FUN_00100298, VU0), a layer of
+weight 1 normalised (FUN_00100380: vrsqrt, cut), its rows FUN_00101dd0 (the sums of products times 2, from 1), the parent's rows and the placement's
+(FUN_00101098). Then the leg part FUN_001c76a8 takes every matrix through the placement's inverse (FUN_00100ff0) and through its rows once more, which
+leaves the y row of a standing body 6 x 2^-23 longer than 1 (the root slot's y is 0x3f800006). Taken in these steps the rotations equal the game's words on all 106 matrices
+of `ai_training3` where no other layer weighs in and the look rests; without the last step they part by up to 6 units of the last place. The look, the blends between keys and layers and
+the hand and leg IK were not tried.
+
 **Extra layers** blend only the slots their clip stores (the layer mask & the clip's slot mask, FUN_001c37b8's return; 7,169 of 12,580
 clips lack some body slots, mostly the toes 16 / 20). A player clip id with **bit 15** names a clip of the opponent's pack (the
 layer's `+0` is the opponent's pack: the throws' victim plays the thrower's clip). While pose object `+0xf24` (fighter `+0x20a4`)

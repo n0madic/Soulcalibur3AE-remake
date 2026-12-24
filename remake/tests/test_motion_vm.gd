@@ -2412,6 +2412,7 @@ func _capture() -> void:
 	var limit := OS.get_environment("SC3_MOTION_STEPS").to_int()
 	var shake_on := world_on and react_on and _in_ranges(granges, CameraDirector.VIEWS + CameraShake.STEPS)   # hits start shakes too
 	var shake_phase := _shake_phases(cap, granges) if shake_on else {}
+	var points_on := _in_ranges(granges, StagePush.PREV) and _in_ranges(granges, StagePush.EXTENTS)
 	for i in frames.size() - 1:
 		if limit > 0 and steps >= limit:
 			break
@@ -2506,6 +2507,8 @@ func _capture() -> void:
 		if world_on:
 			_hit_save(vm, cap.tables[int(fb.set)], int(fb.set), int(fb.counter))
 		if stage != null and not no_world_step and nxt.gs16(RoundFlow.G_WORLD) != 0:      # else the ground pass did not run
+			if points_on:
+				_point_bits(nxt, int(fb.counter))
 			_floor_bits(nxt, faces, int(fb.counter))
 		steps += 1
 		if ext != "":
@@ -2546,6 +2549,11 @@ func _capture() -> void:
 				floor_bits.equal])
 		check(floor_bits.equal == floor_bits.still, "the floor query gives the game's heights bit for bit (%d of %d)" % [
 				floor_bits.equal, floor_bits.still])
+	if points_on:
+		print("  the body's end points of the stage push: where the push left them %d, equal bit for bit %d; moved since by the other's %d, apart %d" % [
+				point_bits.left, point_bits.equal, point_bits.moved, point_bits.apart])
+		check(point_bits.equal == point_bits.left and point_bits.apart == 0 and (point_bits.left > 0 or limit > 0),
+				"the push's points are the game's bit for bit (%s)" % point_bits)
 	if shake_on:
 		print("  camera shake: %d steps, %d equal (%d of them read before the frame's update, or on from such a read); " % [
 				shakes.steps, shakes.equal, shakes.shifted]
@@ -2557,6 +2565,34 @@ func _capture() -> void:
 
 
 var floor_bits := {still = 0, equal = 0}
+var point_bits := {left = 0, equal = 0, moved = 0, apart = 0}
+
+
+## The body's back, sides and front (ids 0x2d .. 0x30: the captured placement's matrix x the captured extents, StagePush.point) against
+## the points the push stored of them (PREV), their x and z: the ground pass moves the array up or down after it, the pose blend
+## rewrites it (such frames are left out, as in _floor_bits).  Where the other fighter's push has moved the array since, all four lie apart
+## by that one move (`moved`, within POINT_NEAR); everywhere else they are the stored words.
+const POINT_NEAR := 5e-6
+
+
+func _point_bits(nxt: MotionVM, frame: int) -> void:
+	var sp := StagePush.new(nxt)
+	for f in [MotionVM.P1, MotionVM.P2]:
+		if nxt.m.u16(f + MotionVM.F_VALUES) == 0xc or not _arrays_settled(nxt, f) or _blended(nxt, f):
+			continue
+		var off: Array[Vector2] = []
+		for id in range(0x2d, 0x31):
+			var want := nxt.m.v3(StagePush.g(StagePush.PREV) + 0x10 * (nxt.m.s8(f + 0x22c0) * StagePush.SIDE_POINTS + id))
+			var got := sp.point(f, id)
+			off.append(Vector2(got.x - want.x, got.z - want.z))
+		var kind := "left"
+		if off.any(func(d: Vector2) -> bool: return absf(d.x) > POINT_NEAR or absf(d.y) > POINT_NEAR):
+			kind = "moved" if off.all(func(d: Vector2) -> bool: return (d - off[0]).length() <= POINT_NEAR) else "apart"
+		point_bits[kind] += 1
+		var same := off.all(func(d: Vector2) -> bool: return d == Vector2.ZERO)
+		point_bits.equal += int(same)
+		if verbose > 0 and (kind == "apart" or kind == "left" and not same):
+			print("  points %d:%d P%d %s: %s um" % [cur_set, frame, 1 if f == MotionVM.P1 else 2, kind, off.map(func(d: Vector2) -> Vector2: return d * 1e6)])
 
 
 ## The floors of the contact entries 0 .. 2 (the placement, the feet) from the captured arrays against the captured ones, on the frames

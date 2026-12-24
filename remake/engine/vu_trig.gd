@@ -3,7 +3,7 @@ extends RefCounted
 ## The engine's VU0 trigonometry, step for step (B03, the micro memory's programs 0, 7 and 0x1e; angles in turns):
 ## * `sin_t(x)` FUN_001009b8 and `cos_t(x)` FUN_00100aa8: program 0, the angle folded into a quarter turn on the FPU;
 ## * `sincos(a)` FUN_00100ae0: program 7 on both phases at once;
-## * `yaw_rows(a)` FUN_001012b0: the rows of the rotation about y (program 7);
+## * `yaw_rows(a)` FUN_001012b0, `pitch_rows(a)` FUN_00101178: the rows of the rotation about y, about x (program 7);
 ## * `euler_rows(v)` FUN_00101638: the rows of Rz(z) Ry(y) Rx(x) (program 0), `rows_mul(rows, v)` FUN_00102f60;
 ## * `turn_y(a, v)` FUN_00100438 + FUN_00102fb0: v turned about y by the half-angle quaternion (program 7);
 ## * `atan_t(y, x)` FUN_00100c28: program 0x1e on (|y|, |x|) and the EE's quadrant step.
@@ -58,11 +58,22 @@ static func _half(v: float) -> float:
 
 ## FUN_001012b0: the rows x, y, z of the rotation about y by `a`: (cos, 0, -sin), (0, 1, 0), (sin, 0, cos).
 static func yaw_rows(a: float) -> Array[Vector3]:
+	var v := _axis_sincos(a)
+	return [Vector3(v.y, 0.0, -v.x), Vector3(0.0, 1.0, 0.0), Vector3(v.x, 0.0, v.y)]
+
+
+## FUN_00101178: the rows of the rotation about x by `a`: (1, 0, 0), (0, cos, sin), (0, -sin, cos).
+static func pitch_rows(a: float) -> Basis:
+	var v := _axis_sincos(a)
+	return Basis(Vector3(1.0, 0.0, 0.0), Vector3(0.0, v.y, v.x), Vector3(0.0, -v.x, v.y))
+
+
+## The (sine, cosine) of the two.
+static func _axis_sincos(a: float) -> Vector2:
 	var half := 0.5 if _to_word(a) & 0x80000000 == 0 else -0.5
 	var b := StageAnim.fpu_add(a, 0.25)
-	var s := _folded(StageAnim.fpu_add(a, -float(int(StageAnim.fpu_add(a, half)))))
-	var c := _folded(StageAnim.fpu_add(b, -float(int(StageAnim.fpu_add(b, half)))))
-	return [Vector3(c, 0.0, -s), Vector3(0.0, 1.0, 0.0), Vector3(s, 0.0, c)]
+	return Vector2(_folded(StageAnim.fpu_add(a, -float(int(StageAnim.fpu_add(a, half))))),
+			_folded(StageAnim.fpu_add(b, -float(int(StageAnim.fpu_add(b, half))))))
 
 
 ## FUN_00101638: the rows of Rz(z) Ry(y) Rx(x), angles in turns.  The last three triples are kept (0 and the two fighters' facings, asked

@@ -18,6 +18,10 @@ const FLOOR_ORIGIN := 0x426a58            # the floor under the origin - 1
 const FRAME := 0x399590                   # the frame counter
 const PREV := 0x425df0                    # last frame's probe points: + (side * SIDE_POINTS + id) * 0x10 (FUN_001bbe68 struct)
 const SIDE_POINTS := 0x31
+static var TENTH := EeMem.f(0.099999994)        # the image's float32 words (0x3dcccccc ...), not GDScript's doubles
+static var CLEAR := EeMem.f(0.00099999993)      # how far before a wall's plane a point is put
+static var EDGE_NUDGE := EeMem.f(0.024999999)
+static var TINY := EeMem.f(1e-6)
 const WALL := 0x426410                    # + side * 0x10: the wall's normal (+ plane d), FUN_001bc818
 const WALL_PLANE := 0x426430              # + side * 0x10: the same plane through the root
 const SLAM_NORMAL := 0x426450             # + side * 0x10: the wall normal of the last slam (FUN_001bf8b8)
@@ -70,7 +74,9 @@ const BREAK_NONE := 0                     # a polygon's word +0x2e: no breakable
 const CODE_CLASS := 0x1f                 # a breakable group's code (break_code_at): the surface class of its sound (FUN_00170b48)
 const BREAK_ANY := 0xffff                 # ... the group of its surface class alone
 const SIN60 := 0.8660254                  # FUN_001c2980's probe offsets
-const TURN_THIRD := Basis(Vector3.UP, 0.33333331 * TAU)   # FUN_001beae0's turn between its three points
+## FUN_001beae0's turn between its three points: the rows of a third of a turn about y as the engine makes them (its angles' rows
+## FUN_00101638, their quaternion FUN_001004a0, that one's rows FUN_00101dd0).
+const TURN_THIRD := Basis(Vector3(-0.4999996424, 0.0, -0.8660255075), Vector3(0.0, 1.0, 0.0), Vector3(0.8660255075, 0.0, -0.4999996424))
 const SPLASH_EFFECT := "splash"           # FUN_002ed958
 ## Static data the viewer writes (the game's image; the capture holds the same at these addresses).
 const PROBE_OFFSETS := [[0.0, 0.0, 0.24, 5, 0], [0.075, -0.25, 0.0, 17, 1], [0.075, 0.07, 0.0, 17, 1], [0.075, -0.25, 0.0, 21, 1],
@@ -345,22 +351,22 @@ func origin(f: int, s: int) -> Vector3:
 func point(f: int, id: int) -> Vector3:
 	if id == FEET:
 		var a := origin(f, 21)
-		return a + (origin(f, 17) - a) * 0.5
+		return _along(a, origin(f, 17), 0.5)
 	if id > 0x31:
 		id = 0
 	if id < 0x20:
 		return origin(f, id)
 	if id < 0x2d:
 		var e := g(PROBE_TABLE) + 0x20 * (id - 0x20)
-		return xf(f, m.s32(e + 0x10)) * (m.v3(e) * m.f32(f + 0x1540 + 4 * m.s32(e + 0x14)))
-	return xf(f, 0) * m.v3(g(EXTENTS) + 0x10 * ((id - 0x2d) * 3 + m.s8(f + 0x22c0)))
+		return StageAnim.vu_point(xf(f, m.s32(e + 0x10)), StageAnim._chop_scale3(m.v3(e), m.f32(f + 0x1540 + 4 * m.s32(e + 0x14))))
+	return StageAnim.vu_point(xf(f, 0), m.v3(g(EXTENTS) + 0x10 * ((id - 0x2d) * 3 + m.s8(f + 0x22c0))))
 
 
 ## FUN_00281c98 (B03 FUN_002816e0), the points 0x103 / 0x104: the tip of the fighter's weapon in hand `k` - TIPS[k][fighter id
 ## +0x2324, at most 0x30] in the frame of the weapon slot 23 + k (fighter 0xb: 23 + 8 k).
 func weapon_tip(f: int, k: int) -> Vector3:
 	var tip := tip_of(f, k)
-	return xf(f, tip[0]) * (tip[1] as Vector3)
+	return StageAnim.vu_point(xf(f, tip[0]), tip[1])
 
 
 ## The weapon slot of that tip and its point in the slot's frame.
@@ -452,7 +458,7 @@ static func _beside(ax: float, az: float, bx: float, bz: float, x: float, z: flo
 static func _plane_t(n: Vector3, w: float, a: Vector3, b: Vector3) -> float:
 	var da := StageAnim.fpu_dot(n, a)
 	var den := StageAnim.fpu_add(da, -StageAnim.fpu_dot(n, b))
-	if absf(den) < 1e-6:
+	if absf(den) < TINY:
 		return -1.0
 	var t := EeMem.f(StageAnim.fpu_add(da, w) / den)
 	return t if t >= 0.0 and t <= 1.0 else -1.0
@@ -721,9 +727,14 @@ func bounce(old: Vector3, new: Vector3) -> Array:
 	if s == OUT or s == BOUNCE_NONE:
 		return [0]
 	var n := m.v3(_grid(3) + 0x40 * pi + 0x30)
-	var step := new - old
-	var v := step - n * (2.0 * n.dot(step))
-	return [1, hit[1] as Vector3, v]
+	return [1, hit[1] as Vector3, _reflected(StageAnim._chop_sub3(new, old), n)]
+
+
+## FUN_001ba690: v reflected about the normal n: n (2 (n . -v)) - -v.
+static func _reflected(v: Vector3, n: Vector3) -> Vector3:
+	var back := StageAnim._chop_scale3(v, -1.0)
+	var k := StageAnim.fpu_dot(n, back)
+	return StageAnim._chop_sub3(StageAnim._chop_scale3(n, StageAnim.fpu_add(k, k)), back)
 
 
 ## FUN_001bb780's clamping search: the cell index of z among `count` cells at offset `base` of the table bytes `d` (no miss:
@@ -764,10 +775,7 @@ static func _cell_index(d: PackedByteArray, base: int, count: int, z: float) -> 
 
 ## FUN_001bf868: move fighter f's 32 slots by (d.x, d.z).
 func shift(f: int, d: Vector3) -> void:
-	var a := f + WorldStep.ARRAYS + m.s32(f + 0xb90) * WorldStep.ARRAY_STRIDE
-	for s in WorldStep.SLOTS:
-		m.wf(a + WorldStep.SLOT * s + 0x30, m.f32(a + WorldStep.SLOT * s + 0x30) + d.x)
-		m.wf(a + WorldStep.SLOT * s + 0x38, m.f32(a + WorldStep.SLOT * s + 0x38) + d.z)
+	WorldStep.shift_array(m, _slot(f, 0), d.x, d.z)
 
 
 ## The ends of the body's extents, ids 45 (back, min z), 46 (max x), 47 (min x), 48 (front, max z): the word of each and its sign.
@@ -779,7 +787,7 @@ const EXTENT_ENDS := [[EXTENTS + 8, -1], [EXTENTS + 0x30, 1], [EXTENTS + 0x60, -
 func extents(f: int) -> bool:
 	var side := m.s8(f + 0x22c0)
 	var face := m.f32(f + 0x43d4)
-	var turned := absf(m.f32(g(LAST_FACING) + 4 * side) - face) > 0.11
+	var turned := absf(StageAnim.fpu_add(m.f32(g(LAST_FACING) + 4 * side), -face)) > EeMem.f(0.11)
 	m.wf(g(LAST_FACING) + 4 * side, face)
 	var ends := reach(f)
 	for i in 4:
@@ -793,12 +801,12 @@ func extents(f: int) -> bool:
 
 ## The four ends of fighter `f`'s pose, in the order of EXTENT_ENDS.
 func reach(f: int) -> Vector4:
-	var inv := xf(f, 0).affine_inverse()
+	var inv := StageAnim.vu_inverse(xf(f, 0))
 	var lo := Vector2.ZERO
 	var hi := Vector2.ZERO
 	var k := g(EXTENT_PROBES)
 	while m.s32(k) != -1:
-		var p := inv * point(f, m.s32(k))
+		var p := StageAnim.vu_point(inv, point(f, m.s32(k)))
 		lo = Vector2(minf(lo.x, p.x), minf(lo.y, p.z))
 		hi = Vector2(maxf(hi.x, p.x), maxf(hi.y, p.z))
 		k += 4
@@ -817,7 +825,7 @@ func move_end(i: int, side: int, v: float, grown: bool) -> void:
 	m.w32(c, n + 1)
 	if n > EXTENT_HOLD:
 		var cur := m.f32(a)
-		m.wf(a, cur + (0.099999994 * EXTENT_ENDS[i][1] - cur) / 60.0)
+		m.wf(a, StageAnim.fpu_add(cur, EeMem.f(StageAnim.fpu_add(TENTH * EXTENT_ENDS[i][1], -cur) / 60.0)))
 
 
 ## FUN_001bfaa0: the stage push of both fighters after the body push (`pushed`: the bodies touched, the wall's push then
@@ -922,7 +930,7 @@ func fighter(f: int, pushed: bool) -> int:
 		var k := 0.0
 		if n < 1:
 			m.w32(sc, n - 1)
-			k = n * 0.03125 + 1.0
+			k = StageAnim.fpu_add(n * 0.03125, 1.0)
 		else:
 			m.w32(sc, n + 1)
 			k = n * 0.125
@@ -934,7 +942,7 @@ func fighter(f: int, pushed: bool) -> int:
 				return contact
 			var q := point(f, 0x26 if kind == 2 else 0x25)
 			var nn := m.v3(poly + 0x30)
-			var d := nn * (-(q - m.v3(poly)).dot(nn) * kk)
+			var d := StageAnim._chop_scale3(nn, StageAnim.chop(-StageAnim.fpu_dot(StageAnim._chop_sub3(q, m.v3(poly)), nn) * EeMem.f(kk)))
 			shift(f, d)
 			if pushed:
 				shift(o, d)
@@ -946,7 +954,7 @@ func fighter(f: int, pushed: bool) -> int:
 			b5 = false
 		if b1 or b5:
 			var w := m.v3(g(WALL) + 0x10 * side)
-			shift(f, w * (0.024999999 if m.s32(g(WALL_SURF) + 4 * side) == EDGE else -0.024999999))
+			shift(f, StageAnim._chop_scale3(w, EDGE_NUDGE if m.s32(g(WALL_SURF) + 4 * side) == EDGE else -EDGE_NUDGE))
 	return contact
 
 
@@ -955,11 +963,11 @@ func fighter(f: int, pushed: bool) -> int:
 func _outside(p: Vector3, dir_at: int) -> bool:
 	var d := m.v3(dir_at)
 	d.y = 0.0
-	d = d.normalized() * 0.099999994 if d.length() > 0.0 else Vector3.ZERO
-	var d1 := TURN_THIRD * d
-	var d2 := TURN_THIRD * d1
+	d = StageAnim._chop_scale3(StageAnim._chop_normalized(d), TENTH) if d != Vector3.ZERO else Vector3.ZERO
+	var d1 := StageAnim.vu_turn(TURN_THIRD, d)
+	var d2 := StageAnim.vu_turn(TURN_THIRD, d1)
 	m.put_v3(dir_at, d2)
-	return _over_out(p + d) and _over_out(p + d1) and _over_out(p + d2)
+	return _over_out(StageAnim._chop_add3(d, p)) and _over_out(StageAnim._chop_add3(d1, p)) and _over_out(StageAnim._chop_add3(d2, p))
 
 
 ## The floor polygon under q (FUN_001c28d8 mode 2) is ring-out ground.
@@ -1002,8 +1010,13 @@ func slam_turn(f: int) -> void:
 	var kind := m.s32(g(SLAM_KIND) + 4 * side)
 	if kind == 3:
 		vm.turn(f, 0.5)
-	var e := _turns(nrm.y, sqrt(maxf(1.0 - nrm.y * nrm.y, 0.0)))
-	vm.put_matrix(f + 0x4210, Transform3D(Basis(Vector3.RIGHT, (-e if kind == 2 else e) * TAU), Vector3.ZERO))
+	_tilt(f, nrm, kind)
+
+
+## The anchor +0x4210 of a slam against the normal `nrm`: about x by the normal's elevation, back for a slam on the back (2).
+func _tilt(f: int, nrm: Vector3, kind: int) -> void:
+	var e := _turns(nrm.y, EeMem.f(sqrt(absf(StageAnim.fpu_add(1.0, -StageAnim.chop(nrm.y * nrm.y))))))   # sqrt.s of |x|
+	vm.put_matrix(f + 0x4210, Transform3D(VuTrig.pitch_rows(-e if kind == 2 else e), Vector3.ZERO))
 
 
 ## FUN_001bf988: a slam: the fighter turns along the wall's normal (into the arena); 2 = its back to the wall, 3 = its chest (the
@@ -1013,11 +1026,10 @@ func slam(f: int) -> int:
 	var nrm := m.v3(g(WALL) + 0x10 * side)
 	var kind := 2
 	vm.turn(f, StageAnim.fpu_add(_turns(nrm.x, nrm.z), -m.f32(f + 0x43d4)))
-	if m.v3(g(FORWARD) + 0x10 * side).dot(nrm) < 0.0:
+	if StageAnim.fpu_dot(m.v3(g(FORWARD) + 0x10 * side), nrm) < 0.0:
 		kind = 3
 		vm.turn(f, 0.5)
-	var e := _turns(nrm.y, sqrt(maxf(1.0 - nrm.y * nrm.y, 0.0)))
-	vm.put_matrix(f + 0x4210, Transform3D(Basis(Vector3.RIGHT, (-e if kind == 2 else e) * TAU), Vector3.ZERO))
+	_tilt(f, nrm, kind)
 	m.w32(f + 0x4250, 1)
 	m.w32(g(SLAM_KIND) + 4 * side, kind)
 	return kind
@@ -1026,8 +1038,8 @@ func slam(f: int) -> int:
 ## FUN_001bc8e8: the body's forward: probe 0x25 (0.1 m up mune1) from the root, normalised.
 func forward(f: int) -> void:
 	var side := m.s8(f + 0x22c0)
-	var v := point(f, 0x25) - origin(f, 1)
-	m.put_v3(g(FORWARD) + 0x10 * side, v.normalized() if v.length() > 0.0 else v)
+	var v := StageAnim._chop_sub3(point(f, 0x25), origin(f, 1))
+	m.put_v3(g(FORWARD) + 0x10 * side, StageAnim._chop_normalized(v) if v != Vector3.ZERO else v)
 
 
 ## FUN_001c0b30: probe i (mode 0: id IDS[i], last frame's point -> this frame's; mode 1: pair i, from the point nearer the
@@ -1052,7 +1064,7 @@ func probe(f: int, i: int, mode: int, pushed: bool) -> int:
 			b = point(f, m.s32(pr + 4))
 			if i == 0:
 				skip1 = OUT
-			if Vector2(b.x, b.z).length() < Vector2(a.x, a.z).length():
+			if WorldStep.flat(b.x, b.z) < WorldStep.flat(a.x, a.z):
 				var t := a
 				a = b
 				b = t
@@ -1065,8 +1077,8 @@ func probe(f: int, i: int, mode: int, pushed: bool) -> int:
 				a = Vector3(0.0, a.y, 0.0)
 		else:
 			break
-		a.y += 0.00099999993
-		b.y += 0.00099999993
+		a.y = StageAnim.fpu_add(a.y, CLEAR)
+		b.y = StageAnim.fpu_add(b.y, CLEAR)
 		var hit := [-1, Vector3.ZERO, 1.0]
 		var ra := column(a.x)
 		var rb := column(b.x)
@@ -1111,11 +1123,11 @@ func probe(f: int, i: int, mode: int, pushed: bool) -> int:
 				m.w8(f + 0x23c5, 2)
 		elif cls == EDGE:
 			if m.u8(f + 0x23a3) == 0:
-				var dh := m.f32(f + 0x4378) - b.y
+				var dh := StageAnim.fpu_add(m.f32(f + 0x4378), -b.y)
 				if dh <= 0.29999998 and (dh <= 0.099999994 or m.u8(f + 0x2382) == 0) and not held:
 					break
 		elif mode == 1:
-			var q := out_pt + nrm
+			var q := StageAnim._chop_add3(out_pt, nrm)
 			var fq := floor_at(q.x, q.z, 2)
 			if fq[1] != 0 and _surface(fq[1]) == OUT:
 				break
@@ -1126,19 +1138,20 @@ func probe(f: int, i: int, mode: int, pushed: bool) -> int:
 				break
 		contact = 1
 		if mode == 0 and m.u32(g(ANGLE_FRAME) + 4 * side) < m.u32(g(FRAME)):
-			var r := origin(f, 1) - m.v3(g(PREV) + 0x10 * (side * SIDE_POINTS + 1))
+			var r := StageAnim._chop_sub3(origin(f, 1), m.v3(g(PREV) + 0x10 * (side * SIDE_POINTS + 1)))
 			m.w32(g(ANGLE_FRAME) + 4 * side, m.u32(g(FRAME)))
-			m.wf(g(WALL_ANGLE) + 4 * side, absf(StageAnim.fpu_add(_turns(r.x, r.z), -_turns(nrm.x, nrm.z))) * 360.0 - 180.0)
+			m.wf(g(WALL_ANGLE) + 4 * side, StageAnim.fpu_add(
+					StageAnim.chop(absf(StageAnim.fpu_add(_turns(r.x, r.z), -_turns(nrm.x, nrm.z))) * 360.0), -180.0))
 		angle = m.f32(g(WALL_ANGLE) + 4 * side)
 		if mode == 0:
 			if m.u8(f + 0x2397) != 0 and cls < OUT and i < 6:
 				contact = _wall_hit(f, side, id, pi, poly, cls, out_pt, contact)
-			if (b - a).dot(nrm) >= 0.0:
+			if StageAnim.fpu_dot(StageAnim._chop_sub3(b, a), nrm) >= 0.0:
 				break
 			if m.u32(poly + 0xc) & 7 == 5 and held:
 				break
 		elif mode == 1:
-			if (b - a).dot(nrm) >= 0.0:
+			if StageAnim.fpu_dot(StageAnim._chop_sub3(b, a), nrm) >= 0.0:
 				var t := a
 				a = b
 				b = t
@@ -1147,36 +1160,36 @@ func probe(f: int, i: int, mode: int, pushed: bool) -> int:
 				a = b
 				b = t
 		var d = null
-		if absf(nrm.y) < 1e-6:
+		if absf(nrm.y) < TINY:
 			d = _line_plane(nrm, m.f32(normal_at + 0xc), Vector3(a.x, b.y, a.z), b)
 		else:
-			d = _line_plane(nrm, m.f32(normal_at + 0xc), Vector3(out_pt.x, b.y, out_pt.z), Vector3(nrm.x, 0.0, nrm.z) * 100.0 + b)
+			d = _line_plane(nrm, m.f32(normal_at + 0xc), Vector3(out_pt.x, b.y, out_pt.z), StageAnim._chop_add3(StageAnim._chop_scale3(Vector3(nrm.x, 0.0, nrm.z), 100.0), b))
 		if d == null:
 			break
-		var mv: Vector3 = (d as Vector3) - b
-		var len := mv.length()
-		if absf(len) < 1e-6:
-			len = 0.00099999993 if len >= 0.0 else -0.00099999993
-		mv *= (len + 0.00099999993) / len
+		var mv := StageAnim._chop_sub3(d, b)
+		var len := EeMem.f(sqrt(StageAnim.fpu_dot(mv, mv)))                 # FUN_001030b0
+		if len < TINY:                                                    # no deeper than that: twice next to nothing, no push-out
+			len = CLEAR
+		mv = StageAnim._chop_scale3(mv, EeMem.f(StageAnim.fpu_add(len, CLEAR) / len))
 		if mode == 0:
 			if passes == 0:
 				var c := Vector3.ZERO
-				if nrm.y < 1e-6:
-					var w := (b - m.v3(poly)).dot(m.v3(poly + 0x30)) if poly != 0 else 0.0
-					c = nrm * (-w + 0.00099999993)
+				if nrm.y < TINY:
+					var w := StageAnim.fpu_dot(StageAnim._chop_sub3(b, m.v3(poly)), m.v3(poly + 0x30)) if poly != 0 else 0.0
+					c = StageAnim._chop_scale3(nrm, StageAnim.fpu_add(-w, CLEAR))
 				else:
-					var n2 := Vector3(m.f32(poly + 0x30), 0.0, m.f32(poly + 0x38)).normalized()
-					c = n2 * (-(b - out_pt).dot(n2) + 0.00099999993)
-				if c.length() < 0.5:
+					var n2 := StageAnim._chop_normalized(Vector3(m.f32(poly + 0x30), 0.0, m.f32(poly + 0x38)))
+					c = StageAnim._chop_scale3(n2, StageAnim.fpu_add(-StageAnim.fpu_dot(StageAnim._chop_sub3(b, out_pt), n2), CLEAR))
+				if EeMem.f(sqrt(StageAnim.fpu_dot(c, c))) < 0.5:
 					var k := 1.0
 					if m.u8(f + 0x23b1) == 0:
-						k = _slide(clampf(absf(angle) / 90.0, 0.0, 1.0))
-					mv = mv + (c - mv) * k
+						k = _slide(clampf(EeMem.f(absf(angle) / 90.0), 0.0, 1.0))
+					mv = _along(mv, c, k)
 		elif mode == 1:
-			mv *= m.f32(g(PAIR_SCALES) + 4 * i)
+			mv = StageAnim._chop_scale3(mv, m.f32(g(PAIR_SCALES) + 4 * i))
 			if not held and m.u8(f + 0x23a3) == 0:
-				var s := nrm.x * mv.x + nrm.z * mv.z
-				mv = Vector3(s * nrm.x, mv.y, s * nrm.z)
+				var s := StageAnim.fpu_add(StageAnim.chop(nrm.x * mv.x), StageAnim.chop(nrm.z * mv.z))
+				mv = Vector3(StageAnim.chop(s * nrm.x), mv.y, StageAnim.chop(s * nrm.z))
 		shift(f, mv)
 		if pushed:
 			shift(m.u32(f + MotionVM.F_OPP), mv)
@@ -1191,32 +1204,33 @@ func probe(f: int, i: int, mode: int, pushed: bool) -> int:
 func _slide(x: float) -> float:
 	var knee := m.f32(g(SLIDE_KNEE))
 	if x < knee:
-		return x * (0.099999994 / knee)
-	if x < knee + 0.099999994:
-		return x + (0.099999994 - knee)
-	if x < knee + 0.19999999:
-		return ((x - knee) - 0.06666666) * 6.0
-	if x < knee + 0.29999998:
-		return x + (0.59999996 - knee)
-	return (1.0 / (0.7 - knee)) * ((x * 0.099999994 + 0.59999996) - knee)
+		return StageAnim.chop(x * EeMem.f(TENTH / knee))
+	if x < StageAnim.fpu_add(knee, TENTH):
+		return StageAnim.fpu_add(x, StageAnim.fpu_add(TENTH, -knee))
+	if x < StageAnim.fpu_add(knee, 0.19999999):
+		return StageAnim.chop(StageAnim.fpu_add(StageAnim.fpu_add(x, -knee), -0.06666666) * 6.0)
+	if x < StageAnim.fpu_add(knee, 0.29999998):
+		return StageAnim.fpu_add(x, StageAnim.fpu_add(0.59999996, -knee))
+	return StageAnim.chop(EeMem.f(1.0 / StageAnim.fpu_add(0.7, -knee))
+			* StageAnim.fpu_add(StageAnim.fpu_add(StageAnim.chop(x * TENTH), 0.59999996), -knee))
 
 
 ## FUN_001ba070: where the line c-e meets the plane (n, d), null when parallel.
-func _line_plane(n: Vector3, d: float, c: Vector3, e: Vector3):
-	var dc := n.dot(c)
-	var de := n.dot(e)
-	if absf(dc - de) < 1e-6:
+static func _line_plane(n: Vector3, d: float, c: Vector3, e: Vector3):
+	var dc := StageAnim.fpu_dot(n, c)
+	var den := StageAnim.fpu_add(dc, -StageAnim.fpu_dot(n, e))
+	if absf(den) < TINY:
 		return null
-	return c + (e - c) * ((dc + d) / (dc - de))
+	return _along(c, e, EeMem.f(StageAnim.fpu_add(dc, d) / den))
 
 
 ## FUN_001bc9b8: the wall normal's bearing off the facing in degrees (-180 .. 180).
 func _wall_turn(f: int, n: Vector3) -> void:
-	var a := StageAnim.fpu_add(_turns(n.x, n.z), -m.f32(f + 0x43d4)) * 360.0
+	var a := StageAnim.chop(StageAnim.fpu_add(_turns(n.x, n.z), -m.f32(f + 0x43d4)) * 360.0)
 	if a > 180.0:
-		a -= 360.0
+		a = StageAnim.fpu_add(a, -360.0)
 	elif a < -180.0:
-		a += 360.0
+		a = StageAnim.fpu_add(a, 360.0)
 	m.wf(g(WALL_TURN) + 4 * m.s8(f + 0x22c0), a)
 
 
@@ -1226,7 +1240,7 @@ func _wall(f: int, n: Vector3, d: float, pi: int, surf: int) -> void:
 	for at in [WALL, WALL_PLANE]:
 		m.put_v3(g(at) + 0x10 * side, n)
 		m.wf(g(at) + 0x10 * side + 12, d)
-	m.wf(g(WALL_PLANE) + 0x10 * side + 12, -n.dot(origin(f, 1)))
+	m.wf(g(WALL_PLANE) + 0x10 * side + 12, -StageAnim.fpu_dot(n, origin(f, 1)))
 	m.w32(g(WALL_POLY) + 4 * side, pi)
 	m.w32(g(WALL_SURF) + 4 * side, surf)
 
@@ -1234,7 +1248,7 @@ func _wall(f: int, n: Vector3, d: float, pi: int, surf: int) -> void:
 ## FUN_001c0b30's ring-out case of mode 0 (the wall is class 12): by probe id, whether the push goes on (0) or the probe is
 ## done (-1).  Feet probes on the ground (flags 0x2390 / 0x2379 / 0x2374) over ring-out ground slide back toward the ring.
 func _ringout_probe(f: int, id: int, b: Vector3, nrm: Vector3) -> int:
-	var dh := b.y - m.f32(f + 0x4378)
+	var dh := StageAnim.fpu_add(b.y, -m.f32(f + 0x4378))
 	var v0 := m.u16(f + MotionVM.F_VALUES)
 	match id:
 		1, 2, 3:
@@ -1258,8 +1272,8 @@ func _ringout_feet(f: int, b: Vector3, nrm: Vector3, dh: float) -> int:
 	if q[1] == 0 or _surface(q[1]) != OUT:
 		return 0
 	if dh > 0.0:
-		var k := 0.005 - dh * 0.005 if dh <= 1.0 else 0.0
-		shift(f, nrm * k)
+		var k := StageAnim.fpu_add(0.005, -StageAnim.chop(dh * EeMem.f(0.005))) if dh <= 1.0 else 0.0
+		shift(f, StageAnim._chop_scale3(nrm, k))
 		return 0
 	return -1 if dh < -0.19999999 else 0
 
@@ -1333,10 +1347,12 @@ func ground(f: int) -> bool:
 	if m.u8(f + 0x23a2) != 0:
 		measured = true
 		var x := xf(f, 1).basis.x
-		var d := Vector3(x.x, 0.0, x.z).normalized() * 0.099999994
-		var pts := [Vector2(root.x + d.x, root.z + d.z),
-				Vector2(root.x + d.x * -0.5 + d.z * 0.8660254, root.z + d.x * -0.8660254 + d.z * -0.5),
-				Vector2(root.x + d.x * -0.5 + d.z * -0.8660254, root.z + d.x * 0.8660254 + d.z * -0.5)]
+		var d := StageAnim._chop_scale3(StageAnim._chop_normalized(Vector3(x.x, 0.0, x.z)), TENTH)
+		var half := Vector3(d.x * -0.5, 0.0, d.z * -0.5)
+		var side := StageAnim._chop_scale3(d, EeMem.f(SIN60))
+		var pts := [Vector2(StageAnim.fpu_add(root.x, d.x), StageAnim.fpu_add(root.z, d.z)),
+				Vector2(StageAnim.fpu_add(StageAnim.fpu_add(root.x, half.x), side.z), StageAnim.fpu_add(StageAnim.fpu_add(root.z, -side.x), half.z)),
+				Vector2(StageAnim.fpu_add(StageAnim.fpu_add(root.x, half.x), -side.z), StageAnim.fpu_add(StageAnim.fpu_add(root.z, side.x), half.z))]
 		for k in 3:
 			var r := floor_query(pts[k].x, pts[k].y, 2)
 			if r[1] == 0 or _surface(r[1]) != OUT:

@@ -74,7 +74,11 @@ func slot_basis(f: int, s: int) -> Basis:
 
 ## Move every slot's translation of fighter f's current array by (dx, dz), add.s.
 func shift(f: int, dx: float, dz: float) -> void:
-	var a := array_of(f)
+	shift_array(m, array_of(f), dx, dz)
+
+
+## The 32 slots of the array at `a` moved on the floor (add.s).
+static func shift_array(m: EeMem, a: int, dx: float, dz: float) -> void:
 	for s in SLOTS:
 		m.wf(a + SLOT * s + 0x30, StageAnim.fpu_add(m.f32(a + SLOT * s + 0x30), dx))
 		m.wf(a + SLOT * s + 0x38, StageAnim.fpu_add(m.f32(a + SLOT * s + 0x38), dz))
@@ -214,17 +218,7 @@ func body_spheres(f: int) -> Array:
 
 ## FUN_001b9980: a sphere's centre = its local centre x the slot's matrix (FUN_00102f28, on the VU).
 func _center(f: int, sh: Dictionary) -> Vector3:
-	var a := array_of(f) + SLOT * int(sh.slot)
-	var c: Vector3 = sh.center
-	var x := m.v3(a)
-	var y := m.v3(a + 0x10)
-	var z := m.v3(a + 0x20)
-	var t := m.v3(a + 0x30)
-	var out := Vector3.ZERO
-	for k in 3:
-		var v := StageAnim.chop_add(StageAnim.chop(x[k] * c.x), StageAnim.chop(y[k] * c.y))
-		out[k] = StageAnim.chop_add(StageAnim.chop_add(v, StageAnim.chop(z[k] * c.z)), t[k])
-	return out
+	return StageAnim.vu_point(m.xf(array_of(f) + SLOT * int(sh.slot)), sh.center)
 
 
 ## FUN_001e60b0: the fighter's position follows the root slot's move (old - new subtracted), +0x4390 / +0x4394 keep it,

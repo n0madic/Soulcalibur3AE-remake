@@ -306,6 +306,64 @@ static func _chop_sub3(a: Vector3, b: Vector3) -> Vector3:
 	return Vector3(chop_add(a.x, -b.x), chop_add(a.y, -b.y), chop_add(a.z, -b.z))
 
 
+const BELOW := 1.0 - 1.0 / 16777216.0          # x BELOW, rounded to a float32: the float32 next to one toward zero
+
+
+## The products x, y, z of float32 pairs (exact doubles) cut to float32, as chop does (no product below 2^-126 here).
+static func _cut3(x: float, y: float, z: float) -> Vector3:
+	var v := Vector3(x, y, z)                                  # to the nearest
+	if absf(v.x) > absf(x):
+		v.x *= BELOW
+	if absf(v.y) > absf(y):
+		v.y *= BELOW
+	if absf(v.z) > absf(z):
+		v.z *= BELOW
+	return v
+
+
+## _chop_add3 at a third of its time: chop_add only where the double sum is a float32 but not the exact sum.
+static func _sum3(a: Vector3, b: Vector3) -> Vector3:
+	var x := a.x + b.x
+	var y := a.y + b.y
+	var z := a.z + b.z
+	var v := Vector3(x, y, z)
+	if v.x != x:
+		if absf(v.x) > absf(x):
+			v.x *= BELOW
+	elif x - a.x != b.x or x - b.x != a.x:
+		v.x = chop_add(a.x, b.x)
+	if v.y != y:
+		if absf(v.y) > absf(y):
+			v.y *= BELOW
+	elif y - a.y != b.y or y - b.y != a.y:
+		v.y = chop_add(a.y, b.y)
+	if v.z != z:
+		if absf(v.z) > absf(z):
+			v.z *= BELOW
+	elif z - a.z != b.z or z - b.z != a.z:
+		v.z = chop_add(a.z, b.z)
+	return v
+
+
+## FUN_00102f28 (vmulax / vmadday / vmaddaz / vmaddw): the point p through the engine rows of t: ((r0 x + r1 y) + r2 z) + r3.
+static func vu_point(t: Transform3D, p: Vector3) -> Vector3:
+	return _sum3(vu_turn(t.basis, p), t.origin)
+
+
+## FUN_00102f60: the same without the translation.
+static func vu_turn(b: Basis, p: Vector3) -> Vector3:
+	var r := b.x
+	var s := b.y
+	var u := b.z
+	return _sum3(_sum3(_cut3(r.x * p.x, r.y * p.x, r.z * p.x), _cut3(s.x * p.y, s.y * p.y, s.z * p.y)), _cut3(u.x * p.z, u.y * p.z, u.z * p.z))
+
+
+## FUN_00100ff0: the inverse of a rotation and translation (the rows' transpose, -((r.x t.x + r.y t.y) + r.z t.z)).
+static func vu_inverse(t: Transform3D) -> Transform3D:
+	var o := t.origin
+	return Transform3D(t.basis.transposed(), -vu_turn(t.basis.transposed(), o))
+
+
 static func _chop_scale3(a: Vector3, k: float) -> Vector3:
 	return Vector3(chop(a.x * k), chop(a.y * k), chop(a.z * k))
 

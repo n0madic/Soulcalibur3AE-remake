@@ -25,6 +25,10 @@ func _init() -> void:
 	_reload()
 	_mark_group()
 	_gap()
+	_vu_forms()
+	_reflection()
+	_third_turn()
+	_wall_depth()
 	if tables.size() == 1:
 		print("note: no stage glb under %s (make import): the synthetic table only" % BoutHarness.ASSETS)
 	print("FAILED (%d)" % failures if failures else "OK")
@@ -200,6 +204,92 @@ func _gap() -> void:
 	check(EeMem.missing.is_empty(), "gap: no miss between the table's parts (%s)" % [EeMem.missing.keys().map(func(x): return "0x%x" % x)])
 
 
+## The VU's forms the push runs on against their steps one coordinate at a time (chop, chop_add): StageAnim._sum3, vu_point
+## (FUN_00102f28) and vu_inverse (FUN_00100ff0), on numbers of a stage's size and on sums that nearly cancel.
+func _vu_forms() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 0x102f28
+	var off := [0, 0, 0]
+	for i in 20000:
+		var a := _random3(rng, 10.0)
+		var b := _random3(rng, 10.0 * pow(2.0, rng.randi_range(-30, 2)))
+		if i % 4 == 0:
+			b = -a + b * 1e-6
+		off[0] += int(not _same(StageAnim._sum3(a, b), StageAnim._chop_add3(a, b)))
+		var t := Transform3D(Basis.from_euler(_random3(rng, 3.0)), a)
+		var p := _random3(rng, 0.3)
+		off[1] += int(not _same(StageAnim.vu_point(t, p), _point_steps(t, p)))
+		var inv := StageAnim.vu_inverse(t)
+		var back := Vector3.ZERO
+		for k in 3:
+			var row := t.basis[k]
+			back[k] = StageAnim.chop_add(StageAnim.chop_add(StageAnim.chop(row.x * a.x), StageAnim.chop(row.y * a.y)), StageAnim.chop(row.z * a.z))
+		off[2] += int(inv.origin != -back or inv.basis != t.basis.transposed())
+	check(off == [0, 0, 0], "the VU's sums, points and inverse step by step: %s of 20000 off" % [off])
+
+
+static func _random3(rng: RandomNumberGenerator, size: float) -> Vector3:
+	return Vector3(rng.randf_range(-size, size), rng.randf_range(-size, size), rng.randf_range(-size, size))
+
+
+static func _point_steps(t: Transform3D, p: Vector3) -> Vector3:
+	var out := Vector3.ZERO
+	for k in 3:
+		var v := StageAnim.chop_add(StageAnim.chop(t.basis.x[k] * p.x), StageAnim.chop(t.basis.y[k] * p.y))
+		out[k] = StageAnim.chop_add(StageAnim.chop_add(v, StageAnim.chop(t.basis.z[k] * p.z)), t.origin[k])
+	return out
+
+
+## FUN_001ba690: a fall off a floor and a wall turns that part alone.
+func _reflection() -> void:
+	check(StagePush._reflected(Vector3(0.25, -0.5, 0.125), Vector3.UP) == Vector3(0.25, 0.5, 0.125), "off the floor")
+	check(StagePush._reflected(Vector3(0.25, -0.5, 0.125), Vector3.LEFT) == Vector3(-0.25, -0.5, 0.125), "off a wall")
+
+
+## StagePush.TURN_THIRD by the engine's steps: the rows of (0, 1/3, 0) turns (FUN_00101638), their quaternion's y and w (FUN_001004a0,
+## the trace >= 0: 0.25 / sqrt(0.25 + trace 0.25)), its rows (FUN_00101dd0: 1 - 2 y y, 2 y w).  And the slam's tilt (FUN_00101178).
+func _third_turn() -> void:
+	var rows := VuTrig.euler_rows(Vector3(0.0, EeMem.f(0.33333331), 0.0))
+	var trace := StageAnim.fpu_add(StageAnim.fpu_add(rows[0].x, rows[1].y), rows[2].z)
+	check(trace >= 0.0, "the first case of the quaternion (trace %.9f)" % trace)
+	var k := EeMem.f(0.25 / EeMem.f(sqrt(StageAnim.fpu_add(0.25, StageAnim.chop(trace * 0.25)))))
+	var w := EeMem.f(0.25 / k)
+	var y := StageAnim.chop(StageAnim.fpu_add(rows[2].x, -rows[0].z) * k)
+	var c := StageAnim.chop_add(1.0, -StageAnim.chop(StageAnim.chop(y * y) * 2.0))
+	var s := StageAnim.chop(StageAnim.chop(y * w) * 2.0)
+	check(StagePush.TURN_THIRD == Basis(Vector3(c, 0.0, -s), Vector3(0.0, 1.0, 0.0), Vector3(s, 0.0, c)), "a third of a turn: %s" % StagePush.TURN_THIRD)
+	for a in [0.0, 0.05, -0.2, 0.25, 0.3]:
+		check(VuTrig.pitch_rows(a).is_equal_approx(Basis(Vector3.RIGHT, a * TAU)), "about x by %.2f turns: %s" % [a, VuTrig.pitch_rows(a)])
+
+
+## Regression: the wall pushes a point out to 1 mm before its plane only when it stands at least 1e-6 m past the
+## crossing (FUN_001c0b30: |len| < 1e-6 -> len = 0.001, so the move is twice next to nothing), measured in the EE's
+## arithmetic; the port's floats took a depth of 0.95 um for no push-out.  The wall x = 2 of the synthetic table.
+func _wall_depth() -> void:
+	var ulp := pow(2.0, -22.0)                                # of a float32 between 2 and 4: 0.24 um
+	for steps in [1, 2, 3, 4, 5, 40]:                         # 0.95 um (4) counts as 1.07: the crossing itself is cut to 1.9999999
+		var depth: float = steps * ulp
+		var vm := MotionVM.new()
+		var f := MotionVM.P1
+		for at in [MotionVM.P1, MotionVM.P2]:
+			vm.m.alloc(at, 0x1e200)
+		vm.m.alloc(MotionVM.g(0x423980), 0x1200)
+		vm.m.alloc(MotionVM.g(0x425500), 0x1600)
+		vm.m.alloc(MotionVM.g(StagePush.FRAME) & ~0xf, 0x10)
+		vm.m.w32(f + MotionVM.F_OPP, MotionVM.P2)
+		var sp := StagePush.new(vm)
+		sp.load_table(_table_of_walls(), AT)
+		for s in WorldStep.SLOTS:
+			vm.put_matrix(sp._slot(f, s), Transform3D(Basis.IDENTITY, Vector3(2.0 + depth, 1.0, -5.0)))
+		vm.m.put_v3(StagePush.g(StagePush.PREV) + 0x10 * StagePush.PROBE_IDS[1], Vector3(1.5, 1.0, -5.0))
+		sp.probe(f, 1, 0, false)                              # id 3, matrix slot 3
+		var x := sp.origin(f, 1).x
+		if steps < 4:
+			check(absf(x - 2.0) < 1e-6, "%.2f um past the wall: no push-out (x %.7f)" % [depth * 1e6, x])
+		else:
+			check(absf(x - 1.999) < 1e-6, "%.2f um past the wall: 1 mm before it (x %.7f)" % [depth * 1e6, x])
+
+
 ## One 20 m column of two cells: a floor at y `y` (class 7), walls of classes 14, 13 (edge), 12 (ring-out) and 4 (water) at
 ## x = 2, -2, z = 3 and a raised water floor, so the queries meet every branch.
 static func _table_of_walls(y := 0.0) -> PackedByteArray:
@@ -306,7 +396,7 @@ class Ref:
 		var n := m.v3(p + 0x30)
 		var da := _dot(n, a)
 		var den := StageAnim.fpu_add(da, -_dot(n, b))
-		if absf(den) < 1e-6:
+		if absf(den) < EeMem.f(1e-6):
 			return -1.0
 		var t := EeMem.f(StageAnim.fpu_add(da, m.f32(p + 0x3c)) / den)
 		return t if t >= 0.0 and t <= 1.0 else -1.0
@@ -482,6 +572,11 @@ class Ref:
 		if s == StagePush.OUT or s == StagePush.BOUNCE_NONE:
 			return [0]
 		var n := m.v3(_grid(3) + 0x40 * pi + 0x30)
-		var step := new - old
-		var v := step - n * (2.0 * n.dot(step))
+		var back := Vector3.ZERO                               # FUN_001ba690, one coordinate at a time: -(new - old), n (2 n . back) - back
+		for k in 3:
+			back[k] = -StageAnim.chop_add(new[k], -old[k])
+		var twice := StageAnim.fpu_add(StageAnim.fpu_add(StageAnim.chop(n.x * back.x), StageAnim.chop(n.y * back.y)), StageAnim.chop(n.z * back.z)) * 2.0
+		var v := Vector3.ZERO
+		for k in 3:
+			v[k] = StageAnim.chop_add(StageAnim.chop(n[k] * twice), -back[k])
 		return [1, hit[1] as Vector3, v]

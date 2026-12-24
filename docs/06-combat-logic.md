@@ -618,8 +618,8 @@ Skeleton/bone matrices (`model+0x80`, 0x40 bytes per bone) are produced by `0x1c
   to one bit below the larger one's last (`StageAnim.fpu_add`), not like the VU's [C capture, 2026-12-24: of 24 readings of the floor's
   height only this one gives the captured words]. The body push (FUN_001b8950, the spheres' overlap FUN_001b7b98), the follow, the average move `+0x44a0`, the
   impulses of a hit (FUN_001e4830) and the knockback (FUN_001e6ac0 / FUN_001e6ca0) run so in the port (`WorldStep`, `HitReact`,
-  `MotionVM.knockback_push`) and give the captured words bit for bit; the root's motion: `formats/animation.md` 2.2 "The root in the
-  game's arithmetic". The push itself reads the posed arrays, which the port poses in the engine's floats, so its frames part by a
+  `MotionVM.knockback_push`) and give the captured words bit for bit, and so does the stage push (8.0.2 "The push's arithmetic"); the root's
+  motion: `formats/animation.md` 2.2 "The root in the game's arithmetic". The push itself reads the posed arrays, which the port poses in the engine's floats, so its frames part by a
   median of 0.1 .. 0.5 um, 18 um at most. On two of `stats_pads1`'s frames that decides whether a point touches a wall: 1 mm, for one frame.
 
 * **The floor's height** [C code; C capture, 2026-12-24]: the query (FUN_001bb0f0 -> `sc3_plane_height` 0x1bb018, FUN_001bb4c8 for the
@@ -679,6 +679,20 @@ FUN_0016f3f0 / kind 2 break FUN_0016f460) are consumed by the wall manager of th
 "Breakable walls", `remake/engine/stage_walls.gd`; the viewer hands them over, `docs/samples/remake/viewer_0008_stage0130_wall_crack_0_0.1_0.25_0.6s.png`);
 the water splash goes to the splash effect (FUN_002ed958, `formats/stage-geometry.md` 3.3 "Water splash", `remake/engine/stage_splash.gd`); the
 wall-hit effect is the body's impact below.
+
+**The push's arithmetic** [C code, B03; C capture, 2026-12-24]. A probe's point is its local vector through the slot's rows on VU0 (FUN_00102f28:
+((x r0 + y r1) + z r2) + r3, every step cut), the placement's inverse FUN_00100ff0 (the rows' transpose), the crossing with a wall's plane
+FUN_001ba070 [B03 0x1ba048]: t = (n.c + d) / (n.c - n.e) on the FPU, c + (e - c) t as (c - c t) + e t on VU0; the push-out's length is
+FUN_001030b0's square root, the shift add.s on the 32 slots. The push-out needs a depth: `|len| < 1e-6 -> len = 0.001`, the move x (len + 0.001) / len,
+so a point less than 1 um past the crossing moves by twice next to nothing (and by its share of the push along the normal) and one further in
+by a whole millimetre. The crossing itself is cut, so 0.95 um at x = 2 count as 1.07. The share of the slide goes by the angle between the root's
+move since last frame and the wall's normal: where the root moves by a millimetre, a micrometre of its place turns that by 0.06 degrees, and
+the push changes by some 0.01 .. 0.1 mm. Ported in that arithmetic (`StagePush`, `StageAnim.vu_point` / `vu_turn` / `vu_inverse`); until 2026-12-24 the
+port used the engine's floats, which took the other side of the micrometre here and there. The body's back, sides and front (ids 0x2d .. 0x30) made
+from the captured placement and extents equal the points the game's push stored of them bit for bit on all 135,868 fighter frames of the 22 packed
+captures where the push left them; on 1,152 more the other fighter's push has moved the array since, all four points by one move
+(`_point_bits` of `tests/test_motion_vm.gd`). The slam's tilt +0x4210 is FUN_00101178's rows (`VuTrig.pitch_rows`), the third of a turn of
+FUN_001beae0 the rows of its angles' quaternion (`StagePush.TURN_THIRD`).
 
 **The body's impact** FUN_002806c0 [B03 FUN_00280108] (f, set, kind << 12 | size, strength, SE id, shake, wall) [C code; C capture, 2026-12-24;
 corrected: "only the wall hit reaches it in the shipped game"]: the falls, slams and throws of the scripts and the fighter that flies into
