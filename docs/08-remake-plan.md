@@ -529,8 +529,12 @@ Open after phase 5's loop, by what takes it ("finishing N": the finishing stage 
   since then. A third: the wall's push-out needs 1 um of depth (`06` 8.0.2 "The push's arithmetic"), and a coordinate at 5 m is a multiple of
   0.48 um: at frame 1447 of `ai_standard2` set 1's last round P1's matrix slot 3 touches wall 308 in both, 1.07 um deep in the port, which puts it
   1 mm before the wall, and less than 1 um in the game, which moves it 0.07 mm. With the game's side of it taken there the round stays within
-  0.06 mm of the game to its end [C capture, 2026-12-24]. The same at frame 620 of `stats_pads1` set 1: the left side of P2's body (id 0x2e) touches wall 602 in the
-  game (its contact word [C capture]) and stands 1 um before it in the port, 0.85 mm there and 1.6 mm to the round's end. In a corner the same errors add up: in `ai_exact6` set 4's second round 0.27 mm have gathered by frame 1390, and at
+  0.06 mm of the game to its end [C capture, 2026-12-24]. The same at frame 620 of `stats_pads1` set 1: the push first
+  puts the root back by the shoulder (ids 0x14 and 0x23, both past wall 602), so the root stands where the shoulder's pose leaves it; the left side of
+  P2's body (id 0x2e) then touches the wall in the game (its contact word) and stands one float step (0.95 um) before it in the port, 0.85 mm there and
+  1.6 mm to the round's end. The places of the frame before are not the cause: with the game's words of both fighters at frame 619 the port's side
+  still misses the wall. The pose is: the shoulder's slot 21 moved by 2 um alone gives the game's root word (z 0x410a5505) and the round stays
+  within 0.008 mm of the game to its end (1 um: 0.023 mm, 3 um: 0.015 mm; the other way it stays at 1.6 mm) [C capture, 2026-12-24]. In a corner the same errors add up: in `ai_exact6` set 4's second round 0.27 mm have gathered by frame 1390, and at
   1410 the back end of P2's body (id 0x2d) stands past the second wall of the corner 184 / 179 in the game (WALL_POLY 179 [C capture]) and before it in the port: 0.86 mm.
   Half a micrometre of noise on the posed arrays spreads that round by 0.3 .. 3 mm, once by 47 mm (four seeds), so the port's difference is
   no more than the pose's rounding makes. No motion, hit, life or pad differs in any of the four. The body spheres that lay more than 1 cm off on single frames of sets 1 .. 3 were read one to three frames late: they are
