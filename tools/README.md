@@ -72,6 +72,9 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     level through PINE: the levels no charge reaches; the same replay)
 #   tools/sound_capture.py capture --out work/captures/sound_state1.json   (the sound buses and sliders, 05 5.1: the attract, then
 #                                                     a Standard bout; replay: SC3_SOUND_CAPTURE on tests/test_sound_bus.gd)
+#   tools/sound_capture.py voices --seconds 330 --out work/captures/voices_attract1.json   (the key-ons asleep, the bank engine and
+#                                                     the 48 voices, 05 5.1 "The voices"; --play: a Standard run; replay:
+#                                                     SC3_VOICE_CAPTURE on tests/test_voice_mix.gd)
 #   tools/legend_rules_capture.py capture --out work/captures/legend_rules1.json   (a Legend bout's masks, battle rules, ability
 #                                                     blocks and lives on given stats, 04 2.2.2; replay: SC3_LEGEND_CAPTURE on
 #                                                     tests/test_legend.gd)

@@ -306,6 +306,19 @@ def free_capture(polls=TORN_POLLS) -> dict:
     return dict(build='B03', torn=1, frames=frames)
 
 
+class PoolTests(unittest.TestCase):
+    def test_pool_use_counts_the_live_and_the_used_nodes(self):
+        ee = bytearray(0x700000)
+        struct.pack_into('<I', ee, S.MANAGER_PTR, 0x600000)
+        base = S.pool_base(0x600000)
+        for i in range(S.TASKS):
+            struct.pack_into('<H', ee, base + S.TASK_SIZE * i + S.T_FLAGS, S.FREE)
+        for i, flags in ((1, 3), (2, 3), (511, S.FREE)):          # two alive, one freed again
+            struct.pack_into('<H', ee, base + S.TASK_SIZE * i + S.T_FLAGS, flags)
+            struct.pack_into('<I', ee, base + S.TASK_SIZE * i + S.T_VTABLE, 0x4b4728)
+        self.assertEqual(S.pool_use(bytes(ee)), (2, 3))
+
+
 class CheckTests(unittest.TestCase):
     def test_torn_poll_is_not_a_free_step(self):
         rep = S.check(free_capture(), fake_image())

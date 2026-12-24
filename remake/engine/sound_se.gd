@@ -52,8 +52,10 @@ const GEAR_HIT_CLASS := 5
 const GEAR_MORE := 2                     # ... the second entry of a step on the surfaces GEAR_SURFACES
 const GEAR_SURFACES := [0, 2, 7, 9]
 const SYSTEM_GROUP := 0x1e               # the voice group of the system bank and the fighters' own (their entries')
-const LATENCY := 4                       # frames a sample of bank 0's sub-banks 4 .. 7 takes into the SPU2 (FUN_00274660 [B03])
-const LATENCY_VOICE := 2                 # ... of a side's second voice bank (sc3_se_keyon_iop [B03]), which stops its last line
+const TWICE := 0x23                      # the SE line FUN_00274c20 keys on twice (DAT_00464879, set at the start) ...
+const TWICE_PANS := [-64, 64]
+const TWICE_DELAY := [0, 3]              # ... the second time 3 frames later and 100 cents down, both in the entry's own group
+const TWICE_CENTS := [0.0, -100.5]       # (cut to whole cents, VoiceMix.request_cents)
 const SCREEN_PAN := 25                   # fighter_pan's value off the screen
 const SCREEN_PAN_SCALE := 0.39999998
 const HEARD_SLOT := 5                    # FUN_0027d3c8 [B03]: the matrix slot and the point of it a fighter is heard at
@@ -286,7 +288,8 @@ func step_requests(side: int, index: int, foot: int, surface: int, pan: int) -> 
 ## the groups 1..6, 10, 0x1f, the stage's loop voices, both sides' voices: `{stop = -1}`), 0x1000 the side's (FUN_0027cd98:
 ## groups side + 1 / 3 / 5 and its voice: `{stop = side}`), 0x4000 nothing (FUN_0027b2b0 is empty).  0x7a with the requester's
 ## hit-strength class (+0x3a68, `hit_class`) above 1 plays three layers: the sound at 0.8 volume panned -64 and +64 (the second
-## 2 frames later) and line 0x20 (the opponent's class 5) or 0x1f in the middle, all in the first line's voice group.
+## 2 frames later) and line 0x20 (the opponent's class 5) or 0x1f in the middle, all in the first line's voice group.  TWICE
+## plays on the left, then on the right (FUN_00274c20 [B03]).
 func request(id: int, side: int, surface := 0, st := {}) -> Array:
 	var n := id & 0xfff
 	var cls := id & 0xf000
@@ -344,6 +347,12 @@ func request(id: int, side: int, surface := 0, st := {}) -> Array:
 	if n < 0 or n >= TABLE_IDS or n >= table.size():
 		unported[id] = int(unported.get(id, 0)) + 1
 		return out
+	if n == TWICE:
+		for k in TWICE_PANS.size():
+			for r in _table(n, who, surface):
+				r.erase("group")
+				out.append(r.merged({pan = TWICE_PANS[k], delay = TWICE_DELAY[k], pitch = pow(2.0, TWICE_CENTS[k] / 1200.0)}))
+		return out
 	return out + _table(n, who, surface)
 
 
@@ -389,11 +398,12 @@ func char_request(side: int, index: int) -> Dictionary:
 	return _late(_entry(char_bank[side & 1], 0, index, 0, CHAR_SUB + (side & 1)))
 
 
-## A request into bank 0's sub-banks 4 .. 7, whose samples stay in the EE's memory: it sounds `delay` + LATENCY frames later (the
-## key-on task sleeps while the sample is copied, FUN_00274660 [B03]).
+## A request into bank 0's sub-banks 4 .. 7, whose samples stay in the EE's memory: past `delay` its sample is copied to the SPU2
+## first (VoiceMix.COPY_BANK, FUN_00274660 [B03]).
 static func _late(r: Dictionary, delay := 0) -> Dictionary:
 	if not r.is_empty():
-		r.delay = delay + LATENCY
+		r.delay = delay
+		r.copy = VoiceMix.COPY_BANK
 	return r
 
 
@@ -433,7 +443,7 @@ func sub0_request(n: int) -> Dictionary:
 
 
 ## FUN_00275860(bank 0, sub-bank 4, entry, delay): the system bank's entry `entry` itself (FUN_0027cb20's numbers), centred at
-## the default volume, `delay` + LATENCY frames later (`_late`); {} past the bank's entries.
+## the default volume, past `delay` frames (`_late`); {} past the bank's entries.
 func entry_request(entry: int, delay := 0) -> Dictionary:
 	return _late(_entry(GLOBAL, SYSTEM_BANK, entry, 0, SYSTEM_SUB), delay) if entry >= 0 else {}
 
@@ -530,12 +540,12 @@ func voice_request(id: int, variant: int, side: int) -> Dictionary:
 
 
 ## Entry `index` of sub-bank `sub` of side `side`'s voice bank ({} without its sample).  The second one's samples stay in the EE's
-## memory (the engine's sub-bank 4): its line stops the side's last one at once (`cut`) and sounds LATENCY_VOICE frames later.
+## memory (the engine's sub-bank 4): its line is copied to the SPU2 first and stops the side's last one as the copy starts
+## (VoiceMix.COPY_LINE).
 func voice_entry(side: int, sub: int, index: int) -> Dictionary:
 	var r := _entry(voice[side & 1], sub, index, side + 1, sub, side_up(side))
 	if not r.is_empty() and sub == 1:
-		r.delay = LATENCY_VOICE
-		r.cut = true
+		r.copy = VoiceMix.COPY_LINE
 	return r
 
 

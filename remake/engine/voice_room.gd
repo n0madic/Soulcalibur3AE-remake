@@ -65,7 +65,7 @@ func play(v: VoiceMix.Voice) -> void:
 	else:
 		p.stream = SoundSE.behind(v.req) if VoiceMix.wrap_pan(v.pan) < 0 else v.req.get("stream")
 	p.pitch_scale = v.pitch
-	p.bus = _hall() if int(v.req.get("own", {}).get("fx", 127)) > 0 else &"Master"
+	p.bus = _hall() if v.wet else &"Master"
 	v.player = p
 	_heard[p] = v
 	_place(p, v)

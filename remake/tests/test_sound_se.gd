@@ -56,6 +56,10 @@ func _triple() -> void:
 	var three := se.request(0x7a, 0, 0, {hit_class = 2, opp = {cls = 0, sub = 0, side = 1}})
 	check(three.size() == 3 and three[0].pan == -64 and three[1].pan == 64 and is_equal_approx(three[0].volume, 0.8)
 			and three[0].name == "SE_%d" % n and three[2].name == "SE_31" and not three[2].has("pan"), "class 2: three layers (%s)" % [three.map(func(r): return r.name)])
+	var twice := se.request(SoundSE.TWICE, 0)                 # FUN_00274c20
+	check(twice.size() == 2 and twice.map(func(r: Dictionary) -> int: return r.pan) == [-64, 64]
+			and twice[1].delay == 3 and VoiceMix.request_cents(twice[0].pitch) == 0 and VoiceMix.request_cents(twice[1].pitch) == -100
+			and not twice[0].has("group"), "SE 0x23 on the left, then 3 frames later and 100 cents down on the right (%s)" % [twice])
 	var five := se.request(0x7a, 0, 0, {hit_class = 2, opp = {cls = 5, sub = 0, side = 1}})
 	check(five.size() == 3 and five[2].name == "SE_32", "an opponent of class 5: line 0x20 in the middle")
 
@@ -209,17 +213,17 @@ func _system() -> void:
 	_write(dir, "se_global", [[], b1, [], b3], 64)
 	var se := SoundSE.new(dir)
 	var r := se.system_request(0x1c)
-	check(not r.is_empty() and r.bank == 0 and r.sub == 4 and r.index == 0x1c and r.delay == SoundSE.LATENCY
+	check(not r.is_empty() and r.bank == 0 and r.sub == 4 and r.index == 0x1c and r.delay == 0 and r.copy == VoiceMix.COPY_BANK
 			and (r.stream as AudioStreamWAV).mix_rate == 19992 and (r.stream as AudioStreamWAV).data.decode_s16(0) == 0x1c,
 			"0x1c: bank 3's entry 0x1c (engine sub-bank 4)")
-	check(se.system_request(0x35, 2).index == 0x35 and se.system_request(0x35, 2).delay == 2 + SoundSE.LATENCY, "0x35: the last id, its delay kept")
+	check(se.system_request(0x35, 2).index == 0x35 and se.system_request(0x35, 2).delay == 2, "0x35: the last id, its delay kept")
 	var d := se.system_request(0x18, 1)
-	check(not d.is_empty() and d.sub == 1 and d.index == 0x2c and d.delay == 5 and (d.stream as AudioStreamWAV).mix_rate == 7992,
+	check(not d.is_empty() and d.sub == 1 and d.index == 0x2c and d.delay == 5 and not d.has("copy") and (d.stream as AudioStreamWAV).mix_rate == 7992,
 			"0x18: sub-bank 1's dummy 0x2c, 4 frames later")
 	check(se.system_request(0x36).is_empty() and se.system_request(-1).is_empty(), "nothing from 0x36")
 	check(SoundSE.new("user://se_test_none/").system_request(0x1c).is_empty(), "nothing without the bank")
 	var e := se.entry_request(0x2d, 7)
-	check(not e.is_empty() and e.sub == 4 and e.index == 0x2d and e.delay == 7 + SoundSE.LATENCY and se.entry_request(SoundSE.SYSTEM_IDS).is_empty(),
+	check(not e.is_empty() and e.sub == 4 and e.index == 0x2d and e.delay == 7 and e.copy == VoiceMix.COPY_BANK and se.entry_request(SoundSE.SYSTEM_IDS).is_empty(),
 			"FUN_00275860(0, 4, entry, delay): the system bank's entry itself, nothing past it")
 	var g := se.global_request(1, 0x2c)                 # FUN_0027d318 (Legend's name entry): sub-banks 0 .. 2 of a2/0001
 	check(not g.is_empty() and g.bank == 0 and g.sub == 1 and g.index == 0x2c and (g.stream as AudioStreamWAV).mix_rate == 7992

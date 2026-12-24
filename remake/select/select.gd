@@ -431,11 +431,11 @@ func _book(before: Array) -> void:
 func _tick() -> void:
 	_repeat_pads()
 	_frame()
-	_sounds()
-	if _bgm:                                           # on its own: sc3_sound_frame's step and the player (ArcadeSound.frame)
-		_bgm.step()
+	if _bgm:                                           # on its own: sc3_sound_frame's step (the last frame's) and the player
+		_bgm.step()                                    # (ArcadeSound.frame), before this frame's key-ons
 		if _sound.bgm_player:
 			_sound.bgm_player.sync(_bgm)
+	_sounds()
 
 
 ## The held directions of both pads that repeat in this frame (Pad.Repeat at 20 / 12 frames, the select's set-up 0x265028: the

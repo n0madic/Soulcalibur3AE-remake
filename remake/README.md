@@ -201,6 +201,7 @@ SC3_WIND_STAGE=$PWD/work/stage_0358.glb SC3_WIND_CAPTURE=$PWD/work/captures/swin
 SC3_WIND_ROOT_CAPTURE=$PWD/work/captures/wind_attract1.json make test-godot     # tools/wind_capture.py: root + emitters
 SC3_START_CAPTURE=$PWD/work/captures/start_attract1.json make test-godot       # round-1 placement (engine/start.gd) vs the game
 SC3_SOUND_CAPTURE=$PWD/work/captures/sound_state1.json make test-godot        # the buses, sliders and loops' ramp (SoundBus) vs the game
+SC3_VOICE_CAPTURE=$PWD/work/captures/voices_attract1.json make test-godot     # the frames of the delayed key-ons (VoiceMix) vs the game
 SC3_LEGEND_SCREENS_CAPTURE=$PWD/work/captures/legend_screens2.json make test-godot   # the Legend screens (tools/legend_capture.py) vs the game
 SC3_RELOAD_CAPTURE=$PWD/work/captures/reload_standard1.json make test-godot   # Olcadan's reload between two rounds, step by step
 SC3_RANKING_CAPTURE=$PWD/work/captures/ranking_attract1.json make test-godot   # the ranking screen's sprites (tools/ranking_capture.py) vs the game

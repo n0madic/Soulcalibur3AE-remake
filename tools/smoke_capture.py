@@ -118,6 +118,14 @@ def pool_base(manager: int) -> int:
     return (manager + POOL_ALIGN) & ~0xf
 
 
+def pool_use(ee: bytes) -> tuple[int, int]:
+    """(tasks alive, nodes ever used) of the task pool in an EE memory: a node is given out last freed first, so one whose task
+    table is 0 was never needed since the start."""
+    base = pool_base(u32(ee, MANAGER_PTR))
+    at = [base + i * TASK_SIZE for i in range(TASKS)]
+    return sum(u16(ee, a + T_FLAGS) != FREE for a in at), sum(u32(ee, a + T_VTABLE) != 0 for a in at)
+
+
 def smoke_tasks(pool: bytes, base: int) -> dict[int, str]:
     """{address: kind} of the live smoke tasks in the pool bytes read from `base`."""
     out = {}

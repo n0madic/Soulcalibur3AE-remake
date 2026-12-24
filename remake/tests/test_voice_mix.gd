@@ -6,6 +6,8 @@ extends SceneTree
 ## On synthetic requests: the pan law, the voice groups' limits and priorities, the entries' chance and volume window, the
 ## delays in frames and in ms, the partners, the stops; a room's players at the voices' channel gains, the voices behind the
 ## listener and the moving ones, the release, the streamed lines; the SoundSE requests' groups, gear and delays.
+## SC3_VOICE_CAPTURE=<absolute paths of tools/sound_capture.py voices json files, comma-separated>: every key-on that slept in the
+## game (work/captures/voices_attract1.json, voices_standard1.json), asked for in the same frames, sounds in the game's frame.
 
 const DIR := "user://voice_mix_test/"
 
@@ -20,6 +22,8 @@ func _initialize() -> void:
 	_partners()
 	_stops()
 	_requests()
+	for path in OS.get_environment("SC3_VOICE_CAPTURE").split(",", false):
+		_captured(path)
 	await process_frame
 	_room()
 	_streams()
@@ -121,20 +125,152 @@ func _delays() -> void:
 	var a := m.request(_req({}, {delay = 3, then = func() -> void: said.append("a")}), null)
 	var b := m.request(_req({delay = 40}), null)
 	check(a.state == VoiceMix.WAITING and b.state == VoiceMix.QUEUED and a.accepted() and said.is_empty(), "both wait")
+	var early := m.request(_req({}, {delay = 3, early = true}), null)
 	var states := []
 	for k in 4:
 		m.frame()
-		states.append([a.state == VoiceMix.LIVE, b.state == VoiceMix.LIVE])
-	check(states == [[false, false], [false, false], [true, true], [true, true]] and said == ["a"], "3 frames, and 40 ms in three steps of 16 (%s)" % [states])
+		states.append([a, early, b].map(func(v: VoiceMix.Voice) -> bool: return v.state == VoiceMix.LIVE))
+	check(states == [[false, false, false], [false, false, true], [false, true, true], [true, true, true]] and said == ["a"],
+			"a delay of 3 sounds in the fourth frame after the request's (the voice sequences' in the third), 40 ms in the second (%s)" % [states])
 	var s := m.request({stream = _tone(100, 6000)}, null)           # a 60th of a second
 	m.frame()
 	check(s.state == VoiceMix.OVER, "a sample past its end gives its voice back")
 	m.request(_req({}, {delay = 9}), null)
 	m.drop_waiting()
 	check(m.waiting.is_empty(), "the stops drop the requests asleep")
+	for k in VoiceMix.SLEEPERS:
+		m.request(_req({}, {delay = 9}), null)
+	check(not m.request(_req({}, {delay = 9}), null).accepted() and m.request(_req(), null).accepted(), "16 requests asleep at most")
+	_copies()
+
+
+## The samples copied to the SPU2 first; the frames are those of the captured key-ons (`_captured`).
+func _copies() -> void:
+	var m := VoiceMix.new()
 	var old := m.request(_req({}, {group = 5}), null)
-	var cut := m.request(_req({}, {group = 5, delay = 2, cut = true}), null)
-	check(old.state == VoiceMix.OVER and cut.state == VoiceMix.WAITING, "a line into the SPU2's buffer stops the last one at once")
+	var line := m.request(_req({}, {group = 5, copy = VoiceMix.COPY_LINE}), null)
+	check(old.state == VoiceMix.OVER and line.state == VoiceMix.WAITING, "a line's copy stops the last one at once")
+	check(_on(m, [line]) == [3], "... and it sounds in the third frame")
+	m = VoiceMix.new()
+	var first := m.request(_req({}, {copy = VoiceMix.COPY_BANK}), null)
+	m.frame()
+	var second := m.request(_req({}, {copy = VoiceMix.COPY_BANK}), null)
+	check(_on(m, [first, second]) == [4, 9], "a bank's sample takes five frames, one that meets its copy starts its own behind it (%s)" % [_on(m, [first, second])])
+	m = VoiceMix.new()
+	var early := m.request(_req({}, {group = 5, copy = VoiceMix.COPY_LINE, early = true}), null)
+	var late := m.request(_req({}, {delay = 36, copy = VoiceMix.COPY_BANK}), null)
+	var got := _on(m, [early, late], 60)
+	check(got == [2, 42], "the voice sequences' line in the second frame; a delay of 36 sleeps 37 frames, then copies (%s)" % [got])
+	m = VoiceMix.new()
+	var held := m.request(_req({}, {group = 5}), null)
+	m.request(_req({}, {copy = VoiceMix.COPY_BANK}), null)
+	m.request(_req({}, {group = 5, copy = VoiceMix.COPY_LINE}), null)
+	check(held.state == VoiceMix.LIVE, "a line behind a copy lets the last one sound on until its own copy starts")
+	for k in VoiceMix.COPY_BUSY:
+		m.frame()
+	check(held.state == VoiceMix.OVER, "... then stops it")
+
+
+const KEY_ON := 0x274df0                  # the tasks of the key-ons asleep: FUN_00274f08's, ...
+const COPIED := 0x2741a0                  # ... a copied sample's, ...
+const LEAST := {"voices_attract1.json": 32, "voices_standard1.json": 26}   # the key-ons compared at least
+const SLOW_COPY := {"voices_standard1.json": [1533]}   # the frames of requests whose copy waited for the select's files
+const FIRST_SUB := [0, 8, 13, 18]         # the engine's number of a bank's first sub-bank (a voice's +0x4e)
+const DUMMY := Vector3i(0, 4, 0x35)       # over within a frame: the capture seldom sees its voice
+
+
+## The captured requests asked for again in their frames: [frame made, task, frames it first shows, (bank, sub-bank, entry)].
+func _captured(path: String) -> void:
+	var d: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var frames := _whole(d.frames)
+	var made := {}                                         # index of the capture's frame -> its requests
+	var before := {}                                       # the slots' tasks a frame earlier: slot -> [task, id, frames, request]
+	var ended := []                                        # the requests of the KEY_ON tasks gone since
+	for i in frames.size():
+		var now := {}
+		for slot: String in frames[i].tasks:
+			var t := (frames[i].tasks[slot][1] as String).hex_decode()
+			now[slot] = [t.decode_u32(0x14), t.decode_u32(0x34), t.decode_s16(0x26), Vector3i(t.decode_s32(0x50), t.decode_s32(0x54), t.decode_s32(0x58))]
+		var row := before.values().filter(func(b: Array) -> bool: return not now.values().any(func(n: Array) -> bool: return n[0] == b[0] and n[1] == b[1]))
+		ended = row.filter(func(b: Array) -> bool: return b[0] == KEY_ON).map(func(b: Array) -> Vector3i: return b[3])
+		for n: Array in now.values():
+			if before.values().any(func(b: Array) -> bool: return n[0] == b[0] and n[1] == b[1]) or (n[0] == COPIED and n[3] in ended):
+				continue
+			made.get_or_add(i, []).append(n)
+		before = now
+	var m := VoiceMix.new()
+	var asked := []                                        # [index, request, voice, index it sounds at]
+	for i in frames.size():
+		m.frame()
+		for a: Array in asked:
+			if a[3] < 0 and a[2].state == VoiceMix.LIVE:
+				a[3] = i
+		for n: Array in made.get(i, []):
+			var line: bool = n[3].x in [1, 2] and n[3].y == 4
+			var copy := VoiceMix.COPY_LINE if line else VoiceMix.COPY_BANK if n[3].x == 0 and n[3].y >= 4 else 0
+			var full := copy if n[0] == COPIED else int(n[2])
+			var early: bool = n[0] == COPIED and n[2] == full - 1
+			var wait: int = 0 if n[0] == COPIED else n[2]
+			if n[0] == KEY_ON and copy and frames[i].engine.hex_decode().decode_u32(8) != 0 and n[2] <= 1:
+				early = n[2] == 0
+				wait = 0                                      # asked for without a delay: the copy before it held it up
+			asked.append([i, n[3], m.request(_req({}, {group = 0, delay = wait, copy = copy, early = early}), null), -1, n])
+	var off := []
+	var same := 0
+	var used := {}
+	for a: Array in asked:
+		var at := -1 if a[1] == DUMMY else _sounds_at(frames, a[0], a[1], used)
+		if at < 0 or a[2].state == VoiceMix.WAITING or int(frames[a[0]].frame) in SLOW_COPY.get(path.get_file(), []):
+			continue                                        # dropped by a stop or by its group, a missing frame, the capture's end
+		if a[3] == at:
+			same += 1
+		else:
+			off.append([frames[a[0]].frame, a[1], a[3] - a[0], at - a[0], a[4][2]])
+	print("%s: %d of %d key-ons asleep compared, %d in the game's frame" % [path.get_file(), same + off.size(), asked.size(), same])
+	check(off.is_empty() and same >= int(LEAST.get(path.get_file(), 1)), "every one sounds in the game's frame (%s)" % [off.slice(0, 12)])
+
+
+## The capture's finished frames: in one read before its sound frame no voice's clock has moved (a slow frame at a round's start).
+static func _whole(frames: Array) -> Array:
+	var live := {}
+	var out := []
+	for f: Dictionary in frames:
+		if (f.voices as Dictionary).is_empty() and not live.is_empty():
+			continue
+		for k: String in f.voices:
+			if (f.voices[k] as String).hex_decode()[1] != 0:
+				live[k] = true
+			else:
+				live.erase(k)
+		out.append(f)
+	return out
+
+
+## The first index after `from`, over 100 frames without a gap, with a new voice of the request `req` that no other took (`used`,
+## the voices' serials); -1 without one.
+static func _sounds_at(frames: Array, from: int, req: Vector3i, used: Dictionary) -> int:
+	var before := (frames[from].voices as Dictionary).values().map(func(h: String) -> int: return h.hex_decode().decode_u32(0x50))
+	for i in range(from + 1, mini(from + 100, frames.size())):
+		if frames[i].frame > frames[i - 1].frame + 2:
+			return -1
+		for k: String in frames[i].voices:
+			var v := (frames[i].voices[k] as String).hex_decode()
+			var serial := v.decode_u32(0x50)
+			if v[1] == 2 and v.decode_u16(0x4c) == req.z and v.decode_u16(0x4e) == FIRST_SUB[req.x] + req.y and not used.has(serial) and not serial in before:
+				used[serial] = true
+				return i
+	return -1
+
+
+## The `frame` calls after which each of `vs` sounds, over `n` of them (-1 never).
+static func _on(m: VoiceMix, vs: Array, n := 12) -> Array:
+	var out := vs.map(func(v: VoiceMix.Voice) -> int: return 0 if v.state == VoiceMix.LIVE else -1)
+	for k in n:
+		m.frame()
+		for i in vs.size():
+			if out[i] < 0 and vs[i].state == VoiceMix.LIVE:
+				out[i] = k + 1
+	return out
 
 
 ## The bank `se_t.json` of the entries `own`, each of 1000 samples.
@@ -165,7 +301,7 @@ func _partners() -> void:
 	var late := _bank([{link = 1, mode = 0}, {delay = 20}])
 	var m2 := VoiceMix.new()
 	m2.request(late._entry("se_t", 0, 0, 3, 0), null)
-	check(m2.voices.size() == 1 and m2.queue.size() == 1 and m2.queue[0].ms == 20, "a partner of a later time waits the difference")
+	check(m2.voices.size() == 1 and m2.queue.size() == 1 and m2.queue[0].ms == 20 - VoiceMix.FRAME_MS, "a partner of a later time waits the difference")
 	m2.stop_groups([0])
 	check(m2.voices.is_empty() and m2.queue.is_empty(), "the group's stop drops it with the first one")
 
@@ -232,6 +368,10 @@ func _room() -> void:
 	var hall := room.key_on({stream = l, own = {fx = 0}})
 	var wet := room.key_on({stream = l, own = {fx = 127}})
 	check(hall.player.bus == &"Master" and wet.player.bus == VoiceRoom.HALL, "the entries with fx play into the reverb")
+	var part := room.key_on({stream = l, own = {fx = 100}})
+	var second: VoiceMix.Voice = room.mix().voices.back()
+	check(part.player.bus == &"Master" and second != part and second.chain == part.chain and second.player.bus == VoiceRoom.HALL
+			and second.gains(buses).is_equal_approx(part.gains(buses) * (100.0 / 127.0)), "one with a part of it takes a second voice there")
 	buses.set_reverb(0.25)
 	room.follow()
 	var fx := AudioServer.get_bus_effect(AudioServer.get_bus_index(VoiceRoom.HALL), 0) as AudioEffectReverb
@@ -242,10 +382,10 @@ func _room() -> void:
 	var bare := VoiceRoom.new()                             # without buses: voices of its own, on the frame time
 	root.add_child(bare)
 	var w := bare.key_on({stream = l, delay = 3})
-	bare._process(2.0 / 59.94)
-	check(w.state == VoiceMix.WAITING, "two frames on it waits")
+	bare._process(3.0 / 59.94)
+	check(w.state == VoiceMix.WAITING, "three frames on it waits")
 	bare._process(1.1 / 59.94)
-	check(w.state == VoiceMix.LIVE, "the third keys it on")
+	check(w.state == VoiceMix.LIVE, "the fourth keys it on")
 	for r: VoiceRoom in [room, bare]:
 		r.silence()
 		root.remove_child(r)

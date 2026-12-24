@@ -460,7 +460,7 @@ func _flow_bout_checks() -> void:
 	_light_point_checks(w)
 	_bgm_checks(w, jingle)
 	if own:
-		check(heard == BattleLoad.VOICE_AT + SoundSE.LATENCY, "heard once its sample is in the SPU2 (%d)" % heard)
+		check(heard == BattleLoad.VOICE_AT + VoiceMix.COPY_BUSY, "heard once its sample is in the SPU2 (%d)" % heard)
 	var want := BattleLoad.PICTURE if LoadScreen.pictures().has(BattleLoad.PICTURE) else -2
 	if want >= 0:
 		check(pics.keys() == [want] and not w.loading.loading_screen.text_on and LoadScreen.pictures()[want].get_size() == Vector2(640, 448),
@@ -468,7 +468,7 @@ func _flow_bout_checks() -> void:
 	else:
 		print("load picture check skipped (no screens.glb with slot 0x35: make assets, make import)")
 	if sys:                                               # regression: the system sound 0x1c had no bank (FUN_0027ca38)
-		check(sys_heard == BattleLoad.SOUND_AT + SoundSE.LATENCY, "the system sound 0x1c played at frame 0x%x's tick (%d)" % [BattleLoad.SOUND_AT, sys_heard])
+		check(sys_heard == BattleLoad.SOUND_AT + VoiceMix.COPY_BUSY, "the system sound 0x1c played at frame 0x%x's tick (%d)" % [BattleLoad.SOUND_AT, sys_heard])
 	var faced := w.bout._face(MotionVM.P1) != null
 	check(lids == ([[BattleLoad.EYES_AT, MotionVM.P1, 0], [BattleLoad.EYES_AT, MotionVM.P2, 0]] if faced else
 			[[BattleLoad.EYES_AT, MotionVM.P1, -1], [BattleLoad.EYES_AT, MotionVM.P2, -1]]),
@@ -876,20 +876,20 @@ func _replay_checks() -> void:
 	check(orders > 50, "the still view keeps the bout camera's left and right fighter (%d)" % orders)
 	check(r.phase() == 5 and not w.cameras.replay_cam and w.cameras.throw_cam.d.view(ThrowCamera.REPLAY_VIEW) == 0, "phase 5: the bout's cameras back")
 	if own:                                                # regression: the check ran on the tick of the request, before the viewer
-		check(voiced.size() == 1 and voiced[0][1] == 0 and voiced[0][3] == RoundFlow.REPLAY_VOICE_ENTRY and heard == voiced[0][2] + SoundSE.LATENCY
+		check(voiced.size() == 1 and voiced[0][1] == 0 and voiced[0][3] == RoundFlow.REPLAY_VOICE_ENTRY and heard == voiced[0][2] + VoiceMix.COPY_BUSY
 				and (not talking or voiced[0][2] >= 10),
 				"the replay's second sound: asked once for the winner's (P1) slot after the narrator's line, heard once its sample is in the SPU2 (%s, heard %d)" % [voiced, heard])
 	var result: AudioStream = w.audio.sound.char_request(0, RoundFlow.RESULT_VOICE_ENTRY).get("stream") if w.audio.sound else null
 	if result:                                             # phase 5's result task in a versus bout (DAT_00419d13 set): the
 		var asked := []                                    # winner's entry 0 at its frame 0, after the replay's sound stop,
-		var played := -1                                   # heard LATENCY frames on
-		for k in 3 + SoundSE.LATENCY:
+		var played := -1                                   # heard COPY_BUSY frames on
+		for k in 3 + VoiceMix.COPY_BUSY:
 			w._vm_tick()
 			if r.own_sound.x >= 0:
 				asked.append([m.s32(MotionVM.g(RoundFlow.G_PHASE_TIME)), r.own_sound])
 			if played < 0 and not w.audio.room.sounding(result).is_empty():
 				played = k
-		check(asked == [[0, Vector2i(0, RoundFlow.RESULT_VOICE_ENTRY)]] and played == SoundSE.LATENCY,
+		check(asked == [[0, Vector2i(0, RoundFlow.RESULT_VOICE_ENTRY)]] and played == VoiceMix.COPY_BUSY,
 				"phase 5: the winner's (P1) entry 0 asked at frame 0 and heard once its sample is in the SPU2 (%s, played %d)" % [asked, played])
 	check(star != null, "the K.O. replay runs the stream's effect commands again")
 	check(texts > 0 and texts < n, "REPLAY blinks (%d of %d)" % [texts, n])
@@ -1009,7 +1009,7 @@ func _replay_stop_checks(w: BoutViewer) -> void:
 	w.bout.round.stop_sides()
 	w.bout.round.stop_system()
 	w._vm_tick()
-	for k in SoundSE.LATENCY - 1:                          # its sample's way into the SPU2 (a dummy of 56 samples: one frame)
+	for k in VoiceMix.COPY_BUSY - 1:                          # its sample's way into the SPU2 (a dummy of 56 samples: one frame)
 		w._vm_tick()
 	var end: AudioStream = w.audio.sound.system_request(RoundFlow.REPLAY_END_SOUND).get("stream") if w.audio.sound else null
 	if end:                                               # regression: FUN_0027ce18's 0x35 was not keyed on
@@ -1105,8 +1105,9 @@ func _voice_centre_checks(w: BoutViewer) -> void:
 	var want: AudioStream = w.audio.sound.fighter_line(fm.m, fm.f, line, 0, 0).stream
 	w.audio.play_sound({stop = 0})
 	w.audio.voice_line(line, 0, 0)
-	for k in SoundSE.LATENCY_VOICE:                            # a line of the second bank waits for its sample
-		w.audio.room.mix().frame()
+	for k in VoiceMix.COPY_BUSY + VoiceMix.COPY_LINE:        # a line of the second bank waits for its sample, and for the copy before
+		if w.audio.room.sounding(want).is_empty():
+			w.audio.room.mix().frame()
 	var on := w.audio.room.sounding(want)
 	check(on.size() == 1 and on[0].group == 5 and on[0].bus == 13 and absf(on[0].pitch / SoundSE.voice_pitch(fm.m, fm.f) - 1.0) < 1e-3
 			and int(on[0].req.pan) == w.audio.fighter_pan(0) and VoiceRoom.gains_of(on[0].player).distance_to(on[0].gains(w.audio.buses()).abs()) < 1e-4,
@@ -1206,13 +1207,13 @@ func _gate_checks(w: BoutViewer) -> void:
 	for k in 4:
 		mix.frame()
 		at.append(not w.audio.room.sounding(tone).is_empty())
-	check(at == [false, false, true, true] and mix.waiting.is_empty(), "a key-on 3 frames late plays at the third tick (%s)" % [at])
+	check(at == [false, false, false, true] and mix.waiting.is_empty(), "a key-on of the delay 3 plays at the fourth tick (%s)" % [at])
 	mix.stop_groups([0])
 	if w.audio.sound and not w.audio.sound.system_request(0x18).is_empty():
 		w.bout.round.keyons.clear()
 		w.bout.round.key_system(0x18, 50)
 		w.audio.keyons()
-		check(mix.waiting.size() == 1 and mix.waiting[0].frames == 54, "0x18 at delay 50 waits 54 frames (%d requests)" % mix.waiting.size())
+		check(mix.waiting.size() == 1 and mix.waiting[0].frames == 55, "0x18 at delay 50 waits 55 frames (%d requests)" % mix.waiting.size())
 		w.audio.play_sound({stop = 1})
 		check(mix.waiting.is_empty(), "a side's stop drops every key-on still waiting (FUN_00275668)")
 		w.bout.round.keyons.clear()

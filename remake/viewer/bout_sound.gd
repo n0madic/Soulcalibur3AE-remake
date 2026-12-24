@@ -229,7 +229,7 @@ func voice_tick() -> void:
 		var vs: VoiceSeq = voices[s]
 		if vs:
 			for d in vs.tick():
-				voice_line(d[0], d[1], s)
+				voice_line(d[0], d[1], s, -1, true)
 				_mirror_line(rigs[s].fm, d[0], d[1])
 
 
@@ -250,8 +250,8 @@ func _mirror_line(fm: FighterMotion, id: int, variant: int) -> void:
 ## voice.afs line with its lip sync on the second channel, centred (FUN_002772f0 [B03] sets the ADX handle's output volume and
 ## no pan; FUN_00277090 passes the fighter's read buffer +0x431c, not a place).  A table line that sounds breathes
 ## (FUN_0015c928(0.4, side), `breathe`; not the streamed lines nor the 0x4000 ids).  Not ported: DAT_00419e38's override.
-## `nth`: the side's command 2001 of the frame that says it, -1 without one.
-func voice_line(id: int, variant: int, s := 0, nth := -1) -> void:
+## `nth`: the side's command 2001 of the frame that says it, -1 without one; `early`: the voiceseq task's (VoiceMix).
+func voice_line(id: int, variant: int, s := 0, nth := -1, early := false) -> void:
 	var bout := host.bout
 	var fm := host.rigs[s].fm
 	var f := fm.f
@@ -293,6 +293,7 @@ func voice_line(id: int, variant: int, s := 0, nth := -1) -> void:
 		return
 	req.pitch = pitch
 	req.pan = fighter_pan(s)
+	req.early = early
 	if fc and fc.lips:                                      # FUN_00273c78 -> FUN_00284318: the line's mouth, with its key-on
 		req.then = fc.lips.start.bind(int(req.sub), int(req.index), pitch)
 	if play_sound(req) and breathe.is_valid():              # the key-on FUN_00274f08 went out (both branches, B03 0x27b6d8):

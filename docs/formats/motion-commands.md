@@ -1622,7 +1622,9 @@ the captures taken since read the point with the effects (`point`).  The spark m
 tools/pad_scenarios.json:auto_break`, and `aura_held1.json`) keep to `r x 0.875 + 0.25` with r a whole number of 1 / 32768, x 0.8 on the turn and
 the floor of the stage's table under each (`SC3_EFFECT_STAGE`, 0400).  A new wave: "Timing" above.  Kind 5's lights, with their hue drift, are never made in
 the arcade: the direct calls of FUN_00204860 pass the kinds 0, 1, 2 and 4, and the scripts' 1011 only 0 (1156 calls) and 1 (24) [C code, C data].
-Left: the task pool's exhaustion, which no capture shows.
+The task pool never runs out in the arcade: its 512 nodes are given out last freed first (`sc3_task_create` takes the head `+0x14`, FUN_00128ed8
+puts a freed one there), so a node whose task table `+0x4c` is still 0 was never needed since the start: 225 or more stand untouched in each of 145 save
+states (attract, Standard, versus, the select, every forced effect command); at most 232 tasks live at once [C code, C state].
 
 **A texture's own alpha** [C data, 2026-12-24]: every sprite of the effect sets a2/0000 and a2/0006 has GS alpha of at most 0x80 (TCC 1, MODULATE), so
 none scales As above the vertex alpha; 0x21, 0x2a and 0x30 hold 0x80 on every texel, their As is the vertex alpha [corrected: 0x2a's scale L / H].
