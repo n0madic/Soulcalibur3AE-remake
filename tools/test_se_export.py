@@ -187,6 +187,12 @@ class SeExportTests(unittest.TestCase):
         rows = E.se_table(os.environ['SC3_A2_DIR'])
         self.assertEqual((len(rows), rows[1]), (270, (0, 1, 6, 'SE_SWING_KICK_L')))
 
+    @unittest.skipUnless(os.environ.get('SC3_A2_DIR'), 'set SC3_A2_DIR to check the volume table')
+    def test_real_vol_table(self):
+        t = E.vol_table(os.environ['SC3_A2_DIR'])
+        self.assertEqual((len(t), t[0], t[255]), (256, 0, 255))
+        self.assertEqual(sorted(t), t, 'louder with the level')
+
     @unittest.skipUnless(os.environ.get('SC3_A4_DIR'), 'set SC3_A4_DIR to check a real stage bank')
     def test_real_stage_bank_buses(self):
         # a4/0216 chunk 10: the stage's loop entries (group 31) play on bus 11, the bus slider 4 scales (captured live: the

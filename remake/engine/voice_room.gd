@@ -6,15 +6,8 @@ extends Node
 ## has one channel inverted, which no player does: it plays a two-channel copy of its sample (SoundSE.behind); a loop that moves
 ## plays the four sign pairs side by side and hears one (SoundSE.moving).
 ## The reverb: the entries that ask for it (`fx`) play into the SPU2's effect of the bus 1, the library's Hall preset at the
-## bus's volume; here Godot's reverb on the bus HALL, fitted to the preset's response (REVERB) [the level and the decay follow the
-## preset's coefficients, the echoes are not its own].
+## bus's volume: HallRoom.
 
-const HALL := "VoiceHall"
-## Godot's reverb against the Hall preset (libsd.irx's table through the SPU2's network): both fall by 30 dB in 1.1 s and by 60 in
-## 1.9 .. 2.0; at HALL_LEVEL the spectra agree within 1 dB from 125 Hz to 8 kHz.  The preset's first echo comes after 41 ms, here
-## after 25; both channels are apart in both.
-const REVERB := {room_size = 0.78, damping = 1.0, spread = 1.0, hipass = 0.0, predelay_msec = 40.0, predelay_feedback = 0.0, dry = 1.0}
-const HALL_LEVEL := 0.343
 const VIEW := 2                           # the view's pixels a side
 const SILENT := 1e-5
 const SILENT_DB := -100.0
@@ -63,12 +56,12 @@ func play(v: VoiceMix.Voice) -> void:
 	if v.req.get("moving", false):
 		p.stream = SoundSE.moving(v.req)
 	else:
-		p.stream = SoundSE.behind(v.req) if VoiceMix.wrap_pan(v.pan) < 0 else v.req.get("stream")
+		p.stream = SoundSE.behind(v.req) if VoiceMix.wrap_pan(v.heard_pan()) < 0 else v.req.get("stream")
 	p.pitch_scale = v.pitch
-	p.bus = _hall() if v.wet else &"Master"
+	p.bus = HallRoom.bus() if v.wet else &"Master"
 	v.player = p
 	_heard[p] = v
-	_place(p, v)
+	_place(p, v, true)
 	p.play()
 
 
@@ -131,8 +124,8 @@ static func gains_of(p: AudioStreamPlayer2D) -> Vector2:
 	return Vector2(1.0 - right, right) * sum
 
 
-func _place(p: AudioStreamPlayer2D, v: VoiceMix.Voice) -> void:
-	var g := v.gains(buses)
+func _place(p: AudioStreamPlayer2D, v: VoiceMix.Voice, first := false) -> void:
+	var g := v.follow(buses, mix().now(), first)
 	_set_gains(p, absf(g.x), absf(g.y))
 	var all := p.stream as AudioStreamSynchronized
 	if all:
@@ -146,10 +139,12 @@ func follow() -> void:
 	for p: AudioStreamPlayer2D in _heard.keys():
 		if p.playing:
 			_place(p, _heard[p])
+			if (_heard[p] as VoiceMix.Voice).wet:
+				HallRoom.bus()                             # awake as long as it sounds
 		else:
 			_heard.erase(p)
 	if buses:
-		set_reverb(buses.vol[SoundBus.REVERB])
+		HallRoom.set_reverb(VoiceMix.effect_gain(buses.vol[SoundBus.REVERB]))
 
 
 func _process(delta: float) -> void:
@@ -204,31 +199,3 @@ func streaming(name: String) -> bool:
 func stop_stream(name: String) -> void:
 	if _channels.has(name):
 		(_channels[name] as AudioStreamPlayer2D).stop()
-
-
-# --- the reverb -------------------------------------------------------------------------------------------------------------------
-
-## The audio bus of the voices with reverb, made at the first use.
-static func _hall() -> StringName:
-	if AudioServer.get_bus_index(HALL) < 0:
-		var k := AudioServer.bus_count
-		AudioServer.add_bus(k)
-		AudioServer.set_bus_name(k, HALL)
-		AudioServer.set_bus_send(k, &"Master")
-		var fx := AudioEffectReverb.new()
-		for key: String in REVERB:
-			fx.set(key, REVERB[key])
-		fx.wet = SoundBus.WORDS[SoundBus.REVERB] * HALL_LEVEL
-		AudioServer.add_bus_effect(k, fx)
-	return HALL
-
-
-## The bus 1's volume on the reverb.
-static func set_reverb(level: float) -> void:
-	var k := AudioServer.get_bus_index(HALL)
-	if k < 0:
-		return
-	var fx := AudioServer.get_bus_effect(k, 0) as AudioEffectReverb
-	var wet := level * HALL_LEVEL
-	if not is_equal_approx(fx.wet, wet):
-		fx.wet = wet

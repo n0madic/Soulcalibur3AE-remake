@@ -2,7 +2,7 @@ class_name SoundSE
 extends RefCounted
 ## The sound effects: a port of the table path of the SE request FUN_0027b4b0 and of the stage-bank request FUN_0027c3f0
 ## (A10 addresses; docs/05-rendering-audio-ui.md 5.3) on the banks of tools/se_export.py (assets/sounds: the decoded SPU2
-## samples `se_*.pcm` with their index `se_*.json`, the SE table `se_table.json` = a2/0005 chunk 14).
+## samples `se_*.pcm` with their index `se_*.json`, the SE table `se_table.json` = a2/0005 chunk 14, the volume table `vol_table.json` = its chunk 13).
 ## An SE id < 0x10e is a line of the table {bank, sub, index}: bank 0 the global container a2/0001 (`se_global`, sub-bank
 ## `sub`), bank 1 the weapon bank of the requesting side (banks 1 / 2 of the engine; WEAP chunk 5, the fighter glb's
 ## `extras.sc3_sound.weapon`), bank 3 the stage bank (a4 chunk 10, the stage glb's `extras.sc3_sound.bank`), where an index
@@ -110,6 +110,8 @@ func _init(where := DIR) -> void:
 		audio_dir = OS.get_environment("SC3_AUDIO_DIR").trim_suffix("/") + "/"
 	if FileAccess.file_exists(dir + "se_table.json"):
 		table = JSON.parse_string(FileAccess.get_file_as_string(dir + "se_table.json"))
+	if VoiceMix.curve.is_empty() and FileAccess.file_exists(dir + "vol_table.json"):
+		VoiceMix.curve = PackedByteArray(JSON.parse_string(FileAccess.get_file_as_string(dir + "vol_table.json")) as Array)
 
 
 func ready() -> bool:

@@ -40,7 +40,7 @@ Outputs (glTF 2.0 binary, tools/sc3_gltf.py):
   select/shadow_volumes.glb  the fighters' and weapons' shadow-volume records of the executable (tools/shadow_volumes.py;
                              extras.sc3_shadow_volumes, docs/05 3 "Shadows")
   motions/hands_0002.glb     the hand clips of a5/0002 and docs/data/hand_shapes.csv (extras.sc3_hands, animation.md 2.5)
-  sounds/se_global.pcm/json  the global SE banks a2/0001; sounds/se_table.json the SE table (a2/0005 chunk 14); sounds/se_HASH.pcm/json
+  sounds/se_global.pcm/json  the global SE banks a2/0001; sounds/se_table.json the SE table (a2/0005 chunk 14), sounds/vol_table.json the volume table (its chunk 13); sounds/se_HASH.pcm/json
                              every distinct weapon (WEAP chunk 5), fighter (CHAR chunks 2, 6, 7), voice (CHAR chunk 8) and stage (a4
                              chunk 10) bank (tools/se_export.py),
                              named in the fighter / stage glb (extras.sc3_sound)
@@ -205,6 +205,7 @@ def plan(ex, only=KINDS):
     if 'sounds' in only and se_export.GLOBAL_BANK in a2 and se_export.SE_TABLE[0] in a2:
         jobs.append(('sound', a2[se_export.GLOBAL_BANK], 'sounds/se_global.json', ('file', None)))
         jobs.append(('se_table', os.path.join(ex, 'a2'), 'sounds/se_table.json', None))
+        jobs.append(('vol_table', os.path.join(ex, 'a2'), 'sounds/vol_table.json', None))
     if 'effects' in only:
         for k, pal in ((FX_PACK, sc3_gltf.FX_PALETTE_SPRITES), (GLARE_PACK, ())):
             if k in a2:
@@ -357,6 +358,11 @@ def run_job(job, out) -> dict[str, Any]:
             with open(path, 'w') as f:
                 json.dump([list(r) for r in se_export.se_table(src)], f, separators=(',', ':'))
             return dict(rel=rel, source='a2/%04d.bin' % se_export.SE_TABLE[0], sha256=sha256(path), bytes=os.path.getsize(path),
+                        info={})
+        elif kind == 'vol_table':
+            with open(path, 'w') as f:
+                json.dump(se_export.vol_table(src), f, separators=(',', ':'))
+            return dict(rel=rel, source='a2/%04d.bin' % se_export.VOL_TABLE[0], sha256=sha256(path), bytes=os.path.getsize(path),
                         info={})
         elif kind == 'hands':
             g, info = sc3_gltf.hands_gltf(read(src), hand_shapes.read_csv(extra))

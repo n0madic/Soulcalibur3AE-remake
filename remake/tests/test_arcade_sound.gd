@@ -114,7 +114,7 @@ func _sub0(a: ArcadeSound, flow: GameFlow) -> void:
 	var on := a.room.sounding()
 	check(on.size() == 1 and _first(on[0].req.stream) == Bgm.CHALLENGER_LINE, "0x1a: sub-bank 0's entry 0x1a keyed on (%d voices)" % on.size())
 	var want := VoiceMix.channels(flow.bgm.buses.gain(5), VoiceMix.PAN_CENTRE)
-	check(on.size() == 1 and VoiceRoom.gains_of(on[0].player).is_equal_approx(want), "... centred at bus 5's gain (%s)" % want)
+	check(on.size() == 1 and VoiceRoom.gains_of(on[0].player).distance_to(want) < 2.0 / VoiceMix.PAN_TOP, "... centred at bus 5's gain (%s)" % want)
 	check(not a.room.streaming(ArcadeSound.NARRATOR), "... and no narrator's line on the narrator's channel")
 
 

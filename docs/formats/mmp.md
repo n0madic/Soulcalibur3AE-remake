@@ -60,11 +60,12 @@ corrected: most were H].
 | off | field | notes |
 |---|---|---|
 | +0x00 | u16 `index` | consecutive 0..count-1 [C] |
-| +0x02 | u8 | 0x0c in 2005 banks, 8 in the 2003-dated voice banks, 4 in a2/0001; not read by the key-on |
+| +0x02 | u8 `kind` | bit 3: the pan word as it is, without it through the surround's bends (FUN_00358870, `../05-rendering-audio-ui.md` 5.1 "The surround"); 0x0c in 69,735 entries, 8 in the 2003-dated voice banks, 13 in 44; 4 (1,545) and 5 (154) in the stages' loops and in a2/0001 [corrected: "not read by the key-on"] |
 | +0x03 | u8 `group` | the voice group, whose polyphony the nuSound text gives; a request may name another |
 | +0x04 | u8 `prio` | the voice's priority in its group (80 by default) [corrected: "volume pair", H] |
 | +0x05 | u8 `prob` | percent of the key-ons that sound (100) |
 | +0x06 | u8 `flags` | 1: the random cents take either sign, 2: the random level does |
+| +0x07 | u8 | 1: the level goes through the volume table (FUN_00358650); 0 in all 71,603 entries [C data] |
 | +0x08 | s16 `link` | the partner entry keyed on after this one, 0xff none; the high half is 1 when linked |
 | +0x0c | s16 `mode` | the partner sounds 0 always, 2 only when this one sounded, 3 only when it did not |
 | +0x10 | u8 `bus` | the bus the voice plays on, whatever the request |

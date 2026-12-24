@@ -10,12 +10,17 @@ extends SceneTree
 ## game (work/captures/voices_attract1.json, voices_standard1.json), asked for in the same frames, sounds in the game's frame.
 
 const DIR := "user://voice_mix_test/"
+const VOL_TABLE := "res://assets/sounds/vol_table.json"
+const WORD := 1.01 / VoiceMix.PAN_TOP      # a channel's word cut to an integer
 
 var failures := 0
 
 
 func _initialize() -> void:
 	_pans()
+	_surround()
+	_words()
+	_effect()
 	_groups()
 	_chance()
 	_delays()
@@ -74,6 +79,57 @@ func _pans() -> void:
 	v.move(1.0, -74)
 	var after := v.gains(null)
 	check(before.distance_to(after) < 0.3 and v.flip, "... so the sound goes on without a step (%s, %s)" % [before, after])
+
+
+## FUN_00358870: where the pan words of the surround entries sound, as the save states' voices do [C state: s0014_300, s0014_900 and
+## s0021_300's loops: pan word -> its place]; regression: every voice took its pan word as it is.
+func _surround() -> void:
+	var got := {}
+	var want := {-158: -119, -31: -48, 11: -22, -18: -42, 109: -110, 64: 64, 42: 0, 85: 127, 0: -30}
+	for p: int in want:
+		got[p] = VoiceMix.surround_pan(p)
+	check(got == want, "the surround's places %s, not %s" % [got, want])
+	var m := VoiceMix.new()
+	for c: Array in [[{}, 1], [{kind = 13}, 1], [{kind = 8}, 1], [{kind = 4}, 0], [{kind = 5}, 0]]:
+		var v := m.request(_req((c[0] as Dictionary).merged({pan = 11})), null)
+		check(v.heard_pan() == (11 if c[1] else -22), "%s: pan 11 at %d" % [c[0], v.heard_pan()])
+
+
+## FUN_00355758: the first words at once, a new level at most STEP a frame nearer, through zero where the sign turns;
+## regression: a loop that moved jumped to its new level.
+func _words() -> void:
+	var m := VoiceMix.new()
+	var v := m.request(_req({pan = 0}), null)
+	check(v.follow(null, m.now(), true) == Vector2(1.0, 0.0), "the first level at once")
+	v.move(0.0, 0)
+	check(v.follow(null, m.now()) == Vector2(1.0, 0.0), "nothing moves within a frame")
+	m.frame()
+	check(v.follow(null, m.now()).is_equal_approx(Vector2(1.0 - VoiceMix.STEP / VoiceMix.PAN_TOP, 0.0)), "a frame: one step (%s)" % v.words)
+	for k in 3:
+		m.frame()
+	v.follow(null, m.now())
+	check(v.words.x == int(VoiceMix.PAN_TOP) - 4 * VoiceMix.STEP, "three more: three steps (%s)" % v.words)
+	for k in 28:
+		m.frame()
+	check(v.follow(null, m.now()) == Vector2.ZERO, "silent after 32 (%s)" % v.words)
+
+
+## FUN_00358788: the reverb's output by the volume table; with the game's own the effect volume registers of the save states
+## [C state]; regression: the bus 1's level itself was the gain, 17 dB too loud at the default 0.1.
+func _effect() -> void:
+	var was := VoiceMix.curve
+	VoiceMix.curve = PackedByteArray()
+	check(VoiceMix.effect_gain(0.5) == 0.0, "silent without the table")
+	var t := PackedByteArray()
+	for i in 256:
+		t.append(i / 2)
+	VoiceMix.curve = t
+	check(absf(VoiceMix.effect_gain(0.5) - 63 / 255.0 * sqrt(0.5)) < 0.01 and VoiceMix.effect_gain(0.0) == 0.0, "by the table, -3 dB (%f)" % VoiceMix.effect_gain(0.5))
+	if FileAccess.file_exists(VOL_TABLE):
+		VoiceMix.curve = PackedByteArray(JSON.parse_string(FileAccess.get_file_as_string(VOL_TABLE)) as Array)
+		var got := [0.0, 0.1, 0.2, 0.3, 0.4, 0.6, 0.7].map(func(l: float) -> int: return roundi(VoiceMix.effect_gain(EeMem.f(l)) * VoiceMix.FX_TOP))
+		check(got == [0, 0x1c6, 0x2d6, 0x442, 0x663, 0xf9d, 0x17c7], "the registers %s" % [got])
+	VoiceMix.curve = was
 
 
 ## A group takes its POLYPHONY voices: past them the lowest priority, the oldest of equal ones, gives way, unless it is above the
@@ -343,7 +399,7 @@ func _room() -> void:
 	for c in [[64, 1.0], [0, 0.4], [127, 0.8], [30, 1.0], [-64, 1.0], [-20, 0.7]]:
 		var v := room.key_on({stream = l, own = {pan = c[0], release = 0.0}, volume = c[1], bus = 5})
 		var g := v.gains(buses)
-		check(v.player.playing and VoiceRoom.gains_of(v.player).distance_to(g.abs()) < 1e-5, "pan %d at %.1f: %s (%s)" % [c[0], c[1], VoiceRoom.gains_of(v.player), g])
+		check(v.player.playing and VoiceRoom.gains_of(v.player).distance_to(g.abs()) < 2.0 * WORD, "pan %d at %.1f: %s (%s)" % [c[0], c[1], VoiceRoom.gains_of(v.player), g])
 		var st := v.player.stream as AudioStreamWAV
 		check(st == l if c[0] >= 0 else st.stereo and st.data.decode_s16(4) == -l.data.decode_s16(2) and st.data.decode_s16(6) == l.data.decode_s16(2),
 				"... its own sample, or behind with the left channel inverted")
@@ -356,6 +412,10 @@ func _room() -> void:
 	loop.move(1.0, -20)
 	loop.move(1.0, -70)
 	room.follow()
+	check(heard.call() == [0], "... still in front, a step a frame away")
+	for k in 64:
+		buses.mix.frame()
+	room.follow()
 	check(heard.call() == [2], "gone behind past the left side: turned, so the right channel alone is inverted (%s)" % [heard.call()])
 	var fade := room.key_on({stream = l, own = {release = 100.0}})
 	var p := fade.player
@@ -367,15 +427,18 @@ func _room() -> void:
 	check(not p.playing and not room._fades.has(p), "... to its end")
 	var hall := room.key_on({stream = l, own = {fx = 0}})
 	var wet := room.key_on({stream = l, own = {fx = 127}})
-	check(hall.player.bus == &"Master" and wet.player.bus == VoiceRoom.HALL, "the entries with fx play into the reverb")
+	check(hall.player.bus == &"Master" and wet.player.bus == HallRoom.BUS, "the entries with fx play into the reverb")
 	var part := room.key_on({stream = l, own = {fx = 100}})
 	var second: VoiceMix.Voice = room.mix().voices.back()
-	check(part.player.bus == &"Master" and second != part and second.chain == part.chain and second.player.bus == VoiceRoom.HALL
+	check(part.player.bus == &"Master" and second != part and second.chain == part.chain and second.player.bus == HallRoom.BUS
 			and second.gains(buses).is_equal_approx(part.gains(buses) * (100.0 / 127.0)), "one with a part of it takes a second voice there")
 	buses.set_reverb(0.25)
 	room.follow()
-	var fx := AudioServer.get_bus_effect(AudioServer.get_bus_index(VoiceRoom.HALL), 0) as AudioEffectReverb
-	check(is_equal_approx(fx.wet, 0.25 * VoiceRoom.HALL_LEVEL), "the reverb at the bus 1's volume (%f)" % fx.wet)
+	var echoes := HallRoom.new()
+	echoes.set_level(0.25)
+	check(is_equal_approx(db_to_linear(echoes.volume_db), 0.25) and AudioServer.get_bus_effect_count(AudioServer.get_bus_index(HallRoom.BUS)) == 0,
+			"the reverb at its gain, no player of it where nobody hears one")
+	echoes.free()
 	var before := buses.mix.voices.size()
 	room.silence()
 	check(before > 0 and buses.mix.voices.is_empty(), "a silenced room gives its voices back")

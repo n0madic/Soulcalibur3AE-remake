@@ -111,7 +111,7 @@ func _requests() -> void:
 		var on := run.room.sounding(want.stream)
 		check(int(want.bus) == SoundBus.LOOPS, "the stage bank plays on bus 11 (%d)" % int(want.bus))
 		check(on.size() == 1 and on[0].volume == float(want.volume) and is_equal_approx(on[0].player.pitch_scale, on[0].pitch)
-				and VoiceRoom.gains_of(on[0].player).is_equal_approx(on[0].gains(bgm.buses).abs()),
+				and VoiceRoom.gains_of(on[0].player).distance_to(on[0].gains(bgm.buses).abs()) < 2.0 / VoiceMix.PAN_TOP,
 				"at the game's volume x the bus's gain, its pan and its pitch (%d voices)" % on.size())
 	check(run.spawned == 1 and run.smoke.smoke.size() == 1, "the dust goes to FighterFx (%d)" % run.spawned)
 	var puff: Dictionary = run.smoke.smoke[0]

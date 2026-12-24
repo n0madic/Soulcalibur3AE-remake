@@ -37,10 +37,12 @@ from chunks import split  # noqa: E402
 BLOCK = 16
 SAMPLES = 28                              # samples per ADPCM block
 SE_TABLE = (5, 14)                        # a2 slot 5 chunk 14: the ASCII SE table (FUN_00353830 / FUN_0027e330)
+VOL_TABLE = (5, 13)                       # chunk 13: 256 bytes, the effect volumes' curve from the top level down (FUN_00358270)
 GLOBAL_BANK = 1                           # a2 slot 1: the global mmp (4 sub-banks)
 # The key-on's fields of a 0x50-byte entry [C code: B03 FUN_00359420, FUN_00355390, FUN_003589a8, FUN_00358ad0, FUN_00358560,
 # FUN_0035b7d8]: name -> (struct format, offset, default)
 FIELDS = {
+    'kind': ('B', 0x02, 12),              # bit 3: the pan as it is; without it the surround's bends (FUN_00358870)
     'prio': ('B', 0x04, 80),              # the voice's priority (the allocation steals the lowest of its group)
     'prob': ('B', 0x05, 100),             # percent of the key-ons that sound
     'flags': ('B', 0x06, 0),              # 1 the random cents, 2 the random level take either sign
@@ -177,6 +179,12 @@ def se_table(a2_dir):
         b, s, i, name = line.split(',')
         rows.append((int(b), int(s), int(i), name))
     return rows
+
+
+def vol_table(a2_dir) -> list[int]:
+    """The volume table by level, 0 .. 255 (FUN_003583b0 reads the file's bytes from their end)."""
+    with open(os.path.join(a2_dir, '%04d.bin' % VOL_TABLE[0]), 'rb') as f:
+        return list(split(f.read())[VOL_TABLE[1]][:256])[::-1]
 
 
 def weapon_bank(char_chunks):

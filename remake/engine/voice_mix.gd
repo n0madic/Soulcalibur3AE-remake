@@ -18,10 +18,14 @@ extends RefCounted
 ## * The level is (`level` + a random part) / 127 x the request's volume x the buses (SoundBus.gain); the pan word the entry's
 ##   less 64 off the centre plus the request's (`channels`); the pitch 2 ^ ((the entry's cents + the request's) / 1200).  The random parts come
 ##   from the engine's own shift register (`rand`, FUN_00358480).
+## * The game's output is surround (mode 2 of FUN_0035a890): an entry without KIND_DIRECT (the stages' loops, steps and falls among
+##   them) takes its pan word through FUN_00358870's bends (`surround_pan`): the sides sound from behind, the middle third fills the front.
+## * A sounding voice's channels go to a new level by STEP a frame at most (FUN_00355758; `Voice.follow`).
 ## * An entry's `fx` of FX_WHOLE plays it through the reverb; less keys on a second voice there, at that share of the level.
 ## * After an entry its partner (`link`) keys on with the same volume, pan and pitch in its own group: always (`mode` 0), only
 ##   when this one sounded (2) or only when it did not (3) (FUN_0035c4a0).
-## The frames from a request to its key-on equal the game's on two captures (tools/sound_capture.py voices).
+## The frames from a request to its key-on equal the game's on two captures (tools/sound_capture.py voices); the level, the pan and
+## both channels' words equal those of the voices that sound in 145 save states (tools/spu_state.py), but for a bus on the move [C state].
 
 enum { DROPPED, WAITING, QUEUED, LIVE, OVER }
 
@@ -42,6 +46,11 @@ const CENTS := 3986.314                   # FUN_00274f08: 1200 / log10(2)
 const PAN_CENTRE := 64
 const PAN_STEPS := 126.0
 const PAN_TOP := 16383.0
+const STEP := 528                         # of PAN_TOP a frame (DAT_004e496c, FUN_00356988: 0x8000 / the frames in a second)
+const KIND := 12                          # most entries' `kind`
+const KIND_DIRECT := 8                    # its bit: the pan word as it is
+const FX_TOP := 32767.0                   # the SPU2's effect volume
+const CURVE_TOP := 255.0
 const FLAG_CENTS := 1                     # the random cents / level take either sign
 const FLAG_LEVEL := 2
 
@@ -67,6 +76,9 @@ class Voice:
 	var entry_pan := PAN_CENTRE
 	var pan := PAN_CENTRE                 # the pan word, not wrapped
 	var flip := false                     # both channels inverted (FUN_003581d8)
+	var direct := true                    # the pan word goes without the surround's bends
+	var words := Vector2i.ZERO            # the channels' words now, 0 .. PAN_TOP, signed
+	var at := 0                           # ... in this frame of the mix's
 	var pitch := 1.0
 	var left := INF                       # LIVE: frames before its sample ends
 
@@ -82,11 +94,26 @@ class Voice:
 		if VoiceMix.crosses(pan, was):
 			flip = not flip
 
-	## Its channels' signed gains, 1.0 the SPU2's top.
+	## The pan word its channels take.
+	func heard_pan() -> int:
+		return pan if direct else VoiceMix.surround_pan(pan)
+
+	## The signed gains its channels go to, 1.0 the SPU2's top.
 	func gains(buses: SoundBus) -> Vector2:
-		var g := VoiceMix.channels(level * volume * send * (buses.gain(bus) if buses else 1.0), pan)
+		var g := VoiceMix.channels(level * volume * send * (buses.gain(bus) if buses else 1.0), heard_pan())
 		return -g if flip else g
 
+	## The gains they have in the mix's frame `now`: the first ones at once, then STEP a frame nearer to `gains`.
+	func follow(buses: SoundBus, now: int, first := false) -> Vector2:
+		var g := gains(buses) * PAN_TOP
+		var to := Vector2i(int(g.x), int(g.y))
+		var most := STEP * (now - at)
+		words = to if first else words + (to - words).clampi(-most, most)
+		at = now
+		return Vector2(words) / PAN_TOP
+
+
+static var curve := PackedByteArray()     # the effect volumes' table by level (`effect_gain`): SoundSE reads it
 
 var voices: Array[Voice] = []             # the live ones
 var waiting: Array[Voice] = []
@@ -132,6 +159,32 @@ static func channels(volume: float, pan: int) -> Vector2:
 	var p := wrap_pan(pan)
 	var l := _sine(127 - absi(p)) * (-1.0 if p < 0 else 1.0)
 	return Vector2(clampf(l * volume, -1.0, 1.0), clampf(_sine(absi(p)) * volume, -1.0, 1.0))
+
+
+## FUN_00358870: the pan word of a surround entry, bent between five places: the middle (42 .. 85) is stretched over the whole
+## front, the front's sides and the back take the rest behind.
+static func surround_pan(pan: int) -> int:
+	var p := wrap_pan(pan)
+	var b := [85, 141, 127, 168]                          # from, to; their new places
+	if p >= -14 and p < 42:
+		b = [-14, 42, -41, 0]
+	elif p >= 42 and p < 86:
+		b = [42, 85, 0, 127]
+	elif p >= -113 and p < -13:
+		b = [-113, -14, -86, -41]
+	elif p < 0:
+		p += 254
+	p = ((b[3] - b[2]) * p + b[1] * b[2] - b[0] * b[3]) / (b[1] - b[0])
+	return p - 254 if p > 127 else p
+
+
+## FUN_003561f8 -> FUN_00358788: the gain of the reverb's output for the bus 1's `level`: the volume table's byte (a2/0005 chunk 13,
+## `curve` [C state: the effect volume registers of 145 save states]) at the centre, -3 dB a channel; silent without the table.
+static func effect_gain(level: float) -> float:
+	if curve.size() <= int(CURVE_TOP):
+		return 0.0
+	var v := curve[int(maxf(level, 0.0) * CURVE_TOP)] / CURVE_TOP if level <= 1.0 else level
+	return minf(int(int(_sine(PAN_CENTRE) * PAN_TOP) * FX_TOP * v / PAN_TOP), FX_TOP) / FX_TOP
 
 
 ## FUN_003581d8: a moving pan went between the front and the back past the left side, where the left channel alone sounds: both
@@ -244,6 +297,7 @@ func _sound(v: Voice) -> bool:
 	v.pan = v.entry_pan + int(v.req.get("pan", 0))
 	v.pitch = pow(2.0, (cents + request_cents(float(v.req.get("pitch", 1.0)))) / 1200.0)
 	v.bus = int(v.req.get("bus", -1))
+	v.direct = int(own.get("kind", KIND)) & KIND_DIRECT != 0
 	v.left = _frames(v.req.get("stream"), v.pitch)
 	v.state = LIVE
 	voices.append(v)
@@ -338,6 +392,11 @@ func drop_waiting() -> void:
 	for v in waiting:
 		v.state = DROPPED
 	waiting.clear()
+
+
+## The frame the mix is in (`Voice.follow`).
+func now() -> int:
+	return _now
 
 
 ## `room` goes: its voices and requests with it.
