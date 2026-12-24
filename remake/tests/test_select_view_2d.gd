@@ -349,9 +349,12 @@ func _bg_places() -> void:
 	for window: Vector2 in [Vector2(640, 480), Vector2(1280, 800), Vector2(1280, 720), Vector2(2400, 1080)]:
 		var wide := SelectView2D.screens_wide(window)
 		var k := BoutHud.fit_rect(window).size.x / 640.0
-		var left := SelectView2D.bg_rect(SelectView2D.BG[4], wide)
-		check((320.0 - left.position.x) * k >= window.x * 0.5 - 0.5, "the wall reaches the sides of a %s window (%s)" % [window, left])
+		var halves := [SelectView2D.bg_rect(SelectView2D.BG[4], wide), SelectView2D.bg_rect(SelectView2D.BG[5], wide)]
+		check((320.0 - halves[0].position.x) * k >= window.x * 0.5 - 0.01 and (halves[1].end.x - 320.0) * k >= window.x * 0.5 - 0.01,
+				"the wall reaches both sides of a %s window (%s)" % [window, halves])
 	check(SelectView2D.bg_rect(SelectView2D.BG[4], 1.0) == wall, "no narrower than on a 4:3 screen")
+	for i in 4:
+		check(SelectView2D.bg_rect(SelectView2D.BG[i], 2.0) == SelectView2D.bg_rect(SelectView2D.BG[i]), "the frame, the emblem and the blades keep their width (%d)" % i)
 	check(SelectView2D.mirrored(Rect2(16, 8, 32, 24)) == Rect2(Vector2(16, 8), Vector2(-32, 24)),
 			"a mirrored source keeps its left edge, its width negative")
 

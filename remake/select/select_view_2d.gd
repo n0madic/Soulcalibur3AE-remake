@@ -62,6 +62,8 @@ const BG := [[1, 320.0, 282.0, 256.0, 64.0, 0, false], [2, 320.0, 64.0, 64.0, 64
 	[3, 342.0, 0.0, 296.0, 48.0, 0x10, false], [3, 298.0, 0.0, 296.0, 48.0, 0x20, true],
 	[0, 0.0, 274.0, 320.0, 176.0, 0x10, false], [0, 319.0, 274.0, 320.0, 176.0, 0x10, true]]
 const BG_WIDEN := 1.2443748712539673       # B03 0x391f9c
+const WALL_FRAME := 0
+const WALL_REACH := 320.0 / 319.0          # its right half ends at x 639, a pixel short of the frame
 ## The title (task CTITLE, FUN_0025f078 / FUN_0025f190 / FUN_0025f310): text 0x6000178 at (320, 160) over a dark copy 1 px
 ## down-right; 60 frames hidden, then it shrinks from scale 10 by a step of 0.4 that loses 0.002 a frame (at least 0.001) to its
 ## fit scale (600 px wide at most) while its alpha rises from 32 by 2; from frame 151 it stretches (+0.4 a frame up to 12, drawn
@@ -803,7 +805,7 @@ func guide_pieces() -> Array:
 
 
 func _guide() -> void:
-	draw_rect(_widened(GUIDE_BAND, screens_wide(size)), GUIDE_BAND_COLOUR)      # the whole width, as in the game's 16:9 mode
+	draw_rect(_widened(GUIDE_BAND, screens_wide(size)), GUIDE_BAND_COLOUR)      # to the window's sides, as the wall [port]
 	if not kf.ok:
 		return
 	for p in guide_pieces():
@@ -879,11 +881,13 @@ static func bg_draw_order() -> Array:
 
 
 ## Record `b`'s place on the screen (FUN_00110128): art for a 16:9 screen (the record's flags 0xc0, the task's +0x6f bit 0x80), which
-## a 4:3 one shows BG_WIDEN times as wide about its middle, so the wall's outer pillars and the blades' ends leave it; `wide` is
-## the window's width in screens of 4:3 (`screens_wide`).  The game's 16:9 mode draws the art unscaled over the whole width of the wide screen,
-## 4 / 3 of a 4:3 one's; so a window wider than the art takes it to its sides [port].
+## a 4:3 one shows BG_WIDEN times as wide about its middle, so the wall's outer pillars and the blades' ends leave it.  (The game's
+## 16:9 mode fills the wide screen with the art and draws the rest 1 / BG_WIDEN as wide, the same proportion.)  In a window `wide`
+## 4:3 screens wide (`screens_wide`) the marble wall alone goes on to the sides [port]: the frame, the emblem and the blades keep
+## their proportion to the cells.
 static func bg_rect(b: Array, wide := 1.0) -> Rect2:
-	return _widened(BoutHud.sprite_rect(Vector2(b[1], b[2]), Vector2(b[3], b[4]), int(b[5]) >> 4), maxf(BG_WIDEN, wide))
+	return _widened(BoutHud.sprite_rect(Vector2(b[1], b[2]), Vector2(b[3], b[4]), int(b[5]) >> 4),
+			maxf(BG_WIDEN, wide * WALL_REACH) if b[0] == WALL_FRAME else BG_WIDEN)
 
 
 ## How many 4:3 screens of its height `window` is wide, at least 1.
