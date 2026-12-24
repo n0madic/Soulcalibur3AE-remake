@@ -522,11 +522,10 @@ Open after phase 5's loop, by what takes it ("finishing N": the finishing stage 
   "What the bones' rotations would take") at a price: the layers' blend and the 22 body matrices in the EE's steps take 0.42 ms a fighter with one layer, 0.93 with
   two and 1.44 with three in the release build (a trial, 2026-12-24; 4 .. 7 us in the engine's floats), on a VM tick of 7.9 ms, the look, the IK and the weapons not counted. Decided (2026-12-24): the pose stays in the
   engine's floats, since every discrete result of the 61 whole runs equals the game without it.
-  A second threshold of the same kind: at frame 525 of
-  `ai_exact3` set 3 P1's ankle comes down 3 um beside the edge of two floor polygons 7 mm apart in height. The game's foot, 4.3 um further on (3 um of
-  drift over 340 frames), is on the higher one, which the port's floor query gives at that point too; the port's own is on the lower one, starts to sink a
-  frame early and stands 5 mm lower for a frame (529), 0.1 mm twelve frames on. The run's line gives the largest difference in height
-  since then. A third: the wall's push-out needs 1 um of depth (`06` 8.0.2 "The push's arithmetic"), and a coordinate at 5 m is a multiple of
+  A second threshold of the same kind was the edge of two floor
+  polygons 7 mm apart in height: at frame 525 of `ai_exact3` set 3 P1's ankle comes down 3 um beside it, and while the push off the walls ran in the
+  engine's floats (4.3 um of drift there) the port's foot stood on the lower polygon, 5.2 mm under the game's at frame 529. With the push in the EE's
+  arithmetic it stands on the game's: no height of the run is 0.05 mm off [C capture, 2026-12-24]. A third: the wall's push-out needs 1 um of depth (`06` 8.0.2 "The push's arithmetic"), and a coordinate at 5 m is a multiple of
   0.48 um: at frame 1447 of `ai_standard2` set 1's last round P1's matrix slot 3 touches wall 308 in both, 1.07 um deep in the port, which puts it
   1 mm before the wall, and less than 1 um in the game, which moves it 0.07 mm. With the game's side of it taken there the round stays within
   0.06 mm of the game to its end [C capture, 2026-12-24]. The same at frame 620 of `stats_pads1` set 1: the push first
@@ -537,7 +536,7 @@ Open after phase 5's loop, by what takes it ("finishing N": the finishing stage 
   within 0.008 mm of the game to its end (1 um: 0.023 mm, 3 um: 0.015 mm; the other way it stays at 1.6 mm) [C capture, 2026-12-24]. In a corner the same errors add up: in `ai_exact6` set 4's second round 0.27 mm have gathered by frame 1390, and at
   1410 the back end of P2's body (id 0x2d) stands past the second wall of the corner 184 / 179 in the game (WALL_POLY 179 [C capture]) and before it in the port: 0.86 mm.
   Half a micrometre of noise on the posed arrays spreads that round by 0.3 .. 3 mm, once by 47 mm (four seeds), so the port's difference is
-  no more than the pose's rounding makes. No motion, hit, life or pad differs in any of the four. The body spheres that lay more than 1 cm off on single frames of sets 1 .. 3 were read one to three frames late: they are
+  no more than the pose's rounding makes. No motion, hit, life or pad differs in any of them, and these three rounds are the only ones of the 61 in which a fighter's place ever comes 0.5 mm or more off. The body spheres that lay more than 1 cm off on single frames of sets 1 .. 3 were read one to three frames late: they are
   the port's of those frames (`_settle_spheres`) [C capture, 2026-12-24]. `ai_exact3`, taken before the tool kept every tick's pads, holds four of the six (sets 1, 2, 3, 5): its set 0 lost more ticks in a row
   than the stub's ring held (16, now 32), in its set 4 a player's press fell into ticks no read settled in (851 .. 854).
 * Fixed in the same stages: the pose blend of command 14 blended the bones twice where it moved the placement
