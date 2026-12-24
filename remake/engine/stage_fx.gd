@@ -747,14 +747,16 @@ static func ghost_alpha_scale(v: float, d: float, f1: float, f2: float) -> Vecto
 	return Vector2(a, 1.0 - (1.0 - s) * f1)
 
 
-## A sprite of half size `half` (640 x 448 units) centred at `at`, turned by `turns`, alpha `a` (colour 1, additive).
+## A sprite of half size `half` (640 x 448 units) centred at `at`, turned by `turns`, alpha `a` (colour 1, additive), both x the
+## context's brightness as every sprite's (GsDepth.brightness).
 func _place(sp: Sprite2D, at: Vector2, half: Vector2, turns: float, a: float, view: Vector2) -> void:
 	var k := view / SCREEN
 	sp.position = at * k
 	sp.rotation = turns * TAU
 	if sp.texture:
 		sp.scale = half * 2.0 * k / sp.texture.get_size()
-	sp.modulate = Color(1, 1, 1, clampf(a, 0.0, 1.0))
+	var b := GsDepth.brightness
+	sp.modulate = Color(b, b, b, clampf(a, 0.0, 1.0) * b)
 
 
 ## Aim the probe camera at the 8 x 8 pixel block (of the 640 x 448 frame) around the sun; off when the block leaves the frame.

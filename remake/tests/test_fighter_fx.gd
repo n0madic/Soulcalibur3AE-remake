@@ -1164,6 +1164,26 @@ func _quads() -> void:
 	check(sp.start_class(0x1d, 10.0, 1.0, 4, [5], 0x80, 0, 1).quad, "class 0x1d")
 
 
+## 1029's brightness ramp (FUN_002136a8 / FUN_002136f0): 1 for 161 updates, down to 0.2 over 60, held until the side's group is
+## killed (1019, 1031, the fighter's reset).  Regression: it was not ported.
+func _ramp() -> void:
+	var fx := _fx()
+	check(fx.brightness() == 1.0, "no ramp")
+	fx.command(PackedInt32Array([1029, 64]))
+	var words := PackedFloat32Array()
+	for i in 240:
+		fx.step(_slot, _ground)
+		words.append(fx.brightness())
+	check(words[0] == 1.0 and words[159] == 1.0 and words[160] == 1.0, "160 frames of wait, then from 1")
+	check(is_equal_approx(words[161], 1.0 - 0.8 / 60.0) and is_equal_approx(words[190], 0.6), "0.8 / 60 a frame")
+	check(is_equal_approx(words[220], 0.2) and is_equal_approx(words[239], 0.2), "0.2 from the 60th on")
+	fx.command(PackedInt32Array([1019]))
+	check(fx.ramps.is_empty() and fx.brightness() == 1.0, "1019 ends it")
+	fx.command(PackedInt32Array([1029, 64]))
+	fx.clear_side()
+	check(fx.ramps.is_empty(), "1031 and the reset too")
+
+
 ## 1029 (FUN_00213c80): class 0x37 (8 bursts, the point of slot 2) and 0x38 (64 default particles, slot 14), 64 frames,
 ## colour 8; a burst stays where it spawned (flags 0x2000) and has 16 spikes of length half x channel 2.
 func _bursts() -> void:
@@ -1198,6 +1218,7 @@ func _bursts() -> void:
 	q.spike_w = PackedFloat32Array([1.0])
 	var tri := FighterSprites.burst_triangles(Transform3D(Basis.IDENTITY, Vector3(0, 0, 5)), q, Vector3(0, 1, 0))
 	check(tri.size() == 3 and tri[0].is_equal_approx(Vector3(0, 1, 0)), "the head first")
+	_ramp()
 	check(tri[1].is_equal_approx(Vector3(1, 0.9, 0)) and tri[2].is_equal_approx(Vector3(1, 1.1, 0)),
 			"tip at half x channel 2 = 1 m, d = quarter(head - tip) = up x 1 x 0.5 x 0.2: tip - d below, tip + d above")
 	foot = Transform3D.IDENTITY

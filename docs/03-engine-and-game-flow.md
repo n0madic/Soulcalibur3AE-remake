@@ -298,7 +298,7 @@ other builds [C for the stores, L for "other builds"]; 9 is the attract bout abo
 ```
 power on -> 0x01 -> 0x02 (setup/IO check) -> [0x31 clock error | 0x32 battery error] -> 0x1d CRI ADX -> 0x24 Project Soul -> 0x06 TITLE
 TITLE (660 frames) -> attract bout (scene 8, mode 9, at most 2400 frames) -> 0x0a ranking screen (900 / 2100 frames) -> 0x0d NAMCO -> 0x1d -> 0x24 -> 0x06 ...
-coin/start while in attract -> 0x07 MODE SELECT (STANDARD / TRAINING / LEGEND, 2P VERSUS join) -> character select (task job in 0x07/0x0b: text ids 0x175-0x17c, 1-based: the costume-change hint, EXTRA COSTUME %d, `%s SELECT STAGE`, SELECT CHARACTER, SELECT WEAPON (unused), `%s SELECT STAGE`, RANDOM, the random texts)
+coin/start while in attract -> 0x07 MODE SELECT (STANDARD / TRAINING / LEGEND, 2P VERSUS join) -> character select (task job in 0x07/0x0b: text ids 0x173, COSTUME %d, and 0x175-0x17c, 1-based: the costume-change hint (loaded as a flag and never shown; the key guide's texts are 0x6000007 / 8, `04` 2.2.2), EXTRA COSTUME %d, `%s SELECT STAGE`, SELECT CHARACTER, SELECT WEAPON (unused), `%s SELECT STAGE`, RANDOM, the random texts)
 -> 0x0b battle load -> 0x08: phase 6 stage intro -> 7 entrances -> 1 round intro -> 2 fight -> 3 round end -> (0xa reload -> 1 ...) -> 5 match end
 -> (win) next battle (FUN_001acce8, scene 8 stays) ... Standard cleared: ending (a3 event 0x4b / 0x4c, phase 0x19, EventCtrl) -> 0x2f staff roll -> 0x36 results -> 0x10 -> 0x0a
 training / Legend end: 0x36 results -> 0x10 -> 0x0a

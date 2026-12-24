@@ -50,6 +50,25 @@ const FRAME_ROWS := 448.0
 ## its own opaque base).  `coplanar_position` moves the clip z toward the camera by COPLANAR_BIAS of itself (the reversed depth
 ## grows nearer): about a hundred ulps of the depth, 2 mm at 100 m.
 const COPLANAR_BIAS := 1.0 / 65536.0
+## The brightness word of the render context the 3D scene draws in (+0x410 of the first context, B03 0x393bd0; FUN_0012a438 holds
+## +0x384 = 128 x it in 0 .. 128): every sprite's and triangle's colour and alpha is multiplied by it before the packing (vf27.y in
+## FUN_00110128, FUN_001106c0, FUN_00110d30, FUN_001116b8, FUN_00112028, FUN_00113388, FUN_00113a20, FUN_00113f40, FUN_00114a78,
+## FUN_00114f40, FUN_001163b8 and FUN_001167e0) [C code].  The frame's end sets it to the largest fade factor (+0xcc) of the
+## evaluator's mask (FUN_001447e8), so the character select's stage takes its effects with it; 1029 ramps it down.  The 2D
+## screens draw in a context of their own (0x396720), whose word stays 1 [C capture].  One word for all effects, as the game's:
+## a global shader uniform (project.godot).
+const BRIGHTNESS := &"gs_brightness"
+static var brightness := 1.0
+
+
+## Set the word: the host's, once a frame, and 1 again when its scene ends.
+static func set_brightness(v: float) -> void:
+	v = clampf(v, 0.0, 1.0)
+	if v != brightness:
+		brightness = v
+		RenderingServer.global_shader_parameter_set(BRIGHTNESS, v)
+
+
 const COPLANAR_TOKEN := "//COPLANAR_GLSL"   # the shaders' line COPLANAR_GLSL replaces
 const COPLANAR_GLSL := """
 vec4 coplanar_position(mat4 proj, mat4 modelview, vec3 v) {
@@ -125,6 +144,7 @@ static func turned_box(half: Vector2, turn: float) -> Vector2:
 ## tools/test_flame_capture.py).
 static func funcs() -> String:
 	return """
+global uniform float gs_brightness;
 float gs_field(float gs_z) {
 	float gs_i = clamp(trunc(gs_z * %.1f), -2147483648.0, %.1f);
 	float gs_f = floor(gs_i / 16.0);
@@ -157,10 +177,10 @@ vec4 gs_colour(vec4 gs_stored) {
 	return gs_stored * (255.0 / 128.0);
 }
 vec3 gs_cs(vec3 gs_ct, vec3 gs_cf) {
-	return min(floor(floor(gs_ct * 255.0 + 0.01) * floor(gs_cf * 128.0 + 0.01) / 128.0), vec3(255.0));
+	return min(floor(floor(gs_ct * 255.0 + 0.01) * floor(gs_cf * 128.0 * gs_brightness + 0.01) / 128.0), vec3(255.0));
 }
 float gs_as(float gs_at, float gs_af) {
-	return min(floor(floor(gs_at * 128.0 + 0.5) * floor(gs_af * 128.0 + 0.01) / 128.0), 255.0);
+	return min(floor(floor(gs_at * 128.0 + 0.5) * floor(gs_af * 128.0 * gs_brightness + 0.01) / 128.0), 255.0);
 }
 vec4 gs_added(vec4 gs_t, vec4 gs_f) {
 	return vec4(floor(gs_cs(gs_t.rgb, gs_f.rgb) * gs_as(gs_t.a, gs_f.a) / 128.0) / 255.0, 1.0);
@@ -169,7 +189,7 @@ vec4 gs_taken(vec4 gs_t, vec4 gs_f) {
 	return vec4(ceil(gs_cs(gs_t.rgb, gs_f.rgb) * gs_as(gs_t.a, gs_f.a) / 128.0) / 255.0, 1.0);
 }
 vec4 gs_mixed(vec4 gs_t, vec4 gs_f) {
-	return vec4(min(gs_t.rgb * gs_f.rgb, vec3(1.0)), gs_t.a * gs_f.a);
+	return vec4(min(gs_t.rgb * gs_f.rgb * gs_brightness, vec3(1.0)), gs_t.a * gs_f.a * gs_brightness);
 }
 """ % [FTOI4, INT_MAX_F32, Z_WRAP, Z_WRAP, B, A, NEAR, A, B, NEAR, A, B, NEAR, 1.0 / reach(1.0).x, 1.0 / reach(1.0).y, NEAR]
 

@@ -405,6 +405,9 @@ func _fill() -> void:
 			"the fill grows the stored buffer (%d instances)" % mm.instance_count)
 	check(is_equal_approx(sm._buf[299 * SelectSmoke.FLOATS + 3], 299.0), "and writes the last particle")
 	check(int(sm._buf[SelectSmoke.FLOATS - 1]) / SelectSmoke.BLEND_CODE == 2, "the code carries the blend")
+	var mat: ShaderMaterial = sm.mesh.material_override
+	check(mat.get_shader_parameter("z_scale") == Vector3(SelectSmoke.FACTOR[0], SelectSmoke.FACTOR[1], SelectSmoke.FACTOR[2]) and
+			mat.shader.code.contains("gs_scaled_w(-c.z, z_scale[blend])"), "its Z takes each blend's scale (render_fx_layers.gd draws it)")
 	parent.free()
 
 

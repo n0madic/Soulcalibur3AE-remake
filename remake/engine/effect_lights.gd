@@ -16,7 +16,7 @@ extends RefCounted
 ## * FUN_00204c48 [0x205130] (`step`, every frame): a message 1 (+0x28, FUN_002102e8) ends it; kind 1 flickers (the frames
 ##   with bit 2 of its count: saturation 0, value doubled; kind 4 bit 4), kind 5 drifts its hue by 6 / ((8 r + 8) 60) sixths
 ##   (taus88, FUN_001551c0); the intensity +0x44 = the level (frames left / total, or the decay level) x the render
-##   context's +0x410 (1.0 [L]: 1029's ease FUN_00213b90 is not ported); kinds 0..2 and 5 take the shadow weight 1.3 x the
+##   context's +0x410 (`brightness`: 1 but for 1029's ramp, FighterFx.brightness); kinds 0..2 and 5 take the shadow weight 1.3 x the
 ##   level only while channel 0's factor is below 0.8 (the stage dimmed: the effect light then casts the fighters' shadow),
 ##   else 0.  It ends when the level falls to 0.001 or the frames run out.
 ## * FUN_00204fb0 [0x205498] (the end): the light off its channels (FUN_00144f48), a one-a-side slot that still holds it
@@ -139,7 +139,7 @@ var tasks: Array[Light] = []          # in creation order (the effect groups' or
 var dims: Array[PackedFloat32Array] = []
 var sides: Array = [null, null, null, null]   # 0x528438: the one-a-side lights of 1011 .. 1015
 var count_4 := 0                      # DAT_0043f1e8: the live kind-4 lights
-var brightness := 1.0                 # the render context's +0x410 [L]
+var brightness := 1.0                 # the render context's +0x410 (GsDepth.brightness, the host's)
 var shown := Callable()               # (owner) -> bool: its model object (+0x22d0) drawn (+0x69)
 var ready := Callable()               # (fighter) -> bool: sc3_fighter_ready(f, 1) (none: ready)
 var rng := GameRng.seeded(0)          # taus88 (kind 5's hue): the host's (BoutViewer)

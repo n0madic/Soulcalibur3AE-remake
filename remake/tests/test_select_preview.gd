@@ -75,6 +75,7 @@ func _initialize() -> void:
 	_roll_load()
 	_random_preview()
 	await _gathering()
+	await _stage_fade()
 	OS.remove_logger(errors)
 	# regression: headless, the loader threads' texture allocations raced the main thread's on the dummy renderer's RID owner
 	# (not thread-safe): now and then a queued texture init met a freed RID ("Parameter "t" is null") or a texture leaked at exit
@@ -798,6 +799,59 @@ func _stage_sky() -> void:
 	check(env.sky.sky_material == view.background.material and view._stale.is_empty(), "closing keeps the select's sky, fetches the request")
 	root.remove_child(view)
 	view.free()
+
+
+## The stage select's stage comes in dark and opaque by channel 0's fade factor (FUN_001445d0), and its effects by the render
+## context's word, which is that factor at the last frame's end (work/captures/states_stage_select: 0x393fe0 and 0x393f54 a frame
+## behind it).  Regression: the whole stage came in transparent; then its effects, the mice's dust on 0040's dark floor, shone in full.
+func _stage_fade() -> void:
+	var model := SelectModel.new()
+	var cells := model.available_stage_cells().filter(func(c: int) -> bool: return Roster.STAGE_GRID[c] != Roster.GRID_RANDOM)
+	if cells.is_empty() or not ResourceLoader.exists(SelectView3D.SELECT_UI):
+		print("select stage fade skipped (run make import)")
+		return
+	var e := Roster.stage_of_cell(cells[0])
+	var view := SelectView3D.new()
+	root.add_child(view)
+	view.set_process(false)
+	view.tick()
+	view.tick()
+	check(GsDepth.brightness == 1.0, "the fighter select's effects at full strength")
+	view.show_stage(e, model.stage_path(e))
+	var last := 1.0                                    # the factor at the last frame's end
+	var mid := 0
+	for i in 3000:
+		view.tick()
+		await process_frame
+		check(GsDepth.brightness == last, "the effects follow a frame behind (%f, %f)" % [GsDepth.brightness, last])
+		var light: float = view.stage.light
+		last = StageLights.gf(view.lights.ev, StageLights.FACTOR_FADE)
+		check(last == EeMem.f(light), "channel 0's factor is the stage's light (%f, %f)" % [last, light])
+		if view.stage.get("root") == null:
+			check(light == 0.0, "dark while it loads")
+			continue
+		var node: Node3D = view.stage.root
+		check(node.visible == (light > 0.0), "drawn from the first light on (%f)" % light)
+		if light > 0.0 and light < 1.0:
+			mid += 1
+			check(StageLights.gf((view.stage.lights as StageLights).ev, StageLights.FACTOR_FADE) == last, "its own light list's factor too")
+			if mid == 10:
+				# (but for the nodes its own animation fades, StageAnim)
+				check(node.find_children("node_*", "GeometryInstance3D", true, false).any(
+						func(g: Node) -> bool: return (g as GeometryInstance3D).transparency == 0.0), "opaque while it comes in")
+		if light == 1.0:
+			break
+	check(mid > 30 and view.stage.light == 1.0, "a fade of %d frames to full light" % mid)
+	view.hide_stage()
+	view.tick()
+	view.show_stage(e, model.stage_path(e))
+	view.tick()
+	view.tick()
+	check(GsDepth.brightness == 0.0, "a stage that loads: no light for its effects")
+	root.remove_child(view)
+	check(GsDepth.brightness == 1.0, "the word is 1 again after the select")
+	view.free()
+	await process_frame
 
 
 ## Regression: the port put the stage select's RANDOM draw in like a stage cell's; the game's help box holds the loader

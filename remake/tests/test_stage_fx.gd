@@ -46,8 +46,29 @@ func _stored_bytes() -> void:
 	check([got[256].r8, got[256].g8, got[256].b8, got[256].a8] == [255, 0, 38, 126], "held in 0 .. 255 and cut (%s)" % got[256])
 
 
+## The render context's brightness word: one global uniform of the project, held in 0 .. 1, which the shaders' colour functions take
+## (tests/render_fx_layers.gd draws them) and the lens flares' sprites.
+func _brightness() -> void:
+	check(ProjectSettings.get_setting("shader_globals/%s" % GsDepth.BRIGHTNESS, {}).get("value") == 1.0, "the project's uniform, 1")
+	var code := GsDepth.funcs()
+	check(code.contains("global uniform float %s;" % GsDepth.BRIGHTNESS), "the shaders' uniform")
+	for f in ["vec3 gs_cs(", "float gs_as(", "vec4 gs_mixed("]:
+		var at := code.find(f)
+		check(code.substr(at, code.find("}", at) - at).contains(GsDepth.BRIGHTNESS), "%s) takes it" % f)
+	GsDepth.set_brightness(1.5)
+	check(GsDepth.brightness == 1.0, "at most 1 (FUN_0012a438's clamp)")
+	GsDepth.set_brightness(0.5)
+	var fx := StageFx.new({}, 0)
+	var sp := Sprite2D.new()
+	fx._place(sp, Vector2.ZERO, Vector2.ONE, 0.0, 0.8, StageFx.SCREEN)
+	check(sp.modulate.is_equal_approx(Color(0.5, 0.5, 0.5, 0.4)), "a flare's colour and alpha x the word (%s)" % sp.modulate)
+	sp.free()
+	GsDepth.set_brightness(1.0)
+
+
 func _unit_tests() -> void:
 	_stored_bytes()
+	_brightness()
 	_generators()
 	_splash()
 	_fireflies()

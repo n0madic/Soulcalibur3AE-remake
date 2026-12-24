@@ -201,8 +201,8 @@ const ICON := 20.0                         # `$Q`'s icon width (FUN_0011cb58 cas
 ## DAT_00398f66) are the button sprites of FUN_00128170: the console's pad buttons (a PSMT4 128 x 64 sheet in the executable's
 ## package B03 0x3d9dd0, 6 x 3 cells of 21 x 21 from (1, 1) by FUN_00127ee0, drawn 21 x the scale), which only text 372
 ## (`$Q8/$Q6/ Change Costume`, L1 / R1) and the help box's legends of the kinds 1 .. 6 (LegendResult.HELP_LEGENDS, kinds only
-## the console's menus carry) ask for; no arcade code loads that text (neither the id 0x6000174 nor 372 as an immediate), so
-## they are not ported [C code; L: a reach through a table].
+## the console's menus carry) ask for; the select loads that text's id, 0x6000175, only as a word above 0 and never fetches it
+## (its key guide shows 0x6000007, `$Q36/`: SelectView2D.guide_pieces), so they are not ported [C code].
 const ICON_FIRST := 0x18
 const ICON_GLYPHS := [0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x06, 0x07, 0x08, 0x05, 0x15, 0x16, 0x17, 0x18,
 	0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x86, 0x87, 0x88, 0x85, 0xa8, 0xa9, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf, 0x14]

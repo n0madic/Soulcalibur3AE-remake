@@ -711,6 +711,7 @@ func close() -> void:
 
 func _exit_tree() -> void:
 	close()
+	GsDepth.set_brightness(1.0)                      # FUN_00265b80: the fighters' channels again, whose factors are 1
 
 
 ## sc3_fighter_ready(side `d`'s fighter, 1) for the preview task: its rig is built and the smoke's emitters of this reload stand on
@@ -853,6 +854,9 @@ func tick() -> void:
 					resource = fm.m.s16(fm.f + MotionVM.F_RES_ID) if d.rig else int(d.want.id), bones = _slots(d.rig) if d.rig else []}
 	if stage_on:
 		stage_step()
+	# the effects' brightness: channel 0's fade factor of the last frame's end (FUN_001447e8; the context task takes the word
+	# over into the sprites' scale a frame later [C capture])
+	GsDepth.set_brightness(StageLights.gf(lights.ev, StageLights.FACTOR_FADE) if lights else 1.0)
 	smoke.step(inputs, camera)
 	smoke.draw(camera)
 	var cam := camera.global_transform

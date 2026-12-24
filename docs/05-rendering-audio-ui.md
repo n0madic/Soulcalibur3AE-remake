@@ -740,7 +740,8 @@ sprites are the host's, `viewer/cross_fade_view.gd` `CrossFadeView`).
   times 128; so a sprite's A is its alpha x 128 truncated (frame 59 of 60: 2.13 -> 2, the fit above) and its RGB 1.0 -> 128 (MODULATE unchanged).  The
   port draws `CrossFade.gs_alpha` (corrected 2026-11-28: the float alpha).  The brightness is 1 [C state: the context (pointer B03 0x398408 = 0x393bd0)
   holds +0x410 = 1.0 and +0x380 = (617.68, 128, 1.1, 1.02667) in the 0014 intro state 61 frames in (`glow_0014a.p2s`), the title's pairs and the strong
-  hits' states; its other writers, FUN_001447e8 (the effect dimming's mask factor, list +0x14c) and 1029's FUN_00213b90, run only in a bout's fight;
+  hits' states; its other writers are FUN_001447e8 (the largest fade factor `+0xcc` of a channel mask, which only the select moves below 1: `formats/root-a4.md`
+  4.1 "The brightness word"; corrected 2026-12-24: "the effect dimming's mask factor .. only in a bout's fight") and 1029's FUN_00213b90 [B03 FUN_002136a8];
   never under an X-Fade [C capture, B03 PINE, 2026-11-28: `xfade_capture.py` reads +0x410 and +0x380 .. +0x38c on every poll
   (`bright`, `scale`) and counts the live X-Fade tasks where the brightness is not 1 (`xfades`); `xfade_attract5.json`, an attract
   run of 27498 polled vsyncs, four bouts and 17 fades: +0x410 = 1.0 and +0x384 = 128 on every vsync after the boot's first 230
@@ -1096,6 +1097,12 @@ piece follows the panel's draw rectangle (`+0xd4 .. +0xe0`, the fraction above) 
 * **The narrow mode**: both fills and the sprites' flags take the frame's `+0x98` (the block's `+0x95`, the mode select's title
   0xc0), which scales x about 320 by 0.8036 (`FUN_0012cde0` / `FUN_0012ce10`) only while `*(DAT_00393bb0 + 0x50)` is set; the
   remake, like its other screens, leaves it off [L].  Equal depths draw in the scheduler's order (a later task first) [L].
+* **Art for a 16:9 screen** [C code, FUN_00110128, B03; C state, 2026-12-24]: a sprite task whose byte `+0x6f` has bit 0x80 turns the
+  test round: its sprites with the record flag `+0x4a` & 0x40 are scaled in the 4:3 mode and left alone in the wide one (0x80 there scales
+  the place too, not the size alone).  On a 4:3 screen the character select's frame is drawn 1.2444 (0x391f9c) times as wide about
+  x 320.  In the arcade only that frame (FUN_0025c858, `04` 2.2.2 "The 2D background") has both: the other tasks with the bit (the
+  loads', X-Fade's, the staff roll's, the Legend name entry's) set no 0x40, the mode select's sprites (FUN_002920a8, last argument 8) not
+  the bit, and FUN_003061e8 / FUN_00309c30, which set both, belong to ARENASEL, which nothing starts.
 
 The remake draws both in `GameWindow` (`style`, `framed_fill` / `title_fill`, `framed_pieces` / `title_pieces`, the sprites from
 `WeaponGlare.sprites()` ids 3 / 5; `tests/test_game_window.gd`).
@@ -1165,7 +1172,7 @@ help box's body (`04` 2.2.2).
   `%i`.  The helpers (`FUN_00190a00` / `FUN_00191448`: `#X#Y%i`, B03 0x4c05a0, with the line; `FUN_00190ce8` centred, the line itself as `FUN_00138658`'s format) run
   `vsprintf` (0x373320) on the text before `FUN_001906e8` picks the engine, which in English is this one only while
   `FUN_00190618(1)` holds: STGNAME (`FUN_0025ee50`), the RANDOM boxes (`FUN_00268e38` / `FUN_00269388`), the help box
-  (`FUN_00252ed0`), `FUN_0025f8b0`, `FUN_001fe1c0`, `FUN_00283300`, `FUN_0028fce8` and `FUN_00307b28`, the ten sites that pass 1.
+  (`FUN_00252ed0`), the select's key guide (`FUN_0025f8b0`, `04` 2.2.2 "The key guide"), `FUN_001fe1c0`, `FUN_00283300`, `FUN_0028fce8` and `FUN_00307b28`, the ten sites that pass 1.
   Every '%' of the English texts is a `%d` or `%s` that this `vsprintf` takes (the system bank's 551 strings, `docs/data/
   ee_text_en.tsv`, and the language file a2/0009's 2913: 23 `%d`, 33 `%s`; no `%%`), and the `%s` arguments are names (the name
   entries' characters hold no `%`, `#` or `$`) or bank texts, so the line meets `%i` and no other conversion.  The direct calls

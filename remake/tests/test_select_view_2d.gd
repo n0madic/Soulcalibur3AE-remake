@@ -12,7 +12,9 @@ extends SceneTree
 ## by 1/12 a frame before its clock runs); STGNAME (none on the RANDOM cell, the map table's targets, the start off screen on the
 ## picking side, halfway a frame, the corner once the stage is in); the Legend panel (made closed with the windows, opened with the
 ## mode window, kept through the second pick; the record's level, name and face of the choosing side's cell, the "?" texts on
-## RANDOM).  With select_ui.glb (make import): the textures load and the frame and label sheets have the sizes the sprites
+## RANDOM); the frame's records widened about the middle of a 4:3 screen, their texels 1:1 and the mirrored source; the choosing
+## sides' "COSTUME n", the Standard mode's window, the versus stage select's texts and the key guide, and the remake's own key help
+## under them.  With select_ui.glb (make import): the textures load and the frame and label sheets have the sizes the sprites
 ## cut; with SC3_B03_IMAGE the Legend face table DAT_004686e0 equals the grid cells' frames.
 
 var failures := 0
@@ -26,7 +28,14 @@ func _initialize() -> void:
 	_subface()
 	_windows()
 	_training_windows()
+	_standard_window()
 	_bg_order()
+	_bg_places()
+	_costume()
+	_costume_text()
+	_stage_text()
+	_guide()
+	_key_help()
 	_help_box()
 	_stage_name()
 	_stage_box()
@@ -315,6 +324,225 @@ func _bg_order() -> void:
 	check(order.size() == SelectView2D.BG.size() and frame_at == order.size() - 1
 			and order.find(SelectView2D.BG[4]) < frame_at and order.find(SelectView2D.BG[5]) < frame_at,
 			"the reverse of the record order: the marble halves first, the frame (2D 1) last")
+
+
+## Art for a 16:9 screen (the records' 0xc0, the task's +0x6f bit 0x80): 1.2444 times as wide about x 320 on a 4:3 one.
+## Regressions: drawn at its own width the marble showed a second pillar at each side, and with the whole 192-row sheet squeezed
+## into 176 lines it ended above the screen's bottom.
+func _bg_places() -> void:
+	var wall := SelectView2D.bg_rect(SelectView2D.BG[4])
+	check(is_equal_approx(wall.position.x, 320.0 - 320.0 * SelectView2D.BG_WIDEN) and is_equal_approx(wall.end.x, 320.0)
+			and wall.position.y == 274.0 and wall.end.y == 450.0, "the left marble half: 78 px off the screen, to the middle (%s)" % wall)
+	var right := SelectView2D.bg_rect(SelectView2D.BG[5])
+	check(is_equal_approx(right.size.x, wall.size.x) and is_equal_approx(right.position.x, 320.0 - SelectView2D.BG_WIDEN),
+			"the right one overlaps it by a widened pixel (%s)" % right)
+	var frame := SelectView2D.bg_rect(SelectView2D.BG[0])
+	check(is_equal_approx(frame.position.x, 320.0 - 256.0 * SelectView2D.BG_WIDEN) and frame.position.y == 218.0
+			and frame.size.y == 129.0, "the frame about its centre, a pixel more (%s)" % frame)
+	var blades := [SelectView2D.bg_rect(SelectView2D.BG[2]), SelectView2D.bg_rect(SelectView2D.BG[3])]
+	check(is_equal_approx(blades[0].position.x - 320.0, 320.0 - blades[1].end.x) and blades[0].end.x > 640.0,
+			"the blades mirror each other and leave the screen (%s)" % [blades])
+	check(SelectView2D.bg_source(SelectView2D.BG[4]) == Rect2(0, 0, 320, 176) and SelectView2D.bg_source(SelectView2D.BG[2]) == Rect2(0, 0, 296, 48)
+			and SelectView2D.bg_source(SelectView2D.BG[0]) == Rect2(0, 0, 512, 128), "the sheets' texels up to the sprite's size")
+	check(SelectView2D.screens_wide(Vector2(640, 480)) == 1.0 and SelectView2D.screens_wide(Vector2(480, 800)) == 1.0
+			and is_equal_approx(SelectView2D.screens_wide(Vector2(1280, 720)), 4.0 / 3.0), "a 16:9 window is 4 / 3 of a 4:3 one")
+	for window: Vector2 in [Vector2(640, 480), Vector2(1280, 800), Vector2(1280, 720), Vector2(2400, 1080)]:
+		var wide := SelectView2D.screens_wide(window)
+		var k := BoutHud.fit_rect(window).size.x / 640.0
+		var left := SelectView2D.bg_rect(SelectView2D.BG[4], wide)
+		check((320.0 - left.position.x) * k >= window.x * 0.5 - 0.5, "the wall reaches the sides of a %s window (%s)" % [window, left])
+	check(SelectView2D.bg_rect(SelectView2D.BG[4], 1.0) == wall, "no narrower than on a 4:3 screen")
+	check(SelectView2D.mirrored(Rect2(16, 8, 32, 24)) == Rect2(Vector2(16, 8), Vector2(-32, 24)),
+			"a mirrored source keeps its left edge, its width negative")
+
+
+## The Standard mode's window on the computer's half: it stands through the pick and goes with a challenger's join.
+func _standard_window() -> void:
+	var zero := func() -> float: return 0.0
+	var zero_int := func() -> int: return 0
+	for s in 2:
+		var m := SelectModel.new()
+		m.solo(s)
+		var v := SelectView2D.new(m)
+		v.step()
+		check(v.mode_win != null and v.prompt_win == null and v.mode_win.rect == Rect2(SelectView2D.MODE_X[1 - s], 136, 256, 36)
+				and v.mode_win.state() == 6, "P%d alone: the window on the other half, closed at once" % (s + 1))
+		while v.title.state != 5:
+			v.step()
+		for i in 8:
+			v.step()
+		check(v.mode_win.text_shown() and v.mode_win.text == "STANDARD MODE", "it opens with the title's end")
+		m.confirm(s, zero, zero_int)
+		m.step(zero, zero_int)
+		v.step()
+		check(not v.mode_win.killed() and v.mode_win.text_shown(), "the pick leaves it")
+		m.versus_join()
+		v.step()
+		check(v.mode_win == null or v.mode_win.killed(), "a challenger's join closes it")
+		for i in 8:
+			v.step()
+		check(v.mode_win == null and v.versus(), "versus has none")
+		v.free()
+
+
+## "COSTUME n": per choosing side, its variant; none on the RANDOM cell, of a side that has chosen or has no pick.
+func _costume() -> void:
+	var zero := func() -> float: return 0.0
+	var zero_int := func(_n := 0) -> int: return 0
+	var m := SelectModel.new()
+	m.cursor = [3, 6]
+	m.k = [1, 0]
+	var v := SelectView2D.new(m)
+	v.step()
+	check(v.costume == [1, 0], "both sides choose (%s)" % [v.costume])
+	m.cursor[1] = Roster.GRID_START
+	v.step()
+	check(v.costume == [1, -1], "none on the RANDOM cell (%s)" % [v.costume])
+	m.confirm(0, zero, zero_int)
+	v.step()
+	check(v.costume[0] == 1, "the confirm's own frame still shows it")
+	v.step()
+	check(v.costume == [-1, -1], "gone from the next (%s)" % [v.costume])
+	v.free()
+	m = SelectModel.new()
+	m.solo(1)
+	m.cursor = [3, 6]
+	v = SelectView2D.new(m)
+	v.step()
+	check(v.costume[0] == -1 and v.costume[1] == m.k[1], "the computer's side has none (%s)" % [v.costume])
+	v.free()
+	m = SelectModel.new()
+	m.legend_mode(LegendTable.new())
+	v = SelectView2D.new(m)
+	m.cursor = [3, 6]
+	v.step()
+	check(v.costume == [m.k[0], -1], "the Legend mode: the own fighter's (%s)" % [v.costume])
+	m.confirm(0, zero, zero_int)
+	while m.waiting(1):
+		m.step(zero, zero_int)
+	m.cursor[1] = 6
+	v.step()
+	v.step()
+	check(v.costume == [-1, -1], "not the Legend character's (%s)" % [v.costume])
+	v.free()
+
+
+## `runs` of one palette.
+func _of_palette(runs: Array, code: int) -> Array:
+	return runs.filter(func(r): return r.palette == code)
+
+
+## The bounds of `runs`' glyphs.
+func _bounds(runs: Array) -> Rect2:
+	var out := Rect2()
+	for r in runs:
+		for q in r.quads:
+			out = q[0] if out.size == Vector2.ZERO else out.merge(q[0])
+	return out
+
+
+func _costume_text() -> void:
+	var v := SelectView2D.new(null)
+	if not v.sf.ok:
+		print("system font checks skipped (run make import)")
+		v.free()
+		return
+	check(SelectView2D.costume_runs(v.sf, 0, -1, "COSTUME %d").is_empty(), "no variant, no label")
+	var label := func(s: int, k: int) -> Rect2:
+		return _bounds(_of_palette(SelectView2D.costume_runs(v.sf, s, k, "COSTUME %d"), SelectView2D.SIDE_CODES[s]))
+	for s in 2:
+		var runs := SelectView2D.costume_runs(v.sf, s, 1, "COSTUME %d")
+		var under := _of_palette(runs, SelectView2D.SHADOW_CODE)
+		var over := _of_palette(runs, SelectView2D.SIDE_CODES[s])
+		check(under.size() > 0 and under.size() == over.size() and runs == under + over, "P%d: the shadow first, then the side's colour (%s)"
+				% [s + 1, runs.map(func(r): return r.palette)])
+		check(over.reduce(func(n, r): return n + r.quads.size(), 0) == 8, "COSTUME 2: eight glyphs")
+		var a := _bounds(under)
+		var b := _bounds(over)
+		check(is_equal_approx(a.position.y - b.position.y, 2.0) and is_equal_approx(a.position.x - b.position.x, 1.0 if s == 0 else -1.0),
+				"the shadow 2 px down, a pixel to the right of P1's, to the left of P2's (%s, %s)" % [a, b])
+		check(under[0].modulate.a < over[0].modulate.a, "the shadow is see-through")
+	check(absf(label.call(1, 0).end.x - 616.0) < 8.0 and absf(label.call(1, 1).end.x - 616.0) < 8.0,
+			"P2's ends at x 616 (%s, %s)" % [label.call(1, 0), label.call(1, 1)])
+	check(absf(label.call(0, 0).position.x - 24.0) < 8.0, "P1's starts at x 24 (%s)" % label.call(0, 0))
+	v.free()
+
+
+## The versus stage select: the picking side's line 12 frames of 16, PLEASE WAIT on the other half all the time.
+func _stage_text() -> void:
+	var v := SelectView2D.new(null)
+	if not v.sf.ok:
+		v.free()
+		return
+	for s in 2:
+		var shown := []
+		for t in 32:
+			shown.append(SelectView2D.stage_text_runs(v.sf, s, "%s SELECT STAGE", "P1", t).size())
+		check(shown.count(3) == 24 and shown.count(1) == 8 and shown[11] == 3 and shown[12] == 1 and shown[16] == 3,
+				"P%d picks: 12 frames on, 4 off (%s)" % [s + 1, shown])
+		var runs := SelectView2D.stage_text_runs(v.sf, s, "%s SELECT STAGE", ["P1", "P2"][s], 0)
+		check(runs[0].palette == SelectView2D.SHADOW_CODE and runs[1].palette == SelectView2D.SIDE_CODES[s], "the shadow under the side's colour")
+		var line := _bounds([runs[1]])
+		check(absf(line.get_center().x - SelectView2D.STAGE_TEXT_X[s]) < 4.0 and line.size.x < SelectView2D.STAGE_TEXT_FIT + 8.0,
+				"centred on the picking half, its advance 200 px at most (%s)" % line)
+		var wait := _bounds([runs[2]])
+		check(absf(wait.get_center().x - SelectView2D.STAGE_TEXT_X[1 - s]) < 4.0, "PLEASE WAIT on the other (%s)" % wait)
+	v.free()
+
+
+## The key guide: the costume's key until the stage select, in the Legend mode while the own fighter is picked; the confirm's always,
+## 18 px short of the right edge.
+func _guide() -> void:
+	var zero := func() -> float: return 0.0
+	var zero_int := func(_n := 0) -> int: return 0
+	var m := SelectModel.new()
+	var v := SelectView2D.new(m)
+	check(v.versus() and v.guide_costume(), "versus: both keys")
+	if v.kf.ok:
+		var both := v.guide_pieces()
+		check(both.filter(func(p): return p.has("icon")).size() == 4, "one key's icon and three")
+		v.show_stage(true)
+		check(not v.guide_costume(), "the stage select: no costume")
+		var one := v.guide_pieces()
+		check(one.filter(func(p): return p.has("icon")).size() == 3, "the confirm's three keys")
+		var end := 0.0
+		for p in one:
+			for q in p.get("quads", []):
+				end = maxf(end, q.rect.end.x)
+		check(end > 600.0 and end <= 640.0 - SelectView2D.GUIDE_GAP, "it ends short of the right edge (%f)" % end)
+	else:
+		v.show_stage(true)
+		check(not v.guide_costume(), "the stage select: no costume")
+	v.free()
+	m = SelectModel.new()
+	m.legend_mode(LegendTable.new())
+	v = SelectView2D.new(m)
+	m.cursor = [3, 6]
+	check(v.guide_costume() and not v.versus(), "the Legend mode's own fighter")
+	m.confirm(0, zero, zero_int)
+	while m.waiting(1):
+		m.step(zero, zero_int)
+	check(not v.guide_costume(), "its Legend character has no costume to change")
+	v.free()
+	m = SelectModel.new()
+	m.solo(0)
+	v = SelectView2D.new(m)
+	check(v.guide_costume() and not v.versus(), "Standard: both keys, not versus")
+	v.free()
+
+
+## The remake's own key help stands under the game's texts at the top, whatever the window's size.
+func _key_help() -> void:
+	if not ResourceLoader.exists(SelectView2D.SELECT_UI):
+		return
+	var select: GDScript = load("res://select/select.gd")
+	for size: Vector2 in [Vector2(640, 480), Vector2(1280, 720), Vector2(480, 800)]:
+		var place: Rect2 = select.help_rect(size)
+		var r := BoutHud.fit_rect(size)
+		var line := (place.position.y - r.position.y) / r.size.y * SelectView2D.SCREEN.y
+		var right := (place.end.x - r.position.x) / r.size.x * SelectView2D.SCREEN.x
+		check(line > SelectView2D.STAGE_TEXT_SHADOW_Y + 9.0 and right < SelectView2D.legend_panel_rect().position.x and place.size.x > 0.0,
+				"under the texts at the top, left of the second half's windows in a %s window: line %f, right %f" % [size, line, right])
 
 
 func _help_box() -> void:

@@ -56,7 +56,8 @@ extends RefCounted
 ##   flags 0x100000 in 2 side + 5), its effect lights and dimming in EffectLights (engine/effect_lights.gd, with 1007 .. 1009
 ##   and 1011 .. 1015 and their points `set_point`).
 ## * 1029 (case 0x405; FUN_00213c80): the sprite system's bursts of class 0x37 (FUN_00208650, 16 spikes a particle) at slot
-##   2's origin and class 0x38 (default emitter) at slot 14's, 64 frames, colour 8.
+##   2's origin and class 0x38 (default emitter) at slot 14's, 64 frames, colour 8; and the task FUN_002136a8 / FUN_002136f0
+##   [B03] in the side's group 2 side + 4, which ramps the scene's brightness down (`ramps`, `brightness`).
 ## * 1031 (case 0x407) and the round flow's clears: FUN_002101a8 [B03] (A10 FUN_00210690) kills the effect groups of the
 ##   fighter's side (2 side + 4 / + 5; side -1 without a fighter: the shared groups 2 / 3) after FUN_0020f7e8 (the last 1010
 ##   point), and FUN_002104f8 [B03] (the stun aura's words 0x528500 + 0x18 side, `aura_forget`): `clear_side`; the groups'
@@ -136,6 +137,9 @@ const SET_MIDDLE := 0x59                  # FUN_002154a0: the midpoint of both f
 const SET_FLOOR := 0                      # FUN_002154a0: slot 14's origin on the floor
 const FLOOR_SLOT := 14
 const BURSTS := 1029
+const RAMP_WAIT := 160.0                  # FUN_002136a8(0.2, 60, 160): the frames before the ramp, its frames, its end
+const RAMP_TIME := 60.0
+const RAMP_END := 0.2
 const EFFECTS_CLEAR := 1031
 const STANDING := 1032
 ## FUN_00211588 [B03]: the aura of a Legend opponent (FUN_0020c0a0's arguments) and the standing trails (FUN_002178f8's).
@@ -241,6 +245,7 @@ var sampler_age := {}                     # trail slot -> runs so far (0: create
 var fx_sprites := {}                      # sprite id -> Texture2D of the effect set (fx_0000.glb, WeaponTrail.load_pack)
 var fx_palettes := {}                     # sprite id -> [Texture2D per palette]
 var sprites: FighterSprites               # the sprite system's groups (1020 / 1025, trail modes >= 8)
+var ramps: Array = []                     # 1029's live brightness ramps: [frames to wait, share, the word written or -1]
 var inhales: Array = []                   # live InhaleFx (Abyss's standing effect)
 var shown := true                         # the fighter drawn (its +0x22d0 object's +0x69; the host's): the inhale's draw type
 var aura_of := Callable()                 # () -> the aura's colour code or -1 (RoundFlow.aura_of on this side's fighter)
@@ -338,6 +343,7 @@ func command(args: PackedInt32Array, times := Vector3(0.0, 0.0, -1.0), posed := 
 			return true
 		KILL_GROUP:
 			sprites.clear_group(false)
+			ramps.clear()
 			return true
 		STANDING:
 			standing()
@@ -550,10 +556,31 @@ func _ribbons(args: PackedInt32Array) -> bool:
 	return sprites.start_ribbons(slots, fighter_id) != null or flash != null
 
 
-## Case 1029 (0x405, any arguments): FUN_00213c80: the bursts (classes 0x37 / 0x38); its camera ramp (FUN_00213b90: render
-## context +0x410 from its value to 0.2 over 60 frames after 160) and FUN_0020ffc0 (DAT_0043f7e4 = 1) are not ported.
+## Case 1029 (0x405, any arguments): FUN_00213c80 [0x213798 B03]: the brightness ramp FUN_002136a8 and the bursts (classes 0x37 /
+## 0x38); FUN_0020ffc0 (DAT_0043f7e4 = 1), read by the array update no call reaches, is not ported.
 func _bursts() -> bool:
+	ramps.append([RAMP_WAIT, 0.0, -1.0])
 	return not sprites.start_bursts(fighter_id).is_empty()
+
+
+## FUN_002136f0, a frame of each ramp: after its wait the word +0x410 from 1 (what the last frame's end left) to RAMP_END,
+## where it stays until the side's group is killed.
+func _ramp_step() -> void:
+	for r: Array in ramps:
+		if r[0] > 0.0:
+			r[0] -= 1.0
+		else:
+			r[2] = 1.0 - r[1] + RAMP_END * r[1]
+			r[1] = minf(r[1] + 1.0 / RAMP_TIME, 1.0)
+
+
+## The brightness word this side's ramps write this frame, `now` without one.  The frame's end sets it back to 1 (FUN_001447e8), so
+## in the game only the effects whose tasks run after the ramp's are darker, the port darkens all [port].
+func brightness(now := 1.0) -> float:
+	for r: Array in ramps:
+		if r[2] >= 0.0:
+			now = r[2]
+	return now
 
 
 ## FUN_002154a0 [0x215988]: the point of set `k` for an effect light (1011 .. 1015, FUN_00204700): 0x59 the midpoint of
@@ -592,6 +619,7 @@ func clear_side(shared := false) -> void:
 		inhales.clear()
 		return
 	sprites.clear()
+	ramps.clear()
 	for ih: InhaleFx in inhales:
 		ih.master = false                         # FUN_002f8dc8: the child's +0x144 = 0
 	aura_forget()                                 # FUN_002104f8
@@ -805,6 +833,7 @@ func step(slot_world: Callable, ground: Callable, wind: StageWind = null) -> voi
 	_trails_step(cur, slot_world)
 	var now := func(s: int) -> Transform3D: return cur[s] if cur.has(s) else slot_world.call(s)
 	var last := func(s: int) -> Transform3D: return _prev[s] if _prev.has(s) else now.call(s)
+	_ramp_step()
 	sprites.step(now, last, ground, sprite_vectors)
 	sprites.draw(_host, _parent, fx_sprites)
 	var live_inhales: Array = []

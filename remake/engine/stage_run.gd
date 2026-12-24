@@ -20,8 +20,8 @@ extends RefCounted
 ##   select (GameFlow.menu_sliders);
 ## * the gimmick objects' smokes (StageAnim `smokes`: the animals' dust) on FighterFx, with the floor class under each.
 ## Without the arcade's flow (the standalone select, `listen` not called) nothing sounds.  The effects and the players live
-## under `parent` (the stage's node), so they go with it.  [C code; L: the effects under the select's layer alpha, the floor
-## table under the smokes]
+## under `parent` (the stage's node), so they go with it.  [C code; the effects under the select's brightness word, GsDepth.brightness; L: the
+## floor table under the smokes]
 
 const TICK := 1.0 / 59.94
 const VOICES := 16                        # the one-shot players (BoutSound.SOUND_VOICES)

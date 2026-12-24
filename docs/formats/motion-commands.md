@@ -210,7 +210,7 @@ Typical patterns (fighter Mitsurugi):
 | 1020 | `SPAWN_BONE_SPRITES` | kind(0..18), count scale(half), time(frames, < 0 = to the motion end), -, bone-set, [colour=0xc1] | sprite-system particles (FUN_002139e8 -> FUN_0020c588) on a bone set: class 0x43f930[kind], max(4, (int) (0x43f980[kind] x scale)) particles a bone, colour 0x43f9d0[kind] for 0xc1 with its alpha x 0x43fa20[kind] [corrected: not a size]; spawned along the bones' movement, rising (motion-commands.md 5); Mitsurugi's bank-0 specials with value 19 = 4 / 5: kind 0 on the weapon slot 23 = 48 flames of class 39 (sprite 26, 8 x 8 cells) until the motion's end; kinds 14..16 are the ribbons of classes 0x1b / 0x1c / 0x3b (emitter FUN_00208c50: arcs that follow the bone, falling sparks); kinds 0..17 ported (engine/fighter_sprites.gd) | C | 4638 (35) |
 | 1024 | `WEAPON_TRAIL_NATURAL` | same as 1000 | 1000 with flags bit 0: natural cubic splines through the recorded points (FUN_00215e68 / FUN_002160f0, 6 points between) instead of the B-spline | C | 69 (27) |
 | 1025 | `SPAWN_BONE_SPRITES_B` | kind, count scale(half), -, bone-set, time, [colour=0xc1] | as 1020 with the argument order of the bone set and time swapped and flags 0x40000 = spawned no higher than the floor (kinds 8 / 9: 0x4040000, also the floor polygon's colour, not ported) | C | 299 (27) |
-| 1029 | `KO_BURSTS` | [a] | FUN_00213c80: 64 frames of sprite-system bursts at the slot origins of the command's frame, colour 8: class 0x37 (emitter FUN_00208650: 8 particles at slot 2, each 16 spikes of sprite 7 up to 0.64 .. 5.44 m long growing with channel 2) and class 0x38 (default emitter: 64 sparkles of sprite 27 at slot 14, rising 0.015 a frame); also FUN_00213b90 (a camera-context ramp of +0x410 to 0.2 over 60 frames after 160) and DAT_0043f7e4 = 1 (FUN_0020ffc0); Mitsurugi's 0x102a issues it once with a = 64 [corrected: not "set life to 0 with fade"]; the bursts ported (engine/fighter_sprites.gd), the ramp not | C | 27 (27) |
+| 1029 | `KO_BURSTS` | [a] | FUN_00213c80: 64 frames of sprite-system bursts at the slot origins of the command's frame, colour 8: class 0x37 (emitter FUN_00208650: 8 particles at slot 2, each 16 spikes of sprite 7 up to 0.64 .. 5.44 m long growing with channel 2) and class 0x38 (default emitter: 64 sparkles of sprite 27 at slot 14, rising 0.015 a frame); also FUN_00213b90 (the brightness word +0x410 of the render context eased to 0.2 over 60 frames after 160: the effects drawn after it darken) and DAT_0043f7e4 = 1 (FUN_0020ffc0); Mitsurugi's 0x102a issues it once with a = 64 [corrected: not "set life to 0 with fade"]; the bursts (engine/fighter_sprites.gd) and the ramp (FighterFx.brightness) ported | C | 27 (27) |
 | 1031 | `CLEAR_SIDE_FX` | - | FUN_00210690 [B03 FUN_002101a8] on the fighter: the 1010 point cleared (FUN_0020fcd0), the effect tasks of the side's groups 2 side + 4 / + 5 of the effect root 0x43f830 killed (the sprite system's groups, the inhale's master) and the stun aura's words 0x528b00 + 0x18 side (FUN_002109e0); also run by the round flow's clears (with side -1: the shared groups 2 / 3), the groups' effect lights included [corrected: not an overlay control]; ported (engine/fighter_fx.gd `clear_side`, engine/effect_lights.gd `kill_side`) | C | 54 (27) |
 | 1032 | `RESTART_STANDING_FX` | - | FUN_00211a70 [B03 FUN_00211588]: the standing effects' restart (the clears of 1031's 1010 point, 1014's effect light and the stun aura, then: the computer's Legend aura, class 0x32 streaks on set 0x67 held for good; the eyes' mode-3 ribbons of Yoshimitsu / Night Terror / Abyss; Abyss's inhale FUN_002e6d50); also run by every fighter reset FUN_001e3d88 and the round flow (motion-commands.md 5) [corrected: not an overlay control]; ported (engine/fighter_fx.gd `standing`, engine/inhale_fx.gd) but fighter 0x18 | C | 54 (27) |
 | 5000 | `GLITTER` | bone-set, [frames=1, half size(half)=0.3, colour] | glitter from the set's first bone: a spark every 3rd frame, white and coloured, sized and turned anew each frame (B03 FUN_002dfdb0; section 5 "The effect commands 5000 .. 6015"; ported) | C | 1007 (27) |
@@ -887,9 +887,13 @@ Typical patterns (fighter Mitsurugi):
     0x43df30 = sprite 7, a soft disc): golden starbursts up to 5.44 m. **1029** (case 0x405, any arguments: Mitsurugi's 0x102a
     has `(64)`) = FUN_00213c80: FUN_0020c588 (64 frames, alpha 1, class 0x37, 8, colour 8, point = slot 2's origin by FUN_00215988,
     set 0) and (64, 1, class 0x38, 64, colour 8, slot 14's origin) - class 0x38 is a default-emitter class (0x1001009, sprite 27 of
-    descriptor 0x43e160, spawn 0x43dd20, force 0x4395e0 = (0, 0.015, 0) drag 0.978, life 32 .. 96 frames) - plus the camera task
-    FUN_00213b90 (render context +0x410 eased to 0.2 over 60 frames after 160, not ported) and DAT_0043f7e4 = 1 (FUN_0020ffc0)
-    [corrected: not "set life to 0 with fade"]:
+    descriptor 0x43e160, spawn 0x43dd20, force 0x4395e0 = (0, 0.015, 0) drag 0.978, life 32 .. 96 frames) - plus the **brightness
+    ramp** FUN_00213b90 [B03 FUN_002136a8 / FUN_002136f0; C code, 2026-12-24]: a task of the side's effect group 2 side + 4 that waits 160
+    frames, then writes the render context's `+0x410` (`root-a4.md` 4.1 "The brightness word") every frame, 1 (1 - x) + 0.2 x with x + 1/60
+    a frame up to 1, and goes on until the group is killed (1019, 1031, a reset); the frame's end sets the word back to 1, so only
+    the effects whose tasks run after it darken, where the port (`FighterFx.brightness`) darkens all [port]; and DAT_0043f7e4 = 1
+    (FUN_0020ffc0) [corrected: not "set life to 0 with fade"].  Every pack has one script with 1029, a bank-1 motion with the clip
+    0x3002, which no script and no constant of the code starts [L: not reached in the arcade]:
     `docs/samples/remake/viewer_0008_stage0102_bursts_1029_motion0x129_at_t20_t24_t30_t45_t70.png` (injected at frame 20 of 0x129).
   * **FUN_0020dd90** (the array update of flags 0x200000, FUN_0020d7a0) [C code; not reached]: a staged particle (+0x19a): 0
     waits until its bone is DAT_0043f7e0 or DAT_0043f7e4 = 1, then leaves with a random velocity (template 0x43d920, cap
@@ -899,7 +903,7 @@ Typical patterns (fighter Mitsurugi):
     / FUN_0020c140 / FUN_002139e8 call are 0, 0x40000, 0x4040000, 0x100000 or 0x180000 (FUN_00211a70's aura) [corrected: without the last]), so it does not run in A10 / B03 [L]; FUN_00212158
     (fighter id 0x13, DAT_0043f7e0 = -1, jump table 0x4cf150) has no reference in either build.
   * Not ported: the emitters' classes 5 / 0x26 (FUN_0020c140 only from other systems), kind 18 (class 36: flags 0x41, no time
-    limit), 1029's camera ramp, the point source without a point (0, 100, 0), the fixed / table colours but entry 0, the floor
+    limit), the point source without a point (0, 100, 0), the fixed / table colours but entry 0, the floor
     colour, kind 17's +0x232e alpha and the
     sorted sprites' order across groups (the port orders each group's, `sort_order`; the order shows only on the mixing
     sprites 0x24 / 0x25, the others add); the bursts' 16 directions are drawn per particle (the game: per pool slot at the init) and the axis
@@ -1128,7 +1132,8 @@ above 2 with an owner are on while its model object (+0x22d0) is drawn (+0x69), 
 follows the follow object's +0x50 while its +0x64 is set; kind 1 flickers on the frames with bit 2 of its count (saturation
 0, value doubled; kind 4: bit 4), kind 5 drifts its hue by `6 / ((8 r + 8) 60)` sixths (taus88 FUN_001551c0); intensity
 +0x44 = remaining / total or the level, x the render context's +0x410 (DAT_00398408 [0x398a08]; FUN_001447e8 sets it to
-the largest `+0xcc` factor of a mask when the list's +0x14c is set, 1029's FUN_00213b90 eases it to 0.2 [L: 1 in a bout]);
+the largest `+0xcc` factor of a mask when the list's +0x14c is set, 1029's FUN_00213b90 eases it to 0.2; 1 in a bout otherwise
+[C code: the mask holds the channels 1 and 2, whose factors stay 1; C state, 93 save states of bouts]);
 kinds other than 3 / 4 take the shadow weight 1.3 x the level only while channel 0's factor (`+0x8c`, FUN_001444f8
 (0x80000001)) is below 0.8, else 0, and the evaluation lets only a light of weight > 0 cast the fighters' shadow (the
 dominant light): so a hit's light colours the fighters but takes their shadow only while the stage is dimmed; the dimming

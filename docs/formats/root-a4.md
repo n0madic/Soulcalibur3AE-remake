@@ -250,6 +250,18 @@ colour of every light of the channel (FUN_001447e8 / FUN_00145378), the stage's 
 and, channel 0's, the fog colour (FUN_00147df0). Only the character select moves it: channel 1 / 2 for a preview coming in
 (FUN_00267d68), channel 0 for the previewed stage (sc3_charselect_main; `04-content-tables.md` 2.2.2); FUN_001945b8 sets the fighters'
 back to 1. The port: `StageLights.set_factor(value, mask, FACTOR_FADE)`, `SelectView3D._light_frame`.
+**The brightness word** [C code, B03; C capture, 2026-12-24]: the frame's last task (FUN_0012af90) calls FUN_001447e8, which, while the
+evaluator's `+0x14c` is set, writes the largest `+0xcc` of the channels of the mask `+0x150` (at most 1) into the render context's
+`+0x410` (the context by the pointer 0x398408). The mask is 0x80000001 in the select (channel 0, the stage) and 0x80000006 in a bout
+(channels 1 and 2, whose factors are 1 there). FUN_0012abc8 / FUN_0012a438 take the word over into `+0x384` = clamp(128 x word, 0, 128)
+in the next frame, and every sprite and triangle routine multiplies its RGBA by it before the packing (vf27.y in FUN_00110128,
+FUN_001106c0, FUN_00110d30, FUN_001116b8, FUN_00112028, FUN_00113388, FUN_00113a20, FUN_00113f40, FUN_00114a78, FUN_00114f40,
+FUN_001163b8, FUN_001167e0, FUN_001faf48); lines (FUN_00122808) and discs (FUN_00123a98) do not take it. So the select's stage takes its
+**effects** into the dark and out with it, a frame behind its light (PINE, B03; the port's pictures of the fade equal eight of the nine
+states of `work/captures/states_stage_select` within one or two levels, the ninth, stage 0009, stands in its day layout there). The 2D screens draw in a context of their own (0x396720, FUN_0012ab18(3)) whose word
+stays 1. Its other writers: FUN_00129cd0 (the set-up, 1) and command 1029's ramp (`motion-commands.md` 5); its other reader the effect
+lights' FUN_00204c48. The port: one global shader uniform, `GsDepth.set_brightness`, set by `SelectView3D` and `BoutViewer`
+(`tests/test_select_preview.gd` `_stage_fade`, `tests/render_fx_layers.gd` with a display).
 **The viewer's `--light=off`** (port, 2026-12-22): the same shaders, blends, passes and `GammaFrame` without the stage's table: the
 fighters under one white light over a high ambient (`FighterLight.PLAIN_BLOCK`), the stage on its vertex colours alone (every state
 row at an ambient of 1 and program 0), no fog, no effect lights, no shadows [corrected 2026-12-22: Godot's own materials in linear

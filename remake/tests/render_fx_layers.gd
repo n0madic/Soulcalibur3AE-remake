@@ -4,6 +4,7 @@ extends SceneTree
 ## Each layer adds what the GS's integers leave of it, Cs As >> 7 of the modulated Ct Cf >> 7 (GsDepth.funcs `gs_added`; ALPHA 0x42 takes the
 ## same rounded up), of the byte a mesh stores (GsDepth.stored).  Regression: in floats each layer came out up to a level too bright,
 ## Inferno's floor glows 7 .. 10 in all.
+## The same at a brightness word below 1 (GsDepth.set_brightness): it scales the colour and the alpha before the integers.
 ## And the character select's smoke against a surface in front of it (SelectSmoke.FACTOR: its Z is scaled, `GsDepth.scaled_w`): each blend
 ## shows as far behind the surface as the GS's Z lets it.  Regression: at its own depth it lay behind the fighter coming out of it.
 
@@ -11,6 +12,7 @@ extends SceneTree
 ## 128), at full alpha; colours above 1.  The sums stay below 255: above 1 the half floats are coarser than a level.
 const CASES := [[20, 100, Color(1.0, 0.6, 0.2, 0.1)], [1, 255, Color(0.25, 0.125, 0.0078125, 1.0)], [1, 255, Color(0.5, 0.375, 0.765625, 1.0)],
 	[1, 120, Color(1.5, 1.25, 1.9921875, 1.0)], [2, 60, Color(1.0, 0.7, 0.4, 1.9)]]
+const BRIGHTNESSES := [1.0, 0.5, 0.0]       # the render context's word
 const BACK := 0.5                          # what SUB takes from
 const TICKS := 3
 const WALL := 4.0                          # the surface's depth, and the smoke's behind it
@@ -29,8 +31,8 @@ func _init() -> void:
 
 ## Levels the layers add, by the GS (`up`: 0x42's).
 func _levels(c: float, up: bool) -> float:
-	var cs := mini((texel * int(c * 128.0 + 0.01)) >> 7, 255)
-	var share := cs * int(colour.a * 128.0 + 0.01) / 128.0
+	var cs := mini((texel * int(c * 128.0 * GsDepth.brightness + 0.01)) >> 7, 255)
+	var share := cs * int(colour.a * 128.0 * GsDepth.brightness + 0.01) / 128.0
 	return layers * (ceilf(share) if up else floorf(share))
 
 
@@ -50,10 +52,14 @@ func _run() -> void:
 		var img := Image.create(4, 4, false, Image.FORMAT_RGBA8)
 		img.fill(Color8(texel, texel, texel))
 		tex = ImageTexture.create_from_image(img)
-		for name: String in add:
-			await _check(name, add[name], false)
-		await _fx_draw(FxDraw.ADD)
-		await _fx_draw(FxDraw.SUB)
+		for b: float in BRIGHTNESSES:
+			GsDepth.set_brightness(b)
+			for name: String in add:
+				await _check(name, add[name], false)
+			await _fx_draw(FxDraw.ADD)
+			await _fx_draw(FxDraw.SUB)
+			await _mixed()
+	GsDepth.set_brightness(1.0)
 	await _smoke()
 	print("OK" if failed == 0 else "FAILED (%d)" % failed)
 	quit(1 if failed else 0)
@@ -89,7 +95,7 @@ func _compare(what: String, got: Color, base: Color, up: bool) -> void:
 		var have: float = (got[k] - base[k]) * 255.0
 		if absf(have - want) > 0.6:
 			failed += 1
-			print("FAIL: %s, channel %d: %d layers of %s give %.2f levels, the GS %.0f" % [what, k, layers, colour, have, want])
+			print("FAIL: %s, brightness %.1f, channel %d: %d layers of %s give %.2f levels, the GS %.0f" % [what, GsDepth.brightness, k, layers, colour, have, want])
 
 
 func _check(name: String, code: String, up: bool) -> void:
@@ -132,6 +138,24 @@ func _fx_draw(blend: int) -> void:
 		d.sprite(0, blend, Vector3(0, 0, -3), Vector2.ONE, colour)
 	d.flush(v[0], {0: tex}, {})
 	_compare("FxDraw 0x%x" % blend, await _pixel(v[0]), base, up)
+	(v[0] as SubViewport).queue_free()
+
+
+## One layer of (Cs - Cd) As + Cd over BACK: the plain product, the colour and the alpha x the word.
+func _mixed() -> void:
+	var v := _view(BACK)
+	var base: Color = await _pixel(v[0])
+	var d := FxDraw.new()
+	d.begin((v[1] as Camera3D).global_transform, tan(deg_to_rad(30.0)))
+	d.sprite(0, FxDraw.MIX, Vector3(0, 0, -3), Vector2.ONE, Color(colour, minf(colour.a, 1.0)))
+	d.flush(v[0], {0: tex}, {})
+	var got: Color = await _pixel(v[0])
+	var a := minf(colour.a, 1.0) * GsDepth.brightness
+	for k in 3:
+		var want := lerpf(base[k], minf(texel / 255.0 * colour[k] * GsDepth.brightness, 1.0), a)
+		if absf(got[k] - want) * 255.0 > 1.0:
+			failed += 1
+			print("FAIL: mixed, brightness %.1f, channel %d: %.2f levels, not %.2f" % [GsDepth.brightness, k, got[k] * 255.0, want * 255.0])
 	(v[0] as SubViewport).queue_free()
 
 

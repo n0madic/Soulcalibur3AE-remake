@@ -44,6 +44,10 @@ const EXTRA_BUTTONS := {JOY_BUTTON_LEFT_SHOULDER: Pad.PREV, JOY_BUTTON_RIGHT_SHO
 const LEGEND_KEY := KEY_M                  # the Legend mode on the select on its own (L is P2's right)
 const PAD_HELP := ["P1: arrows  Z / X / C confirm  V / Q variant  R weapon", "P2: I J K L  Y / U / O confirm  P / , variant  / weapon"]
 const STAGE_HELP := [["arrows", "Z / X / C"], ["I J K L", "Y / U / O"]]
+const BOX_MARGIN := 16
+const HELP_TOP := 60.0                     # the key help's top in the 2D half's frame: under its "COSTUME n" and "SELECT STAGE",
+const HELP_RIGHT := 308.0                  # its right end: left of the windows on the second half,
+const HELP_FONT := 10.0                    # and its font's size, all in lines of the 448
 const JOY_HELP := "Pad: Square / Triangle / Circle confirm  Cross / L1 variant  R1 weapon    Esc quit"
 enum Phase { FIGHTERS, STAGE }
 
@@ -59,6 +63,7 @@ var stage_cells: Array[PanelContainer] = []
 var info: Array[Label] = []
 var stage_label: Label
 var help: Label
+var box: VBoxContainer                      # the plain grid's controls and the help
 var view: SelectView3D
 var view2d: SelectView2D
 var shot_path := ""
@@ -91,8 +96,8 @@ func _ready() -> void:
 	if not view2d.ok:
 		view2d.queue_free()
 		view2d = null
-	var box := VBoxContainer.new()
-	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 16)
+	box = VBoxContainer.new()
+	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, BOX_MARGIN)
 	add_child(box)
 	title = Label.new()
 	title.add_theme_font_size_override("font_size", 28)
@@ -115,12 +120,33 @@ func _ready() -> void:
 	help.add_theme_constant_override("outline_size", 6)
 	help.visible = DeviceSettings.keyboard          # it names keys: the desktops' only
 	box.add_child(help)
+	resized.connect(_place_help)
+	_place_help()
 	var gf := _flow()
 	if gf:
 		_take_flow(gf)
 	_args()
 	_set_view()
 	_refresh()
+
+
+## The key help under the 2D half's own texts at the top of its frame; over the plain grid nothing moves.
+func _place_help() -> void:
+	if view2d:
+		var r := help_rect(size)
+		box.offset_top = r.position.y
+		help.custom_minimum_size.x = r.size.x
+		help.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		help.add_theme_font_size_override("font_size", roundi(HELP_FONT * BoutHud.fit_rect(size).size.y / SelectView2D.SCREEN.y))
+
+
+## The key help's place in a window: from its left edge to HELP_RIGHT, from HELP_TOP on.
+static func help_rect(window: Vector2) -> Rect2:
+	var r := BoutHud.fit_rect(window)
+	var k := r.size / SelectView2D.SCREEN
+	var at := Vector2(BOX_MARGIN, r.position.y + HELP_TOP * k.y)
+	return Rect2(at, Vector2(r.position.x + HELP_RIGHT * k.x - at.x, (SelectView2D.MODE_Y - HELP_TOP) * k.y))
 
 
 ## The select under the arcade's flow: the cursors where the fighter objects kept them (sc3_scene0b_init_battle_load; DAT_00419718,
@@ -640,9 +666,9 @@ func _refresh() -> void:
 		help.text = "P%d: %s  stage    %s fight    Backspace / Esc back" % [_stage_side() + 1,
 				STAGE_HELP[_stage_side()][0], STAGE_HELP[_stage_side()][1]]
 	elif model.second >= 0:                          # the one player's two picks: its own pad only
-		help.text = "%s (own fighter, then the opponent)    %s" % [PAD_HELP[1 - model.second], JOY_HELP]
+		help.text = "%s\n(own fighter, then the opponent)\n%s" % [PAD_HELP[1 - model.second], JOY_HELP]
 	else:
-		help.text = "%s    %s\n%s" % [PAD_HELP[0], PAD_HELP[1], JOY_HELP]
+		help.text = "%s\n%s\n%s" % [PAD_HELP[0], PAD_HELP[1], JOY_HELP]
 
 
 ## Each side's preview: the fighter on its cursor's cell in its variant and weapon (none on the RANDOM cell, its roll included: the

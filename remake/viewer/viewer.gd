@@ -1133,6 +1133,7 @@ func _vm_tick() -> void:
 		_show_drawn(r.node, r.fm.f)                       # start, the replay's camera distance, the showcase's, a3 command 4008)
 	for r in rigs:                                        # .. and their children, Inferno's flames
 		_flame_frame(r)
+	var bright := 1.0
 	for s in rigs.size():
 		var fx: FighterFx = fxs[s]
 		if fx == null or fx_off:
@@ -1145,10 +1146,14 @@ func _vm_tick() -> void:
 		if effect_lights == null or not effect_lights.held():
 			fx.aura_step(m.u16(fi + MotionVM.F_VALUES + 2 * 0x13))
 		fx.step(r.slot_world, _ground, wind if wind and wind.enabled else null)
+		bright = fx.brightness(bright)
 		for br in fx.breaks:                            # 6022's and 6025's hit on the breakable pieces of the polygon's group
 			var code := _break_code(br.at.x, br.at.z)
 			if code >= 0 and stage_anim:
 				stage_anim.break_group(code, br.at, br.power, camera.global_transform)
+	GsDepth.set_brightness(bright)                        # the render context's word: 1 but for 1029's ramp
+	if effect_lights:
+		effect_lights.brightness = bright
 	_spark_step()
 
 
@@ -2438,6 +2443,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _exit_tree() -> void:
 	if pad_log and pad_log_path != "" and not pad_log.save(pad_log_path):
 		push_warning("cannot write the pad record %s" % pad_log_path)
+	GsDepth.set_brightness(1.0)
 	for r in rigs:                                        # the models go: their lights off the list, which their fighters hold too
 		_end_side_lights(r.side)
 	if bout:                                              # a scene change (a reload, the flow's return): the bout frees

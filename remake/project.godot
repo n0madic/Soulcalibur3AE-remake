@@ -62,6 +62,14 @@ textures/vram_compression/import_etc2_astc=true
 ; SubViewports that draw the game (TitleView, SelectView3D, StageFx's probe, the state renders) set mesh_lod_threshold 0 too
 mesh_lod/lod_change/threshold_pixels=0.0
 
+[shader_globals]
+
+; the render context's brightness word, which every effect's colour and alpha take (GsDepth.set_brightness)
+gs_brightness={
+"type": "float",
+"value": 1.0
+}
+
 [editor_plugins]
 
 ; addons/sc3_export: the exports' streamed audio (QOA copies)

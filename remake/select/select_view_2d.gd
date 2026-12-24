@@ -8,7 +8,8 @@ extends Control
 ## state is SelectModel's; `step` advances the animations one game frame.  The title, the timer, the names and the help box's
 ## title are drawn in the game's system fonts (SysFont, sys_font.glb); the stage name and the help box's body in the second text
 ## engine's font (KanjiFont, kanji_font.glb: a2/0017 with its black outline).  The mirror pick's cell pulses with its SUBFACE copy
-## (the second player's costume).
+## (the second player's costume).  Over them the choosing side's "COSTUME n", the versus stage select's "P1 SELECT STAGE" / "PLEASE
+## WAIT" and, last, the key guide in its band along the bottom.
 ## The mode window, the Legend mode's prompt and the help box's frame are the game's generic window class (GameWindow, FUN_002c74b0
 ## style 3; docs/04 2.2.2 "The names and the help box"); the Legend mode's panel too, with the Legend record's level and name
 ## and its face in the extra cell 0x1e (docs/04 2.2.2 "The Legend mode's cell").
@@ -60,8 +61,7 @@ const LABEL_LGD := 1                       # the Legend opponent's side (FUN_002
 const BG := [[1, 320.0, 282.0, 256.0, 64.0, 0, false], [2, 320.0, 64.0, 64.0, 64.0, 0, false],
 	[3, 342.0, 0.0, 296.0, 48.0, 0x10, false], [3, 298.0, 0.0, 296.0, 48.0, 0x20, true],
 	[0, 0.0, 274.0, 320.0, 176.0, 0x10, false], [0, 319.0, 274.0, 320.0, 176.0, 0x10, true]]
-const ANCHOR_TOP_LEFT := 0x10
-const ANCHOR_TOP_RIGHT := 0x20
+const BG_WIDEN := 1.2443748712539673       # B03 0x391f9c
 ## The title (task CTITLE, FUN_0025f078 / FUN_0025f190 / FUN_0025f310): text 0x6000178 at (320, 160) over a dark copy 1 px
 ## down-right; 60 frames hidden, then it shrinks from scale 10 by a step of 0.4 that loses 0.002 a frame (at least 0.001) to its
 ## fit scale (600 px wide at most) while its alpha rises from 32 by 2; from frame 151 it stretches (+0.4 a frame up to 12, drawn
@@ -193,8 +193,8 @@ const HELP_COLOURS := [Color(0.1, 0.1, 0.1, 0.8), Color(0.2, 0.2, 0.2, 0.85)]
 ## Legend mode), with the mode's name (0x6000001 .. 3) centred in the medium system font at the proportional pitch; closed at its
 ## creation (so it shrinks away in the first 6 frames), opened when the title is done (CTITLE state 5, sc3_charselect_main) and
 ## killed when the waiting side's pick begins (its state 2 -> 0).  The Legend mode adds the prompt (0x6000080 in the small font,
-## 256 x 62 at y 80), opened then.  In the remake only the Legend mode has a side without control: the versus select (mode 0xd)
-## has no mode window.
+## 256 x 62 at y 80), opened then.  The Standard mode's stands to the select's end or a challenger's join; the versus select (mode
+## 0xd) has no mode window.
 const MODE_X := [28.0, 356.0]
 const MODE_Y := 136.0
 const MODE_Y_LEGEND := 80.0
@@ -226,6 +226,8 @@ const TEXT_LEGEND_MODE := "LEGEND MODE"                                 # text 0
 const TEXT_LEGEND_PROMPT := "Select a Legend\nCharacter to challenge."  # 0x6000080
 const TEXT_TRAINING_MODE := "TRAINING MODE"                             # text 0x6000002
 const TEXT_TRAINING_PROMPT := "Please select your opponent."            # text 0x6000044
+const TEXT_STANDARD_MODE := "STANDARD MODE"                             # text 0x6000001
+const ID_STANDARD_MODE := 0x6000001
 const ID_LEGEND_MODE := 0x6000003
 const ID_LEGEND_PROMPT := 0x6000080
 const ID_TRAINING_MODE := 0x6000002
@@ -239,6 +241,44 @@ const ID_RANDOM_STAGE := 0x600017d
 ## 0x1a, or the computer side's +0xd0 is set), the task gone once it is closed.
 const TRAINING_PROMPT_AT := Vector2(320, 192)
 const TRAINING_PROMPT_FRAMES := 0xf0
+## The key guide (the task HELPBOX, vtable 0x4b49a0, init FUN_0025f878, draw FUN_0025f8b0), the last thing drawn: a black band
+## (alpha 0.5, depth 0.085) from (0, 422), 640 x 26, over it in the second text engine "G Change costume" at (8, 422) and "A B K
+## Confirm" from 640 - (its width + 10 + 8).  The costume's half goes with the stage select (the select's state 6), and in the
+## Legend mode stands only while the player picks the own fighter (`guide_costume`).
+const GUIDE_BAND := Rect2(0, 422, 640, 26)
+const GUIDE_BAND_COLOUR := Color(0, 0, 0, 0.5)
+const GUIDE_X := 8.0
+const GUIDE_GAP := 10.0
+const ID_GUIDE_COSTUME := 0x6000007
+const ID_GUIDE_CONFIRM := 0x6000008
+const TEXT_GUIDE_COSTUME := "$Q36/ Change costume"
+const TEXT_GUIDE_CONFIRM := "$Q33/$Q34/$Q35/ Confirm"
+## The variant's label (sc3_charselect_main's side state 0, B03 0x262da8 ..): "COSTUME n", n the variant k + 1, at (24, 38), P2's
+## ending at x 616, in the side's colour code, over a shadow (1, 2) px off [C code].  The game queues the shadow after the text: drawn under it.
+const ID_COSTUME := 0x6000173
+const TEXT_COSTUME := "COSTUME %d"
+const COSTUME_FORMAT := "#X#Y$m$z0.75/1.0#c#C$P1%i"      # 0x4d25b8
+const COSTUME_MEASURE := "$m$z0.75/1.0$P1%i"             # 0x4d25e0
+const COSTUME_X := [24.0, 616.0]
+const COSTUME_Y := 38.0
+const COSTUME_SHADOW := [Vector2(25, 40), Vector2(615, 40)]   # x from the left, x of the right end; y
+const SIDE_CODES := [0xb, 5]               # the sides' colour codes (`#c`)
+const SHADOW_CODE := 0xc
+const COSTUME_SHADOW_WORD := 0x78000000    # `#C`: black, alpha 0x78
+## The versus stage select's texts (the select's state 6 in mode 0xd): "P1 SELECT STAGE" centred on the picking side's (145 / 495,
+## 48), fitted to 200 px, 12 frames of 16, its shadow 2 px lower; "PLEASE WAIT" on the other side's, in the small font.
+const ID_SELECT_STAGE := 0x6000177
+const TEXT_SELECT_STAGE := "%s SELECT STAGE"
+const ID_SIDE_NAMES := [0x6000124, 0x6000125]            # FUN_001922a0
+const TEXT_SIDE_NAMES := ["P1", "P2"]
+const SELECT_STAGE_FORMAT := "$m#z#c#C$P1%i"             # 0x4d2628
+const WAIT_FORMAT := "$s#c#C$P1%i"                       # 0x4d2638
+const TEXT_WAIT := "PLEASE WAIT"                         # 0x4d2648, no bank text
+const STAGE_TEXT_X := [145.0, 495.0]
+const STAGE_TEXT_Y := 48.0
+const STAGE_TEXT_SHADOW_Y := 50.0
+const STAGE_TEXT_FIT := 200.0
+const STAGE_TEXT_BLINK := Vector2i(12, 16) # shown while (the VSync count & 15) < 12
 const TEXT_RANDOM := "RANDOM"                                          # text 0x600017b
 const TEXT_RANDOM_FIGHTER := "Character will be selected\nat random."  # 0x600017c
 const TEXT_RANDOM_STAGE := "Stage will be selected at random."         # 0x600017d
@@ -260,6 +300,7 @@ var subface_t := 0.0                       # its SUBFACE copy's
 ## not yet; the game's word is 3 again once the cell's task has run), 3 pulsing with it.
 var cell_state := {}
 var cell_face := {}                        # grid cell -> the variant its face shows (+0x10a, FUN_0025bd30): the last a cursor gave it
+var costume := [-1, -1]                    # per side: the variant its label names, -1 for no label (`_cells_step`)
 var _at := [-1, -1]                        # per side: the cell its cursor stood on at its last choosing frame (the cursor's +0x133)
 var _chose := [true, true]                 # per side: it chose at the last frame (its confirm's frame still sets its cell)
 var stage_loaded := false                  # the stage select's stage is in (DAT_0041969c = 5; select.gd from SelectView3D)
@@ -353,6 +394,11 @@ func _mode_windows(title_done: bool) -> void:
 	if model != null and model.second >= 0 and not legend:
 		_training_windows(title_done)
 		return
+	var cpu := model.no_pick.find(true) if model != null and not legend else -1
+	if cpu >= 0:                               # the Standard mode: no pick begins on that side, the window stands
+		_open_mode_window(MODE_X[cpu], MODE_Y, ID_STANDARD_MODE, TEXT_STANDARD_MODE, title_done)
+		mode_win.step()
+		return
 	if not legend:
 		legend_panel = null                    # its task ends at once (FUN_00261418, the select's end FUN_002609f0)
 		for win in [mode_win, prompt_win]:     # the windows close for good (vtable +0x3c) and shrink away
@@ -360,16 +406,13 @@ func _mode_windows(title_done: bool) -> void:
 				win.close_kill()
 	elif legend_panel == null:
 		var x: float = MODE_X[1]               # the one player is the first side (+0x5e set): the windows take the second half
-		mode_win = GameWindow.new(Rect2(Vector2(x, MODE_Y_LEGEND), MODE_SIZE)).set_text(_t(ID_LEGEND_MODE, TEXT_LEGEND_MODE), SysFont.MEDIUM,
-				true, true, true)
+		_open_mode_window(x, MODE_Y_LEGEND, ID_LEGEND_MODE, TEXT_LEGEND_MODE, title_done)
 		prompt_win = GameWindow.new(Rect2(Vector2(x, MODE_Y_LEGEND), PROMPT_SIZE)).set_text(_t(ID_LEGEND_PROMPT, TEXT_LEGEND_PROMPT), SysFont.SMALL,
 				true, true, true)
 		legend_panel = GameWindow.new(legend_panel_window(legend_panel_rect()), LEGEND_COLOURS)
-		mode_win.close()
 		prompt_win.close()
 		legend_panel.close()
 		if title.state == 5:
-			mode_win.open()
 			legend_panel.open()
 	elif title_done:
 		if mode_win != null and not mode_win.killed():     # a window the first pick has closed for good stays closed
@@ -387,17 +430,24 @@ func _mode_windows(title_done: bool) -> void:
 		prompt_win = null
 
 
+## The mode window, made closed with the select (it shrinks at once) and opened by the title's end; a window made after that opens
+## in the same frame, one closed for good stays closed.
+func _open_mode_window(x: float, y: float, id: int, fallback: String, title_done: bool) -> void:
+	var made := mode_win == null
+	if made:
+		mode_win = GameWindow.new(Rect2(Vector2(x, y), MODE_SIZE)).set_text(_t(id, fallback), SysFont.MEDIUM, true, true, true)
+		mode_win.close()
+	if not mode_win.killed() and (title_done or made and title.state == 5):
+		mode_win.open()
+
+
 ## Training's: the mode window on the computer's half (x 28 for side 0, 356 for side 1; y 136), killed when its pick begins,
 ## when the prompt task starts.
 func _training_windows(title_done: bool) -> void:
 	var cpu := model.second
 	var picked := not model.waiting(cpu)
 	if not picked and mode_win == null:
-		mode_win = GameWindow.new(Rect2(Vector2(MODE_X[cpu], MODE_Y), MODE_SIZE)).set_text(_t(ID_TRAINING_MODE, TEXT_TRAINING_MODE), SysFont.MEDIUM,
-				true, true, true)
-		mode_win.close()
-		if title.state == 5:
-			mode_win.open()
+		_open_mode_window(MODE_X[cpu], MODE_Y, ID_TRAINING_MODE, TEXT_TRAINING_MODE, title_done)
 		prompted = false
 	elif title_done and mode_win != null and not mode_win.killed():
 		mode_win.open()
@@ -523,6 +573,7 @@ static func stage_name_target(cell: int, w: float) -> Vector2:
 ## is full size with its variant's face, or, with the other side's cursor on it too, pulses between P1's face and the SUBFACE copy
 ## with P2's, on the clock of P1's cursor at the start.  Once both have chosen the cells stay as they are.  [C code]
 func _cells_step() -> void:
+	costume = [-1, -1]
 	if model == null or stage_phase:
 		return
 	var fresh := -1
@@ -534,6 +585,8 @@ func _cells_step() -> void:
 			continue
 		_chose[s] = not model.confirmed[s]
 		var c: int = model.cursor[s]
+		if model.fighter_id(s) >= 0 and (model.legend.is_empty() or s != model.second):    # FUN_0025b650
+			costume[s] = model.k[s]
 		if _at[s] >= 0 and _at[s] != c:
 			cell_state[_at[s]] = SMALL
 		_at[s] = c
@@ -687,7 +740,79 @@ func _draw() -> void:
 		# the dark copy is queued after the white one: the OT's LIFO bucket draws it first, under the white
 		sf.draw_centred(self, TITLE, TITLE_POS + Vector2.ONE, SysFont.LARGE, true, TITLE_PALETTE, Color(TITLE_SHADOW, a), Vector2(sx, sy), true)
 		sf.draw_centred(self, TITLE, TITLE_POS, SysFont.LARGE, true, TITLE_PALETTE, Color(1, 1, 1, a), Vector2(sx, sy), true)
+	for s in 2:
+		for q in costume_runs(sf, s, costume[s], _t(ID_COSTUME, TEXT_COSTUME)):
+			sf.draw_run(self, q, q.modulate)
+	if stage_phase and versus():
+		for q in stage_text_runs(sf, stage_side, _t(ID_SELECT_STAGE, TEXT_SELECT_STAGE),
+				_t(ID_SIDE_NAMES[stage_side], TEXT_SIDE_NAMES[stage_side]), frame):
+			sf.draw_run(self, q, q.modulate)
+	_guide()
 	draw_set_transform_matrix(Transform2D.IDENTITY)
+
+
+## Two players pick (the game mode 0xd): neither side is the computer's or waits for a second pick.
+func versus() -> bool:
+	return model.second < 0 and not model.no_pick.has(true)
+
+
+## The label of side `s`'s variant `k` (-1: none) with the text `text`, as `font`'s runs in the order they are drawn.
+static func costume_runs(font: SysFont, s: int, k: int, text: String) -> Array:
+	if k < 0 or not font.ok:
+		return []
+	var st := SysFont.State.new()
+	font.apply(st, "$b1")
+	var x := Vector2(COSTUME_X[s], COSTUME_SHADOW[s].x)
+	if s == 1:
+		x -= Vector2.ONE * font.advance(st, COSTUME_MEASURE, [text, k + 1]).x
+	var out := font.apply(st, COSTUME_FORMAT, [x.y, COSTUME_SHADOW[s].y, SHADOW_CODE, COSTUME_SHADOW_WORD, text, k + 1])
+	out.append_array(font.apply(st, COSTUME_FORMAT, [x.x, COSTUME_Y, SIDE_CODES[s], -1, text, k + 1]))
+	return out
+
+
+## The versus stage select's texts at the VSync count `tick`: side `s` picks, `text` its line for the name `who`.
+static func stage_text_runs(font: SysFont, s: int, text: String, who: String, tick: int) -> Array:
+	if not font.ok:
+		return []
+	var st := SysFont.State.new()
+	font.apply(st, "$b1")
+	var out := []
+	if tick % STAGE_TEXT_BLINK.y < STAGE_TEXT_BLINK.x:
+		var z := clampf(STAGE_TEXT_FIT / font.advance(st, SELECT_STAGE_FORMAT, [1.0, 1.0, SIDE_CODES[s], 1, text, who]).x, 0.0, 1.0)
+		out = font.centred(st, Vector2(STAGE_TEXT_X[s], STAGE_TEXT_SHADOW_Y), SELECT_STAGE_FORMAT, [z, 1.0, SHADOW_CODE, 0x80000000, text, who])
+		out.append_array(font.centred(st, Vector2(STAGE_TEXT_X[s], STAGE_TEXT_Y), SELECT_STAGE_FORMAT, [z, 1.0, SIDE_CODES[s], -1, text, who]))
+	out.append_array(font.centred(st, Vector2(STAGE_TEXT_X[1 - s], STAGE_TEXT_Y), WAIT_FORMAT, [0, -1, TEXT_WAIT]))
+	return out
+
+
+## The key guide shows the costume's key: not in the stage select; in the Legend mode while the player picks the own fighter (the
+## Legend's side waits, the side state 2).
+func guide_costume() -> bool:
+	return not stage_phase and (model.legend.is_empty() or model.waiting(model.second))
+
+
+## The key guide's texts as KanjiFont.line_pieces: the costume's (when it shows), then the confirm's.
+func guide_pieces() -> Array:
+	var out := []
+	if guide_costume():
+		out = kf.line_pieces(_t(ID_GUIDE_COSTUME, TEXT_GUIDE_COSTUME), GUIDE_BAND.position + Vector2(GUIDE_X, 0), KanjiFont.State.new())
+	var confirm := _t(ID_GUIDE_CONFIRM, TEXT_GUIDE_CONFIRM)
+	var x := SCREEN.x - (kf.advance(confirm, KanjiFont.State.new()) + GUIDE_GAP + GUIDE_X)
+	out.append_array(kf.line_pieces(confirm, Vector2(x, GUIDE_BAND.position.y), KanjiFont.State.new()))
+	return out
+
+
+func _guide() -> void:
+	draw_rect(_widened(GUIDE_BAND, screens_wide(size)), GUIDE_BAND_COLOUR)      # the whole width, as in the game's 16:9 mode
+	if not kf.ok:
+		return
+	for p in guide_pieces():
+		if p.has("icon"):
+			var r := sf.icon_run(p.icon, 0, SysFont.PRIORITY) if sf.ok else {}
+			if not r.is_empty():
+				sf.draw_run(self, r, r.modulate)
+		elif p.has("quads"):
+			kf.draw_glyphs(self, p.quads, p.colour, p.scale)
 
 
 ## The timer task's digits (FUN_002925f8; the select's and the mode select's, both made at the scale 0.7): `shown` (SelectModel
@@ -753,27 +878,47 @@ static func bg_draw_order() -> Array:
 	return order
 
 
+## Record `b`'s place on the screen (FUN_00110128): art for a 16:9 screen (the record's flags 0xc0, the task's +0x6f bit 0x80), which
+## a 4:3 one shows BG_WIDEN times as wide about its middle, so the wall's outer pillars and the blades' ends leave it; `wide` is
+## the window's width in screens of 4:3 (`screens_wide`).  The game's 16:9 mode draws the art unscaled over the whole width of the wide screen,
+## 4 / 3 of a 4:3 one's; so a window wider than the art takes it to its sides [port].
+static func bg_rect(b: Array, wide := 1.0) -> Rect2:
+	return _widened(BoutHud.sprite_rect(Vector2(b[1], b[2]), Vector2(b[3], b[4]), int(b[5]) >> 4), maxf(BG_WIDEN, wide))
+
+
+## How many 4:3 screens of its height `window` is wide, at least 1.
+static func screens_wide(window: Vector2) -> float:
+	var r := BoutHud.fit_rect(window)
+	return maxf(window.x / r.size.x, 1.0) if r.size.x > 0.0 else 1.0
+
+
+static func _widened(r: Rect2, by: float) -> Rect2:
+	var mid := SCREEN.x * 0.5
+	return Rect2(mid + (r.position.x - mid) * by, r.position.y, r.size.x * by, r.size.y)
+
+
+## The part of the record's sheet it shows, in texels: the UVs of its frame (B03 0x4d28e0, 4 x 16 bytes a frame) end at the sprite's
+## size, short of the 192 rows of the wall's sheet and the 64 of the blades'.
+static func bg_source(b: Array) -> Rect2:
+	return Rect2(Vector2.ZERO, Vector2(b[3], b[4]) * (2.0 if int(b[5]) >> 4 == BoutHud.CENTRED else 1.0))
+
+
 func _bg(b: Array) -> void:
 	var tex: Texture2D = two_d[b[0]] if b[0] < two_d.size() else null
-	if tex == null:
-		return
-	var sz := Vector2(b[3], b[4])
-	var at := Vector2(b[1], b[2])
-	var rect: Rect2
-	if b[5] == ANCHOR_TOP_LEFT:
-		rect = Rect2(at, sz)
-	elif b[5] == ANCHOR_TOP_RIGHT:
-		rect = Rect2(at - Vector2(sz.x, 0), sz)
-	else:
-		rect = Rect2(at - sz, sz * 2.0)
-	_quad(tex, rect, Rect2(Vector2.ZERO, tex.get_size()), Color.WHITE, b[6])
+	if tex != null:
+		_quad(tex, bg_rect(b, screens_wide(size)), bg_source(b), Color.WHITE, b[6])
+
+
+## The source rectangle that draws `src` mirrored: Godot mirrors one of negative width about its own place, its position stays the
+## left edge.  Regression: the position was moved to the right edge, so the wall's right half and the ornament's left one drew the
+## texture's last column.
+static func mirrored(src: Rect2) -> Rect2:
+	return Rect2(src.position, Vector2(-src.size.x, src.size.y))
 
 
 ## A sprite: `src` of `tex` (texels) into `rect`, mirrored when `flip`.
 func _quad(tex: Texture2D, rect: Rect2, src: Rect2, colour: Color, flip := false) -> void:
-	if flip:
-		src = Rect2(src.position.x + src.size.x, src.position.y, -src.size.x, src.size.y)
-	draw_texture_rect_region(tex, rect, src, colour)
+	draw_texture_rect_region(tex, rect, mirrored(src) if flip else src, colour)
 
 
 func _fighters(f: int) -> void:
