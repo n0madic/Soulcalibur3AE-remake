@@ -520,7 +520,8 @@ Open after phase 5's loop, by what takes it ("finishing N": the finishing stage 
   5 um of the standing one, as the game did (`_take_ties`; the "growth ties" of the run's line: 175 in 38 of the 61 whole runs, 2.0 um apart at most), and only a tie: with the 40 frames made 39 or
   the count not started again they part by 3 cm .. 2 m. With it both rounds of set 4 are equal to their ends [C capture, 2026-12-24]. The pose bit for bit is possible (`formats/animation.md` 2.3
   "What the bones' rotations would take") at a price: the layers' blend and the 22 body matrices in the EE's steps take 0.42 ms a fighter with one layer, 0.93 with
-  two and 1.44 with three in the release build (a trial, 2026-12-24; 4 .. 7 us in the engine's floats), on a VM tick of 7.9 ms, the look, the IK and the weapons not counted.
+  two and 1.44 with three in the release build (a trial, 2026-12-24; 4 .. 7 us in the engine's floats), on a VM tick of 7.9 ms, the look, the IK and the weapons not counted. Decided (2026-12-24): the pose stays in the
+  engine's floats, since every discrete result of the 61 whole runs equals the game without it.
   A second threshold of the same kind: at frame 525 of
   `ai_exact3` set 3 P1's ankle comes down 3 um beside the edge of two floor polygons 7 mm apart in height. The game's foot, 4.3 um further on (3 um of
   drift over 340 frames), is on the higher one, which the port's floor query gives at that point too; the port's own is on the lower one, starts to sink a
