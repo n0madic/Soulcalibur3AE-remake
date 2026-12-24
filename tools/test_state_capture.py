@@ -172,7 +172,7 @@ class Fit(unittest.TestCase):
         self.assertEqual((r['scale'], r['offset']), ([round(x, 4) for x in S.FIT_START[0]], list(S.FIT_START[1])))
         self.assertGreater(r['pixels'], 0)
         self.assertLess(r['pixels'], S.FIT_PIXELS)
-        self.assertEqual(r['median_abs'], [40.0, 40.0, 40.0])
+        self.assertEqual(r['median_abs'], [float(S.SHOWN[40])] * 3)              # as the display copy shows it
 
     def test_measures_the_stage_where_no_fighter_is(self):
         # the scene picture's pixels under a trace of a fighter (or its shadow) in the port picture are left out
@@ -257,11 +257,12 @@ class Fit(unittest.TestCase):
         rgb, m = S.place(small, (640, 480), at[0], (at[1][0] - 0.75, at[1][1]))
         self.assertEqual(S.nudge(np.where(m[..., None], rgb, 0).astype(np.float32), small, *at), at[1])
 
-    def test_place_caps_colours_at_the_frame_buffers_top(self):
-        # regression: a saturated port pixel (255) against the game's 5-bit 248 read as +7 on the reddened pixels
+    def test_place_shows_colours_as_the_displayed_picture(self):
+        # regression: a saturated port pixel (255) against the game's 5-bit 248 read as +7 on the reddened pixels, and every
+        # other one was compared without the end copy's rounding, which lifts the picture by 1.75 levels
         port = Image.fromarray(np.full((S.FRAME[1], S.FRAME[0], 4), (255, 100, 0, 255), np.uint8), 'RGBA')
         rgb, m = S.place(port, (640, 480), *S.FIT_START)
-        self.assertEqual(rgb[240, 320].tolist(), [S.FB_MAX, 100.0, 0.0])
+        self.assertEqual(rgb[240, 320].tolist(), [248.0, 102.0, 2.0])
         self.assertTrue(m[240, 320])
 
     def test_stats_report_the_port_minus_the_game(self):

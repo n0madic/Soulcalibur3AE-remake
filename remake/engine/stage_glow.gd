@@ -208,13 +208,16 @@ uniform vec4 mip = vec4(0.0, 0.0, 1.0, 1.0);
 uniform bool env = false;               // over an env pass (mark_env): its sphere map's UV, Av its node's weight, its own culling
 uniform vec2 env_scale = vec2(1.0);
 uniform bool env_culled = false;
+uniform bool edge_lost = false;         // over a draw whose triangles past the frame's limits are lost (GsDepth.CORNER_GLSL)
 uniform bool own_alpha = false;         // `mask` is the drawn texture itself (mark_model, a low AREF's env passes): its glb alpha
 										// min(2 At, 255) (tools/a2_gstx.decode_texture), At = (a + 1) >> 1 below 0x80, 0x80 at 255
 uniform float av_scale = 1.0;           // the vertex alphas' (FighterLight's `vertex_alpha_scale`, StageShade.ALPHA_SCALE)
+varying vec2 av_w;                      // the draw's vertex alpha and 1, x gs_w (GsDepth.CORNER_GLSL)
 uniform int own_shift = 1;              // 0: a wide texture's glb alpha is At itself (FighterLight's `alpha_scale`)
 //LOD_GLSL
 //MASK_GLSL
 //ENV_UV_GLSL
+//CORNER_GLSL
 //COPLANAR_GLSL
 //BILLBOARD_GLSL
 //SKIN_NORMAL_GLSL
@@ -256,7 +259,9 @@ void vertex() {
 	UV = env ? env_uv_of(skin_normal(NORMAL, CUSTOM0.xyz, CUSTOM1, CUSTOM2), UV2.x, own_rows(CUSTOM0.xyz, CUSTOM1.xyz, CUSTOM2.xyz, MODEL_MATRIX),
 			VIEW_MATRIX, env_scale, textureSize(mask, 0)) : UV * uv_scale.xy + uv_offset.xy;
 	vec3 v = billboard ? billboard_vertex(VERTEX, CUSTOM0.xyz, MODEL_MATRIX, INV_VIEW_MATRIX) : VERTEX;   // a billboard node's
-	POSITION = coplanar_position(PROJECTION_MATRIX, MODELVIEW_MATRIX, v);   // over its draw: the GS's equal Z
+	bool gone = edge_lost || UV2.y > 0.1;   // GsDepth.DROPPED
+	POSITION = coplanar_position(PROJECTION_MATRIX, MODELVIEW_MATRIX, v, gone);   // over its draw: the GS's equal Z
+	av_w = vec2(av_in_rgb ? COLOR.r : COLOR.a, 1.0) * gs_w(PROJECTION_MATRIX, MODELVIEW_MATRIX * vec4(v, 1.0), gone);
 }
 
 void fragment() {
@@ -265,7 +270,7 @@ void fragment() {
 		discard;
 	}
 	float at = gs_mask(UV, gs_lod(-VERTEX.z, mip));
-	float av = env ? 1.0 : (av_in_rgb ? COLOR.r : COLOR.a) * av_scale;
+	float av = env ? 1.0 : av_w.x / av_w.y * av_scale;
 	float as_ = min(floor(at * av * ALPHA + 0.01), 255.0);
 	if (as_ <= above) {
 		discard;
@@ -378,6 +383,7 @@ func mark_env(tex: StageTex) -> int:
 			sm.set_shader_parameter("env", true)
 			sm.set_shader_parameter("env_scale", e.scale)
 			sm.set_shader_parameter("env_culled", e.culled)
+			sm.set_shader_parameter("edge_lost", sm0.get_shader_parameter("edge_lost"))
 			sm.set_shader_parameter("own_alpha", g == null)
 			sm.set_shader_parameter("own_shift", 0 if e.get("alpha_scale", 1.0) > 1.0 else 1)   # its texture holds the GS's byte
 		marks.append({src = null, clear = pair[0], mask = pair[1], offset = Vector3.ZERO, reaches = true, owner = tex})
@@ -436,6 +442,7 @@ func _mark_model(node: Node, drawn: Dictionary, made: Dictionary, side: int) -> 
 				var pair := _alpha_pair(sm, sm.get_shader_parameter("tex"), sm.get_shader_parameter("mip"),
 						above, int(m.op.get("section", 0)) != FighterLight.TABLE_SECTION, prio)
 				for p in pair:
+					p.set_shader_parameter("edge_lost", true)
 					p.set_shader_parameter("own_alpha", true)
 					p.set_shader_parameter("own_shift", 0 if m.op.has("alpha_scale") else 1)
 					p.set_shader_parameter("av_in_rgb", false)
@@ -604,7 +611,7 @@ static func _alpha_shader(clear: bool, stencil: bool, before_end := false) -> Sh
 				.replace("//OUT", CLEAR_OUT if clear else WRITE_OUT if shaded else WRITE_OUT_LATE) \
 				.replace("//LOD_GLSL", StageMips.GLSL) \
 				.replace("//MASK_GLSL", ShadowPass.mask_glsl() if shaded else "").replace("//ENV_UV_GLSL", StageTex.ENV_UV_GLSL) \
-				.replace(GsDepth.COPLANAR_TOKEN, GsDepth.COPLANAR_GLSL) \
+				.replace(GsDepth.CORNER_TOKEN, GsDepth.CORNER_GLSL).replace(GsDepth.COPLANAR_TOKEN, GsDepth.COPLANAR_GLSL) \
 				.replace(FighterLight.BILLBOARD_TOKEN, FighterLight.BILLBOARD_GLSL).replace(SkinNormals.TOKEN, SkinNormals.GLSL) \
 				.replace(NodeNormals.TOKEN, NodeNormals.GLSL) \
 				.replace("CLEAR_ALPHA", "%.10f" % CLEAR_ALPHA).replace("MARK_STEP", "%.1f" % MARK_STEP).replace("MARK", "%.1f" % MARK)

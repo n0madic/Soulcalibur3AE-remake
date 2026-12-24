@@ -86,9 +86,15 @@ const WAVE_SHADER := """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
 uniform sampler2D tex : filter_linear, repeat_disable;
+varying vec4 tint_w;                      // the vertex colour x its w, and that w (GsDepth.funcs)
+varying float over_w;
 GS_DEPTH_FUNCS
+void vertex() {
+	over_w = gs_clip_w(PROJECTION_MATRIX, MODELVIEW_MATRIX * vec4(VERTEX, 1.0));
+	tint_w = gs_colour(COLOR) * over_w;
+}
 void fragment() {
-	ALBEDO = gs_added(texture(tex, UV), gs_colour(COLOR)).rgb;
+	ALBEDO = gs_added(texture(tex, UV), tint_w / over_w).rgb;
 	ALPHA = 1.0;
 }
 """

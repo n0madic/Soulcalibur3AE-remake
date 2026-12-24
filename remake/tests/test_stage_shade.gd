@@ -103,7 +103,8 @@ func _bind() -> void:
 			"Cd x As: the frame's values x the texel's alpha x the vertex alpha")
 	check(mi2.get_surface_override_material(0) == env, "an overridden surface is left alone")
 	var add := (mi.get_surface_override_material(1) as ShaderMaterial).shader.code
-	check(add.contains("blend_add") and add.contains("ALPHA *="), "additive, blended by its alpha")
+	check(add.contains("blend_add") and add.contains(StageShade.BLEND_ALPHA)
+			and add.contains(StageShade.LAYER_COLOUR[BaseMaterial3D.BLEND_MODE_ADD]), "additive, blended by its alpha, in the GS's integers")
 	check((mi.get_surface_override_material(3) as ShaderMaterial).shader.code.contains("ALPHA_SCISSOR_THRESHOLD"), "alpha scissor")
 	check(not sm0.shader.code.contains("ALPHA"), "opaque")
 	# docs/05 3 "Shadows": the stage's blended section is drawn before End, which darkens it on the opaque scene's mask;
@@ -257,13 +258,13 @@ func _mul_colour() -> void:
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.blend_mode = BaseMaterial3D.BLEND_MODE_MUL
 	var code := sh.shader_for(mat).code
-	check(code.contains("c = t.rgb * texel_scale * COLOR.r;"), "Cd x As: the vertex alpha of the colours' RGB, above 1 too")
+	check(code.contains("c = vec3(gs_share(t.r * texel_scale, own.y));"), "Cd x As: the vertex alpha of the colours' RGB, above 1 too")
 	# blend_mul multiplies the frame's alpha, the glow's marks, by ALPHA: a scaled one doubled the title's glow under node 232
 	check(code.contains("t.a = 1.0;") and code.find("t.a = 1.0;") > code.find("t.a *= texel_scale;"), "and the frame's alpha stays")
 	mat.resource_name = "stage_tex_115__over"
 	check(FighterLight.gs_blend(mat) and mat.blend_mode == BaseMaterial3D.BLEND_MODE_PREMULT_ALPHA, "Cs + Cd x As by the name's suffix")
 	code = sh.shader_for(mat).code
-	check(code.contains("blend_premul_alpha") and code.contains("ALPHA = 1.0 - t.a * COLOR.a;") and not code.contains("COLOR.r,")
+	check(code.contains("blend_premul_alpha") and code.contains("ALPHA = 1.0 - share;") and not code.contains("t.r * texel_scale")
 			and code.contains("c *= 1.0 - sdw_alpha;"), "Cs + Cd x As: its own lit colour over the frame x As, darkened by End as an additive one")
 	code = sh.shader_for(mat, StageShade.USE_COLLECT).code
 	check(code.contains("blend_premul_alpha") and code.contains("ALPHA = 1.0 - a;"), "and collected under a layer that reads the frame")
@@ -314,7 +315,8 @@ func _bright_colours() -> void:
 	var want := [[1.0, 1.0], [1.5, 1.0], [1.0, 1.6], [1.0, 1.7]]
 	for i in 4:
 		var sm := (root.get_child(i) as MeshInstance3D).get_surface_override_material(0) as ShaderMaterial
-		check(sm != null and sm.shader.code.contains("COLOR *= vec4(vec3(colour_scale), vertex_alpha_scale);")
+		check(sm != null and sm.shader.code.contains("gs_packet(COLOR.r, colour_scale)")
+				and sm.shader.code.contains("gs_packet(COLOR.a, vertex_alpha_scale)")
 				and [sm.get_shader_parameter("colour_scale"), sm.get_shader_parameter("vertex_alpha_scale")] == want[i],
 				"stage_tex_0%d: its colours and alphas x %s" % [i, want[i]])
 		# regression: a blend's texels above the GS's 0x80 were clipped at 1 (stage-geometry.md 4.1 "As above 1")

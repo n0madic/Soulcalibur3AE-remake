@@ -62,21 +62,26 @@ uniform float colour_scale = 1.0;
 uniform float vertex_alpha_scale = 1.0;
 uniform float texel_scale = 1.0;
 uniform vec4 mip = vec4(0.0, 0.0, 1.0, 1.0);   // the GS's level (StageMips.params; NONE: the base level)
-varying vec3 lit;
+varying vec4 lit_w;                              // the lit colour and 1, x gs_w (GsDepth.CORNER_GLSL)
+varying vec2 own_w;                              // the packet's alpha and red, x gs_w
 varying vec2 fog_fw;                              // GsFog's fog_vary, 1 for a draw without
 varying vec3 fog_colour;
 //MASK_GLSL
 //LOD_GLSL
 //FOG_GLSL
+//BLEND_GLSL
+//CORNER_GLSL
 //NODE_NORMAL_GLSL
 
 void vertex() {
 	UV = UV * uv_scale.xy + uv_offset.xy;
-	COLOR *= vec4(vec3(colour_scale), vertex_alpha_scale);
+	COLOR = vec4(gs_packet(COLOR.r, colour_scale), gs_packet(COLOR.g, colour_scale), gs_packet(COLOR.b, colour_scale),
+			gs_packet(COLOR.a, vertex_alpha_scale));
 	int s = int(UV2.x + 0.5);
 	int dirs = textureSize(states, 0).y - 1;
 	vec4 a = texelFetch(states, ivec2(0, s), 0);
 	int path = int(a.w + 0.5);
+	vec3 lit;
 	if (path == 0) {
 		lit = COLOR.rgb * a.rgb;
 	} else {
@@ -102,9 +107,14 @@ void vertex() {
 		}
 		lit = min(c, vec3(clamp_max));
 	}
+	vec4 at = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	bool dropped = UV2.y > 0.1;           // GsDepth.DROPPED
+	POSITION = gs_corner(PROJECTION_MATRIX, at, dropped);
+	lit_w = vec4(gs_vertex(lit), 1.0) * gs_w(PROJECTION_MATRIX, at, dropped);
+	own_w = COLOR.ar * lit_w.w;
 	fog_fw = vec2(1.0);
 	if (texelFetch(states, ivec2(7, s), 0).y > 0.5) {
-		fog_fw = fog_vary(-(MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).z, texelFetch(states, ivec2(6, dirs), 0));
+		fog_fw = fog_vary(lit_w.w, texelFetch(states, ivec2(6, dirs), 0));
 		fog_colour = texelFetch(states, ivec2(5, dirs), 0).rgb;
 	}
 }
@@ -115,7 +125,10 @@ void fragment() {
 	}
 	vec4 t = textureLod(tex, UV, gs_lod(-VERTEX.z, mip));
 	t.a *= texel_scale;
-	vec3 c = fog_mix(min(t.rgb * lit, vec3(1.0)), fog_colour, fog_fw);
+	vec3 lit = lit_w.rgb / lit_w.w;
+	vec2 own = own_w / lit_w.w;
+	vec3 c = gs_byte(fog_mix(gs_modulate(t.rgb, lit), fog_colour, fog_fw));
+	float share = gs_share(t.a, own.x);    // As of the packet's alpha
 //COLOUR
 //MASK_SHADE
 	ALBEDO = c;
@@ -130,12 +143,17 @@ const BLEND := {BaseMaterial3D.BLEND_MODE_MIX: "blend_mix", BaseMaterial3D.BLEND
 ## Regression: read from COLOR.a it was left out: ten surfaces of 0054, 0061, 0324, 0331, 0372 and 0660 (0372's floor shadow).
 ## Above 1 it brightens the frame (0236, 0270, 0284, 0298, 0550 .., texels up to 255 / 128).  Regression: clipped at 1, there and
 ## in the export.  The picture's own alpha stays 1: blend_mul multiplies the frame's alpha, the glow's marks (StageGlow), by ALPHA.
-const MUL_COLOUR := "\tc = t.rgb * texel_scale * COLOR.r;\n\tt.a = 1.0;"
+const MUL_COLOUR := "\tc = vec3(gs_share(t.r * texel_scale, own.y));\n\tt.a = 1.0;\n\tshare = 1.0;"
+## As of a blended draw: ALPHA begins as the node's fade, which the game multiplies into the vertex alpha.
+const BLEND_ALPHA := "ALPHA = gs_share(t.a, own.x * ALPHA);"
+## Cs x As + Cd and Cd - Cs x As: what the shift of the GS's product leaves (GsDepth.BLEND_GLSL `gs_layer`).
+const LAYER_COLOUR := {BaseMaterial3D.BLEND_MODE_ADD: "\tc = gs_layer(c, gs_share(t.a, own.x * ALPHA), false);",
+		BaseMaterial3D.BLEND_MODE_SUB: "\tc = gs_layer(c, gs_share(t.a, own.x * ALPHA), true);"}
 ## Cs + Cd x As (0102's shadow under the ship's gate): Godot's premultiplied blend is ALBEDO + Cd x (1 - ALPHA).  Regression:
 ## drawn as Cd x As, without its own colour, the deck's strip there was up to 25 levels too dark.
-const OVER_ALPHA := "ALPHA = 1.0 - t.a * COLOR.a;"
+const OVER_ALPHA := "ALPHA = 1.0 - share;"
 ## The alpha of an opaque draw among the blended ones (DrawLayers `late_copy`): its fade alone, its alpha test on its As.
-const LATE_ALPHA := "ALPHA *= 1.0;\n\tif (t.a * COLOR.a < cutoff) {\n\t\tdiscard;\n\t}"
+const LATE_ALPHA := "ALPHA *= 1.0;\n\tif (share < cutoff) {\n\t\tdiscard;\n\t}"
 ## A section-0 blend writes its z (StageTex `_depths`), so the game's End sprite darkens its pixels on the mask at its own point:
 ## its colour and, where the point behind it is not in the mask (ShadowPass left the frame there), what shows through it, as
 ## one blend: (S - D) A + D of D = c a + Cd (1 - a).  Regression: they read the mask behind them as the layers without z do, and
@@ -157,7 +175,8 @@ const FRAME := "uniform sampler2D frame : hint_screen_texture, filter_nearest, r
 const DEPTH_SLACK := 0.998                # of a distance: a half float keeps it to 1 / 1024 at least
 const BY_ALPHA := """vec2 u = textureLod(under, SCREEN_UV, 0.0).rg;
 	vec4 scene = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, textureLod(depth, SCREEN_UV, 0.0).r, 1.0);
-	ALPHA = u.g * %f > -scene.z / scene.w ? 1.0 : u.r;""" % DEPTH_SLACK
+	ALPHA = u.g * %f > -scene.z / scene.w ? 1.0 : u.r;
+	ALBEDO = gs_layer(ALBEDO, ALPHA, false);""" % DEPTH_SLACK
 const DEPTH_OF := "uniform sampler2D depth : hint_depth_texture, filter_nearest, repeat_disable;\n"
 const SOLID := "ALBEDO *= textureLod(under, SCREEN_UV, 0.0).r;"
 ## Cd - Cs x As, no more than what is there (the GS clamps the difference at 0, COLCLAMP): the frame under the layer is the
@@ -340,14 +359,14 @@ func shader_for(mat: BaseMaterial3D, use := USE_DRAW, table := false) -> Shader:
 	var alpha := ""
 	match mat.transparency:
 		BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR:
-			alpha = "ALPHA = t.a * COLOR.a;\n\tALPHA_SCISSOR_THRESHOLD = cutoff;"
+			alpha = "ALPHA = share;\n\tALPHA_SCISSOR_THRESHOLD = cutoff;"
 		BaseMaterial3D.TRANSPARENCY_ALPHA, BaseMaterial3D.TRANSPARENCY_ALPHA_HASH:
 			alpha = LATE_ALPHA if mat.has_meta(DrawLayers.LATE_META) else \
-					OVER_ALPHA if mat.blend_mode == BaseMaterial3D.BLEND_MODE_PREMULT_ALPHA else "ALPHA *= t.a * COLOR.a;"
+					OVER_ALPHA if mat.blend_mode == BaseMaterial3D.BLEND_MODE_PREMULT_ALPHA else BLEND_ALPHA
 		BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS:
 			modes.append("depth_prepass_alpha")
-			alpha = "ALPHA *= t.a * COLOR.a;"
-	if alpha.begins_with("ALPHA *= ") and alpha_cutoff(mat) > 0.0:
+			alpha = BLEND_ALPHA
+	if alpha in [BLEND_ALPHA, LATE_ALPHA] and alpha_cutoff(mat) > 0.0:
 		alpha += StageMips.ALPHA_TEST
 	if mat.no_depth_test:
 		modes.append("depth_test_disabled")
@@ -359,9 +378,11 @@ func shader_for(mat: BaseMaterial3D, use := USE_DRAW, table := false) -> Shader:
 	if not _shaders.has(key):
 		var sh := Shader.new()
 		sh.code = (SHADER % [", ".join(modes), alpha]).replace("//LOD_GLSL", StageMips.GLSL).replace("//FOG_GLSL", GsFog.GLSL) \
-				.replace(NodeNormals.TOKEN, NodeNormals.GLSL)
+				.replace(GsDepth.BLEND_TOKEN, GsDepth.BLEND_GLSL).replace(GsDepth.CORNER_TOKEN, GsDepth.CORNER_GLSL).replace(NodeNormals.TOKEN, NodeNormals.GLSL)
 		if mat.blend_mode == BaseMaterial3D.BLEND_MODE_MUL:
 			sh.code = sh.code.replace("//COLOUR", MUL_COLOUR)
+		elif mat.blend_mode in LAYER_COLOUR:
+			sh.code = sh.code.replace("//COLOUR", LAYER_COLOUR[mat.blend_mode])
 		if kind >= 0:
 			sh.code = sh.code.replace("//MASK_GLSL", ShadowPass.mask_glsl())
 			if not own or kind != FighterLight.BLEND:
@@ -378,8 +399,8 @@ func _under_shader(mat: BaseMaterial3D, use: int) -> Shader:
 	var key := [use, mat.blend_mode, solid]
 	if _shaders.has(key):
 		return _shaders[key]
-	var own := "\tfloat a = %s%s;\n\tif (a < cutoff) {\n\t\tdiscard;\n\t}\n\t" % ["" if solid else "ALPHA * ",
-			"c.r" if mat.blend_mode == BaseMaterial3D.BLEND_MODE_MUL else "t.a * COLOR.a"]
+	var own := "\tfloat a = %s;\n\tif (a < cutoff) {\n\t\tdiscard;\n\t}\n\t" % (("" if solid else "ALPHA * ") + "c.r"
+			if mat.blend_mode == BaseMaterial3D.BLEND_MODE_MUL else "share" if solid else "gs_share(t.a, own.x * ALPHA)")
 	var modes := "cull_disabled, "
 	var head := UNDER
 	var end := ""
@@ -396,7 +417,7 @@ func _under_shader(mat: BaseMaterial3D, use: int) -> Shader:
 		USE_SUB:
 			modes += "blend_sub, depth_draw_never"
 			head += FRAME
-			end = "ALPHA *= t.a * COLOR.a;" + SUB_OUT
+			end = BLEND_ALPHA + SUB_OUT
 			kind = FighterLight.SUB
 		USE_WRITE_ALPHA:
 			modes += "blend_mix, " + ("depth_draw_always" if solid else "depth_draw_never")
@@ -407,10 +428,13 @@ func _under_shader(mat: BaseMaterial3D, use: int) -> Shader:
 			head = ""
 			end = own + (HIDE if solid else COLLECT[mat.blend_mode])
 	var sh := Shader.new()
-	sh.code = (SHADER % [modes, end]).replace("varying vec3 lit;", head + "varying vec3 lit;") \
-			.replace("//LOD_GLSL", StageMips.GLSL).replace("//FOG_GLSL", GsFog.GLSL).replace(NodeNormals.TOKEN, NodeNormals.GLSL)
+	sh.code = (SHADER % [modes, end]).replace("varying vec4 lit_w;", head + "varying vec4 lit_w;") \
+			.replace("//LOD_GLSL", StageMips.GLSL).replace("//FOG_GLSL", GsFog.GLSL) \
+			.replace(GsDepth.BLEND_TOKEN, GsDepth.BLEND_GLSL).replace(GsDepth.CORNER_TOKEN, GsDepth.CORNER_GLSL).replace(NodeNormals.TOKEN, NodeNormals.GLSL)
 	if mat.blend_mode == BaseMaterial3D.BLEND_MODE_MUL:
 		sh.code = sh.code.replace("//COLOUR", MUL_COLOUR)
+	elif use != USE_BY_ALPHA and mat.blend_mode in LAYER_COLOUR:
+		sh.code = sh.code.replace("//COLOUR", LAYER_COLOUR[mat.blend_mode])
 	if kind >= 0:
 		sh.code = sh.code.replace("//MASK_GLSL", ShadowPass.mask_glsl()) \
 				.replace("//MASK_SHADE", FighterLight.MASK_SHADE % FighterLight.SHADED[kind])

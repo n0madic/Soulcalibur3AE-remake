@@ -130,9 +130,13 @@ uniform sampler2D tex : filter_linear;
 uniform vec2 src = vec2(0.0, 1.0);
 uniform vec2 dst = vec2(1.0, 0.0);
 varying float lost;
+varying vec4 tint_w;                      // the vertex colour x its w, and that w (GsDepth.funcs)
+varying float over_w;
 GS_DEPTH_FUNCS
 void vertex() {
 	vec4 view = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	over_w = gs_clip_w(PROJECTION_MATRIX, view);
+	tint_w = gs_colour(COLOR) * over_w;
 	lost = gs_lost(PROJECTION_MATRIX, view.xyz, vec2(0.0)) ? 1.0 : 0.0;
 }
 void fragment() {
@@ -140,7 +144,7 @@ void fragment() {
 		discard;                                  // a triangle with a vertex off the GS's coordinates
 	}
 	vec4 t = texture(tex, UV);
-	vec4 f = gs_colour(COLOR);
+	vec4 f = tint_w / over_w;
 	float a_s = gs_as(t.a, f.a) / 128.0;
 	vec3 c = gs_cs(t.rgb, f.rgb) * (src.x + src.y * a_s);
 	ALBEDO = (dst.y == 0.0 ? floor(c) : c) / 255.0;    // the shift of a share that does not hang on Cd (GsDepth.funcs)

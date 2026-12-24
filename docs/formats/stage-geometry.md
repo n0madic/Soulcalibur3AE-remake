@@ -976,6 +976,28 @@ drawn**; the export leaves their draws out and keeps the nodes (`a4_parse.node_s
 skins them and sorts their triangles in the table's order (`TableSort.order_points`); they are drawn with the effects and
 take no shadow]
 
+**The frame's limits** [C code (B03 = A10 addresses) + C VU1 disassembly + C state, 2026-12-24]: no VU1 program clips a triangle. Each tests its
+vertices (`clipw`, `fcand 0x3ffff` over the last three: the ADC bit) against 2047 pixels about the frame's centre and w = 0.08 .. 10,000 (the words
+FUN_001050e8's case 6 writes at 0x70000180 / 190), and a triangle with one vertex beyond is not drawn there at all. The EE draws those
+triangles of a stage's rigid packets a second time, cut:
+
+* FUN_00109640 (op 2 under a mode with bit 0) culls a packet by its bounding sphere and notes one whose sphere crosses the limits in the list
+  DAT_0055a2a0 (at most 256), unless the program's word (the four tables of 12 at 0x391b80) has bit 31: the programs that cull the back faces
+  (`model.md` 2.2 "Back-face culling").
+* FUN_00108720, at each change of material and at the list's end, copies the noted packets to the scratchpad (FUN_0010cec0), and FUN_0010b808 cuts
+  every triangle VU1 dropped (FUN_00108390) by the five planes of 0x391b50: w = 0.0808 (1.01 x the near distance) and x, y at 2040
+  pixels (FUN_001079d8's projection). The attributes run linearly in clip space (FUN_00108048), and the piece goes out as a triangle fan
+  (PRIM 5) through the same VU1 program (FUN_0010b678). There is no plane at the far end: a triangle with a vertex beyond w = 10,000 stays lost.
+* Lost without a cut: the draws of the culled programs, the skinned packets (op 5's DMA chains, FUN_0010a378; mode 4) and every model of
+  a5, a2 and a3 (modes 0, 4 and 6).
+
+`states_stages/s0372_900` shows it: a floor triangle with a corner at w 0.39, 4,452 pixels down, is in the picture. [port: `GsDepth.CORNER_GLSL`,
+`gs_corner(.., dropped)`: a lost vertex gets no number for its position and the GPU leaves its triangles out, a cut one is the GPU's own clipping;
+UV2.y of the stage meshes tells which (1 culled, `GsDepth.DROPPED` skinned). The **colours** of a cut triangle: the GS runs them over each
+piece on the screen without perspective (`05` 3.5 "The vertex colours"), from the corners the EE made, which a vertex shader does not know;
+`gs_w` stands in for them, off by 2 % of the vertices' difference in the median and 10 % at the ninth decile over 400 random floors and walls (L).
+`tests/render_frame_edge.gd` with a display]
+
 **Draw sections** [C data + C picture + C state, 2026-12-22]: every opaque stage draw is a section-0 draw; the blended ones lie in
 section 0 or 1, and the section decides whether they write z. The frame's list draws section 0 with ZBUF_1 ZMSK 0 and section 1
 with ZMSK 1 (`model.md` 2.2 "Draw sections"), and ZTE is on in every TEST_1, so

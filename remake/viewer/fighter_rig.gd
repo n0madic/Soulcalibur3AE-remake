@@ -373,6 +373,8 @@ static func env_passes(root: Node, ex: Dictionary, side := 0) -> StageTex:
 	StageMips.apply_ops(root, ex.get("sc3_light", {}).get("materials", {}))   # the passes' base level as FighterLight draws it
 	t.bind(root)
 	for p in t.env:
+		if p.shader != null:
+			(p.shader as ShaderMaterial).set_shader_parameter("edge_lost", true)       # as the model's own draws (GsDepth.CORNER_GLSL)
 		if p.shader != null and p.blend != StageTex.ENV_OPAQUE:
 			(p.shader as ShaderMaterial).render_priority = FighterLight.priority(int(p.section),
 					not String(p.material).begins_with(WEAPON_ENV), side)

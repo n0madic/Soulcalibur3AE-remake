@@ -173,9 +173,13 @@ shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
 uniform sampler2D tex : filter_linear;
 varying float lost;
+varying vec4 tint_w;                      // the vertex colour x its w, and that w (GsDepth.funcs)
+varying float over_w;
 GS_DEPTH_FUNCS
 void vertex() {
 	vec4 view = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	over_w = gs_clip_w(PROJECTION_MATRIX, view);
+	tint_w = gs_colour(COLOR) * over_w;
 	POSITION = gs_at_depth(PROJECTION_MATRIX, view, gs_scaled_w(-view.z, 1.0 + UV2.x));
 	lost = gs_lost(PROJECTION_MATRIX, view.xyz, vec2(0.0)) ? 1.0 : 0.0;
 }
@@ -183,7 +187,7 @@ void fragment() {
 	if (lost > 0.0) {
 		discard;                                  // a triangle with a vertex off the GS's coordinates
 	}
-	vec4 o = gs_added(texture(tex, UV), gs_colour(COLOR));
+	vec4 o = gs_added(texture(tex, UV), tint_w / over_w);
 	ALBEDO = o.rgb;
 	ALPHA = o.a;
 }
@@ -1864,9 +1868,13 @@ shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
 uniform sampler2D tex : filter_linear;
 varying float lost;
+varying vec4 tint_w;                      // the vertex colour x its w, and that w (GsDepth.funcs)
+varying float over_w;
 GS_DEPTH_FUNCS
 void vertex() {
 	vec4 view = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	over_w = gs_clip_w(PROJECTION_MATRIX, view);
+	tint_w = gs_colour(COLOR) * over_w;
 	lost = gs_lost(PROJECTION_MATRIX, view.xyz, vec2(0.0)) ? 1.0 : 0.0;
 }
 void fragment() {
@@ -1874,7 +1882,7 @@ void fragment() {
 		discard;                                  // a triangle with a vertex off the GS's coordinates
 	}
 	vec4 t = texture(tex, UV);
-	ALBEDO = gs_added(t, gs_colour(COLOR)).rgb;
+	ALBEDO = gs_added(t, tint_w / over_w).rgb;
 	ALPHA = 1.0;
 }
 """

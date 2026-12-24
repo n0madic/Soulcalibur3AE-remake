@@ -178,18 +178,20 @@ uniform vec2 uv_offset = vec2(0.0);       // program 5: op 8's offset x the UV s
 uniform float alpha_scale = 1.0;          // a wide texture's (`alpha_scale` of its op): its glb alpha is the GS's byte, At = a x 255 / 128
 uniform float colour_scale = 1.0;         // the op's: the packet colours above 1 (128) = the glb's x it
 uniform float vertex_alpha_scale = 1.0;   // and the packet alphas
-varying vec3 lit;
-varying float va;                         // the vertex alpha (128 = 1): programs 0 / 1 / 2 send the packet's alpha x the node weight
+varying vec4 lit_w;                       // the lit colour and 1, x gs_w (GsDepth.CORNER_GLSL)
+varying float va_w;                        // the vertex alpha (128 = 1): programs 0 / 1 / 2 send the packet's alpha x the node weight
 //BILLBOARD_GLSL
 //SKIN_NORMAL_GLSL
+//BLEND_GLSL
+//CORNER_GLSL
 
 void vertex() {
 	if (billboard) {
 		VERTEX = billboard_vertex(VERTEX, CUSTOM0.xyz, MODEL_MATRIX, INV_VIEW_MATRIX);
 	}
 	UV += uv_offset;
-	COLOR.rgb *= colour_scale;
-	va = COLOR.a * vertex_alpha_scale;
+	COLOR.rgb = vec3(gs_packet(COLOR.r, colour_scale), gs_packet(COLOR.g, colour_scale), gs_packet(COLOR.b, colour_scale));
+	vec3 lit;
 	vec3 n = (MODEL_MATRIX * vec4(skin_normal(NORMAL, CUSTOM0.xyz, CUSTOM1, CUSTOM2), 0.0)).xyz;
 	if (!skin_on) {
 		n = normalize(n);                 // a rigid part: the game normalises its node's rows (FUN_001023a8)
@@ -211,6 +213,10 @@ void vertex() {
 		}
 		lit = min(COLOR.rgb * l, vec3(clamp_max));
 	}
+	vec4 at = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	POSITION = gs_corner(PROJECTION_MATRIX, at, true);
+	lit_w = vec4(gs_vertex(lit), 1.0) * gs_w(PROJECTION_MATRIX, at, true);
+	va_w = gs_packet(COLOR.a, vertex_alpha_scale) * lit_w.w;
 }
 //BG_GLSL
 //MASK_GLSL
@@ -219,8 +225,10 @@ void fragment() {
 	// the GS modulates the 8-bit (gamma-encoded) texel by the vertex colour and clamps at 255: the frame buffer's value
 	// (GammaFrame decodes the frame once after the transparent pass)
 	vec4 t = textureLod(tex, UV, gs_lod(-VERTEX.z, mip));
-	float a = t.a * alpha_scale * va;     // TFX MODULATE: As = At x Av (up to 1.99); without a texture (TME off, `white`) Av
-	vec3 c = min(t.rgb * lit, vec3(1.0));
+	vec3 lit = lit_w.rgb / lit_w.w;
+	float va = va_w / lit_w.w;
+	float a = gs_share(t.a * alpha_scale, va);   // TFX MODULATE: As = At x Av (up to 1.99); without a texture (TME off, `white`) Av
+	vec3 c = gs_modulate(t.rgb, lit);
 //COLOUR
 //MASK_SHADE
 	ALBEDO = c;
@@ -242,7 +250,9 @@ const OVER_OUT := ALPHA_TEST + "\n\tALPHA = 1.0 - a;"        # Cs + Cd x As (no 
 ## Cd x As takes no Cs: the multiplying kind's colour is the texel's alpha (tools/sc3_gltf.py `gs_rgba` put it in the RGB) x the
 ## vertex alpha, unlit (Godot's blend_mul multiplies the destination by the colour and leaves the alpha out).  No fighter's or
 ## weapon's ordinary draw has it, only their env passes (StageTex ENV_MUL).
-const MUL_COLOUR := "\tc = t.rgb * alpha_scale * va;"
+const MUL_COLOUR := "\tc = vec3(gs_share(t.r * alpha_scale, va));"
+## The added and the subtracted colour as the GS's product leaves it (GsDepth.BLEND_GLSL `gs_layer`).
+const LAYER_COLOUR := {ADD: "\tc = gs_layer(c, a, false);", SUB: "\tc = gs_layer(c, a, true);"}
 
 ## The point a material's half vector is taken at (FUN_001041f8, from the draw context's model mode): the body model's
 ## instance matrix (slot 1, `update`'s `body`), a weapon's rigid part its own node (the bone it follows), the weapon's skinned
@@ -281,8 +291,11 @@ static func shader(kind: int = OPAQUE, back_culled := false, late := false, pass
 		elif kind != OPAQUE:
 			code = code.replace("//ALPHA", ALPHA_TEST if kind == MASK else
 					(ALPHA_TEST + MARK_ALPHA if pass_kind == MARK else OVER_OUT if kind == OVER else ALPHA_OUT))
+		code = code.replace(GsDepth.BLEND_TOKEN, GsDepth.BLEND_GLSL).replace(GsDepth.CORNER_TOKEN, GsDepth.CORNER_GLSL)
 		if kind == MUL:
 			code = code.replace("//COLOUR", MUL_COLOUR)
+		elif kind in LAYER_COLOUR:
+			code = code.replace("//COLOUR", LAYER_COLOUR[kind])
 		if pass_kind == MARK:
 			code = code.replace("//BG_GLSL", StageBackground.GLSL).replace("//COLOUR", MARK_COLOUR) \
 					.replace("//STENCIL", STENCIL_SET)

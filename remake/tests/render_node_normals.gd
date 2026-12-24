@@ -64,7 +64,7 @@ func _normals() -> int:
 			sh.update(NodeScene.block(dir, LIGHT, AMBIENT))
 			var got: float = await _pixel()
 			var n := NodeScene.turned(NodeScene.N, world if channels else part.transform)
-			var want := AMBIENT + LIGHT * maxf(0.0, n.dot(dir))
+			var want := GsDepth.modulated(255, AMBIENT + LIGHT * maxf(0.0, n.dot(dir)))
 			if absf(got - want) > TOLERANCE:
 				fails += 1
 				print("FAIL: turn %.1f, channels %s: %.4f, not %.4f" % [turn, channels, got, want])

@@ -15,6 +15,7 @@ const CASES := [[20, 100, Color(1.0, 0.6, 0.2, 0.1)], [1, 255, Color(0.25, 0.125
 const BRIGHTNESSES := [1.0, 0.5, 0.0]       # the render context's word
 const BACK := 0.5                          # what SUB takes from
 const TICKS := 3
+const LAYER_SLACK := 0.02                  # of a level a layer: the half floats' rounding of the frame
 const WALL := 4.0                          # the surface's depth, and the smoke's behind it
 const SMOKE_AT := [4.3, 4.5, 4.9, 5.6]
 
@@ -49,9 +50,7 @@ func _run() -> void:
 		layers = k[0]
 		texel = k[1]
 		colour = k[2]
-		var img := Image.create(4, 4, false, Image.FORMAT_RGBA8)
-		img.fill(Color8(texel, texel, texel))
-		tex = ImageTexture.create_from_image(img)
+		tex = ImageTexture.create_from_image(_grey(texel))
 		for b: float in BRIGHTNESSES:
 			GsDepth.set_brightness(b)
 			for name: String in add:
@@ -60,6 +59,15 @@ func _run() -> void:
 			await _fx_draw(FxDraw.SUB)
 			await _mixed()
 	GsDepth.set_brightness(1.0)
+	for k: Array in CASES:
+		layers = k[0]
+		texel = k[1]
+		colour = _packet(k[2])
+		tex = ImageTexture.create_from_image(_grey(texel))
+		for stage: bool in [false, true]:
+			for blend: int in [FighterLight.ADD, FighterLight.SUB]:
+				await _model(stage, blend)
+	await _frame_mix()
 	await _smoke()
 	print("OK" if failed == 0 else "FAILED (%d)" % failed)
 	quit(1 if failed else 0)
@@ -93,7 +101,7 @@ func _compare(what: String, got: Color, base: Color, up: bool) -> void:
 	for k in 3:
 		var want: float = _levels(colour[k], up) * (-1.0 if up else 1.0)
 		var have: float = (got[k] - base[k]) * 255.0
-		if absf(have - want) > 0.6:
+		if absf(have - want) > 0.5 + layers * LAYER_SLACK:
 			failed += 1
 			print("FAIL: %s, brightness %.1f, channel %d: %d layers of %s give %.2f levels, the GS %.0f" % [what, GsDepth.brightness, k, layers, colour, have, want])
 
@@ -126,6 +134,102 @@ func _check(name: String, code: String, up: bool) -> void:
 	(v[0] as SubViewport).add_child(mi)
 	_compare(name, await _pixel(v[0]), base, up)
 	(v[0] as SubViewport).queue_free()
+
+
+## A colour as a packet's bytes hold it (0x80 = 1).
+func _packet(c: Color) -> Color:
+	return Color(roundf(c.r * 128.0), roundf(c.g * 128.0), roundf(c.b * 128.0), roundf(c.a * 128.0)) / 128.0
+
+
+func _grey(level: int) -> Image:
+	var img := Image.create(4, 4, false, Image.FORMAT_RGBA8)
+	img.fill(Color8(level, level, level))
+	return img
+
+
+## The scale of a material whose packet colours are `colour` (the exports': only above 1), and what its mesh is given.
+func _scale() -> float:
+	return 2.0 if maxf(maxf(colour.r, colour.g), maxf(colour.b, colour.a)) > 1.0 else 1.0
+
+
+func _mesh_colour() -> Color:
+	if _scale() == 1.0:
+		return colour                          # the import cuts it to 8 bits
+	return Color8(roundi(colour.r / 2.0 * 255.0), roundi(colour.g / 2.0 * 255.0), roundi(colour.b / 2.0 * 255.0), roundi(colour.a / 2.0 * 255.0))
+
+
+## The material of a stage's (StageShade) or a fighter's (FighterLight) layer of the kind `blend` that takes the packet colours as
+## they are.
+func _layer_material(stage: bool, blend: int) -> ShaderMaterial:
+	var mat: ShaderMaterial
+	if stage:
+		var src := StandardMaterial3D.new()
+		src.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		src.blend_mode = FighterLight.BLEND_MODES.get(blend, BaseMaterial3D.BLEND_MODE_MIX)
+		src.albedo_texture = tex
+		src.set_meta(StageShade.COLOUR_SCALE, _scale())
+		src.set_meta(StageShade.ALPHA_SCALE, _scale())
+		var shade := StageShade.new({"states": [{}]})
+		mat = shade.material_for(src, StageShade.USE_DRAW)
+	else:
+		mat = ShaderMaterial.new()
+		mat.shader = FighterLight.shader(blend, false, true)
+		for p: Array in [["tex", tex], ["program", 0], ["ambient", Vector3.ONE], ["clamp_max", FighterLight.CLAMP], ["colour_scale", _scale()],
+				["vertex_alpha_scale", _scale()]]:
+			mat.set_shader_parameter(p[0], p[1])
+	return mat
+
+
+## `count` layers of `mat` over the whole view.
+func _quads(count: int, mat: Material) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in count:
+		for q: Vector2 in [Vector2(-1, 1), Vector2(1, 1), Vector2(-1, -1), Vector2(-1, -1), Vector2(1, 1), Vector2(1, -1)]:
+			st.set_color(_mesh_colour())
+			st.set_normal(Vector3.BACK)
+			st.set_uv(q * 0.5 + Vector2(0.5, 0.5))
+			st.set_uv2(Vector2.ZERO)
+			st.add_vertex(Vector3(q.x * 4.0, q.y * 4.0, -3.0))
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	return mi
+
+
+## The added and the subtracted layers of the stages' and the fighters' own shaders.
+func _model(stage: bool, blend: int) -> void:
+	var up := blend == FighterLight.SUB
+	var v := _view(BACK if up else 0.0)
+	var base: Color = await _pixel(v[0])
+	(v[0] as SubViewport).add_child(_quads(layers, _layer_material(stage, blend)))
+	_compare("%s's %s" % ["stage" if stage else "fighter", "SUB" if up else "ADD"], await _pixel(v[0]), base, up)
+	(v[0] as SubViewport).queue_free()
+
+
+## A mix over the frame, ((Cs - Cd) As >> 7) + Cd, as the frame's end leaves it (GammaFrame cuts it to its byte).
+func _frame_mix() -> void:
+	tex = ImageTexture.create_from_image(_grey(120))
+	for k: Array in [[Color(1.0, 0.75, 0.25, 0.5), 200], [Color(1.5, 0.5, 0.0, 0.3), 77], [Color(0.9, 0.1, 1.2, 0.77), 131],
+			[Color(0.3, 0.6, 0.9, 0.25), 30]]:
+		colour = _packet(k[0])
+		var cd: int = k[1]
+		for stage: bool in [false, true]:
+			var v := _view(1.0)
+			var env: Environment = ((v[0] as SubViewport).get_child(1) as WorldEnvironment).environment
+			env.background_color = Color(cd / 255.0, cd / 255.0, cd / 255.0).linear_to_srgb()        # the renderer decodes it
+			GammaFrame.attach(v[1])
+			(v[0] as SubViewport).add_child(_quads(1, _layer_material(stage, FighterLight.BLEND)))
+			var got: Color = (await _pixel(v[0])).linear_to_srgb()
+			for c in 3:
+				var cs := (120 * roundi(colour[c] * 128.0)) >> 7
+				var share := (cs - cd) * roundi(colour.a * 128.0)
+				var want := (share >> 7) + cd
+				var near := (share & 127) / 128.0 > 1.0 - GammaFrame.BYTE_SLACK * want / 255.0 - 0.01      # may show the next level
+				if absf(got[c] * 255.0 - want) > 0.3 and not (near and absf(got[c] * 255.0 - want - 1.0) < 0.3):
+					failed += 1
+					print("FAIL: a %s's mix over %d, channel %d: %.2f, the GS %d" % ["stage" if stage else "fighter", cd, c, got[c] * 255.0, want])
+			(v[0] as SubViewport).queue_free()
 
 
 func _fx_draw(blend: int) -> void:

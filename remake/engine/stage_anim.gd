@@ -193,7 +193,7 @@ func _init(extras: Dictionary, seed_value := 0) -> void:
 				surfaces.append({"counts": Marshalls.base64_to_raw(sf.counts), "slots": Marshalls.base64_to_raw(sf.slots),
 					"infl": _influences(Marshalls.base64_to_raw(sf.infl)),
 					"uv": Marshalls.base64_to_raw(sf.uv).to_float32_array(), "col": Marshalls.base64_to_raw(sf.col).to_float32_array(),
-					"uv2": Marshalls.base64_to_raw(sf.uv2).to_float32_array(),
+					"uv2": _dropped(Marshalls.base64_to_raw(sf.uv2).to_float32_array()),
 					"nrm": Marshalls.base64_to_raw(sf.get("nrm", "")).to_vector3_array(),     # only where a draw reads it
 					"env": bool(sf.get("env", false)),
 					"tris": Marshalls.base64_to_raw(sf.tris).to_int32_array()})
@@ -483,6 +483,13 @@ static func _influences(raw: PackedByteArray) -> Dictionary:
 		w.append(f[o])
 		p.append(Vector3(f[o + 1], f[o + 2], f[o + 3]))
 	return {"w": w, "p": p}
+
+
+## A skinned surface's UV2 pairs with the flag of the draws the EE does not cut at the frame's limits (GsDepth.CORNER_GLSL): op 5's.
+static func _dropped(uv2: PackedFloat32Array) -> PackedFloat32Array:
+	for i in range(1, uv2.size(), 2):
+		uv2[i] = maxf(uv2[i], GsDepth.DROPPED)
+	return uv2
 
 
 ## Skinned surface `s`'s arrays but the positions and normals, from the extras, and its imported material.  The triangles turn

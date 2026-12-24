@@ -405,20 +405,22 @@ def profile_panel(ee: bytes) -> dict[str, Any] | None:
 # --- compare -------------------------------------------------------------------------------------------------------------------
 
 FRAME = (640, 448)                       # the game's frame buffer (render_state.gd's picture)
-FB_MAX = 248                             # the frame buffer holds 5 bits a channel: every saved picture tops out at 0xf8 and 46 % of
-                                         # its values are multiples of 8 (the display's scaling makes the rest); a port colour above
-                                         # it shows as it (round to nearest 5 bits, whose mean is the colour itself below it)
+# What the displayed picture shows of the scene's 8-bit colour 0 .. 255, the mean over the end copy's dither matrix
+# (glow_capture.to_picture: 5 bits a channel, `(X + DIMX + 6) >> 3`): 2 for black, X + 1.75 in between, 248 at the top.
+# Regression: the colours were compared as they are up to 248, so a port 1.75 levels too bright read as equal.
+SHOWN = glow_capture.to_picture(np.broadcast_to(np.arange(256)[:, None, None, None], (256, 4, 4, 1)).reshape(1024, 4, 1)) \
+    .reshape(256, 16).mean(axis=1)
 EDGE = 5                                 # the mask shrinks by this window (MinFilter): the silhouette's edge pixels are not compared
 
 
 def place(port: Image.Image, size: tuple[int, int], s: tuple[float, float], o: tuple[float, float]) -> tuple[np.ndarray, np.ndarray]:
     """The port's RGBA frame scaled by s about its centre, the centre put at o of a picture of `size` (scale and position
-    stay independent that way), its colours as the game's frame buffer holds them (FB_MAX): (rgb float array, mask bool array)."""
+    stay independent that way), its colours as the game's displayed picture has them (SHOWN): (rgb float array, mask bool array)."""
     cx, cy = FRAME[0] / 2, FRAME[1] / 2
     data = (1 / s[0], 0, cx - o[0] / s[0], 0, 1 / s[1], cy - o[1] / s[1])
     w = port.transform(size, Image.Transform.AFFINE, data, resample=Image.Resampling.BILINEAR)
     a = w.getchannel('A').point(lambda v: 255 if v == 255 else 0).filter(ImageFilter.MinFilter(EDGE))
-    return np.minimum(np.asarray(w.convert('RGB'), dtype=np.float32), FB_MAX), np.asarray(a) > 0
+    return SHOWN[np.asarray(w.convert('RGB'))].astype(np.float32), np.asarray(a) > 0
 
 
 FIT_PIXELS = 500                         # fewer fighter pixels than this outside `excl` cannot place the frame (`score`)

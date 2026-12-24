@@ -1291,8 +1291,9 @@ their ten vertices and alphas on 18, the spark mesh's pieces (clock, position, v
   ones are 2e-7 at most) and is left out; 404 / 750 P2's specular words are in no pair and stay the state's.  The render
   takes those blocks (the extract's `picture_light`) [corrected: the state's blocks with the light scaled to the picture's
   frame, `_earlier`, and aimed from the drawn array, `_aimed`].  **The picture has 5 bits a channel**: every channel tops
-  out at 248 and 46% of the values are multiples of 8, so `compare` caps the port's colours at 248 (`FB_MAX`; rounding to
-  the nearest step fits, truncation moves every median by -4 .. -7) [C picture].  **The game's effects** [C state]: the
+  out at 248 and 46% of the values are multiples of 8: the frame's end copy, `(X + DIMX + 6) >> 3` (docs/05 3.5), which `compare` puts
+  the port's colours through as its mean over the dither, `SHOWN` (2 for black, X + 1.75 between, 248 at the top) [C picture;
+  corrected 2026-12-24: only the top was applied, so a port 1 .. 2 levels too bright read as equal].  **The game's effects** [C state]: the
   state's effect pool holds the effects' draw records (the newest frame's, a frame after the picture [L], below);
   `tools/draw_records.py` rasterizes them with the effect
   sets' textures through the other camera buffer (`fx_camera`: every visible sprite keeps that camera's w, written by its

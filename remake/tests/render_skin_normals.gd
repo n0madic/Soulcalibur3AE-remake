@@ -50,7 +50,7 @@ func _run() -> void:
 			for i in 4:
 				await RenderingServer.frame_post_draw
 			var got := vp.get_texture().get_image().get_pixel(32, 32).srgb_to_linear().r      # no GammaFrame: sRGB out
-			var want: float = AMBIENT + LIGHT * c[1] * cos(c[0])
+			var want := GsDepth.modulated(255, AMBIENT + LIGHT * c[1] * cos(c[0]))
 			if absf(got - want) > TOLERANCE:
 				fails += 1
 				print("FAIL: half angle %.2f scale %.2f turn %.1f: %.4f, not %.4f" % [c[0], c[1], turn, got, want])

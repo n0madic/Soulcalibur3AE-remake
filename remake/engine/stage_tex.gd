@@ -68,24 +68,31 @@ uniform bool plus_cs = false;                                      // Cd x As + 
 uniform float bright = 1.0;                                        // the model's brightness (context entry 8: vf21; `set_light`)
 uniform vec4 fog_span = vec4(0.0, 1.0, 1.0, 1.0);                  // the stage's fog (GsFog; `set_light`)
 uniform vec3 fog_colour;
+uniform bool edge_lost = false;                                    // a fighter's or weapon's pass, a culled one (GsDepth.CORNER_GLSL)
 varying vec2 fog_fw;
 varying vec2 env_uv;
+varying vec2 va_w;                                                 // the base's vertex alpha and 1, x gs_w (GsDepth.CORNER_GLSL)
 //MASK_GLSL
 //LOD_GLSL
 //FOG_GLSL
+//BLEND_GLSL
 //ENV_UV_GLSL
+//CORNER_GLSL
 //COPLANAR_GLSL
 //SKIN_NORMAL_GLSL
 //NODE_NORMAL_GLSL
 void vertex() {
 	env_uv = env_uv_of(skin_normal(NORMAL, CUSTOM0.xyz, CUSTOM1, CUSTOM2), UV2.x, own_rows(CUSTOM0.xyz, CUSTOM1.xyz, CUSTOM2.xyz, MODEL_MATRIX),
 			VIEW_MATRIX, scale, textureSize(env_tex, 0));
-	POSITION = coplanar_position(PROJECTION_MATRIX, MODELVIEW_MATRIX, VERTEX);   // over its base: the GS's equal Z
-	fog_fw = fog_vary(-(MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).z, fog_span);
+	bool gone = edge_lost || UV2.y > 0.1;                            // GsDepth.DROPPED
+	POSITION = coplanar_position(PROJECTION_MATRIX, MODELVIEW_MATRIX, VERTEX, gone);   // over its base: the GS's equal Z
+	vec4 at = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	va_w = vec2(gs_packet(COLOR.a, vertex_alpha_scale), 1.0) * gs_w(PROJECTION_MATRIX, at, gone);
+	fog_fw = fog_vary(va_w.y, fog_span);
 }
 void fragment() {
 	vec4 t = textureLod(env_tex, env_uv, gs_lod(-VERTEX.z, env_mip));
-	ALBEDO = fog_mix(t.rgb * bright, fog_colour, fog_fw);
+	ALBEDO = gs_byte(fog_mix(gs_modulate(t.rgb, vec3(bright)), fog_colour, fog_fw));
 //MASK_SHADE
 	%s
 }
@@ -99,7 +106,7 @@ const COLLECT_ADD := "\n\tALBEDO *= ALPHA;\n\tALPHA = 0.0;"
 ## pass scales a frame the mask already darkened, so only its Cs takes the shade.
 const ADD_SHADE := "ALBEDO *= 1.0 - sdw_alpha;"
 ## Cd x As (+ Cs) in Godot's premultiplied blend `ALBEDO + Cd x (1 - ALPHA)`: ALPHA = 1 - As, below 0 where As goes above 1.
-const MUL_ALPHA := "ALBEDO *= float(plus_cs);\n\tALPHA = 1.0 - t.a * alpha_scale;"
+const MUL_ALPHA := "ALBEDO *= float(plus_cs);\n\tALPHA = 1.0 - gs_share(t.a * alpha_scale, 1.0);"
 
 var uv: Array = []                      # [{mats: [BaseMaterial3D], material, mode, cols, v: PackedFloat32Array, scale: Vector2,
 										#   node: glb node name, sphere: Vector4 (x, y, z, r) or null, index: StageAnim node or -1,
@@ -202,6 +209,7 @@ func bind(stage_root: Node) -> void:
 		sm.set_shader_parameter("alpha_scale", e.alpha_scale * mat.get_meta(StageShade.TEXEL_SCALE, 1.0))
 		sm.set_shader_parameter("vertex_alpha_scale", mat.get_meta(StageShade.ALPHA_SCALE, 1.0))
 		sm.set_shader_parameter("plus_cs", e.plus_cs)
+		sm.set_shader_parameter("edge_lost", e.culled)
 		if not base.is_empty():
 			sm.set_shader_parameter("base_tex", (base[0] as BaseMaterial3D).albedo_texture)
 			sm.set_shader_parameter("base_mip", StageMips.of(base[0] as BaseMaterial3D))
@@ -267,12 +275,12 @@ func _env_shader(blend: int, culled := false, writes_z := false, table := false)
 	if not _shaders.has(key):
 		var sh := Shader.new()
 		var lod := "gs_lod(-VERTEX.z, base_mip)"
-		var alpha := "ALPHA = dest_alpha == %d ? textureLod(base_tex, UV, %s).a * COLOR.a * vertex_alpha_scale : dest_alpha == %d ? textureLod(base_tex, env_uv, %s).a : t.a * alpha_scale;" % [AD_BASE, lod, AD_BASE_ENV, lod]
+		var alpha := "ALPHA = dest_alpha == %d ? gs_share(textureLod(base_tex, UV, %s).a, va_w.x / va_w.y) : dest_alpha == %d ? gs_share(textureLod(base_tex, env_uv, %s).a, 1.0) : gs_share(t.a * alpha_scale, 1.0);\n\tALBEDO = gs_layer(ALBEDO, ALPHA, false);" % [AD_BASE, lod, AD_BASE_ENV, lod]
 		var modes := {ENV_OPAQUE: ["depth_draw_opaque", ""], ENV_ADD: ["blend_add, depth_draw_never", alpha],
 				ENV_MUL: ["blend_premul_alpha, depth_draw_never", MUL_ALPHA]}
 		sh.code = (ENV_SHADER % modes[blend]) \
 				.replace("//LOD_GLSL", StageMips.GLSL).replace("//ENV_UV_GLSL", ENV_UV_GLSL).replace("//FOG_GLSL", GsFog.GLSL) \
-				.replace(GsDepth.COPLANAR_TOKEN, GsDepth.COPLANAR_GLSL).replace(SkinNormals.TOKEN, SkinNormals.GLSL) \
+				.replace(GsDepth.BLEND_TOKEN, GsDepth.BLEND_GLSL).replace(GsDepth.CORNER_TOKEN, GsDepth.CORNER_GLSL).replace(GsDepth.COPLANAR_TOKEN, GsDepth.COPLANAR_GLSL).replace(SkinNormals.TOKEN, SkinNormals.GLSL) \
 				.replace(NodeNormals.TOKEN, NodeNormals.GLSL)
 		if blend != ENV_OPAQUE and not table:
 			sh.code = sh.code.replace("//MASK_GLSL", ShadowPass.mask_glsl()) \

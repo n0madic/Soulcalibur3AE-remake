@@ -187,7 +187,7 @@ func _kinds() -> void:
 			check(frag in code, "kind %d: the shader has `%s`" % [kind, frag])
 		check(("ALPHA = a;" in code) == (kind in [FighterLight.BLEND, FighterLight.ADD, FighterLight.SUB, FighterLight.MUL]),
 				"kind %d: only the blends write the alpha" % kind)
-		check("float a = t.a * alpha_scale * va;" in code and "va = COLOR.a * vertex_alpha_scale;" in code,
+		check("float a = gs_share(t.a * alpha_scale, va);" in code and "float va = va_w / lit_w.w;" in code and "va_w = gs_packet(COLOR.a, vertex_alpha_scale) * lit_w.w;" in code,
 				"kind %d: the alpha is the texel's x the vertex's (As = At x Av, docs/formats/model.md 2.2 \"Untextured draws\")" % kind)
 		check((FighterLight.MUL_COLOUR in code) == (kind == FighterLight.MUL), "kind %d: only Cd x As drops the lit colour" % kind)
 		check(FighterLight.shader(kind) == FighterLight.shader(kind), "kind %d: the shader is shared" % kind)
@@ -740,7 +740,7 @@ func _uv_animation() -> void:
 	fw.bind(wide, {"weapon_tex_690__add": {program = 5, section = 1, alpha_scale = 255.0 / 128.0}})
 	var wsm := wide.get_surface_override_material(0) as ShaderMaterial
 	check(is_equal_approx(float(wsm.get_shader_parameter("alpha_scale")), 255.0 / 128.0)
-			and "t.a * alpha_scale * va" in wsm.shader.code, "a wide texture's alpha is scaled by 255 / 128 (As up to 1.99)")
+			and "gs_share(t.a * alpha_scale, va)" in wsm.shader.code, "a wide texture's alpha is scaled by 255 / 128 (As up to 1.99)")
 	wide.free()
 	var dt := 1.0 / 60.0
 	var want := {0: Vector2.ZERO, 4: Vector2(0.125, 0.0), 8: Vector2(0.25, 0.0), 28: Vector2(0.875, 0.0), 34: Vector2(0.125, 0.125)}
@@ -1003,7 +1003,7 @@ func _state_pictures() -> void:
 		var sm := layers[n].material_override as ShaderMaterial
 		var code := sm.shader.code if sm else ""
 		check(sm != null and lit != null and sm != lit and "\tALBEDO = side_colour;" in code and "ALBEDO = c;" not in code
-				and "float a = t.a * alpha_scale * va;" in code and sm.get_shader_parameter("side_colour") == green
+				and "float a = gs_share(t.a * alpha_scale, va);" in code and sm.get_shader_parameter("side_colour") == green
 				and sm.render_priority == lit.render_priority,
 				"%s draws a copy of its lit shader in the side colour, in the lit draw's order" % n)
 		check(sm != null and lit != null and sm.get_shader_parameter("tex") == lit.get_shader_parameter("tex")
@@ -1223,7 +1223,7 @@ func _bright_colours() -> void:
 	var bright := (root.get_child(1) as MeshInstance3D).get_surface_override_material(0) as ShaderMaterial
 	check(plain != null and plain.get_shader_parameter("colour_scale") == 1.0, "no colour_scale, x 1")
 	check(bright != null and bright.get_shader_parameter("colour_scale") == 1.5
-			and bright.shader.code.contains("COLOR.rgb *= colour_scale;"), "the colours x their scale")
+			and bright.shader.code.contains("gs_packet(COLOR.r, colour_scale)"), "the colours x their scale")
 	check(bright != null and bright.next_pass != null and (bright.next_pass as ShaderMaterial).get_shader_parameter("colour_scale") == 1.5,
 			"the set-0 redraw too")
 	root.free()
@@ -1255,7 +1255,7 @@ func _bright_alpha() -> void:
 	var plain := (root.get_child(0) as MeshInstance3D).get_surface_override_material(0) as ShaderMaterial
 	var bright := (root.get_child(1) as MeshInstance3D).get_surface_override_material(0) as ShaderMaterial
 	check(plain.get_shader_parameter("vertex_alpha_scale") == 1.0 and bright.get_shader_parameter("vertex_alpha_scale") == 1.25
-			and bright.shader.code.contains("va = COLOR.a * vertex_alpha_scale;"), "the lit shader: the vertex alpha x its scale")
+			and bright.shader.code.contains("va_w = gs_packet(COLOR.a, vertex_alpha_scale) * lit_w.w;"), "the lit shader: the vertex alpha x its scale")
 	var g := StageGlow.from_filters([{"type": 1, "cfg": [30, 40, 72, 2], "params": [0.0, 0.0, 1.0]}])
 	g.mark_model(root, light, 0)
 	var got := []
@@ -1264,7 +1264,7 @@ func _bright_alpha() -> void:
 			if c.has_meta(StageGlow.PASS_META):
 				var pass_mat := (c as MeshInstance3D).material_override as ShaderMaterial
 				got.append(pass_mat.get_shader_parameter("av_scale"))
-				check(pass_mat.shader.code.contains("(av_in_rgb ? COLOR.r : COLOR.a) * av_scale"), "the mark reads the scale")
+				check(pass_mat.shader.code.contains("av_w.x / av_w.y * av_scale"), "the mark reads the scale")
 	check(got == [1.0, 1.0, 1.25, 1.25], "the glow's marks take the same alpha: %s" % [got])
 	root.free()
 	for id in ["0051", "0053", "0055"]:

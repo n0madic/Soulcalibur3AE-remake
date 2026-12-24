@@ -3,8 +3,8 @@ extends CompositorEffect
 ## The frame buffer in the GS's values (docs/05 3.5 "The frame buffer's values"): the GS blends the 8-bit values its draws
 ## write, which the screen shows as they are (gamma-encoded), so every spatial shader of the port writes its colour as the GS's
 ## value / 255 (`ALBEDO = c`, textures sampled without source_color) and Godot's blends mix the values the GS mixes; this
-## effect, after the transparent pass, clamps the colour buffer to the frame buffer's 0 .. 255 and decodes it once
-## (srgb_to_linear) for Godot's linear output, which encodes it back for the screen.  Each 3D viewport's camera carries it
+## effect, after the transparent pass, clamps the colour buffer to the frame buffer's 0 .. 255, cuts it to its 8 bits (the shift of
+## a mix, ((Cs - Cd) As >> 7) + Cd, which Godot's blend leaves a fraction of) and decodes it once (srgb_to_linear) for Godot's linear output, which encodes it back for the screen.  Each 3D viewport's camera carries it
 ## (`attach`); without a rendering device (headless) it does nothing, and off the headless runs it reports that (RenderCheck).
 
 const GLSL := """
@@ -22,11 +22,14 @@ void main() {
 		return;
 	}
 	vec4 c = imageLoad(color_image, p);
-	vec3 g = clamp(c.rgb, vec3(0.0), vec3(1.0));
+	vec3 g = floor(clamp(c.rgb, vec3(0.0), vec3(1.0)) * (255.0 + %.1f) + 0.01) / 255.0;
 	c.rgb = mix(pow((g + vec3(0.055)) / 1.055, vec3(2.4)), g / 12.92, lessThan(g, vec3(0.04045)));
 	imageStore(color_image, p, c);
 }
-"""
+""" % BYTE_SLACK
+## What two draws lose of a byte in the frame's half floats, of the colour's own size in levels: up to an eighth of a level each at
+## 0.5, cut toward zero.  So a mix whose fraction is that near the next level shows it instead.
+const BYTE_SLACK := 0.4
 const GROUP := 8
 
 var rd: RenderingDevice
@@ -156,7 +159,7 @@ static func remove(cam: Camera3D, effect: CompositorEffect) -> void:
 	cam.compositor.compositor_effects = list
 
 
-## The decoding a pixel takes (the GLSL's), for tests and the CPU side: the GS value `g` (0 .. 1, clamped) -> linear.
+## The decoding a pixel takes (the GLSL's), for tests and the CPU side: the GS value `g` (0 .. 1, clamped, cut to 8 bits) -> linear.
 static func decode(g: float) -> float:
-	g = clampf(g, 0.0, 1.0)
+	g = floorf(clampf(g, 0.0, 1.0) * (255.0 + BYTE_SLACK) + 0.01) / 255.0
 	return g / 12.92 if g < 0.04045 else pow((g + 0.055) / 1.055, 2.4)

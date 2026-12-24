@@ -30,13 +30,17 @@ func _initialize() -> void:
 
 func _decode() -> void:
 	check(GammaFrame.decode(0.0) == 0.0 and GammaFrame.decode(1.0) == 1.0, "0 and 1 stay")
-	check(is_equal_approx(GammaFrame.decode(0.5), 0.21404114), "0.5 -> 0.214 (sRGB)")
-	check(is_equal_approx(GammaFrame.decode(0.02), 0.02 / 12.92), "the linear segment")
+	check(is_equal_approx(GammaFrame.decode(128.0 / 255.0), 0.2158605), "128 -> 0.216 (sRGB)")
+	check(is_equal_approx(GammaFrame.decode(5.0 / 255.0), 5.0 / 255.0 / 12.92), "the linear segment")
+	# the frame is 8 bits: a mix's fraction is cut; a byte that the half floats left a sixteenth short stays
+	check(GammaFrame.decode(100.8 / 255.0) == GammaFrame.decode(100.0 / 255.0)
+			and GammaFrame.decode(99.94 / 255.0) == GammaFrame.decode(100.0 / 255.0), "a colour is cut to its byte")
 	check(GammaFrame.decode(1.5) == 1.0 and GammaFrame.decode(-0.25) == 0.0, "clamped to the frame buffer's 0 .. 255")
 	# the GLSL decodes like decode(): the same constants
 	check(GammaFrame.GLSL.contains("pow((g + vec3(0.055)) / 1.055, vec3(2.4))") and GammaFrame.GLSL.contains("g / 12.92")
 			and GammaFrame.GLSL.contains("lessThan(g, vec3(0.04045))"), "the compute shader's curve")
 	check(GammaFrame.GLSL.contains("clamp(c.rgb, vec3(0.0), vec3(1.0))"), "the compute shader clamps first")
+	check(GammaFrame.GLSL.contains("* (255.0 + 0.4) + 0.01)") and GammaFrame.GLSL.contains(") / 255.0;"), "and cuts to 8 bits")
 
 
 func _compositor() -> void:

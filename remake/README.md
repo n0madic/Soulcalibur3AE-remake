@@ -489,8 +489,8 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   the clip pose by FUN_001e6838's mode and weight, `engine/swing.gd`; `--value=I,V` holds a status value, e.g. `--value=4,1` Ivy's
   whip mode), the sounds (`engine/sound_se.gd`: the SE table's requests of commands 2000 / 2022 on the global, weapon and stage
   banks of `assets/sounds` (`make import` copies them; `tools/se_export.py`), the water splash's sound; all mixed as the game's sound engine does, `engine/voice_mix.gd` (voice groups and
-  their polyphony, random pitch and level, partner entries, delays, stops) on the players of `engine/voice_room.gd` (the pan of both channels, the reverb:
-  Godot's own, fitted to the console's hall), docs/05 5.1 "The voices"; the clothes and armour of steps and falls (CHAR chunks 6 / 7); the voice lines of 2001
+  their polyphony, random pitch and level, partner entries, delays, stops) on the players of `engine/voice_room.gd` (the pan of both channels) and
+  the sound chip's hall reverb `engine/hall_reverb.gd` / `hall_room.gd`), docs/05 5.1 "The voices"; the clothes and armour of steps and falls (CHAR chunks 6 / 7); the voice lines of 2001
   (panned by the fighter's place on the screen, with the battle's picks `SoundSE.battle_line`: a fallen fighter's 0x100c, the speaking mouth's line 6; Tira's mood
   `MotionVM.tira_mood`), the vtb sequences of 2015 (`engine/voice_seq.gd`) with the mouth by the voice's lip sync (`engine/lip_sync.gd`), the streamed
   entrance / victory lines from `convert.py --audio` (`SC3_AUDIO_DIR`), the steps' sounds and floor dust and the push slide

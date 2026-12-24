@@ -38,19 +38,22 @@ const SHADER := """
 shader_type spatial;
 render_mode unshaded, BLEND, depth_draw_never, cull_disabled;
 uniform sampler2D tex : filter_linear, repeat_disable;
-varying vec4 colour;
+varying vec4 tint_w;                      // the vertex colour x its w, and that w (GsDepth.funcs)
+varying float over_w;
 GS_DEPTH_FUNCS
 void vertex() {
 	vec3 c = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	POSITION = gs_at_depth(PROJECTION_MATRIX, vec4(c + vec3(CUSTOM1.xy, 0.0), 1.0), gs_scaled_w(-c.z, CUSTOM1.z));
-	colour = clamp(CUSTOM0, vec4(0.0), vec4(COLOUR_MAX));
+	vec4 colour = clamp(CUSTOM0, vec4(0.0), vec4(COLOUR_MAX));
 	if (CUSTOM1.w > 0.5) {
 		colour.a *= min(-c.z / NEAR_FADE_W, 1.0);
 	}
+	over_w = gs_clip_w(PROJECTION_MATRIX, vec4(c, 1.0));
+	tint_w = colour * over_w;
 }
 void fragment() {
 	vec4 t = texture(tex, UV);
-	vec4 o = GS_OUT(t, colour);
+	vec4 o = GS_OUT(t, tint_w / over_w);
 	ALBEDO = o.rgb;
 	ALPHA = o.a;
 	LIGHT_ONLY

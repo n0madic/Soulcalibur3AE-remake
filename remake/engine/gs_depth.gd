@@ -69,14 +69,54 @@ static func set_brightness(v: float) -> void:
 		RenderingServer.global_shader_parameter_set(BRIGHTNESS, v)
 
 
-const COPLANAR_TOKEN := "//COPLANAR_GLSL"   # the shaders' line COPLANAR_GLSL replaces
+const COPLANAR_TOKEN := "//COPLANAR_GLSL"   # the shaders' line COPLANAR_GLSL replaces (after CORNER_GLSL's)
 const COPLANAR_GLSL := """
-vec4 coplanar_position(mat4 proj, mat4 modelview, vec3 v) {
-	vec4 p = proj * (modelview * vec4(v, 1.0));
+vec4 coplanar_position(mat4 proj, mat4 modelview, vec3 v, bool dropped) {
+	vec4 p = gs_corner(proj, modelview * vec4(v, 1.0), dropped);
 	p.z *= 1.0 + %.10f;
 	return p;
 }
 """ % COPLANAR_BIAS
+
+## The vertices of a model's or a stage's draw as the VU1 programs, the EE and the GS take them:
+## * No VU1 program clips a triangle.  Each tests its vertices (`clipw` on x, y and z after the division, `fcand 0x3ffff` over the last
+##   three: the ADC bit) against MODEL_SPAN pixels about the frame's centre and the z field's ends, w = NEAR .. FAR, and a triangle
+##   with one vertex beyond is not drawn there at all [C VU1 disassembly: all sixteen programs of set A; the words B03 FUN_001050e8's
+##   case 6 writes at 0x70000180 / 190: -2048 and 1 / 2047, -zmax / 2 and 1 / (zmax / 2 - 1)].
+## * The EE draws those triangles of a stage's rigid packets once more, cut at CLIP_SPAN pixels and w = CLIP_NEAR: op 2 under draw mode
+##   bit 0 (FUN_00109640) notes a packet whose sphere crosses the limits, FUN_00108720 cuts its triangles (FUN_0010b808, FUN_00108390)
+##   and sends each as a fan to the same program, with no plane at FAR.  Not for the programs that cull the back faces (bit 31 of the
+##   program's word), the skinned packets (op 5's chains) and the fighters' and weapons' models (modes 0 and 4): `dropped` below
+##   [C code; C picture: 0372 at 900 (states_stages) shows the floor's triangle with a corner 0.39 m before the eye, 4452 pixels down].
+## * The GS interpolates the vertex colour, the alpha too, over the triangle on the screen without perspective, the texture's
+##   coordinates alone with it: a colour x `gs_w` over gs_w, both interpolated with perspective, is that one (as GsFog's F).
+## `gs_corner` gives POSITION, no number for a vertex whose triangles are not drawn: the GPU drops them.  `gs_w` of a vertex the EE cuts
+## off is the w at which its x or y comes to the limit, so that the colours run nearly as over the cut triangle, whose own corners the
+## vertex shader does not know: over 400 random floors and walls cut as the EE cuts them, off by 2 % of the vertices' difference in the
+## median and 10 % at the ninth decile (with perspective 13 % and 32 %).
+## Regression: 0449 at 900 (states_stages), the camera close to a wall of a few large triangles: up to 3 levels too bright.
+const MODEL_SPAN := 2047.0
+const FAR := 10000.0
+const CLIP_SPAN := 2040.0                 # FUN_001079d8's second projection
+const CLIP_NEAR := NEAR * 1.01
+const DROPPED := 0.25                     # UV2.y of a stage's vertex above it / 2: `dropped` (1: its back faces culled too)
+const CORNER_TOKEN := "//CORNER_GLSL"
+const CORNER_GLSL := """
+float gs_span(mat4 proj, vec4 view) {      // the farther of |x| and |y| from the frame's centre, x w, 1 = MODEL_SPAN pixels
+	vec2 at = abs(view.xy) * abs(proj[1][1]) * vec2(%.9f, %.9f);
+	return max(at.x, at.y);
+}
+float gs_w(mat4 proj, vec4 view, bool dropped) {
+	float w = proj[2][3] * view.z + proj[3][3];
+	float span = gs_span(proj, view);
+	return dropped || proj[3][3] != 0.0 || w >= max(span, %.3f) ? w : max(span * %.9f, %.4f);
+}
+vec4 gs_corner(mat4 proj, vec4 view, bool dropped) {
+	bool lost = proj[3][3] == 0.0 && (-view.z > %.1f || dropped && -view.z < max(gs_span(proj, view), %.3f));
+	return lost ? vec4(uintBitsToFloat(0x7fc00000u)) : proj * view;
+}
+""" % [CONTEXT_ASPECT.x / CONTEXT_ASPECT.y * 0.5 * FRAME_ROWS / MODEL_SPAN, 0.5 * FRAME_ROWS / MODEL_SPAN, NEAR, MODEL_SPAN / CLIP_SPAN,
+		CLIP_NEAR, FAR, NEAR]
 
 
 ## The 24-bit Z the GS gets for z (vftoi4, saturated, bits 4 .. 27).
@@ -134,12 +174,55 @@ static func turned_box(half: Vector2, turn: float) -> Vector2:
 	return Vector2(absf(half.x) * c + absf(half.y) * s, absf(half.x) * s + absf(half.y) * c)
 
 
+## The GLSL of a model's or a stage's draw in the integers of the VU1 programs and the GS (docs/05 3.5 "The shifts"), each value back at
+## 1 = 255 (colours) or 0x80 (vertex colours, alphas).  In the vertex: `gs_packet` a packet's colour out of the mesh's 8 bits `c` x
+## the material's scale `s` (tools/sc3_gltf.py `scale_bright_colours`): the whole unit of the packet within the step the import
+## stored, which cuts an unscaled colour and gets a scaled one rounded (0.5 came back as 63.75 of 128), or else the colour as it is
+## (the packets are floats: 102.4 stays); `gs_vertex` the lit colour as `ftoi0` cuts it.  In the fragment: `gs_modulate` Ct Cf >> 7, at most
+## 255; `gs_byte` a colour cut to its byte (the fog's); `gs_share` As = At Af >> 7, at most 255; `gs_layer` the colour c of an
+## additive layer (`up`: of a subtracting one) so that Godot's c x a leaves what the blend's shift does, Cs As >> 7 (takes
+## -(-Cs As >> 7)).  A mix's shift comes out at the frame's end (GammaFrame).  Cf keeps its fraction between the vertices, as in the
+## pictures these were checked on (cut there too, the frame was half a level under them); 0.004: less than Cf's step of 1 / 128.
+const BLEND_TOKEN := "//BLEND_GLSL"
+const BLEND_GLSL := """
+float gs_packet(float c, float s) {
+	float x = c * s * 128.0;
+	float below = s > 1.0 ? s * 0.251 : 0.0;
+	float n = ceil(x - below - 0.01);
+	return (n < x + s * 0.502 - below + 0.004 ? n : x) / 128.0;
+}
+vec3 gs_vertex(vec3 c) {
+	return floor(c * 128.0 + 0.01) / 128.0;
+}
+vec3 gs_byte(vec3 c) {
+	return min(floor(c * 255.0 + 0.01), vec3(255.0)) / 255.0;
+}
+vec3 gs_modulate(vec3 t, vec3 f) {
+	return min(floor(floor(t * 255.0 + 0.01) * f + 0.004), vec3(255.0)) / 255.0;
+}
+float gs_share(float at, float af) {
+	return min(floor(floor(at * 128.0 + 0.26) * af + 0.004), 255.0) / 128.0;   // a glb's alpha is 8-bit: a quarter off at most
+}
+vec3 gs_layer(vec3 c, float a, bool up) {
+	vec3 p = floor(c * 255.0 + 0.5) * a;
+	return (up ? ceil(p) : floor(p)) / (255.0 * max(a, 1e-5));
+}
+"""
+
+
+## What the shaders of BLEND_GLSL draw of a texel (0 .. 255) under the lit colour `lit` at the vertices (tests): 1 = 255.
+static func modulated(texel: int, lit: float) -> float:
+	return minf(floorf(texel * floorf(lit * 128.0 + 0.01) / 128.0), 255.0) / 255.0
+
+
 ## The GLSL of `field`, `depth`, `scaled_w`, `biased_w` and of a clip position at a given view depth (every name
 ## prefixed gs_: the shaders' uniforms, such as `bias`, stay apart), and of a fragment's colour and alpha for a texel t and a vertex
 ## colour f (1 = the GS's 0x80) in the GS's integers: `gs_cs` / `gs_as` the modulate Ct Cf >> 7, At Af >> 7 (at most 255); `gs_added` for
 ## blend_add what ALPHA 0x48 adds, Cs As >> 7; `gs_taken` for blend_sub what 0x42 takes, -(-Cs As >> 7); `gs_mixed` for blend_mix the
 ## plain product (0x44's (Cs - Cd) As >> 7 hangs on Cd).  A mesh's COLOR has 8 bits: it holds the GS's byte itself
-## (`stored`), which `gs_colour` reads; a MultiMesh's colours and CUSTOM0 are floats.  Regression: in floats every additive layer left
+## (`stored`), which `gs_colour` reads; a MultiMesh's colours and CUSTOM0 are floats.  A mesh whose vertices differ in colour hands it
+## over as `tint_w` = the colour x `gs_clip_w` and that w, and the fragment divides: the GS runs a colour over the triangle on the
+## screen without perspective (CORNER_GLSL).  Regression: in floats every additive layer left
 ## up to a level more than the game's, 7 .. 10 levels under the many glows of Inferno's flames (state strong_001403_d6,
 ## tools/test_flame_capture.py).
 static func funcs() -> String:
@@ -175,6 +258,9 @@ bool gs_lost(mat4 gs_proj, vec3 gs_p, vec2 gs_half) {
 }
 vec4 gs_colour(vec4 gs_stored) {
 	return gs_stored * (255.0 / 128.0);
+}
+float gs_clip_w(mat4 gs_proj, vec4 gs_view) {
+	return gs_proj[2][3] * gs_view.z + gs_proj[3][3];
 }
 vec3 gs_cs(vec3 gs_ct, vec3 gs_cf) {
 	return min(floor(floor(gs_ct * 255.0 + 0.01) * floor(gs_cf * 128.0 * gs_brightness + 0.01) / 128.0), vec3(255.0));

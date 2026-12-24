@@ -100,7 +100,7 @@ func _shade() -> void:
 			"the direction row: the fog's colour and span (%s, %s)" % [c, s])
 	check(is_equal_approx(sh.image.get_pixel(0, 2).r, 0.5), "the sky's ambient x the brightness")
 	var code := sh.shader_for(StandardMaterial3D.new()).code
-	check(code.contains(GsFog.GLSL) and code.contains("fog_mix(min(t.rgb * lit, vec3(1.0)), fog_colour, fog_fw)"),
+	check(code.contains(GsFog.GLSL) and code.contains("gs_byte(fog_mix(gs_modulate(t.rgb, lit), fog_colour, fog_fw))"),
 			"mixed after the texture function's clamp")
 
 

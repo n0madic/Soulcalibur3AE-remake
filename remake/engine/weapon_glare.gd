@@ -104,9 +104,13 @@ uniform bool held = true;                  // the flash's w - bias held in depth
 uniform float depth_floor = 0.08;
 uniform float depth_ceiling = 10000.0;
 varying float lost;
+varying vec4 tint_w;                      // the vertex colour x its w, and that w (GsDepth.funcs)
+varying float over_w;
 GS_DEPTH_FUNCS
 void vertex() {
 	vec4 view = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	over_w = gs_clip_w(PROJECTION_MATRIX, view);
+	tint_w = gs_colour(COLOR) * over_w;
 	// w less the bias: the flash's held (its Z within 24 bits), the strips' unclamped through the GS's Z (GsDepth)
 	float d = held ? clamp(-view.z - bias, depth_floor, depth_ceiling) : gs_biased_w(-view.z, bias);
 	POSITION = gs_at_depth(PROJECTION_MATRIX, view, d);
@@ -117,7 +121,7 @@ void fragment() {
 		discard;                                  // a triangle with a vertex off the GS's coordinates
 	}
 	vec4 t = texture(tex, UV);
-	ALBEDO = gs_added(t, gs_colour(COLOR)).rgb;
+	ALBEDO = gs_added(t, tint_w / over_w).rgb;
 }
 """
 
