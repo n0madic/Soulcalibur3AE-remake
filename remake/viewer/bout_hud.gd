@@ -116,7 +116,7 @@ const NUMBER_MEASURE := "$m$b1#z#M%d"        # 0x4d8428
 const NUMBER_CODE := "$m$b1#c"               # 0x4d8438, with the colour code 8
 const NUMBER_DRAW := "#X#Y#z#A#M%d"          # 0x4d8388
 const NUMBER_PALETTE := 8
-const NUMBER_SCALE := 0.8                    # 0x3f4ccccc (0.6428 under a 16:9 OSD screen type)
+const NUMBER_SCALE := 0.799999952                    # 0x3f4ccccc (0.6428 under a 16:9 OSD screen type)
 const NUMBER_SPACING := -1.0
 
 # Karman (FUN_002de5e8 / FUN_002de890 / FUN_002dec28)

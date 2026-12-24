@@ -139,7 +139,7 @@ const PETAL_Z_HIGH_Y := 5.0
 const PETAL_Z_LOW_H := 1.0
 const SHEET_GRAVITY := 4.8999996
 const SHEET_FACING := 0.099999994
-const VORTEX_K := 0.006                 # 0x3bc49ba5
+const VORTEX_K := 0.00599999959       # 0x3bc49ba5
 const VORTEX_PULL := 0.39999998         # +0x68 = a x 0.4
 const VORTEX_RETARGET := 5.0
 const VORTEX_REACH := 8.0
@@ -1339,7 +1339,7 @@ func petal_step(pe: Dictionary, cam: Transform3D, dt: float, wind: StageWind, dr
 			k *= 0.25
 		q.v = q.v.lerp(target, k)
 		var g: float = 0.05233333 if q.v.y > 0.0 else 0.12749998
-		q.fall = clampf(q.fall - g * (0.765 - absf(nrm.y)), -0.03166667, 0.0)
+		q.fall = clampf(q.fall - g * (0.765 - absf(nrm.y)), -0.0316666625, 0.0)
 		var step: Vector3 = Vector3(q.v.x, q.v.y + q.fall, q.v.z)
 		q.p += step
 		var fl: float = PETAL_FLOOR if absf(q.p.x) < PETAL_BOX.x and absf(q.p.z) < PETAL_BOX.y else PETAL_OUT
@@ -1707,7 +1707,7 @@ func ff_in_box(p: Vector3) -> bool:
 	var mid := (a + b) * 0.5
 	var d := Vector3(b.x - a.x, 1.0, b.z - a.z).length()
 	var q := Basis(Vector3.UP, atan2(b.z - a.z, b.x - a.x)) * (p - mid)
-	return absf(q.x / (d * 0.5 + 1.5)) < 1.0 and absf(q.y * 0.2857143) < 1.0 and absf(q.z * 0.6666667) < 1.0
+	return absf(q.x / (d * 0.5 + 1.5)) < 1.0 and absf(q.y * 0.285714269) < 1.0 and absf(q.z * 0.666666627) < 1.0
 
 
 ## FUN_00289670 (spawn-point classes), FUN_00289a40 (group A), FUN_0028a110 (group B), FUN_002897d8 (eye, colour), one frame.
@@ -2250,7 +2250,7 @@ static func meteor_update(m: Dictionary, pos: Variant, frames := 1.0) -> void:
 		if float(m.flash) <= 0.0:
 			m.level = 0.0
 			m.target = 1.0
-			m.heading = 0.99900001
+			m.heading = 0.998999953
 			m.prev = m.pos
 			m.state = 0
 			m.flash = 0.0

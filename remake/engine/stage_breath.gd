@@ -24,10 +24,10 @@ const MOUTH_SLOTS := [75, 67, 81]
 const LIP_SLOT := 78
 ## DAT_003dcd00: {fighter state +0x2320, sub-state +0x232e (-1 any), [{point, direction, slot}]} (0x3dcc10 / 0x3dcc70).
 const SPECIAL := [
-	{state = 0xe, sub = -1, points = [[Vector3(0, 0.11, 0.1), Vector3(-0.1961, -0.4385, 0.8771), 82],
-			[Vector3(0, 0.11, 0.1), Vector3(0.1961, -0.4385, 0.8771), 82]]},
-	{state = 8, sub = 1, points = [[Vector3(0.1, 0, -0.1), Vector3(0.5735, 0.8192, 0), 108],
-			[Vector3(0.1, 0, -0.1), Vector3(0.5735, -0.8192, 0), 108], [Vector3(0.02, 0, 0), Vector3(1, 0, 0), 116]]},
+	{state = 0xe, sub = -1, points = [[Vector3(0, 0.11, 0.1), Vector3(-0.196115986, -0.438528985, 0.87705797), 82],
+			[Vector3(0, 0.11, 0.1), Vector3(0.196115986, -0.438528985, 0.87705797), 82]]},
+	{state = 8, sub = 1, points = [[Vector3(0.1, 0, -0.1), Vector3(0.57346195, 0.819231987, 0), 108],
+			[Vector3(0.1, 0, -0.1), Vector3(0.57346195, -0.819231987, 0), 108], [Vector3(0.02, 0, 0), Vector3(1, 0, 0), 116]]},
 ]
 ## FUN_0015c928: no breath while the fighter is out (+0x2334 = 0) or in these states (5 only with sub-state 1).
 const NO_BREATH := [0xf, 0x14, 0x11, 0x26, 0x27]

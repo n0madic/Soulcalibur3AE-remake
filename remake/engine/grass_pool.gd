@@ -8,7 +8,7 @@ extends RefCounted
 ## 0x53df30 (an 8 x 4 grid's bottom row; a particle takes cell 2 or 3 at random), white at alpha 196 in bytes (`GsDepth.of_bytes`: the
 ## packets' 128 and 98), mix blend (0x44).
 ## Spawn: the oldest particle when none is free; position = the point, velocity = normalize((r - 0.5) x 3 + (0, 0.2, 0)) x
-## 0.01 r, counter 0, its phase 0 at the rate 0.0278.  Frame (not while paused): counter += 1 (the particle ends at 120),
+## 0.01 r, counter 0, its phase 0 at the rate 1 / 36.  Frame (not while paused): counter += 1 (the particle ends at 120),
 ## position += velocity, velocity += (0, -0.00015, 0); the stage wind at the blade x 1.8 moves it, its spin +0x3c grows by
 ## cos(2 |w|) turns, the phase by 2 |w| a frame and the blade's height is 0.1 cos(phase).
 ## The draws (GameRng): the init takes each particle's flip from MT19937 (int & 3), then its cell from libc rand (& 1); a spawn
@@ -25,7 +25,7 @@ const SPEED := 0.01                            # config +0x50
 const SCALE := 0.5                             # config +0x54: the records' half width / height (+0x30 / +0x34)
 const HALF := 0.1                              # config +0x58: their scale (+0x40 / +0x44)
 const WIND := 1.8                              # config +0xa8
-const RATE := 0.0278                           # config +0xac: the first phase rate
+const RATE := 0.0277777761                     # config +0xac: the first phase rate
 const GRID := Vector2i(8, 4)
 const ROW := 3                                 # table 0x53df30 starts at v 0.75
 

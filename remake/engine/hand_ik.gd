@@ -31,33 +31,53 @@ static func target(tg: Dictionary, k: int, frames: float) -> Vector3:
 	return Vector3(v[3 * i], v[3 * i + 1], v[3 * i + 2]).lerp(Vector3(v[3 * j], v[3 * j + 1], v[3 * j + 2]), f)
 
 
+## A chain's length +4 / +8: FUN_001030b0 of a bone's bind translation (FUN_001c4a48 at every model load).
+static func length(bind: Vector3) -> float:
+	return StageAnim.f32(sqrt(StageAnim.fpu_dot(bind, bind)))
+
+
+## The mid joint in the chain's plane (x along the root -> end line, y off it) at the distance `dist` = sqrt(d2), step by step as
+## the FPU takes it: x = ((d2 + l_mid^2) - l_end^2) / (dist + dist), y = sqrt(|l_mid^2 - x^2|).
+static func bend_at(d2: float, dist: float, l_end: float, l_mid: float) -> Vector2:
+	var m2 := StageAnim.chop(l_mid * l_mid)
+	var e2 := StageAnim.chop(l_end * l_end)
+	var x := StageAnim.f32(StageAnim.fpu_add(StageAnim.fpu_add(d2, m2), -e2) / StageAnim.fpu_add(dist, dist))
+	return Vector2(x, sqrt(absf(StageAnim.fpu_add(m2, -StageAnim.chop(x * x)))))
+
+
 ## FUN_001c5900 for one chain: -> [root, mid, end] world transforms. `l_end` = length of the end bone's translation (+4: the
-## forearm), `l_mid` = the mid bone's (+8: the upper arm); `flip` (byte 3; the legs) keeps the end's rotation relative to the mid.
+## forearm), `l_mid` = the mid bone's (+8: the upper arm), as `length` gives them; `flip` (byte 3; the legs) keeps the end's rotation
+## relative to the mid.  The bend (d2, dist, x, y) runs in the EE's arithmetic: near a straight limb y is the root of a difference
+## that the rounding fills, so a leg out of reach still bends by 0.17 / 0.24 mm there (docs/formats/animation.md 4); the turns,
+## whose errors do not grow, stay in the engine's floats.
 static func solve(root: Transform3D, mid: Transform3D, end: Transform3D, target: Vector3, weight: float, l_end: float,
 		l_mid: float, flip := false) -> Array:
 	var keep := mid.affine_inverse() * end                 # FUN_00100fa8 / FUN_00101110: the end under the mid
-	var t := end.origin.lerp(target, weight)               # FUN_00103050
+	var t := target                                        # FUN_00103050: end - end w + target w, the target itself at 1
+	if weight != 1.0:
+		t = StageAnim._sum3(StageAnim._sum3(end.origin, -StageAnim._chop_scale3(end.origin, weight)), StageAnim._chop_scale3(target, weight))
 	var s := root.origin
 	var pole := mid.basis.z * (-1.0 if flip else 1.0)
-	var d := t - s
-	var d2 := d.length_squared()
+	var d := StageAnim._sum3(t, -s)
+	var d2 := StageAnim.fpu_dot(d, d)                      # FUN_001030d8
 	if d2 < EPS:
 		return [root, mid, end]
 	var n := pole.cross(d)
 	if n.length_squared() < EPS:
 		return [root, mid, end]
-	var dist := sqrt(d2)
+	var dist := StageAnim.f32(sqrt(d2))                    # sqrt.s
 	var dn := d / dist
 	var nn := n.normalized()
 	var p := dn.cross(nn)
 	var frame := Transform3D(Basis(dn, nn, p), s)
-	var reach := l_end + l_mid
+	var reach := StageAnim.fpu_add(l_end, l_mid)
 	if reach < dist:
 		t = frame * Vector3(reach, 0, 0)
-		d2 = reach * reach
+		d2 = StageAnim.chop(reach * reach)
 		dist = reach
-	var x := (d2 + l_mid * l_mid - l_end * l_end) / (dist + dist)
-	var y := sqrt(absf(l_mid * l_mid - x * x))
+	var bend := bend_at(d2, dist, l_end, l_mid)
+	var x := bend.x
+	var y := bend.y
 	var elbow := frame * Vector3(x, y, 0)
 	var u := (elbow - s).normalized()
 	var pp := p * (-1.0 if flip else 1.0)

@@ -669,8 +669,8 @@ from 4.8 % / 7.3 % to 1.6 % / 1.8 % (P1 / P2); the rest is the shape phase of th
 0x282f88) is ported (`StagePush.point_on_ground`, 2026-10-31 **[C code]**): the fighter's point `id` (a matrix slot, the body probes
 0x20 .. 0x2c, the extents 0x2d .. 0x31, 0x10c the middle of slots 21 / 17, 0x103 / 0x104 the weapon tips of FUN_00281c98: the table
 at 0x424d70 by hand (0 / 1) and fighter id `+0x2324`, in the frame of slot 23 + hand, 23 + 8 hand for fighter 0xb) is over ground when the
-surface class under its x / z (any polygon, FUN_001c28d8 mode 2) is not 12; with no table it always is. It decides the shoulder
-probes 0x21 / 0x23 of a standing fighter (flag 0x2373 off) at a ring-out wall: the wall stops the fighter at once while the
+surface class under its x / z (any polygon, FUN_001c28d8 mode 2) is not 12; with no table it always is. It decides the toe
+probes 0x21 / 0x23 (slots 17 / 21) of a standing fighter (flag 0x2373 off) at a ring-out wall: the wall stops the fighter at once while the
 opposite point (0x23 / 0x21) is over ring-out ground, else by the rule of the other probes; and it is the scripts' query 0x7d2
 (`formats/motion-commands.md` 4; the earlier name SOUND_PLAYING was wrong). The world check no longer logs it (1 stage push entry
 and 4 queries 0x7d2 in `motion_world4.json`, 2 in `motion_pads1.json`); no capture result moved with it: the hit events, the free
@@ -769,7 +769,8 @@ DAT_004c3400 as the hand chains 0 / 1; **the hand chains 4 / 5** {hand 9 / 13, e
   parent's y axis), and after the legs below they go back on their parents, then the pose blend (`engine/pose_blend.gd`, `formats/animation.md` 2.2
   "The weapons in the leg pass", 2.3) [C code; C capture 2026-12-07]; each foot's target height is its height over slot 0 plus a
   smoothed floor (its own, or toward the root's floor less 0.34 / 0.98 of the leg when the foot and the knee stand over a 0.4 m
-  drop); the upper body (slots 2 .. 13) leans about the root toward a head point over a drop (at most 22.5 / 17.5 degrees); the leg
+  drop); the upper body (slots 2 .. 13) leans about the root toward a head point over a drop (at most 45 degrees, 35 against the body's tilt: the
+  quaternion's sines 0x3ec3ef15 / 0x3e99f61c, of the half turns 22.5 / 17.5); the leg
   chains are solved (FUN_001c5900, `HandIK.solve`), the hand chains 4 / 5 before them; the ankles keep their pitch over the floor or turn onto it under the sole
   point (`(0.129, -0.132) x` the hip scale), clamped to -0.21 .. -0.0435 turns, smoothed by 1/4; the toes are placed again under
   the ankles (a quarter turn, offset `(0.096, -0.132)`) and pitch up within -0.44 .. -0.25 turns when their tip (0.13) is under

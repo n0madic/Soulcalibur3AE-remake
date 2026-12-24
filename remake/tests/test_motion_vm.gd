@@ -46,6 +46,7 @@ func _init() -> void:
 	_hit_log_unit()
 	_legs_unit()
 	_legs_weapons_unit()
+	_lean_limit_unit()
 	_hands_unit()
 	_damping_unit()
 	_rounding_unit()
@@ -94,6 +95,9 @@ func check(cond: bool, what: String) -> void:
 
 
 ## A fighter at P1 with an empty KH11 table and the globals region, for the unit tests.
+const LIMBS := [0.25, 0.3, 0.25, 0.3, 0.46, 0.48, 0.46, 0.48]    # the synthetic fighter's IK chain lengths (LegIK.set_lengths)
+
+
 func _vm() -> MotionVM:
 	var m := EeMem.new()
 	m.alloc(MotionVM.P1, MotionVM.FIGHTER_SIZE)
@@ -103,6 +107,8 @@ func _vm() -> MotionVM:
 	var vm := MotionVM.new(m)
 	vm.init_channels(MotionVM.P1)
 	vm.reg_base = MotionVM.g(MotionVM.G_REGS)
+	for f in [MotionVM.P1, MotionVM.P2]:
+		LegIK.set_lengths(m, f, PackedFloat32Array(LIMBS))
 	return vm
 
 
@@ -2242,6 +2248,9 @@ func _legs_weapons_unit() -> void:
 			legs.set_slot(f, b + 1, Transform3D(down, Vector3(0.12, 0.55, z)))
 			legs.set_slot(f, b + 2, Transform3D(down, Vector3(0.0, 0.12, z)))
 			legs.set_slot(f, b + 3, Transform3D(down, Vector3(0.1, 0.02, z)))
+		var shin := HandIK.length(Vector3(-0.12, -0.43, 0.0))
+		var thigh := HandIK.length(Vector3(0.12, -0.45, 0.0))
+		LegIK.set_lengths(vm.m, f, PackedFloat32Array(LIMBS.slice(0, 4) + [shin, thigh, shin, thigh]))
 		var hand := Transform3D(Basis(Vector3.BACK, 0.25 * TAU), Vector3(0.3, 1.2, 0.1))  # te_r: its y axis along -x
 		legs.set_slot(f, WeaponTable.RIGHT, hand)
 		var l23 := Transform3D(Basis(Vector3.UP, 0.1 * TAU), Vector3(0.1, 0.2, 0.3))
@@ -2286,6 +2295,29 @@ func _legs_weapons_unit() -> void:
 			var t: Transform3D = w
 			check(Vector3(t.basis.x.length(), t.basis.y.length(), t.basis.z.length()).distance_to(sc) < 1e-5,
 					"%s: the rows keep their scale" % tag)
+
+
+## The lean over a drop stops at a turn of 45 degrees, at 35 against the body's tilt: B03 0x1c7680 writes the sine of half the turn as
+## 0x3ec3ef15 or 0x3e99f61c.  Regression: the port held 0.30073762 for the second (0.3007058), so the torso of a fighter leaning over the
+## ring's edge stood 60 urad off for as long as it hung there, up to 35 um at the head (ai_standard2 set 1, motion_pads4 set 4).
+func _lean_limit_unit() -> void:
+	for c in [[0.0, -35.0], [6.0, 45.0]]:                # the base height of the head point's entry, the turn about z (degrees)
+		var vm := _vm()
+		var f := MotionVM.P1
+		var legs := LegIK.new(vm, StagePush.new(vm))
+		for s in WorldStep.SLOTS:
+			legs.set_slot(f, s, Transform3D(Basis.IDENTITY, Vector3(0, 1.0, 0)))
+		legs.set_slot(f, 5, Transform3D(Basis.IDENTITY, Vector3(1.0, 1.0, -0.19999999)))     # its point 1 m before the root
+		var cb := f + LegIK.CB
+		vm.m.w32(cb + 0x18 * 3 + 8, 1)
+		vm.m.wf(cb + 0x18 * 4 + 4, -1.0)
+		vm.m.wf(cb + 0x18 * 7 + 4, -1.0)
+		vm.m.wf(cb + 0x18 * 4 + 16, c[0])
+		vm.m.wf(cb + 0x18 * 4 + 20, -3.0)
+		legs._lean(f)
+		var x := legs.get_slot(f, 2).basis.x
+		var off := atan2(x.y, x.x) - deg_to_rad(c[1])
+		check(absf(off) < 1e-6 and absf(x.z) < 1e-6, "the lean's limit is %.0f degrees (%.1f urad off)" % [absf(c[1]), off * 1e6])
 
 
 ## The viewer's fighter (FighterMotion on res://assets/motions_0608.glb, Mitsurugi, with motions_0000.glb for the common

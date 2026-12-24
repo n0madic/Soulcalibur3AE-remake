@@ -1441,6 +1441,14 @@ func _slam_kind_test() -> void:
 		var size: float = (t[1 + s] as FighterRig).pose_eval.size
 		check(size > 0.5 and is_equal_approx(m.f32(f + FighterPose.F_SIZE), size), "P%d's size word %f (its model's %f)" % [s + 1,
 				m.f32(f + FighterPose.F_SIZE), size])
+		var pose: FighterPose = (t[1 + s] as FighterRig).pose_eval
+		for ch in 8:                                 # the IK chains' lengths, the leg pass's 4 .. 7 the evaluator's
+			var ids: Array = (FighterPose.HAND_CHAINS + FighterPose.LOOK_LEGS)[ch & 3]
+			for i in 2:
+				var b := pose._slot_bone(ids[i])
+				var want := HandIK.length(pose.skeleton.get_bone_rest(b).origin)
+				var got := m.f32(f + LegIK.POSE + LegIK.CHAINS + LegIK.CHAIN * ch + [LegIK.L_END, LegIK.L_MID][i])
+				check(want > 0.1 and got == want, "P%d's chain %d length %d: %.7f (its model's %.7f)" % [s + 1, ch, i, got, want])
 		push.forward(f)
 		var chest := m.v3(StagePush.g(StagePush.FORWARD) + 0x10 * s)
 		var yaw := m.f32(f + 0x43d4) * TAU

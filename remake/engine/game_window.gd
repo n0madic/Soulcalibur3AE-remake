@@ -48,7 +48,7 @@ const BAR_COLOUR := Color(0.5, 1, 0.5, 0.75)   # FUN_002d54a0's colour for FUN_0
 const BAR_INSET := 4.0                     # FUN_002d8848: the inner corners
 const BAR_SWING := 0.35                    # the centre's x: (sin(t / 120 turns) x 0.35 + 0.5) of the width
 const BAR_PULL := 0.765                    # the top and bottom middles' x pulled this much to the centre's
-const BAR_DIM := 0.333                     # D: the colour x this (0x3eaa7ef9, all four), its alpha x 0.875 more
+const BAR_DIM := 0.332999974               # D: the colour x this (0x3eaa7ef9, all four), its alpha x 0.875 more
 const BAR_DIM_ALPHA := 0.875
 const BAR_SAT := Vector2(0.66, 0.33)       # the centre's saturation (of the colour), the side middles' (of D)
 const GS_ALPHA := 255.0 / 128.0            # FUN_00125128 / FUN_00124d88 scale the colours by 255, alpha too (GS 0x80 = 1)

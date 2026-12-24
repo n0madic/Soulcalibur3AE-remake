@@ -75,7 +75,7 @@ const LOGO_SIZES := [Vector2(352, 48), Vector2(116, 48), Vector2(96, 64), Vector
 		Vector2(160, 160), Vector2(96, 32)]
 const LOGO_X := 320.0
 const LOGO_Z := 1.0
-const LOGO_BOX_Z := 1.2                    # 0x3f999999
+const LOGO_BOX_Z := 1.19999993             # 0x3f999999
 const LOGO_BOX_MARGIN := 12.0
 const LOGO_BOX_RADIUS := 16.0
 
@@ -115,7 +115,7 @@ const TITLE_LAYOUT_WIDTH := 560.0
 ## the outline a strip whose alpha falls to 0.
 const BOX_ANGLES := [0.0166666657, 0.049999997, 0.0833333284, 0.166666657, 0.416666657, 0.449999988, 0.483333319, 0.5, 0.516666651,
 		0.549999952, 0.583333313, 0.75, 0.916666627, 0.949999988, 0.98333329, 0.0, 0.0166666657]
-const BOX_Z := 0.2                         # 0x3e4ccccc
+const BOX_Z := 0.199999988                # 0x3e4ccccc
 const BOX_RADIUS := 6.0
 const BOX_FACTOR := 0.5                    # the alpha factor of the rim (FUN_00126b50's 7th float)
 const BOX_ALPHA := 0.875                   # 0x3f600000: the colour's alpha, black

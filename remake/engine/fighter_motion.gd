@@ -568,6 +568,7 @@ const STAGE_TABLE_AT := 0x01c00000        # where the stage's collision table is
 var task_2nd: HitReact
 var size := 1.0                           # FighterPose.size (pose object +0x3c0)
 var hip_scale := 1.0                      # FighterPose.hip_scale (pose object +0x3c4)
+var chain_lengths := PackedFloat32Array() # FighterPose.chain_lengths (pose object +0xc34 / +0xc38 + 0x30 x chain), empty: no model
 
 
 ## The matrix-array slot s of the fighter after the world step (the legs of LegIK), world space.

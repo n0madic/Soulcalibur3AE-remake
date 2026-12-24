@@ -254,6 +254,7 @@ func attach(fighter: FighterMotion) -> void:
 	if not iv.is_empty():
 		pose_eval.set_ivy(iv.lib, iv.extras)
 	fm.size = pose_eval.size                         # pose object +0x3c0
+	fm.chain_lengths = pose_eval.chain_lengths
 	var hip := skeleton.find_bone("momo_r")
 	if hip >= 0:                                     # pose object +0x3c4 (a5_parse.weapon_scale)
 		pose_eval.hip_scale = skeleton.get_bone_rest(hip).origin.x / HIP_REF
@@ -642,7 +643,7 @@ func _setup_ik() -> void:
 		if ids.has(-1):
 			ik_bones.clear()
 			return
-		ik_bones.append([ids, [skeleton.get_bone_rest(ids[0]).origin.length(), skeleton.get_bone_rest(ids[1]).origin.length()]])
+		ik_bones.append([ids, [HandIK.length(skeleton.get_bone_rest(ids[0]).origin), HandIK.length(skeleton.get_bone_rest(ids[1]).origin)]])
 		for b in ids.slice(0, 3):
 			ik_rest[b] = skeleton.get_bone_pose_position(b)
 

@@ -1259,7 +1259,7 @@ func _ringout_probe(f: int, id: int, b: Vector3, nrm: Vector3) -> int:
 			return -1
 		0x21, 0x23:
 			if m.u8(f + 0x2373) == 0 and not point_on_ground(f, 0x23 if id == 0x21 else 0x21):
-				return 0                            # standing: the other shoulder over ring-out ground
+				return 0                            # standing: the other foot's toe over ring-out ground
 	if v0 != 0xc and dh > 0.25:
 		return -1
 	return 0

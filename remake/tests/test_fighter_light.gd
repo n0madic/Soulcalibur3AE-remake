@@ -65,7 +65,7 @@ func _constants() -> void:
 	check(near((k.colours as PackedVector3Array)[0], Vector3(0.4, 0.32, 0.24)), "diffuse = block x material")
 	check(near((k.dirs as PackedVector3Array)[3], Vector3(-1, 0, 0)), "the diffuse directions are block +0x10..+0x40")
 	var d := FighterLight.constants({program = 1, mode = 3, ambient = [0.1, 0.2, 0.3, 1], diffuse = [1, 1, 1, 1]}, _block(), 0.5)
-	check(near(d.ambient, Vector3(0.1, 0.2, 0.3) * 1.99 * 0.5), "mode 3: no block ambient, doubled, times the brightness")
+	check(near(d.ambient, Vector3(0.1, 0.2, 0.3) * 1.9921875 * 0.5), "mode 3: no block ambient, doubled, times the brightness")
 	var s := FighterLight.constants({program = 2, mode = 0, ambient = [0, 0, 0, 1], diffuse = [1, 1, 1, 1], spec = SPEC}, _block(), 1.0)
 	check(near(s.spec_colour, Vector3(0.3, 0.1915, 0.1389)), "specular colour = block +0x50 x the entry's colour")
 	check(near(s.spec_base, Vector3(0, 0, 1)), "the highlight's base direction is block +0x00")

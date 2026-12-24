@@ -33,7 +33,7 @@ const SCREEN_HALF := 224.0
 ## The render context's y factor +0xe34 (1.0266667, = +0xe30's 1.1 x the 14 / 15 of 448 lines shown at 4:3): FUN_001079d8 (A10)
 ## builds the projection and the cull planes from the camera's distance over (448 / +0xe34) / 2, so the y focal is the distance x
 ## this (634.15 for 617.68; every save state's projection, docs/05 3.1); the same pair as GsDepth.CONTEXT_ASPECT (+0x388 / +0x38c).
-const Y_FACTOR := 1.0266667
+const Y_FACTOR := 1.02666652
 const GS_PIXEL_SHIFT := Vector2(0.5, 0.5)   # set_gs_fov: the GS's pixel points against Godot's pixel centres, in game pixels
 const VIEW_0 := 0xf8                    # the root's pointer to view 0, the bout's GameCamera
 const KIND_SIDE := 6                    # +0x20 = 6: the "side" variant (+0x278 = 1 / 2)
@@ -113,12 +113,12 @@ func reset() -> void:
 	w(4, PROJECTION)
 	w(8, 1.0)
 	w(0x44, _ff(P1, 0x43d4) - 0.25)     # yaw: P1's facing - 1/4
-	w(0x40, 0.0012499999)
+	w(0x40, 0.00124999997)
 	w(0x48, 0.0)
 	w(0x1d0, r(0x40))
 	w(0x1d4, r(0x44))
 	w(0x1d8, r(0x48))
-	w(0x23c, 0.0027777778)
+	w(0x23c, 0.00277777761)
 	w(0x1e8, 0.375)
 	w(0x1e0, 0.375)
 	w(0x1e4, 0.375)

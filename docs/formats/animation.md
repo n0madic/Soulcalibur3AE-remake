@@ -599,7 +599,10 @@ weight 1 (else 0) FUN_001c5900 per chain: T = lerp(hand, target, w); the bend pl
 F = (D/|D|, |z x D|, D x n) at the shoulder, D = T - shoulder, clamped to the reach `l_end + l_mid`; elbow = F (x, y, 0) with
 `x = (|D|^2 + l_mid^2 - l_end^2) / 2|D|`, `y = sqrt(|l_mid^2 - x^2|)`; the shoulder's rows become (u, n x u, n) with u toward the elbow, the
 elbow's (v, n x v, n) at the elbow with v toward T, the hand moves to `(l_end, 0, 0) x elbow` keeping its world rotation (flip: its rotation
-under the elbow) [C code]. The targets match the forward-kinematics hands within 5 cm (0008 / 0608 clip 0: slot 23 = (0.093, 0.267, 0.426) m
+under the elbow) [C code]. A straight limb still bends: `l_mid^2 - x^2` is then a difference of two nearly equal products, and what the FPU's
+rounding toward zero leaves of it goes under the root, so a leg whose foot lies out of reach stands with its knee 0.24 mm (shin 0.462 m, thigh 0.484 m) or
+0.17 mm (0.4032 / 0.4224) off the line [C code; C capture, `ai_exact6.json`]. The port runs the reach, d, d^2, x and y in the EE's arithmetic on the
+model's lengths (`HandIK.bend_at`, `HandIK.length`, which equal the captured words `+0x1db4 ..`), the turns in the engine's floats. The targets match the forward-kinematics hands within 5 cm (0008 / 0608 clip 0: slot 23 = (0.093, 0.267, 0.426) m
 against (0.074, 0.268, 0.427) m in the `sakotsu_r` frame; fighter 0074 with the pack 0631, 34 clips: at most 4.6 cm; 0631 is Lizardman's pack, the pairing of that date was off by one after Hwang, `root-a5.md` 1). Port: the motions glb carries the targets
 per clip (`extras.sc3_ik`), the fighter glb the size and the count (`extras.sc3_ik`), and `FighterPose.hand_ik` runs `engine/hand_ik.gd` after the look
 (the clip browser, which has no motion flag, on fighters with one kind-1 bone, `FighterRig.hand_ik` [port convention]), before the springs (`--ik=off` turns it off; `remake/tests/test_hand_ik.gd`, the real check with `SC3_IK_FIGHTER` / `SC3_IK_MOTIONS`).

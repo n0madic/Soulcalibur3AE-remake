@@ -362,7 +362,7 @@ func _logo() -> void:
 	check(items.size() == 1 and items[0].at == Vector2(320.0, 478.0 + 24.0) and items[0].size == Vector2(352, 48) and items[0].z == 1.0,
 			"its rectangle is centred 24 below the line: %s" % [items])
 	var boxes := r.items.filter(func(i: Dictionary) -> bool: return i.kind == StaffRoll.ITEM_BOX)
-	check(boxes.size() == 1 and boxes[0].size == Vector2(364, 60) and boxes[0].radius == 16.0 and boxes[0].z == 1.2, "and its box (w + 12, h + 12, radius 16, depth 1.2)")
+	check(boxes.size() == 1 and boxes[0].size == Vector2(364, 60) and boxes[0].radius == 16.0 and boxes[0].z == StaffRoll.LOGO_BOX_Z, "and its box (w + 12, h + 12, radius 16, depth 1.2)")
 	check(r.items[0].kind == StaffRoll.ITEM_BOX and r.items[1].kind == StaffRoll.ITEM_LOGO, "the box is behind the logo")
 	var a := _roll_of([[0xa, 10], [0xd, 30], [0x10, 0], [6]])
 	_run(a, 1, f)

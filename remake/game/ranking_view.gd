@@ -20,10 +20,10 @@ const LONG_PAGES := [0, 3, 4]
 ## FUN_00284980: the depth argument less 0.3 orders the sprite (+0xa8; nearer below), float32.
 const DEPTH_OFFSET := 0.29999998211860657
 const FRAME := [0x3d, Vector2(0, 0), 0.14999999105930328]      # the title frame: sprite, top-left, depth
-const LOGO := [0x3c, Vector2(406, 10), 0.14000000059604645]
+const LOGO := [0x3c, Vector2(406, 10), 0.139999986]                # 0x3e0f5c28
 const ROW_X := 2200.0                      # 0x45098000: a face's top-left x when it is made
 const CHILD_X := 2080.0                    # 0x45020000
-const ROW_DEPTH := 0.090000003576278687    # 0x3db851eb
+const ROW_DEPTH := 0.0899999961          # 0x3db851eb
 const BAND_DEPTH := 0.14999999105930328    # 0x3e199999
 const SLOT_Y := [126.0, 220.0, 314.0]      # 0x4d5cd0: a row's y by its slot when it is made (the face 5 lower)
 const TARGET_Y := [220.0, 314.0, 500.0]    # 0x4d5bd8: where a moving row of that slot stops

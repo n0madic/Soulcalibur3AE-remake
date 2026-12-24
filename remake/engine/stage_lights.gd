@@ -1710,7 +1710,7 @@ func _track_dominant(dm: int, n: Dictionary, l: PackedByteArray, old_flag: int) 
 	else:
 		var pl: Variant = lights[prev - 1] if prev > 0 else null
 		var b := (1 if l[0x48] != 0 else 0) | (2 if pl != null and pl[0x48] != 0 else 0)
-		sf(ev, dm + 0x18, 0.055555556)
+		sf(ev, dm + 0x18, 0.0555555522)
 		match b:
 			1:
 				if gf(ev, dm + 8) == 0.0 and old_flag != 0:

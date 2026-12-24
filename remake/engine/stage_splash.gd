@@ -12,7 +12,7 @@ extends RefCounted
 ## splash of the event-script command (FUN_002eda88 -> FUN_002ede28).
 
 const WAVE_VERTS := 10                  # FUN_002eec20: a strip of 10 vertices (inner / outer pairs)
-const WAVE_FALL := -0.010889999         # 0xbc32674d: +0xe4, the sheets' fall a frame
+const WAVE_FALL := -0.0108888866        # 0xbc32674d: +0xe4, the sheets' fall a frame
 const WAVE_LATE := 17.0                 # 0x41880000: the third ring starts 17 frames late
 const WAVE_FADE_UP := 0.02              # the outer alpha a frame once falling
 const WAVE_FADE := 0.024999999          # every alpha a frame once below the water

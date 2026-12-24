@@ -86,7 +86,7 @@ Hwang's hair strands, Night Terror's wing flames, a5/0592's texture 0x690 among 
 w0   0x0087_0c0b | 0x0083_080b | 0x0089_080b | 0x0183_080b ...   draw-list op 0x0b (size byte 1): the lighting constants
        byte2 = flags: 1 ambient, 2 diffuse, 4 specular, 8 env, 0x10 another table (0x80 set throughout); one u16 index each,
                in this order, from w1 on (0x87: three -> the third in the following word)
-       byte3 = mode: bit 0 doubles the colours (x 1.99), bit 1 leaves out the evaluator's ambient [C code: FUN_00109100]
+       byte3 = mode: bit 0 doubles the colours (x 1.9921875), bit 1 leaves out the evaluator's ambient [C code: FUN_00109100]
 w1   u16 ambient index, u16 diffuse index (0x00010000: entries 0 and 1)
 [idx u32]                       u16 specular index (0..7) when flag 4 is set
 w3   0x06011403 (0x03000c03 without uv scale)

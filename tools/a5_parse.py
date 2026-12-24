@@ -750,7 +750,7 @@ def light_op(c, entry, tables) -> dict[str, Any]:
     """The lighting constants of a draw-list entry (model.md 2.2): op 0x0b `u8 0x0b, size, flags, mode; u16 idx[...]`
     (FUN_00109918 / FUN_00109958 -> FUN_00109100) and the micro-program of its op 1 (`w8`: arg byte 2 = index | 0x20 / 0x40
     table | 0x80 +6; `culled`: its back faces are not drawn, `culled_program`).  Flags 1 ambient, 2 diffuse, 4 specular (colours /
-    spec tables), 8 env, 0x10 another table; mode bit 0 doubles the colours (x 1.99), bit 1 leaves out the evaluator's ambient,
+    spec tables), 8 env, 0x10 another table; mode bit 0 doubles the colours (x 1.9921875), bit 1 leaves out the evaluator's ambient,
     bit 2 the fog (`fogged`)."""
     w0 = entry['w0']
     flags, mode = (w0 >> 16) & 0xff, w0 >> 24

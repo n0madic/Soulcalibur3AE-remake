@@ -321,7 +321,7 @@ func step(pads: PackedInt32Array, poses: Array) -> void:
 	for s in sides:                                     # the scene update's first call (HitReact.clear_hud_bits); here, as the
 		HitReact.clear_hud_bits(m, s.f)                 # HUD reads them after scene_update, which the port runs at the tick's end
 	tick_counters()
-	_scales()                                           # in place for the round's stage set-up (RoundFlow.stage_setup)
+	_model_words()                                           # in place for the round's stage set-up (RoundFlow.stage_setup)
 	if karma:                                           # KARMANBO (priority 0): on the last tick's statistics
 		karma.step(vm)
 	if training:                                        # the task TRAINI (priority 0) before the fighters read their pads
@@ -345,12 +345,15 @@ func step(pads: PackedInt32Array, poses: Array) -> void:
 		_step_fighters()
 
 
-## The pose objects' two scales from the sides' models (FUN_001c4a48 [B03 0x1c4a20]): the size +0x3c0 (the probe points on the
-## body, StagePush.point) and the hip scale +0x3c4 (LegIK's sole points); the stage set-up copies both (FootSteps.stage_setup).
-func _scales() -> void:
+## The pose objects' words from the sides' models (FUN_001c4a48 [B03 0x1c4a20]): the size +0x3c0 (the probe points on the body,
+## StagePush.point), the hip scale +0x3c4 (LegIK's sole points), both copied by the stage set-up (FootSteps.stage_setup), and the
+## IK chains' lengths (LegIK).
+func _model_words() -> void:
 	for s in sides:
 		m.wf(s.f + FighterPose.F_SIZE, s.size)
 		m.wf(s.f + 0x1180 + 0x3c4, s.hip_scale)
+		if not s.chain_lengths.is_empty():
+			LegIK.set_lengths(m, s.f, s.chain_lengths)
 
 
 ## The fighters' 1ST tasks: each loaded side's step and its pose's matrix arrays.
@@ -760,7 +763,7 @@ func _replay_restored() -> void:
 func world_step() -> void:
 	if world == null:
 		_world()
-	_scales()
+	_model_words()
 	var feet := false                                   # the feet task runs its fighters' part this frame
 	var world_ran := round.world_runs()
 	var solo := round.phase() in SOLO_FEET_PHASES

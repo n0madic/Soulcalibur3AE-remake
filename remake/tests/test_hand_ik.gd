@@ -10,6 +10,7 @@ var frames := 0
 
 func _init() -> void:
 	_synthetic()
+	_straight()
 
 
 func _process(_delta: float) -> bool:
@@ -52,6 +53,23 @@ func _synthetic() -> void:
 	var leg := HandIK.solve(root, mid, end, target, 1.0, 0.25, 0.3, true)
 	var keep := mid.affine_inverse() * end
 	check(((leg[1] as Transform3D).affine_inverse() * (leg[2] as Transform3D)).basis.is_equal_approx(keep.basis), "flip: the end keeps its rotation under the mid")
+
+
+## Regression: the chain's bend ran in doubles on the lengths between the posed joints.  The game takes the model's lengths and the
+## EE's rounding, which a straight limb's root magnifies: a leg out of its foot's reach still bends by 244 um (shin 0.462 m,
+## thigh 0.484 m) or 173 um (0.4032 / 0.4224), the knee's place on the captured frames (ai_exact6.json); the port had 119 and 0.
+func _straight() -> void:
+	for c: Array in [[0.46199998, 0.48400003, 244.1], [0.40319997, 0.4224, 172.6]]:
+		var shin := HandIK.length(Vector3(c[0], 0, 0))
+		var thigh := HandIK.length(Vector3(c[1], 0, 0))
+		check(absf(shin - c[0]) < 1e-7 and absf(thigh - c[1]) < 1e-7, "the lengths of the bind translations (%.8f, %.8f)" % [shin, thigh])
+		var hip := Transform3D(Basis(Vector3.BACK, -0.25 * TAU), Vector3.ZERO)
+		var knee := Transform3D(hip.basis, Vector3(0, -c[1], 0))
+		var ankle := Transform3D(hip.basis, Vector3(0, -c[0] - c[1], 0))
+		var out := HandIK.solve(hip, knee, ankle, Vector3(0, -1.5, 0), 1.0, shin, thigh, true)
+		var bend := Vector2(out[1].origin.x, out[1].origin.z).length() * 1e6
+		check(absf(bend - c[2]) < 0.2, "a leg of %.4f + %.4f m out of reach bends by %.1f um (the game %.1f)" % [c[0], c[1], bend, c[2]])
+		check(absf((out[2] as Transform3D).origin.length() - c[0] - c[1]) < 1e-6, "its ankle at the leg's whole length")
 
 
 var fighter: Node

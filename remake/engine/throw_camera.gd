@@ -48,10 +48,10 @@ const NO_THROW := 0x419d1c               # (u16; the game mode DAT_00419d1e foll
 const DIRECTOR_MODE := 0x445808
 const F_LENGTH := 0x420                   # the fighter's motion length: the orbit's end frame (under 90: none)
 const F_CAMERAS := 0x3ddc                 # the fighter's camera container (the track path's tables)
-const PITCH_SPEED := {4: 9.99999975e-05, 8: 0.00100000005, 0x10: 0.00365000009}
-const YAW_SPEED := {0x40: 0.00100000005, 0x80: 0.00200000009, 0x100: 0.00376499980}
-const DIST_RATE := {0x1000000: 0.0, 0x2000000: 0.00200000009, 0x4000000: 0.00600000005, 0x8000000: 0.00999999978}
-const PITCH_RANGE := [-0.0386500023, 0.0764999986]
+const PITCH_SPEED := {4: 9.99999975e-05, 8: 0.000999999931, 0x10: 0.00364999985}
+const YAW_SPEED := {0x40: 0.000999999931, 0x80: 0.00199999986, 0x100: 0.00376499980}
+const DIST_RATE := {0x1000000: 0.0, 0x2000000: 0.00199999986, 0x4000000: 0.00599999959, 0x8000000: 0.00999999978}
+const PITCH_RANGE := [-0.0386499986, 0.0764999986]
 const DIST_RANGE := [3.5, 10.7649994]
 const GROUND_MODE := 1                    # FUN_0022acb0's floor query mode: skips ring-out, takes water (B03 0x22a8ec)
 
@@ -1271,7 +1271,7 @@ func spin_step(o: int) -> void:
 		return
 	if not _paused():
 		m.wf(o + 4, f(m.f32(o + 4) + 1.0))
-	m.wf(cam + 0x44, f(m.f32(cam + 0x44) + 0.00166666671))
+	m.wf(cam + 0x44, f(m.f32(cam + 0x44) + 0.00166666647))
 	var t := m.f32(o + 4)
 	var pitch := f(f(f(t * 9.99999975e-05) + 0.0399999991) - f(BoutCamera.sin_t(f(t * 0.00390625)) * 0.00999999978))
 	m.wf(cam + 0x40, clampf(pitch, -0.48999998, 0.48999998))
@@ -1331,9 +1331,9 @@ func _watch_init(o: int) -> void:
 		m.wf(cam + 0x50 + 4 * i, h[i])
 		m.wf(o + 0xb0 + 4 * i, h[i])
 	m.wf(o + 0x94, 0.0)
-	m.wf(o + 0x98, 0.0327200890)
+	m.wf(o + 0x98, 0.0327199996)
 	m.wf(o + 0xa8, 0.0249999985)
-	m.wf(o + 0xa4, 0.0280000009)
+	m.wf(o + 0xa4, 0.027999999)
 	m.w32(o + 0x10, 1)
 
 
@@ -1908,7 +1908,7 @@ const REPLAY_CHASE := 0.099999994         # the target follows the side's point 
 const REPLAY_NEAR := 3.0                  # ... and rises by 0.2 x (3 - distance) when the camera is nearer
 const REPLAY_RISE := 0.199999988
 const REPLAY_LOW := 0.199999988           # the point's height counts from 0.2
-const RING_PITCH := -0.022222223         # phase 0x1c's view 5 (FUN_001aa100): pitch 0xbcb60b60, target 1.5 m up, 7 m away,
+const RING_PITCH := -0.0222222209         # phase 0x1c's view 5 (FUN_001aa100): pitch 0xbcb60b60, target 1.5 m up, 7 m away,
 const RING_TARGET_Y := 1.5                # the yaw 1/36 turn back of the fighter's direction, then 0.1 degree a frame
 const RING_DIST := 7.0
 const RING_YAW_BACK := 0.027777776
@@ -1920,7 +1920,7 @@ const RC_DIST_CAP := 0.25
 const RC_DIST_MIN := 2.0
 const RC_DIST_MAX := 3.19999981
 const RC_TURN_STEP := 0.0033333332        # the directions: the yaw speed +0x190 and the pitch speed +0x180 (+-1/300, at most
-const RC_TURN_CAP := 0.00533333328        # 0.00533)
+const RC_TURN_CAP := 0.00533333281        # 0.00533)
 const RC_PITCH_MIN := 0.0249999985        # the pitch stops at 0.025 (down) and 0.12 (up): set to and compared with as float32
 const RC_PITCH_MAX := 0.119999997         # (regression: compared as doubles the pitch rocked by 1/300 at either stop)
 

@@ -17,7 +17,7 @@ const KEEP := -1.0
 const TIMERS := [[50.0, 20.0], [10.0, 20.0], [300.0, 20.0], [90.0, 20.0], [600.0, 30.0], [30.0, 20.0], [1800.0, KEEP],
 	[60.0, KEEP], [0.0, KEEP], [50.0, 50.0], [300.0, 90.0], [50.0, 50.0], [300.0, 90.0], [50.0, 50.0], [50.0, 50.0], [0.0, KEEP],
 	[50.0, 50.0], [50.0, 50.0]]
-const SKIP := -0.1                         # 0xbdcccccc: states 9 .. 0xc's timer on a button once the lock ran out
+const SKIP := -0.099999994                # 0xbdcccccc: states 9 .. 0xc's timer on a button once the lock ran out
 const LINE_POINT := 0x2c                   # a stat raised or lowered by hand or by the auto-allocation
 const LINE_GRADE := 0x2f                   # DispSkil: a grade rose, a grade fell (once each a frame)
 const LINE_CURSOR := GameWindow.SOUND_CURSOR   # the list's cursor (FUN_0027c310(0, 1))

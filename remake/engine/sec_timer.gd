@@ -10,7 +10,7 @@ extends RefCounted
 
 const TICKS := 60.0                        # +0x2c's start
 const MAX := 99                            # FUN_002d9168's clamp
-const DEPTH := 0.2                         # FUN_002d9078: the block's +8 (0x3e4ccccc)
+const DEPTH := 0.199999988                # FUN_002d9078: the block's +8 (0x3e4ccccc)
 const FORMAT := "#F#Z#z#W#P"               # 0x4d8200
 const FONT := 2
 const SCALE := 0.75

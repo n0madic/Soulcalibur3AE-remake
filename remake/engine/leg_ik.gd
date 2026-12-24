@@ -14,6 +14,8 @@ extends RefCounted
 const POSE := 0x1180
 const CHAINS := 0xc30                     # pose object: 8 chain records of 0x30 {end, mid, root, flip bytes, l_end, l_mid, -, target, -, weight}
 const CHAIN := 0x30
+const L_END := 4                          # a chain's lengths (HandIK.length of the end's and the mid's bind translations), the model's:
+const L_MID := 8                          # set_lengths
 const LEGS := [[17, 16, 15, 18], [21, 20, 19, 22]]   # chains 6 / 7: ankle, knee, hip; the toe
 const HANDS := [[9, 8, 7], [13, 12, 11]]  # chains 4 / 5: hand, elbow, shoulder (B03 0x4c2e00, as chains 0 / 1), unflipped
 const CB := 0x1f30                        # the contact block of FUN_001c8f68 (GroundPass)
@@ -38,6 +40,15 @@ func _init(machine: MotionVM, floor_src: StagePush) -> void:
 
 func _arr(f: int) -> int:
 	return f + WorldStep.ARRAYS + m.s32(f + 0xb90) * WorldStep.ARRAY_STRIDE
+
+
+## The chains' lengths of the fighter at `f` (FUN_001c4a48 at the model's load): `l` = [+4, +8] of the chains 0 .. 3, the
+## evaluator's (FighterPose.chain_lengths); the chains 4 .. 7, this pass's, are the same limbs.
+static func set_lengths(mem: EeMem, f: int, l: PackedFloat32Array) -> void:
+	for ch in 8:
+		var c := f + POSE + CHAINS + CHAIN * ch
+		mem.wf(c + L_END, l[2 * (ch & 3)])
+		mem.wf(c + L_MID, l[2 * (ch & 3) + 1])
 
 
 func get_slot(f: int, s: int) -> Transform3D:
@@ -207,7 +218,7 @@ func _solve_chain(f: int, ch: int, ids: Array, flip: bool) -> void:
 	var mid := get_slot(f, ids[1])
 	var end := get_slot(f, ids[0])
 	var target := Vector3(m.f32(c + 0x10), m.f32(c + 0x14), m.f32(c + 0x18))
-	var out: Array = HandIK.solve(top, mid, end, target, w, end.origin.distance_to(mid.origin), mid.origin.distance_to(top.origin), flip)
+	var out: Array = HandIK.solve(top, mid, end, target, w, m.f32(c + L_END), m.f32(c + L_MID), flip)
 	set_slot(f, ids[2], out[0])
 	set_slot(f, ids[1], out[1])
 	set_slot(f, ids[0], out[2])
@@ -277,7 +288,7 @@ func _targets(f: int) -> void:
 
 
 ## The lean over a drop before the head (entry 4 = the point 0.15 m before the head): slots 2 .. 13 turn about the root
-## toward the lowered head height, at most 22.5 degrees (17.5 against the body's tilt).
+## toward the lowered head height, at most 45 degrees (35 against the body's tilt; the quaternion's half turns 22.5 / 17.5).
 func _lean(f: int) -> void:
 	var cb := f + CB
 	var e4 := cb + 0x18 * 4
@@ -299,7 +310,7 @@ func _lean(f: int) -> void:
 		var up := get_slot(f, 2).basis.y.y
 		var same := (up >= 0.0 and t.y - d.y >= 0.0) or (up < 0.0 and t.y - d.y < 0.0)
 		var lim_w := 0.9238795 if same else 0.95371693
-		var lim_s := 0.38268343 if same else 0.30073762
+		var lim_s := 0.38268343 if same else 0.3007058
 		if quat.w < lim_w:
 			var axis := d.cross(t)
 			if axis.length() > 0.0:

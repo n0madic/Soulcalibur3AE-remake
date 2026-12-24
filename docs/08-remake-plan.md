@@ -278,7 +278,7 @@ during the fight phase. `motion_capture.py --pads` captures the scenarios of `to
   reading as a power-up of the fighter's own attacks is [H].
 * Command 56 ANCHOR_POSE writes the anchor matrix the game builds (`animation.md`); checked on one clean step of
   `motion_world4.json` [L]. Query 0x7d2 is POINT_ON_GROUND, not a sound query (`06` 8.0.2): `StagePush.point_on_ground` with the
-  weapon-tip table, also the shoulder probes of the stage push's ring-out case.
+  weapon-tip table, also the toe probes 0x21 / 0x23 of the stage push's ring-out case.
 * The attract director's life rules (`engine/attract_director.gd`, run by `Bout`): infinite life at the intro, P2's life 1.0 at
   fight frame 1200 (`09` 9.1). All 2 + 5 + 1 life drops of the three captures are reproduced.
 * Commit transition 2 and command 43 under a throw (`MotionVM.commit_transition`, `BattleStats.thrown`): the bearing gains the
@@ -529,14 +529,20 @@ Open after phase 5's loop, by what takes it ("finishing N": the finishing stage 
   0.48 um: at frame 1447 of `ai_standard2` set 1's last round P1's matrix slot 3 touches wall 308 in both, 1.07 um deep in the port, which puts it
   1 mm before the wall, and less than 1 um in the game, which moves it 0.07 mm. With the game's side of it taken there the round stays within
   0.06 mm of the game to its end [C capture, 2026-12-24]. The same at frame 620 of `stats_pads1` set 1: the push first
-  puts the root back by the shoulder (ids 0x14 and 0x23, both past wall 602), so the root stands where the shoulder's pose leaves it; the left side of
+  puts the root back by the left leg (ids 0x14, the knee, and 0x23, the toe, both past wall 602), so the root stands where the leg's pose leaves it; the left side of
   P2's body (id 0x2e) then touches the wall in the game (its contact word) and stands one float step (0.95 um) before it in the port, 0.85 mm there and
   1.6 mm to the round's end. The places of the frame before are not the cause: with the game's words of both fighters at frame 619 the port's side
-  still misses the wall. The pose is: the shoulder's slot 21 moved by 2 um alone gives the game's root word (z 0x410a5505) and the round stays
-  within 0.008 mm of the game to its end (1 um: 0.023 mm, 3 um: 0.015 mm; the other way it stays at 1.6 mm) [C capture, 2026-12-24]. In a corner the same errors add up: in `ai_exact6` set 4's second round 0.27 mm have gathered by frame 1390, and at
-  1410 the back end of P2's body (id 0x2d) stands past the second wall of the corner 184 / 179 in the game (WALL_POLY 179 [C capture]) and before it in the port: 0.86 mm.
+  still misses the wall. The pose is: the ankle's slot 21 moved by 2 um alone gives the game's root word (z 0x410a5505) and the round stays
+  within 0.008 mm of the game to its end (1 um: 0.023 mm, 3 um: 0.015 mm; the other way it stays at 1.6 mm) [C capture, 2026-12-24]. In a corner the same errors add up: in `ai_exact6` set 4's second round 0.12 mm have gathered by frame 1409 (0.36 before the
+  straight leg's knee of `formats/animation.md` 4 was put right), and at 1410 the back end of P2's body (id 0x2d) stands past the second wall of the corner
+  184 / 179 in the game (WALL_POLY 179 [C capture]) and before it in the port, which reaches it a few frames later: 1.04 mm at 1410, 0.04 mm or less from
+  1416 on, under 1 um at the end. With the game's places of both fighters taken at frame 1409 the port touches that wall too.
   Half a micrometre of noise on the posed arrays spreads that round by 0.3 .. 3 mm, once by 47 mm (four seeds), so the port's difference is
-  no more than the pose's rounding makes. No motion, hit, life or pad differs in any of them, and these three rounds are the only ones of the 61 in which a fighter's place ever comes 0.5 mm or more off. The body spheres that lay more than 1 cm off on single frames of sets 1 .. 3 were read one to three frames late: they are
+  no more than the pose's rounding makes. No motion, hit, life or pad differs in any of them, and these three rounds are the only ones of the 61 in which a fighter's place ever comes 0.5 mm or more off.
+  Stepped one frame at a time from the game's own places, all 61 runs stay within 6 um of the game at every captured frame but frame 620 of `stats_pads1`
+  set 1 (0.85 mm, the wall above), so nothing in the world step but the pose's rounding is left to gather. The bones of those steps showed one more error, the lean's
+  limit over a drop (`06` 8.0.6), and `ai_exact4` set 13's frames 193 .. 240, where the torso is up to 2.6 mm off: the capture lost frame 192, so the
+  check hands FUN_001e6928 a camera two frames old; the places do not move [C capture, 2026-12-24]. The body spheres that lay more than 1 cm off on single frames of sets 1 .. 3 were read one to three frames late: they are
   the port's of those frames (`_settle_spheres`) [C capture, 2026-12-24]. `ai_exact3`, taken before the tool kept every tick's pads, holds four of the six (sets 1, 2, 3, 5): its set 0 lost more ticks in a row
   than the stub's ring held (16, now 32), in its set 4 a player's press fell into ticks no read settled in (851 .. 854).
 * Fixed in the same stages: the pose blend of command 14 blended the bones twice where it moved the placement

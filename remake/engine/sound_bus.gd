@@ -65,7 +65,7 @@ const ADX_MIN := -999                     # FUN_00276518 [0x275f60]: CRI's outpu
 const ADX_SCALE := 200.0                  # ... 200 log10 of the level
 const LOG_SMALL := 1e-05                  # FUN_002762b8 [0x275d00]: below it log10 is LOG_FLOOR
 const LOG_FLOOR := -10000.0
-const MUSIC_LINE := 0.81                  # FUN_00276e48 [B03]: Legend's music lines streamed at 0x3f4f5c28, no bus, no slider
+const MUSIC_LINE := 0.809999943            # FUN_00276e48 [B03]: Legend's music lines streamed at 0x3f4f5c28, no bus, no slider
 
 var words := PackedFloat32Array()
 var vol := PackedFloat32Array()

@@ -201,7 +201,7 @@ env passes' whole colour. The port held 1 for the stage until 2026-12-22, `Stage
 FUN_00109100 build the colour constants per material (indices into the model's tables at 0x70001c14 (ambient / diffuse, 0x10) and
 0x70001c18 (specular, 0x20)): ambient `0x70000260 = min(material ambient + block +0xa0, 1) x brightness` (w = 0x70001be0), diffuse
 `0x70000220..0x70000250 = block +0x60..+0x90 x material diffuse`, specular `0x70000280 = block +0x50 x material specular` (+ its
-exponent words); flag bit 1 doubles them (x 1.99). The draw tuple `(8, p)` loads the 4 x 4 light matrix (0x700001e0..: the
+exponent words); flag bit 1 doubles them (x 1.9921875, 0x3fff0000). The draw tuple `(8, p)` loads the 4 x 4 light matrix (0x700001e0..: the
 diffuse directions in the node's frame, transform tuple (7 | 9 | 0xe) computes it, `stage-geometry.md` 3.2). The lit micro-program
 (set A entry 27 = table word 0x109600d8, program 1) does per vertex `c = min(colour_v x (A + sum_i max(0, n . L_i) C_i), clamp)`
 with L = vf24..vf26 (the matrix, one light per column), C_0..3 = vf20..vf23, A = vf19, then `ftoi0` (128 = 1). The run-time program
@@ -225,7 +225,7 @@ program 2:  c = min(v x (A + sum_i<3 C_i max(0, n . L_i)) + Cs x s, clamp),   d 
             s = max(0, d + e3) x e6 + min(max(0, d + e4) x e7, e5)           (e3..e7 = the specular entry's words +0xc..+0x1c)
 ```
 FUN_0010ae40 builds program 2's constants: the light matrix's fourth column becomes Ls (scratchpad 0x70000290) and the fourth
-colour Cs = block +0x50 x the entry's colour (x 1.99 with mode bit 0); vf13.zw = 1, vf15.zw = e3 / e4, vf16.yzw = e5 / e6 / e7.
+colour Cs = block +0x50 x the entry's colour (x 1.9921875 with mode bit 0); vf13.zw = 1, vf15.zw = e3 / e4, vf16.yzw = e5 / e6 / e7.
 **Ls is a half vector** [C code + VU1 packets, 2026-11-27; corrected: earlier "block +0x00"]: FUN_001041f8, loaded by the draw
 tuple (9, p), writes `normalize(s + normalize(eye - P))` there, s = block +0x00 (the evaluator's camera-dependent direction), eye the
 camera position (context +0x480) and P the model's point: the body's slot 1 (the hips' instance matrix, modes 1 / 3) for every

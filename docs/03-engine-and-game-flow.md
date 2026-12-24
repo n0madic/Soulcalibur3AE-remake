@@ -816,7 +816,7 @@ FreeCamera (camera type 2, `FUN_00227240` -> `FUN_00226d48`'s case 2) and the on
 0x20`, and the title fades in from the colour the dim left in 60 frames.  At `+0x2c` >= 60 `FUN_0019d310` streams the narrator's
 line; when the scene's counter `DAT_0041a714`, the dim's frames included, is past 660 the attract bout starts.  Every frame from the first on the update draws: the text reset with the grey
 0xffe0e0e0 (`FUN_00190990`), after 72 frames a `|` at (534, 130) (`FUN_00190a00`; 491.97 in 16:9), the system font's ™ sign,
-the namco logo `FUN_001f0ed0(319, 394, 1, 1, 0.0852, 0, 0x393550)` (format 0x4c7200: the fonts 5 / 4, palette 9, the colour
+the namco logo `FUN_001f0ed0(319, 394, 1, 1, 0.0851, 0, 0x393550)` (format 0x4c7200: the fonts 5 / 4, palette 9, the colour
 0x393550 = white, `FUN_00126f10`) and the copyright at the scale min(560 / its width, 1) centred at (320, 368) (`FUN_00191328`,
 `FUN_00190ce8`).  The update's state 1 also fast-forwards the stage's animation by 120 frames for one frame (stage object `+0x58`
 = 120, then 1) when the scene's `+0x50` is 1: a dead branch, the scene task's `+0x50` being zeroed at its creation

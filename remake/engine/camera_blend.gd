@@ -18,7 +18,7 @@ const SHAKE_ON := 0x310
 const SHAKE_MIN := 0.000499999966
 const LINEAR := [0x10, 0x14, 0x18, 0x100, 0x104, 0x108, 0x60, 0x110, 0x74]
 const RESET_ONES := [0x8, 0x18c, 0x19c]  # FUN_00131f88 (+8 by FUN_00133c18) and the angle-speed scales
-const RESET_VALUES := {0x1a8: 0.5, 0x178: -0.249999523, 0x17c: 0.24999, 0x68: 0.3}
+const RESET_VALUES := {0x1a8: 0.5, 0x178: -0.249999017, 0x17c: 0.249989986, 0x68: 0.299999982}
 
 
 static func f(x: float) -> float:

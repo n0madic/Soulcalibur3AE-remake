@@ -15,7 +15,7 @@ extends RefCounted
 ## +0xa0 (unless mode bit 1), 1) x brightness, C_i = block +0x60.. x material diffuse, Cs = block +0x50 x the specular entry's
 ## colour, Ls the half vector of block +0x00 and the eye at the model (`half_vector`, FUN_001041f8: the draw tuple (9, p) loads it,
 ## FUN_0010ae40 puts it and Cs in the fourth light column and colour; the body at its slot 1, a weapon's rigid part at its own
-## node), e3..e7 the specular entry's words +0xc..+0x1c, mode bit 0 doubling the colours (x 1.99).  `vcol` is the packet
+## node), e3..e7 the specular entry's words +0xc..+0x1c, mode bit 0 doubling the colours (x 1.9921875).  `vcol` is the packet
 ## colour (128 = 1, the glb's COLOR_0); the GS modulates the texture with c (128 = 1) and its alpha with the packet's (the programs
 ## send `vcol.a` x the node weight 0x70001be0 as the vertex alpha, FUN_00109100: As = At x Av; a fighter's weight
 ## is 1: the 1420 lit packets of the fighters in the 12 saved states, tools/light_packets.py [C state]),
@@ -37,7 +37,7 @@ extends RefCounted
 
 const CLAMP := 255.0 / 128.0              # vf16.x: the colour clamp of the lit programs (255.0: FUN_0010a710's, the x's only store)
 const NO_FOG := 6                         # VU1 set A's table: program k + 6 = program k without the fog word (op 1 arg bit 0x80)
-const DOUBLE := 1.99                      # 0x3fff0000: mode bit 0
+const DOUBLE := 1.9921875                 # 0x3fff0000: mode bit 0
 const UV_PROGRAM := 5                     # the unlit program of the draws after an op 8: program 0's colour, the UV offset kept
 enum { OPAQUE, MASK, BLEND, ADD, SUB, MUL, OVER }
 ## The viewer's --light=off: a light block (StageLights.block) of the port's own in place of the stage's, a white light from

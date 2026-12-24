@@ -2499,7 +2499,7 @@ func _wander_target(an: Dictionary, camera: Transform3D, force: bool) -> void:
 			var p := Vector3.ZERO
 			for i in 5:
 				var d := rng.pm_float() * 16.0 + 4.0
-				var a := rng.pm_float() * 0.11111110 - 0.055555552
+				var a := rng.pm_float() * 0.111111104 - 0.055555552
 				p = camera * Vector3(-sin_t(a) * d, 0.0, -cos_t(a) * d)  # engine view (x, z) = Godot view (-x, -z)
 				p.y = 0.0
 				an.target = p

@@ -61,7 +61,7 @@ const BRIGHT_SPAN := 0.40000004
 const FLASH_AT := 0.99499995               # FUN_00296068
 const FLASH_COOLDOWN := 300                # DAT_00398f5f x 5 calls
 const FLASH_LIFE := 60                     # FUN_00298820: +0x26 = DAT_00398f5f
-const FLASH_SIZE := 0.2                    # FUN_002988a0: +0x30 / +0x34 (0x3e4ccccc)
+const FLASH_SIZE := 0.199999988           # FUN_002988a0: +0x30 / +0x34 (0x3e4ccccc)
 const FLASH_SHRINK := 0.19999999 / FPS     # FUN_00298a80
 const FLASH_ALPHA := 0.29999998 / FPS      # FUN_00298a38: alpha = life x 0.3 / fps
 const STRIP_ALPHA := 0.54999995            # FUN_00296738

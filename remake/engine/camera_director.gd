@@ -57,7 +57,7 @@ const FOLLOW_FAR := 7.0
 const EYE_FLOOR := 0.549999952          # 0x3f0ccccc: FUN_00134028's camera +0x68 (mode +100 = 2), every director caller's literal
 const RECORD_TOP := 2.0                 # the target height's cap
 const RECORD_FLOOR := 0.5               # the target's lowest height
-const RECORD_PITCH_STEP := 0.00277777785  # 0x3b360b60: the pitch moves at most 1/360 turn a frame
+const RECORD_PITCH_STEP := 0.00277777761  # 0x3b360b60: the pitch moves at most 1/360 turn a frame
 const RECORD_PITCH_MIN := -0.0199999996  # 0xbca3d70a: the first pitch's floor
 const F_OPPONENT := 0x22cc
 const F_MOTION := 0x2320                 # (s16) +0x2320 / +0x2322

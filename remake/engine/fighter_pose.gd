@@ -588,19 +588,31 @@ func hand_ik() -> void:
 	for k in HAND_CHAINS.size():
 		var sb := _slot_bone(int(IK_SHOULDERS[HAND_CHAINS[k][2]][0]))
 		if sb >= 0:
-			_solve_chain(HAND_CHAINS[k], bone_pose_global(sb) * (_hand_targets[k] * size), false)
+			_solve_chain(k, HAND_CHAINS[k], bone_pose_global(sb) * (_hand_targets[k] * size), false)
 
 
-## FUN_001c5900 with weight 1 on the chain of matrix-array slots `ids` = [end, mid, root]: the end goes to `target` (the
-## skeleton's frame); the chain's lengths are the bone table's (+4 / +8, FUN_001c4a48).
-func _solve_chain(ids: Array, target: Vector3, flip: bool) -> void:
+## The lengths +4 / +8 of the pose object's chains 0 .. 3 (HAND_CHAINS, LOOK_LEGS) from the model's bind translations (HandIK.length):
+## [end, mid] x 4; a bone the model lacks 0.  Bout._model_words hands them to the leg pass (LegIK.set_lengths).
+var chain_lengths: PackedFloat32Array:
+	get:
+		if chain_lengths.is_empty():
+			for ids: Array in HAND_CHAINS + LOOK_LEGS:
+				for k in 2:
+					var b := _slot_bone(ids[k])
+					chain_lengths.append(HandIK.length(skeleton.get_bone_rest(b).origin) if b >= 0 else 0.0)
+		return chain_lengths
+
+
+## FUN_001c5900 with weight 1 on the pose object's chain `ch`, the matrix-array slots `ids` = [end, mid, root]: the end goes to
+## `target` (the skeleton's frame).
+func _solve_chain(ch: int, ids: Array, target: Vector3, flip: bool) -> void:
 	var end := _slot_bone(ids[0])
 	var mid := _slot_bone(ids[1])
 	var top := _slot_bone(ids[2])
 	if end < 0 or mid < 0 or top < 0:
 		return
 	var out: Array = HandIK.solve(bone_pose_global(top), bone_pose_global(mid), bone_pose_global(end), target, 1.0,
-			skeleton.get_bone_rest(end).origin.length(), skeleton.get_bone_rest(mid).origin.length(), flip)
+			chain_lengths[2 * ch], chain_lengths[2 * ch + 1], flip)
 	var parent := bone_pose_global(skeleton.get_bone_parent(top))
 	var bones := [top, mid, end]
 	for i in 3:
@@ -947,7 +959,7 @@ var look_state := {c12 = 0, c14 = 0, c18 = 0.0, c1c = 0.0, c20 = 0.0}
 ## while the look is on, FUN_001c5900 pulls each ankle back to where the layers put it, inside the evaluator: the matrix array
 ## the plant, the body push and the stage push read holds the turned hips and knees and the unturned ankles [C code; C capture:
 ## shake_slams1.json, the knees of the stage push's points].
-const LOOK_LEGS := [[17, 16, 15], [21, 20, 19]]   # ankle, knee, hip
+const LOOK_LEGS := [[17, 16, 15], [21, 20, 19]]   # chains 2 / 3: ankle, knee, hip
 var bone_of_slot := {}                    # matrix-array slot -> skeleton bone (body slots 2..22, weapon slots 23..31)
 
 
@@ -1068,7 +1080,7 @@ func look(target: Vector3, on: bool, scale: float, rate: float, step_max: float)
 	var q2 := skeleton.get_bone_pose_rotation(b2) * Quaternion(Vector3.RIGHT, r1[0] * TAU)
 	skeleton.set_bone_pose_rotation(b14, skeleton.get_bone_pose_rotation(b14) * Quaternion(Vector3.RIGHT, -r1[0] * TAU))
 	for k in LOOK_LEGS.size():                      # chains 2 / 3: the ankles back, the knees in the turned legs' planes, each
-		_solve_chain(LOOK_LEGS[k], ankles[k], true)  # foot's rotation under its shin kept (the toes follow it)
+		_solve_chain(2 + k, LOOK_LEGS[k], ankles[k], true)  # foot's rotation under its shin kept (the toes follow it)
 	if t < 0.0:
 		q2 = q2 * Quaternion(Vector3.BACK, -t * 0.25 * TAU)
 	skeleton.set_bone_pose_rotation(b2, q2)
