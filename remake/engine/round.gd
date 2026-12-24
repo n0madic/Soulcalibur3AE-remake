@@ -75,6 +75,8 @@ const G_INTRO_FLAG := 0x422090            # DAT_00422090: set at the intro's fra
 const HOLD := 0x5a                        # phase 3: 90 frames, 120 after a ring out, 180 with a winner (FUN_001abb68)
 const HOLD_RING_OUT := 0x78
 const HOLD_WINNER := 0xb4
+const CONTINUE := 8                       # phase 8, the continue, and 9, the game over (GameFlow.PHASE_CONTINUE / PHASE_GAME_OVER; no
+const GAME_OVER := 9                      # reference to GameFlow here)
 const NEXT_DRAW := 0xa0                   # phase 5 (FUN_001ad970): 160 frames without a winner, 355 with one (445 with
 const NEXT_WINNER := 0x163                # DAT_00419d1c set): the victory motions
 const NEXT_WINNER_SPECIAL := 0x1bd
@@ -128,6 +130,8 @@ const SCENE_NO_INPUT := 0x26              # ... and the one other scene whose fi
 const F_SIDE_KIND := 0x22c6               # fighter: 0 a player's side, 1 the computer's, 2 none (Bout.SIDE_NONE)
 const F_OVER_VOID := MotionVM.F_FLAGS + 0x32   # status flag 0x32 (+0x23a2): over a ring-out void triangle (docs/06 5)
 const KO_LINE := 0x3a14                   # fighter: its K.O. line (HitReact._kills)
+const F_OFFER := 0x39b4                   # fighter: 1 while it is offered a continue (phase 8; its face reads it, FaceCtl)
+const F_STATE_TIME := 0x4388              # fighter: its frames since the last start of a special motion (`special_motion`)
 const INPUT_RESULTS_OFF := [4, DRAW]      # the round results that take every pad away in phases 2 / 3: time up, the draw
 const INPUT_CLEAR_RESULTS := [4, 0xa, 0xb, DRAW]   # ... whose phase 3 empties every fighter's input (`input_clear`)
 const RULE_INTRO_INPUT := 0x4f            # battle rule 0x4f (console-only): input in phase 1's last INTRO_INPUT_FRAMES
@@ -316,7 +320,13 @@ var on_reload := Callable()               # (sides: Array of bool) -> void: phas
                                           # fighter for each marked side and puts his pack and weapon on the side's fighter;
                                           # without it (a bare Bout, a captured memory) the round goes on at once
 var on_shadows := Callable()              # () -> void: ShadowRS (sc3_shadowrs_task_create): both sides' shadow volumes built anew
+var on_match_end := Callable()            # () -> bool: phase 5's end with the match decided (`next_round`): the arcade's flow may keep
+                                          # the bout on in phase 8 or 9 (GameFlow.bout_done over a bout on screen), then true
+var circled := 0                          # phase 8: the loser its frame 0 set the director's mode 6 on, 0 none (the host's camera)
+var watched := 0                          # a challenger's window: the player its frame 0 set the director's mode 8 on, 0 none
+var left := false                         # the scene's task is gone (`leave`): no phase runs under the next scene's dim
 var on_system_sounds := Callable()        # () -> void: FUN_0027c860's stops, the voice group 0x1e and the narrator's stream
+var on_all_sounds := Callable()           # (streams: bool) -> void: FUN_0027c708's stops (`stop_all`)
 var on_side_sounds := Callable()          # (fighter) -> void: FUN_0027c7e0(side, 2, 0), the side's sounds, voices and lips stopped
 var reloading := [false, false]           # the sides whose files phase 0xa loads (its state word DAT_00422d6c is 0 while one does)
 var own_curtain: Curtain = null           # phase 0xa's curtain outside the arcade (`curtain`)
@@ -348,10 +358,10 @@ func _init(machine: MotionVM, seconds := ROUND_TIME, rounds := FIGHT_COUNT, rese
 
 ## sc3_battle_set_phase (FUN_001a8d60 [B03 0x1a8da0]): the phase and its frame counter at -1, the freeze DAT_00419838 off, and
 ## its cross-fades (FUN_0014e368(30), CrossFade): phase 1 without the curtain (FUN_001f1068() == 0), phase 2 in a bout of the
-## attract (the kind DAT_0041971c not 0), the phases 4, 5 and 0x1d (8 and 0x13 too, which the port's bouts do not enter: the
-## continue's 8 is GameFlow's, 0x13 a console path; 4 and 0x1f also turn the frame pacing DAT_00398f57 off, which the fixed step
-## has no use for).  Its other cases (9 the HUD's fighters, 10 FUN_0019e560, 0x17 FUN_001a6860) have no reader in the port's
-## phases.  [C code; the cross-fades' frames C capture xfade_attract1.json: phase 1 frame 0, phase 2 and phase 5 of the attract's bouts]
+## attract (the kind DAT_0041971c not 0), the phases 4, 5, 8 and 0x1d (0x13 too, a console path; 4 and 0x1f also turn the frame
+## pacing DAT_00398f57 off, which the fixed step has no use for).  Phase 9 ends both sides' offers (FUN_001ae370).  Its other
+## cases (10 FUN_0019e560, 0x17 FUN_001a6860) have no reader in the port's phases.  [C code; the cross-fades' frames C capture
+## xfade_attract1.json: phase 1 frame 0, phase 2 and phase 5 of the attract's bouts]
 func set_phase(p: int) -> void:
 	m.w32(MotionVM.g(G_PHASE), p)
 	m.w32(MotionVM.g(G_PHASE_TIME), -1)
@@ -365,8 +375,11 @@ func set_phase(p: int) -> void:
 			if m.has(MotionVM.g(G_SPECIAL), 1) and vm.gs8(G_SPECIAL) != 0:
 				xfade.start()
 				xfade.bands_only = true             # the copy has the intro's bands but not the lines drawn in them [C capture]
-		4, 5, 8, 0x13, RING_RESTART, 0x1f:
+		4, 5, CONTINUE, 0x13, RING_RESTART, 0x1f:
 			xfade.start()
+		GAME_OVER:
+			for f in fighters:
+				m.w32(f + F_OFFER, 0)
 
 
 ## The freeze DAT_00419838 (phase 4): the fighters' tasks only copy their matrices, the world task stops.
@@ -465,6 +478,14 @@ func stop_system() -> void:
 	key_system(REPLAY_END_SOUND)
 
 
+## FUN_0027ccc0(!streams) [B03 0x27c708]: every voice group of the bout, the stage's loops with them, and every key-on still
+## asleep, this frame's too; with `streams` (the argument 0) both sides' streamed lines and voice sequences as well.
+func stop_all(streams: bool) -> void:
+	if on_all_sounds.is_valid():
+		on_all_sounds.call(streams)
+	keyons.clear()
+
+
 ## FUN_0027cd98(k, 2, 0) [B03 0x27c7e0] for both sides: each one's voice groups, stream, voice sequence and lip sync (the host's), and
 ## every key-on still asleep, this frame's system sounds with them.
 func stop_sides() -> void:
@@ -498,12 +519,13 @@ func step() -> void:
 	load_vs = load.vs if load != null else null
 	if own_curtain != null:                             # the curtain's task runs before the battle's (the arcade's: GameFlow)
 		own_curtain.step(vm.gs32(MotionVM.G_SCENE))
-	if load != null and load.step():
-		load = null
-	while _phase_frame():
-		pass
-	_replay_task()
-	_jingle_step()
+	if not left:
+		if load != null and load.step():
+			load = null
+		while _phase_frame():
+			pass
+		_replay_task()
+		_jingle_step()
 	text.step()                                         # the texts' tasks, children of the battle task [L: after the replay's]
 	_text_sounds()
 	xfade.step()                                        # the X-Fade tasks (priority 20000): after the battle task's phase [C capture]
@@ -532,6 +554,8 @@ func _phase_frame() -> bool:
 			ko_replay()
 		5:
 			next_round()
+		CONTINUE:                                        # GAME_OVER moves nothing of the bout (its fade is GameFlow's)
+			continue_stand()
 		RING_RETURN:
 			ring_return()
 		RING_RESTART:
@@ -663,7 +687,9 @@ func release() -> void:
 	on_reload = Callable()
 	on_shadows = Callable()
 	on_side_sounds = Callable()
+	on_all_sounds = Callable()
 	on_system_sounds = Callable()
+	on_match_end = Callable()
 	on_eyelids = Callable()
 	step_fighters = Callable()
 	load = null
@@ -1583,7 +1609,8 @@ func skip_prompt_y() -> int:
 
 ## Phase 5 (FUN_001ade30): at its frame 0 the ring-out / water flags off, the result task (`_result_text`) and the length
 ## (FUN_001ad970: the victory motions' time, `victory`); from its frame 10 a button ends the wait (FUN_001b0ac0); at its end
-## (FUN_001ad448, the standard scene) the match ends at `rounds` wins, else the next round.
+## (FUN_001ad448, the standard scene) the match ends at `rounds` wins, else the next round.  A challenger's stop (the result lock)
+## lets the frame 0 run (its fades and sliders locked) and then holds the phase: no skip and no end [C code: B03 0x1ade70].
 func next_round() -> void:
 	var t := vm.gs32(G_PHASE_TIME)
 	if t == 0:
@@ -1593,7 +1620,10 @@ func next_round() -> void:
 		_sliders(SLIDER_RESULT)
 		_result_text()
 		victory()
-	elif t >= SKIP_AFTER and t < vm.gs32(G_HOLD) and skip_pressed:   # FUN_001b0ac0: a button ends the wait
+	if vm.gs32(G_RESULT_LOCK) != 0:
+		skip_pressed = false
+		return
+	if t >= SKIP_AFTER and t < vm.gs32(G_HOLD) and skip_pressed:   # FUN_001b0ac0: a button ends the wait
 		m.w32(MotionVM.g(G_PHASE_TIME), vm.gs32(G_HOLD))
 		t = vm.gs32(G_HOLD)
 	skip_pressed = false
@@ -1609,8 +1639,50 @@ func next_round() -> void:
 		xfade.start()
 		return
 	if match_over:
+		if on_match_end.is_valid() and on_match_end.call():
+			match_over = false                              # the flow runs its phase 8 / 9 over the bout
 		return
 	set_phase(NEXT_ROUND)
+
+
+## Phase 8's frame 0 on the bout (FUN_001ae378 [B03]; the count, the texts and the music are GameFlow's): a loser over a ring-out
+## void has both fighters placed again, the camera circles the loser (the director's mode 6: `circled`), the HUD goes off, the
+## loser holds the continue's offer and both are drawn, the one the victory scene hid too; they stay in motion under it.
+## [C code; C capture camera_scenes1.json]
+func continue_stand() -> void:
+	if vm.gs32(G_PHASE_TIME) != 0:
+		return
+	circled = fighters[1 - winner if winner >= 0 else maxi(vm.gs8(G_HUMAN_SIDE), 0)]   # DAT_0041a0f8
+	if m.u8(circled + F_OVER_VOID) != 0:
+		_place(vm.gs32(G_ROUND))
+	m.w16(MotionVM.g(G_HUD), 0)
+	for f in fighters:
+		m.w32(f + F_OFFER, int(f == circled))
+		m.w32(f + F_STATE_TIME, 0)
+		show(f, true)
+
+
+## The first frame of a challenger's window on the bout (FUN_001a88d8 [B03], after Bout.challenged's lock; the track and the banner
+## are GameFlow's): both sides lose their input (flag 0x1e, the command budgets, the history), the HUD goes off and, in the fight
+## or its hold, the camera watches the player that held the cabinet unless it hangs over a void (the director's mode 8:
+## `watched`).  The phases run on under the lock, which each one reads itself.  [C code; C capture camera_scenes1.json]
+func challenge_stop() -> void:
+	stop_system()
+	stop_all(false)
+	for f in fighters:
+		vm.set_flag(f, 0x1e, 0, 4)
+		MotionVM.clear_budgets(m, f)
+		MotionVM.clear_history(m, f)
+	var f := vm.gs32(MotionVM.G_INCUMBENT)
+	if vm.gs16(MotionVM.G_MODE) == BattleLoad.PROFILE_RUN and phase() in [2, 3] and f != 0 and m.u8(f + F_OVER_VOID) == 0:
+		watched = f
+	m.w16(MotionVM.g(G_HUD), 0)
+
+
+## sc3_scene_goto on the battle (FUN_00199dc0 [B03] ends its task): no load, phase or replay narrator runs any more while the
+## picture dims to the next scene; the fighters' own tasks go on.  [C code]
+func leave() -> void:
+	left = true
 
 
 ## The Standard ending for the run's last battle (the a3 scene `ending`, EndingScene): the match's end then plays it in phase 0x19

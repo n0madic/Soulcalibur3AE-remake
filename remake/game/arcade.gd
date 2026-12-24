@@ -5,8 +5,8 @@ extends CanvasLayer
 ## character select for scene 0x0b, the viewer for a bout of scene 8, the entry scene for the screens of the others), and draws
 ## the screens of the scenes without a Godot scene of their own (the logos' pictures, the title's stage on a TitleView and the
 ## texts of the flow's `scene_draws`, the mode select, the ranking screen's pages of Rankings on a RankingView over the last
-## bout's stage under the panorama, a cleared run's results with the ranking name entry), scene 8's phases over a finished bout (the
-## continue's count over the bout's last frame, the game over's fade, the ending, a challenger's stop), a ranking name entry
+## bout's stage under the panorama, a cleared run's results with the ranking name entry), scene 8's phases over the bout's viewer,
+## which runs on under them (the continue's count, the game over's fade, a challenger's stop), a ranking name entry
 ## running outside the results, the curtain and the scene changes' fade.  The game's music and the sounds outside a bout play on
 ## an ArcadeSound (game/arcade_sound.gd), the flow's letters (GameFlow.text: the credit overlay's lines CreditPrompts, the GAME
 ## OVER letters, NEW CHALLENGER!!) on a BattleTextView; each frame of a bout gives the flow its words (CreditPrompts.words_of).  The rankings are kept in Rankings.SAVE_PATH, the operator's settings (OperatorSettings, each bout gets a copy)
@@ -62,8 +62,9 @@ var flow: GameFlow                         # null: idle
 var _acc := 0.0
 var _coins := PackedInt32Array([0, 0])
 var _bg: ColorRect
-var _still: TextureRect                    # the last bout's frame behind scene 8's phases
+var _still: TextureRect                    # the last bout's frame behind scene 8's phases where no bout runs on under them
 var _held: TextureRect                     # the bout's last frame in the frame its viewer left (`_viewer_left`)
+var _last: Image                           # the picture of the bout `_change` leaves (null: none taken)
 var _drew_bout := false                    # `_render` set this frame's covers with a bout's viewer on screen
 var _title: TitleView                      # the title's (or the mode select's) stage while the scene runs
 var _modes: ModeSelectView                 # the mode select's sprites and windows while scene 7 runs
@@ -428,7 +429,7 @@ func _touch_frame() -> void:
 	var v := cur as BoutViewer
 	var phase := v.bout.round.phase() if v != null and v.bout != null else -1
 	touch.playback = touch_playback(flow, phase)
-	touch.fight = v != null
+	touch.fight = v != null and not _over_bout()
 	touch.select = cur != null and cur.scene_file_path == SELECT
 
 
@@ -545,6 +546,12 @@ func _pads() -> PackedInt32Array:
 	return PackedInt32Array([Pad.held(0, &"flow"), Pad.held(1, &"flow")])
 
 
+## Scene 8 runs its phases 8 / 9 or a challenger's window: over the bout's viewer (GameFlow.live_bout), else over the last
+## bout's picture.
+func _over_bout() -> bool:
+	return flow.scene == GameFlow.BATTLE and (flow.phase != GameFlow.PHASE_BOUT or flow.challenger >= 0)
+
+
 ## The Godot scene the flow's scene needs: a bout's return (BoutViewer.flow_result), the select or the viewer once their scene
 ## has started (after the fade), the entry scene for every other.
 func _follow() -> void:
@@ -554,9 +561,7 @@ func _follow() -> void:
 	var path := cur.scene_file_path if cur else ""
 	match flow.scene:
 		GameFlow.BATTLE:
-			if flow.challenger >= 0 and cur is BoutViewer and (cur as BoutViewer).flow_scene != "":
-				(cur as BoutViewer)._flow_return()       # a challenger stops the bout (FUN_001a88d8): its last frame stays
-			elif path == ENTRY and not BoutViewer.flow_result.is_empty():
+			if path == ENTRY and not BoutViewer.flow_result.is_empty():
 				var res := BoutViewer.flow_result
 				BoutViewer.flow_result = {}
 				flow.bout_done(res)
@@ -574,7 +579,13 @@ func _follow() -> void:
 				_change(ENTRY)
 
 
+## The Godot scene `path` from the next frame on.  A bout on the screen leaves its camera (BoutViewer.park_camera) and, within
+## scene 8 (a continue's new load), its last picture for the frame between (`_viewer_left`).
 func _change(path: String) -> void:
+	var v := get_tree().current_scene as BoutViewer
+	if v != null and v.bout != null and v.flow_scene != "":
+		v.park_camera()
+		_last = v.last_picture() if flow.scene == GameFlow.BATTLE else null
 	get_tree().change_scene_to_file.call_deferred(path)
 
 
@@ -702,7 +713,7 @@ func _render() -> void:
 		_held.visible = false
 		_held.texture = null
 	var legend := cur != null and cur.scene_file_path == LEGEND      # its screens stand (frozen under a challenger's window)
-	var over_bout := flow.scene == GameFlow.BATTLE and (flow.phase != GameFlow.PHASE_BOUT or flow.challenger >= 0) and not legend
+	var over_bout := _over_bout() and not legend and not cur is BoutViewer   # (a bout on the screen runs on under them)
 	var on_screen := (flow.scene not in [GameFlow.BATTLE, GameFlow.LOAD] or over_bout) and not legend
 	# scene 8 between bouts (a bout's end, the next one's start: the entry scene, no viewer) dims the background, not the
 	# engine's grey clear colour; regression: every attract bout's end, and the demonstration reel's gaps, showed grey
@@ -732,14 +743,15 @@ func _render() -> void:
 
 
 ## The frame's end: a bout's viewer that left the tree in this frame (BoutViewer._flow_return from its own frame, after this
-## autoload's `_render` set the covers with the bout on screen) leaves the frame no scene to draw.  Its last picture (the result's
-## image) holds the frame, as the game's display keeps the bout's last frame [L], else (a headless run takes no picture) the dark
-## background.  Regression: that frame showed the engine's grey clear colour at every bout's end (the attract's, a won Standard
+## autoload's `_render` set the covers with the bout on screen, or by `_change`) leaves the frame no scene to draw.  Its last
+## picture (`_last`, or the result's image) holds the frame, as the game's display keeps the bout's last frame [L], else (a
+## headless run takes no picture) the dark background.  Regression: that frame showed the engine's grey clear colour at every bout's end (the attract's, a won Standard
 ## battle's before the next VS screen; tests/test_arcade_frame.gd).
 func _viewer_left() -> void:
 	if not _drew_bout or not is_inside_tree() or get_tree().current_scene is BoutViewer:
 		return
-	var img: Image = BoutViewer.flow_result.get("image")
+	var img: Image = _last if _last else BoutViewer.flow_result.get("image")
+	_last = null
 	if img and not img.is_empty():
 		_held.texture = ImageTexture.create_from_image(img)
 		_held.visible = true

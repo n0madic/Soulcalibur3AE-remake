@@ -656,6 +656,8 @@ func _setup_vm() -> void:
 		bout.round.use_bgm(GameFlow.current.bgm)          # and screen fades, its cross-fade (game/arcade.gd draws it)
 		bout.round.screen = GameFlow.current.screen
 		bout.round.use_xfade(GameFlow.current.xfade)
+		GameFlow.current.live_bout = bout
+		bout.round.on_match_end = _match_goes_on
 	else:
 		_xfade_view(bout.round.xfade)
 	if stage_sound:                                       # the loop voices' word and gain: the bout's buses (the game's in a game)
@@ -690,6 +692,7 @@ func _setup_vm() -> void:
 	bout.round.on_reload = _reload
 	bout.round.on_shadows = func() -> void: shadow_built = [[], []]   # (`_shadow_frame` builds both sides again)
 	bout.round.on_system_sounds = audio.stop_system
+	bout.round.on_all_sounds = audio.stop_all
 	bout.round.on_side_sounds = func(fi: int) -> void: audio.stop_side(_side_of(fi))
 	bout.round.on_standing = func(fi: int) -> void:      # FUN_00211a70: the side's standing effects
 		if effect_lights:
@@ -970,23 +973,45 @@ func _arm_event(scene_id: int) -> bool:
 	return true
 
 
+## The match's end in the arcade's game (RoundFlow.on_match_end): true when the flow goes on over this bout (a lost Standard
+## battle's continue, GameFlow.runs_on), which then has its result; the viewer stays until the flow's next scene or bout.
+func _match_goes_on() -> bool:
+	var g := GameFlow.current
+	var r := _result()
+	if g == null or not g.runs_on(r):
+		return false
+	g.bout_done(r)
+	return true
+
+
 ## The flow that started this bout takes the match's result back (FUN_00301740's inputs: the human side 0's win, the clock's
 ## seconds DAT_00419794 [A10 0x419d94], the life and its scale, the round result DAT_0041974a [A10 0x419d4a]; the winner side,
-## -1 when an attract bout's director ended it first) and the last frame, which the arcade's continue and game over show behind
-## their texts (phases 8 / 9 run over the frozen bout).
+## -1 when an attract bout's director ended it first) and the last frame, which the arcade shows until the flow's next scene.
 func _flow_return() -> void:
 	flow_result = _result()
-	if DisplayServer.get_name() != "headless":
-		var img := get_viewport().get_texture().get_image()
-		if img and not img.is_empty():
-			flow_result.image = img
-	if cameras.bout_cam and camera:
-		parked = BoutCamera.park(bout.m, cameras.bout_cam.cam, GameFlow.TITLE_DIM, GameFlow.TITLE_FLOOR)
-		parked.eye = game_eye()
+	var img := last_picture()
+	if img:
+		flow_result.image = img
+	park_camera()
 	var scene := flow_scene
 	flow_scene = ""
 	next_bout = null
 	get_tree().change_scene_to_file(scene)
+
+
+## The picture on the screen, null where there is none (a headless run).
+func last_picture() -> Image:
+	if DisplayServer.get_name() == "headless":
+		return null
+	var img := get_viewport().get_texture().get_image()
+	return img if img and not img.is_empty() else null
+
+
+## What this bout leaves the views' GameCamera (`parked`), as its viewer goes.
+func park_camera() -> void:
+	if cameras.bout_cam and camera:
+		parked = BoutCamera.park(bout.m, cameras.bout_cam.cam, GameFlow.TITLE_DIM, GameFlow.TITLE_FLOOR)
+		parked.eye = game_eye()
 
 
 ## The match's result as `_flow_return` leaves it (`code`: the result code DAT_00419d0e, GameFlow's versus dispatch reads it;
@@ -2478,4 +2503,6 @@ func _exit_tree() -> void:
 	if bout:                                              # a scene change (a reload, the flow's return): the bout frees
 		if GameFlow.current and bout.round.bgm == GameFlow.current.bgm:
 			bout.round.bgm.bind(null)                     # the game's BGM back to the flow's words and frame
+		if GameFlow.current and GameFlow.current.live_bout == bout:
+			GameFlow.current.live_bout = null
 		bout.dispose()

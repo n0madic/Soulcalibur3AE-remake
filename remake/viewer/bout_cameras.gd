@@ -47,6 +47,9 @@ var faded := false                     # a fade task moved the weights after the
 var reblended := false                 # an effect blended the root with the shake after the frame's own blend (shake_blend) ..
 var moved_eye := Vector3.ZERO          # .. and left it here
 var moved_target := Vector3.ZERO
+var stop_cam := 0                    # the camera of a challenger's window or of phase 8 / 9 (_stop_camera): the fighter it was set
+var stop_watch := false              # on, 0 none; director mode 8 (the watch), else 6 (the circle)
+var stop_slot := 0                   # its slot object
 var demo_slot := 0                   # the demonstration's camera track's slot object (director mode 0x11), 0 before phase 0x14's frame 0
 
 
@@ -58,6 +61,7 @@ func _init(h: BoutViewer) -> void:
 ## camera sets (KH11 chunk 2), the showcase, or an a4 track slot.  Once the bout's rigs have joined it.
 func setup() -> void:
 	start_cam = 0
+	stop_cam = 0
 	faded = false
 	reblended = false
 	var m := bout.m
@@ -122,7 +126,7 @@ func step() -> void:
 	if _runs():                                           # one shake update a frame, before the root's blend
 		CameraShake.step(m, m.u32(BoutCamera.g(ThrowCamera.FRAME_COUNT)))
 	if bout_cam and not _load_camera() and not _replay_camera() and not _ring_camera() and not _victory_camera() \
-			and not _ending_camera() and not _demo_camera() and not _start_camera():
+			and not _ending_camera() and not _demo_camera() and not _stop_camera() and not _start_camera():
 		_throw_camera()
 	if intro_slot != 0:                                   # the stage intro / panorama track slot and its MotionCamera
 		throw_cam.track_slot(intro_slot)
@@ -377,6 +381,35 @@ func _demo_camera() -> bool:
 		return false
 	throw_cam.track_slot(demo_slot, ThrowCamera.FIGHTER_TRACK)
 	throw_cam.motion_step(throw_cam.d.view(ThrowCamera.ORBIT_VIEW))   # the track's MotionCamera is sub-camera 3 itself
+	_blend()
+	return true
+
+
+## The cameras of a stopped bout: a challenger's window over the fight or its hold (the director's mode 8 on RoundFlow.watched:
+## a StayCamera closing in on the player that held the cabinet, ThrowCamera.watch_start / watch_step) while the phases 2 and 3
+## last, and the continue's and the game over's phases 8 and 9 (mode 6 on the loser, RoundFlow.circled: an AttentionCamera
+## circling it, spin_start / spin_step), each on sub-camera 3 alone from its frame 0 on; another phase has the bout's views
+## again.  True while it drives the view.
+func _stop_camera() -> bool:
+	var r := bout.round
+	var watch := r.watched != 0 and r.phase() in [2, 3]
+	var on := r.watched if watch else r.circled if r.phase() in [RoundFlow.CONTINUE, RoundFlow.GAME_OVER] else 0
+	if on == 0:
+		if stop_cam != 0:
+			stop_cam = 0
+			ThrowCamera.setup_bout(bout.m, DIRECTOR_AT, BOUT_CAM_AT)
+		return false
+	if stop_cam != on or stop_watch != watch:
+		stop_cam = on
+		stop_watch = watch
+		ThrowCamera.setup_bout(bout.m, DIRECTOR_AT, BOUT_CAM_AT)   # the views' memory as the bout lays it out (as mode 3's)
+		stop_slot = throw_cam.watch_start(on) if watch else throw_cam.spin_start(on)
+	throw_commands()                                     # a command 47 under way starts the slot's task again
+	if watch:
+		throw_cam.watch_step(stop_slot)
+	else:
+		throw_cam.spin_step(stop_slot)
+	throw_cam.fader_step()
 	_blend()
 	return true
 

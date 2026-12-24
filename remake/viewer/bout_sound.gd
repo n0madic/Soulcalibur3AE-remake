@@ -400,13 +400,13 @@ func stop_system() -> void:
 	room.stop_stream(NARRATOR)
 
 
-## FUN_0027ccc0(0) [B03 0x27c708]: the voice groups of both sides, 10 and the stage's loops, both sides' streamed lines and voice
-## sequences, and every key-on still waiting.
-func stop_all() -> void:
+## FUN_0027ccc0(!streams) [B03 0x27c708] (RoundFlow.stop_all): the voice groups of both sides, 10 and the stage's loops, with
+## `streams` both sides' streamed lines and voice sequences, and every key-on still waiting.
+func stop_all(streams := true) -> void:
 	room.mix().stop_groups(VoiceMix.ALL_STOP)
 	if host.stage_sound:
 		host.stage_sound.playing.clear()
-	for s in 2:
+	for s in 2 if streams else 0:
 		room.stop_stream(_line(s))
 		if voices[s]:
 			voices[s].stop()

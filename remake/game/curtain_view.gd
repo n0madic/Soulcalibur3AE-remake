@@ -68,6 +68,15 @@ static func quads(bands: Array, size: Vector2) -> Array:
 	return out
 
 
+## `rect` on the canvas item `ci` from the colour c0 at its left to c1 at its right, as two triangles of its own: draw_polygon
+## triangulates and refuses a rectangle next to nothing wide (regression: "Invalid polygon data" on a row whose ramp just
+## enters the frame).
+static func ramp(ci: RID, rect: Rect2, c0: Color, c1: Color) -> void:
+	RenderingServer.canvas_item_add_triangle_array(ci, PackedInt32Array([0, 1, 2, 0, 2, 3]),
+			PackedVector2Array([rect.position, Vector2(rect.end.x, rect.position.y), rect.end, Vector2(rect.position.x, rect.end.y)]),
+			PackedColorArray([c0, c1, c1, c0]))
+
+
 func _draw() -> void:
 	if curtain == null or not curtain.alive:
 		return
@@ -79,7 +88,6 @@ func _draw() -> void:
 		if c0 == c1:
 			draw_rect(rect, c0)
 		else:
-			draw_polygon(PackedVector2Array([rect.position, Vector2(rect.end.x, rect.position.y), rect.end,
-					Vector2(rect.position.x, rect.end.y)]), PackedColorArray([c0, c1, c1, c0]))
+			ramp(get_canvas_item(), rect, c0, c1)
 	if curtain.loading():
 		LoadScreen.draw_loading(self, BoutHud.fit_rect(size), _text_frames)

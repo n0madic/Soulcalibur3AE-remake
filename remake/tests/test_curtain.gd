@@ -9,6 +9,8 @@ extends SceneTree
 ## (the title scene, the word -999), the narrator's line 13, the bands' geometry and their drawing (CurtainView.quads) on a 4:3
 ## and a 16:9 viewport.
 
+const THIN_SEEDS := [6, 74, 75]            # curtains with rows the engine's triangulation refused
+
 var failures := 0
 
 
@@ -18,6 +20,7 @@ func _initialize() -> void:
 	_ends()
 	_geometry()
 	_view()
+	_thin_rows()
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
 
@@ -275,3 +278,26 @@ func _view() -> void:
 			% [sides_off.size(), sides_off.slice(0, 3)])
 	check(closed >= 5 and closed_open.is_empty(), "16:9: the closed curtain covers the whole picture (%d frames; %d points open, first %s)"
 			% [closed, closed_open.size(), closed_open.slice(0, 3)])
+
+
+## A row whose ramp just enters the frame, next to nothing wide, draws without an engine error (which fails the test's run,
+## tools/godot_tests.py).  Regression: draw_polygon's triangulation refused such rows (39 of 6.6 million over 300 curtains).
+func _thin_rows() -> void:
+	var ci := RenderingServer.canvas_item_create()
+	var n := 0
+	for sd in THIN_SEEDS:
+		var r := GameRng.new()
+		r.seed_all(sd)
+		var c := Curtain.new(r)
+		c.start()
+		for frame in 60:
+			c.step(8)
+			if c.state() == Curtain.State.CLOSED and c.waited == 3.0:
+				c.word = 2                                 # (as in `_view`)
+			for q in CurtainView.quads(c.bands(), Vector2(1280, 720)):
+				var rect: Rect2 = q[0]
+				if q[1] != q[2] and rect.size.x < 0.02:
+					CurtainView.ramp(ci, rect, q[1], q[2])
+					n += 1
+	RenderingServer.free_rid(ci)
+	check(n > 0, "thin rows were drawn (%d)" % n)

@@ -311,7 +311,10 @@ var cont := Count.new()                    # phase 8's count (+0x39c0, +0x39c4, 
 var count: int:                            # its number
 	get:
 		return cont.count
-var last_result := {}                      # the last bout's result (BoutViewer.flow_result), shown behind the continue
+var last_result := {}                      # the last bout's result (BoutViewer.flow_result)
+var live_bout: RefCounted = null           # the Bout on the screen (the viewer's, from its set-up to its exit; untyped: naming it here
+                                           # would close a cycle of scripts), null between bouts: scene 8's phases 8 and 9 and a
+                                           # challenger's window run over it
 var character_change: bool:                # the operator's CHARACTER CHANGE AT CONTINUE (DAT_00437f08)
 	get:
 		return settings.character_change
@@ -603,6 +606,8 @@ func step_offer(s: int) -> bool:
 func goto(id: int, delay := FADE, dim := true) -> void:
 	next_scene = id
 	fade = maxi(delay, 0)
+	if live_bout != null:                          # the battle's task ends; its fighters go on under the dim
+		live_bout.round.leave()
 	if dim:
 		screen.dim(maxi(delay, 1))
 
@@ -1179,15 +1184,15 @@ func ending_scene() -> int:
 ## The end of a bout (scene 8): the attract bout's end -> the ranking screen (FUN_0019b9b8(0x1e, 1)); a game's match end ->
 ## the mode's way on (docs/03 2.4.1 "The result code", FUN_001ad488): in the Standard mode a win the next battle, the last one the
 ## ending, a loss phase 8's continue; the other modes end after their match.
-## A bout a challenger stopped only leaves its last frame (not the run's clock; the training's time stays in its Training) for the
-## challenge's screen; a versus match's end goes to `_versus_end`; the training's match ends when its time is up (result code 5):
-## the results (RankTrai).
+## A match that ended in the frame before a challenge leaves the game its statistics alone; a versus match's end goes to
+## `_versus_end`; the training's match ends when its time is up (result code 5): the results (RankTrai).  Called over the bout
+## still on the screen where `runs_on` says so, else by its viewer's return.
 func bout_done(result: Dictionary) -> void:
 	if scene != BATTLE:
 		return
 	last_result = result
-	if challenger >= 0:                                # the stopped bout's clock is dropped: the resumed battle's match reset
-		_keep_stats(result.get("run", {}))             # (FUN_001b1060) restores the copy of the last match decision [C code]
+	if challenger >= 0:                                # its viewer was leaving already: `challenge` had no bout to keep them from
+		_keep_stats(result.get("run", {}))
 		return
 	if mode == MODE_ATTRACT:
 		mode = MODE_NONE
@@ -1228,14 +1233,29 @@ func bout_done(result: Dictionary) -> void:
 	game_over()
 
 
-## sc3_battle_set_phase over a finished bout: phase 8 starts an X-Fade (its case 8; the ending's, FUN_001ad488's after its
-## set_phase(0x19), is the bout's: RoundFlow.next_round) (docs/05 3.3 "The picture cross-fade").
+## Whether the finished match's way on is phase 8 or 9 (FUN_001ad488 [B03]): a lost Standard battle's continue, an EVENT MODE
+## versus match's game over.  The bout then stays on the screen and goes on under them (RoundFlow.on_match_end calls
+## `bout_done` at the match's end); every other end leaves it.
+func runs_on(result: Dictionary) -> bool:
+	if scene != BATTLE or next_scene >= 0 or challenger >= 0 or live_bout == null:
+		return false
+	if mode == MODE_STANDARD:
+		return run != null and int(result.get("winner", -1)) != player
+	return mode == MODE_VERSUS and int(result.get("code", RoundFlow.MATCH_VERSUS)) == RoundFlow.MATCH_CLEARED
+
+
+## sc3_battle_set_phase over a finished bout, the one on the screen with it (RoundFlow.set_phase): phase 8 starts an X-Fade (its
+## case 8; the ending's, FUN_001ad488's after its set_phase(0x19), is the bout's: RoundFlow.next_round) (docs/05 3.3 "The
+## picture cross-fade").
 func _set_phase(p: int) -> void:
 	phase = p
 	phase_frame = 0
+	if live_bout != null:
+		live_bout.round.set_phase(p)
 	if p == PHASE_CONTINUE:
 		_arm_count()
-		xfade.start()
+		if not xfade.bound:                            # a bout's own set_phase started it
+			xfade.start()
 
 
 ## The cleared run's bout is over: the ending ran in it (phase 0x19, the scene's end or the human's Start) and its controller's
@@ -1320,6 +1340,8 @@ func _continue() -> void:
 		run.continue_run()
 		versus[player].clear()                         # FUN_0019ea20 clears +0x51c0 / +0x51e8
 		phase = PHASE_BOUT
+		if live_bout != null:                          # FUN_0027c7e0 on both sides
+			live_bout.round.stop_sides()
 		if character_change:
 			launch = {"kind": "select", "mode": mode, "side": player}
 			_start_battle_music()
@@ -1667,12 +1689,16 @@ func can_challenge(s: int) -> bool:
 
 
 ## FUN_001a8898 [B03 0x1a88d8]'s first frame of a challenger's window: the stream stopped (FUN_0027da88 [0x27d4d0]), the voices
-## and sounds (FUN_0027ce18 [0x27c860], FUN_0027ccc0(1) [0x27c708]: the bout's, gone in the port), the track Bgm.CHALLENGER at
-## MUSIC_LEVEL with sub-bank 0's entry 0x1a (Bgm.CHALLENGER_LINE), and the NEW CHALLENGER!! banner (FUN_001f87d8, BattleText.challenger_banner).
+## and sounds (FUN_0027ce18 [0x27c860], FUN_0027ccc0(1) [0x27c708]: the voice groups and the waiting key-ons; the fighters' streamed
+## lines play on), the bout's fighters without input under the HUD's end and its camera (RoundFlow.challenge_stop), the track
+## Bgm.CHALLENGER at MUSIC_LEVEL with sub-bank 0's entry 0x1a (Bgm.CHALLENGER_LINE), and the NEW CHALLENGER!! banner (FUN_001f87d8,
+## BattleText.challenger_banner).
 func _challenge_window() -> void:
 	if challenge_frame != 0:
 		return
 	bgm.stop()
+	if live_bout != null:
+		live_bout.round.challenge_stop()
 	bgm.set_volume(MUSIC_LEVEL)
 	bgm.play(Bgm.CHALLENGER)
 	text.challenger_banner(scene, player)
@@ -1697,7 +1723,12 @@ func challenge(s: int) -> void:
 	_take_credit(s)
 	if scene == BATTLE:                                # FUN_0019e7f8(1, 0) before the lock: the sliders 1 .. 3 at 1.0
 		bgm.buses.set123(1.0, 1.0, 1.0, bgm.locked())
-	challenger = s
+		if live_bout != null:
+			if vs_offer[s] != null:                    # FUN_0027c7e0 on both sides
+				live_bout.round.stop_sides()
+			_keep_stats(live_bout.run_state())         # FUN_001a20d8, before the mode changes under it; the stopped bout's clock
+			live_bout.challenged(s)                    # is dropped: the resumed battle's match reset (FUN_001b1060) restores the
+	challenger = s                                     # copy of the last match decision [C code]
 	challenge_frame = 0
 	if vs_offer[s] == null:
 		cursors[s] = Roster.new_start(s)
@@ -1749,6 +1780,9 @@ func _start_versus() -> void:
 		champion = player
 	var c := challenger
 	challenger = -1
+	if live_bout != null:                              # the window's frame 0x14a: the lock off, FUN_0027c708(0)
+		live_bout.challenge_over()
+		live_bout.round.stop_all(true)
 	_words()                                           # the lock off (FUN_001a8898: DAT_00419d4c = 0), then sc3_start_battle's fade
 	_start_battle_music()
 	_set_mode(MODE_VERSUS)

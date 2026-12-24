@@ -474,7 +474,7 @@ the shot (the fighter's facing f, side s, +0x25b8 = 1 the "alt" case):
 FUN_0021f138 also stores bounds +0x1d0 / +0x1d4 / +0x1e0 / +0x1e4 that no ported update reads. Ported: `ThrowCamera.round_start`
 / `stare_step` / `rise_step` (`engine/throw_camera.gd`), checked on synthetic worlds (`tests/test_throw_camera.gd`).
 
-**Modes 6 / 8 / 0xb and the other track slots** (ported from the code only [L]): mode 6 (slot type 11, FUN_0021c508 /
+**Modes 6 / 8 / 0xb and the other track slots** (6, 8 and 0xb equal the game, "Checked against the game" below; the others from the code only [L]): mode 6 (slot type 11, FUN_0021c508 /
 init FUN_0021c430) circles a fighter on a fresh AttentionCamera: target at its matrix slot 5 (height at least 0.6, the first
 frame slot 1's), 2.5 m, then the yaw turns 1/600 turn a frame, the pitch `0.04 + 0.0001 t - 0.01 sin(t / 256 turns)` (within
 +-0.49), the distance `3 + 2 sin(t / 1024 turns)`, the target creeping 0.001 a frame to the head. Mode 8 (slot type 7,
@@ -688,7 +688,7 @@ Ported: `remake/engine/screen_fade.gd` (`ScreenFade`, the four functions and FUN
   own frame (`BoutViewer._flow_return`, after the arcade's, whose covers then still had the bout on screen), so that frame drew
   no scene and no cover, the engine's grey clear colour, at every bout's end (the attract's, the demonstrations', a won Standard
   battle's between YOU WIN and the next VS screen; seen on the window's frames through a magenta clear colour).  It now holds the
-  bout's last picture (the result's image, as the game's display keeps the bout's last frame [L]), the dark background where
+  bout's last picture (the result's image, or the one `Arcade._change` takes of a bout still on the screen, as the game's display keeps the bout's last frame [L]), the dark background where
   none was taken (a headless run) [C port; `tests/test_arcade_frame.gd`];
 * between a won Standard battle and the next (FUN_001acca8 [B03 0x1acce8]: the dim, then the reload in scene 8): the bout's last
   frame, then the next load's VS picture (the loading task's sprite from its state 0) with the fighters hidden, dimming to black

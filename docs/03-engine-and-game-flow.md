@@ -691,15 +691,19 @@ loser's `VERSUS CONTINUE?`: its start is a new challenge (`FUN_0019e7f8`).
 **The picture behind it is the bout, which goes on** [C code; C capture, 2026-12-24, `camera_scenes1.json`: both fighters' matrix arrays
 change on every frame of the count]: phase 8's frame 0 turns both fighters' drawing on, places them again when the loser hangs over a
 void (`+0x23a2`), puts the HUD off (`DAT_00419818` = 0) and starts the camera mode 6 on the loser, which circles it (`05` 3.2); phase 9
-fades over the same view.  The port shows the bout's last frame, darkened, instead [port; open].
+fades over the same view.  Ported (2026-12-24): the bout stays on the screen under both phases
+(`GameFlow.live_bout` / `runs_on`, `RoundFlow.continue_stand`, `BoutCameras._stop_camera`), `tests/test_live_bout.gd` [corrected:
+the port showed the bout's last frame, darkened].
 **The game over** (phase 9, `FUN_001ae680`): a 30-frame fade, `FUN_0019bf68(0)`, scene 0x10 (the password screen, whose countdown
 ends in scene 0x0a).
 **A challenger** (the join `FUN_0019ea20` -> `FUN_0019e7f8` sets `DAT_0041974c`): scene 8's `FUN_001a88d8` stops the bout's rules, not the
 fighters: its frame 0 clears both sides' input flag 0x1e, plays the sound 0x158, puts the HUD's life feed off and in the phases 2 and 3 starts the
 camera mode 8 on the player `DAT_004197d4` unless it hangs over a void; the phase counter runs on and both fighters stay in motion [C code; C capture, 2026-12-24,
-`camera_scenes1.json`: their arrays change on every frame of the window; corrected: "both fighters frozen"; the port shows the bout's last
-frame instead, open].  The interrupted game is counted by mode in the bookkeeping block 0x455980:
-1 Standard, 2 Standard after a continue, 3 training, 4 Legend) and 0x14a frames later starts the versus battle
+`camera_scenes1.json`: their arrays change on every frame of the window; corrected: "both fighters frozen"].  The phases go on under the
+result lock `DAT_0041974c`, which each reads itself: phase 5 (0x1ade70) runs its frame 0 without its fades and then holds, with no skip
+and no end.  Ported (2026-12-24): the stopped bout stays on the screen until the versus battle's scene (`Bout.challenged` /
+`challenge_over`, `RoundFlow.challenge_stop`), `tests/test_live_bout.gd` [corrected: the port showed its last frame].  The interrupted game is counted by mode in the bookkeeping block 0x455980
+(1 Standard, 2 Standard after a continue, 3 training, 4 Legend) and 0x14a frames later starts the versus battle
 (`sc3_start_battle(-1, -1, 0)`).  At the mode select (`sc3_modeselect_versus_join`, B03 0x293c08) the menu stands while its count
 runs and the versus battle starts once the count is past 0x77 (`sc3_start_battle(2, -1, 0)`); both, and the select's join
 `FUN_00261418`, start the NEW CHALLENGER!! banner `FUN_001f87d8` (docs/05 4.5) [C code, 2026-11-24].  **In the select** (scene
@@ -1079,7 +1083,7 @@ select and the ranking screen), the usage counts (`book_usage` from the select's
 and Legend's entry (`GameFlow.legend_rank_entry`, armed by RankKarm's state 6 as in the game, `engine/legend_summary.gd`
 [corrected 2026-11-24: earlier "armed at the run's summary", RankKarm's states then not ported]; `remake/tests/test_legend_flow.gd`,
 `test_game_flow.gd`).  The versus game
-[2026-11-23]: `GameFlow` keeps the champion, the challenger's 0x14a-frame stop over the bout's last frame, the interrupted game
+[2026-11-23]: `GameFlow` keeps the champion, the challenger's 0x14a-frame stop over the bout, the interrupted game
 (mode, run, pick; the stopped bout's clock is dropped, as the resumed battle's match reset `FUN_001b1060` restores the copy of
 the last decision, `04` 2.2.3 "The run clock" [C code; corrected 2026-11-24: earlier "the run keeps the stopped bout's clock [H]"]), each side's versus record (`engine/versus_record.gd`), the losers'
 VERSUS CONTINUE? counts (the class `GameFlow.Count`, shared with phase 8), the VS name entry and the result-5 resumption; the

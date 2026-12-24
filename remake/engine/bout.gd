@@ -614,6 +614,28 @@ func attract_sides(rank := 0, record := {}) -> void:
 	director.legend_record = record
 
 
+## Side `s` joins as a challenger while this bout runs (FUN_0019ea20 -> FUN_0019e7f8(1, 0) [B03], from the overlay before the
+## scene's task): a player's side from now on, the result lock on (every phase reads it), the game mode 0xd with its match set-up
+## (both lives full again, the HUD off by then) and both sides to enter.  The game it interrupts is kept before it (GameFlow).
+## Not ported, without a reader in what follows: the human's run clock copied to the computer's side, its bit +0x39bc 0x8000 and
+## the pause controller's reset.  [C code]
+func challenged(s: int) -> void:
+	m.w8(round.fighters[s] + RoundFlow.F_SIDE_KIND, 0)
+	if m.u8(round.fighters[1 - s] + RoundFlow.F_SIDE_KIND) == 0:   # FUN_001e6758
+		m.w8(MotionVM.g(RoundFlow.G_NO_HUMAN), 1)
+	m.w32(MotionVM.g(RoundFlow.G_RESULT_LOCK), 1)
+	m.w16(MotionVM.g(HitReact.G_MODE_ID), RoundFlow.VERSUS_MODE)
+	match_setup()
+	for f in round.fighters:
+		m.w32(f + RoundFlow.F_ENTER, 1)
+
+
+## The end of the challenger's window (FUN_001a88d8 [B03] at its frame 0x14a): the lock off, both sides players' (FUN_001af708).
+func challenge_over() -> void:
+	m.w32(MotionVM.g(RoundFlow.G_RESULT_LOCK), 0)
+	set_humans([true, true])
+
+
 ## The computer players of this bout (Ai.start): the match reset and both sides' command files, then the AI drives every side
 ## `humans` does not mark (its pad words from the feet task; `step` leaves them).  `files` (side -> bytes) stands in for the
 ## viewer's assets/ai files.  Call it once the fighters are in (after `add`) and before the round's fight phase.
