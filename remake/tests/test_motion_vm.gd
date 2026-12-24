@@ -2616,6 +2616,7 @@ const SCENE_WORDS := [MotionVM.G_PHASE, RoundFlow.G_PHASE_TIME, RoundFlow.G_RESU
 var vm_unknown := {}
 var falls_drawn := 0                      # falls the game's generator drew otherwise, taken from the capture (_take_fall)
 var classes_drawn := 0                    # ... and hit classes (_take_class)
+var counts_taken := 0                     # counts of an extent's last growth taken from the capture (_take_counts)
 var world_on := OS.get_environment("SC3_WORLD") != ""   # SC3_WORLD=1: run the ported world step (WorldStep) before the compare
 var react_on := OS.get_environment("SC3_REACT") != ""   # SC3_REACT=1 (with SC3_WORLD): then the 2ND tasks' hit reaction (HitReact)
 var stats_on := false                      # this step runs the battle statistics (a capture that holds their block)
@@ -3256,6 +3257,24 @@ static func _take_fall(vm: MotionVM, f: int, game: int) -> bool:
 	return true
 
 
+## StagePush.extents counts the frames since each end of a body last grew and lets it shrink after 40.  A stance that comes round again
+## reaches its last end within a rounding error, so whether it grew hangs on the last bits of the pose: the game's own (0.24 um in
+## set 4 of ai_exact6, its sums cut toward zero), or the port's (about 1 um, the bones in the engine's floats).  40 frames on, the end
+## would be some millimetres off and a wall's push with it.  So where an end equals the game's (EXTENT_TIE) and its count does not, the game's
+## count is put in; an end that differs is left alone.  Returns how many were.
+static func _take_counts(vm: MotionVM, blob: PackedByteArray, granges: Array) -> int:
+	var n := 0
+	for i in EXTENT_ENDS.size():
+		for side in 2:
+			var count: int = StagePush.EXTENT_COUNTS[i] + 4 * side
+			var end: int = EXTENT_ENDS[i] + 0x10 * side
+			var game := _cap_u32(blob, granges, count)
+			if vm.m.u32(MotionVM.g(count)) != game and absf(vm.m.f32(MotionVM.g(end)) - _cap_f32(blob, granges, end)) < EXTENT_TIE:
+				vm.m.w32(MotionVM.g(count), game)
+				n += 1
+	return n
+
+
 ## The hit class of fighter `f` this frame (MotionVM.hit_class) where the game's generator drew one of its two rolls otherwise (they
 ## run anew every frame, and the generator's other callers shift it): the opponent's ability +0x24, which gives 6 for 1 / 10 with
 ## its pending event 6, and the own one's +0x28, which lowers a class above 1 to 1 with the pending event 7.  And the training's
@@ -3484,8 +3503,7 @@ static func _snapshots(frames: Array, ranges: Array) -> Dictionary:
 ## the frame after the fight's first tick.  On the captures of --exact (2026-12-23) both computer players' bouts follow the game
 ## to their ends: every pad, every action, every hit.  ai_exact6 holds all six CPU modes of the training, ai_exact3 four of them (its
 ## sets 0 and 4 lost ticks that its stub did not keep: a longer gap than its ring, a player's press).  Set 4 of ai_exact6, 1333 ticks of
-## RANDOM GUARD, follows to its end too; one knock-back is 0.2 mm off (the pose runs in the engine's floats: 0.01 mm gathered over 660
-## ticks crosses a threshold of the stage push, P2 between P1 and a wall; from phase time 900 on every hit is equal).  The captures without
+## RANDOM GUARD, follows to its end (the counts of _take_counts from the game).  The captures without
 ## the snapshots leave the game early (sets 5 and 10 of ai_attract3, ai_attract4's three): the port cannot know how often the
 ## idle wait drew the generators between two ticks.  docs/08 5.1, phase 6.
 const FREE_AI_FLOORS := {"ai_attract3.json": {5: [29, 30, 30, 62], 10: [2, 4, 3, 33], 15: [25, 25, 25, 25]},
@@ -3493,7 +3511,12 @@ const FREE_AI_FLOORS := {"ai_attract3.json": {5: [29, 30, 30, 62], 10: [2, 4, 3,
 		"ai_exact2.json": {3: AI_WHOLE},      # two rounds of a Standard run: SC3_FREE_ROUND=2 (or none) and 5
 		"ai_exact3.json": {1: AI_WHOLE, 2: AI_WHOLE, 3: AI_WHOLE, 5: AI_WHOLE},     # the training's CPU modes, both dummies among them
 		"ai_exact4.json": {4: AI_WHOLE, 9: AI_WHOLE, 13: AI_WHOLE},                 # the attract
-		"ai_exact6.json": {0: AI_WHOLE, 1: AI_WHOLE, 2: AI_WHOLE, 3: AI_WHOLE, 4: [ENDLESS, ENDLESS, ENDLESS, 1029], 5: AI_WHOLE}}
+		"ai_exact6.json": {0: AI_WHOLE, 1: AI_WHOLE, 2: AI_WHOLE, 3: AI_WHOLE, 4: AI_WHOLE, 5: AI_WHOLE}}
+## The ends of the body's extents (StagePush.EXTENTS: the word of each id 45 .. 48 that grows) and the most, in metres, that the port's may
+## lie off the game's while the count of frames since it last grew is taken from the game (_take_counts).
+const EXTENT_ENDS := [StagePush.EXTENTS + 8, StagePush.EXTENTS + 0x30, StagePush.EXTENTS + 0x60, StagePush.EXTENTS + 0x98]
+const EXTENT_TIE := 1e-5
+const COUNTS_MOST := 40                    # ... in one free run (35 in the worst): more is a fault of the counting, not of the last bits
 ## The frames a capture's sets follow the game from their fight phase (2026-11-01): capture file -> set -> [positions within
 ## 1 cm, motion ids, the hit log]; the hit log differs first after the positions in all four.  Stage D1: set 15's motion ids
 ## 248 -> 569 (the layer yaw +0x9c of pose_yaw), the hit logs of sets 10 / 23 90 -> 167 and 128 -> 176 (the hit counters' reset).
@@ -3750,6 +3773,8 @@ func _free_run() -> void:
 		for k in 2:
 			(rigs[k] as FighterRig).apply_world_slots(bout.world)
 			(rigs[k] as FighterRig).swing_frame(Vector3.ZERO, func(p: Vector3) -> float: return bout.floors.floor_at(p.x, p.z)[0] if bout.floors else 0.0)
+		if not fr.is_empty():
+			counts_taken += _take_counts(vm, _unz(fr.g), cap.global_ranges)
 		var port_ev := [{}, {}]
 		for e in bout.hits.entries.slice(logged):
 			port_ev[int(e.side)] = e
@@ -3880,10 +3905,11 @@ func _free_run() -> void:
 					print("  first damage word off at %d: P%d +0x%x 0x%x vs game 0x%x" % [c, k + 1, a, vm.m.u32(f + a), _cap_u32(blobs[k], franges, a)])
 		if c - first in [10, 60, 300, 600]:
 			print("  after %d frames: worst position %.3f m so far, marks %s" % [c - first, worst, marks])
-	print("free run of set %d: frames %d .. %d, %d compared; first differences (frame): %s; worst position %.3f m; hit log %d of the game's %d events equal before its first difference; falls drawn by the game %d; classes %d; unported %s" % [
-			set_id, first, last, compared, marks, worst, hits_equal, hits_game, falls_drawn, classes_drawn, vm.unknown.keys()])
+	print("free run of set %d: frames %d .. %d, %d compared; first differences (frame): %s; worst position %.3f m; hit log %d of the game's %d events equal before its first difference; falls drawn by the game %d; classes %d; growth counts %d; unported %s" % [
+			set_id, first, last, compared, marks, worst, hits_equal, hits_game, falls_drawn, classes_drawn, counts_taken, vm.unknown.keys()])
 	check(compared > 0, "the free run compared frames")
 	check(marks["motion"] < 0 or marks["motion"] > first + 1, "the first frame's motions follow the game")
+	check(counts_taken <= COUNTS_MOST, "%d growth counts taken from the game" % counts_taken)
 	var capture := OS.get_environment("SC3_MOTION_CAPTURE").get_file()
 	var floors: Array = (FREE_FLOORS.get(capture, {}) as Dictionary).get(set_id, [])
 	var names := ["pos 1 cm", "motion", "hits"]

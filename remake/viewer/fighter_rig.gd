@@ -422,7 +422,7 @@ func pose() -> Callable:
 	pose_eval.use_layer(fm.weapon_layer_id())
 	pose_eval.apply(fm.layers())
 	node.position = fm.position()
-	node.rotation = Vector3(0, fm.facing() * TAU, 0)
+	node.basis = placement_basis(fm.facing())
 	var lk := fm.look_params()
 	pose_eval.look(lk.target, lk.on and not look_off, lk.scale, lk.rate, lk.step)
 	if arm_ik:
@@ -533,6 +533,13 @@ static func replay_pose(fighter: Node3D, sk: Skeleton3D, a: PackedFloat32Array, 
 		sk.set_bone_pose_position(i, local.origin)
 		sk.set_bone_pose_rotation(i, local.basis.get_rotation_quaternion())
 		sk.set_bone_pose_scale(i, local.basis.get_scale())
+
+
+## The placement's rows (FUN_00101638 on the facing in turns): the VU's cosine of the turns about x and z, 0, is 0x3f800001, so
+## the game's bodies stand 2.4e-7 of their height taller than under a plain rotation about y.
+static func placement_basis(facing: float) -> Basis:
+	var r := VuTrig.euler_rows(Vector3(0.0, facing, 0.0))
+	return Basis(r[0], r[1], r[2])
 
 
 ## The world matrix of matrix-array slot `slot`: 0 the fighter node, 1 root_motion, 2 .. 22 the body bones of kh11.bones,

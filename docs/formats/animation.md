@@ -400,6 +400,13 @@ frames read late and four landings where a foot stands within a float's error of
 positions part by a median of 0.1 .. 0.5 um and 18 um at most, since the push reads the posed arrays, which the port computes
 in the engine's floats (`06` 8.0).
 
+**The pose's arithmetic** [C code + C capture, 2026-12-24]. The body stands on the root's height by the same sums: shorts x unit x the layer's axis scale
+(FUN_00102f90) x the hip scale (FUN_00102ed0), the layers blended by FUN_00103050; the body's turn is FUN_00100438's quaternion; the placement is Rz Ry Rx
+of (0, facing, 0) (FUN_00101638), whose two cosines of 0 make its rows 1.00000024 long. The port takes these from `RootKeys`, `VuTrig` and
+`FighterRig.placement_basis`, and samples a clip on a whole frame at that frame's key (`FighterPose.rot_at`, `pos_at`): the glb's key times are float32
+seconds, up to 1.4e-5 frames off, and Godot's interpolation mixed that share of the next key in. The bones' own rotations and offsets stay in the
+engine's floats. Over the first 1,045 frames of `ai_exact6` set 4 the worst body slot is 0.0036 mm off, 0.0114 mm before.
+
 **Extra layers** blend only the slots their clip stores (the layer mask & the clip's slot mask, FUN_001c37b8's return; 7,169 of 12,580
 clips lack some body slots, mostly the toes 16 / 20). A player clip id with **bit 15** names a clip of the opponent's pack (the
 layer's `+0` is the opponent's pack: the throws' victim plays the thrower's clip). While pose object `+0xf24` (fighter `+0x20a4`)

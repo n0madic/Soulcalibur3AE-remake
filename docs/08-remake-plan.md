@@ -512,9 +512,13 @@ Open after phase 5's loop, by what takes it ("finishing N": the finishing stage 
   position (0.000 m), motion id, hit and damage bit. Attract bouts: `ai_exact4` sets 4 (1,432 frames, 17 hits), 9 (993, 20) and 13
   (320, 6); two rounds of a Standard run, its computer's side: `ai_exact2` set 3, `SC3_FREE_ROUND` 2 (1,078 frames, 6 hits) and 5 (567, 3);
   all six CPU modes of the training: `ai_exact6` sets 0 .. 5 and the second rounds of 2, 3 and 4 (`SC3_FREE_ROUND=1`; 3,350 compared frames,
-  45 hits). One number of one hit is off: in set 4 a knock-back is 0.2 mm longer at frame 1408, 1,029 ticks into the run, where the
-  positions stand 4 mm apart at most. The pose runs in the engine's floats, and 0.01 mm gathered over 660 ticks crosses a threshold of
-  the stage push while P2 stands between P1 and a wall (frame 1045); from phase time 900 (`SC3_FREE_FROM`) every hit of the bout is equal.
+  45 hits). `StagePush.extents` counts the frames since a body's extent last
+  grew (FUN_001bc238, `06` 8.0.2) and lets it shrink after 40. A stance that comes round again reaches its last extent within a rounding
+  error, so the last bits of the pose decide the count: at frame 1003 of set 4 P2's front grew for the last time by 0.24 um, less than the
+  port's float error there (1.4 um), the port saw the growth one frame early, the extent was 3.6 mm shorter 40 frames on, the wall's push
+  at frame 1045 3.5 mm different and a knock-back at frame 1408 0.2 mm longer. The free runs therefore take the game's count wherever the
+  extent itself equals the game's (within 10 um, `_take_counts`; the "growth counts" of the run's line: none in 25 of the 64 runs, 35 in the worst); with it
+  both rounds of set 4 are equal to their ends [C capture, 2026-12-24]. The pose bit for bit in GDScript would cost about 2.6 ms a tick (23 us a matrix product with the VU's cuts).
   `ai_exact3`, taken before the tool kept every tick's pads, holds four of the six (sets 1, 2, 3, 5): its set 0 lost more ticks in a row
   than the stub's ring held (16, now 32), in its set 4 a player's press fell into ticks no read settled in (851 .. 854).
 * Fixed in the same stages: the pose blend of command 14 blended the bones twice where it moved the placement

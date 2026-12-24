@@ -1139,6 +1139,64 @@ func _units() -> void:
 	_scaled_bones()
 	_empty_slots()
 	_glb_keys()
+	_frame_keys()
+	_root_in_vu()
+
+
+## A whole frame's sample is that frame's key: the imported key times lie up to 1.4e-5 frames off, and Godot's interpolation mixed that
+## share of the next key in (docs/formats/animation.md 2.3 "The pose's arithmetic").  Between frames the two keys blend; before the
+## first and past the last frame the end keys stay.  Regression: past the last one a key beyond the track's end was read.
+func _frame_keys() -> void:
+	var a := Animation.new()
+	var tp := a.add_track(Animation.TYPE_POSITION_3D)
+	var tr := a.add_track(Animation.TYPE_ROTATION_3D)
+	var sparse := a.add_track(Animation.TYPE_POSITION_3D)
+	var n := 5
+	var at := func(k: int) -> Vector3: return Vector3(3.0 * k, -7.0 * k, 100.0 * (k % 2))
+	var turn := func(k: int) -> Quaternion: return Quaternion(Vector3.UP, 0.7 * k)
+	for k in n:
+		var t := (k + (1.3e-5 if k % 2 else -1.3e-5) * (1 if k else 0)) / FighterPose.FPS
+		a.position_track_insert_key(tp, t, at.call(k))
+		a.rotation_track_insert_key(tr, t, turn.call(k))
+	a.position_track_insert_key(sparse, 0.0, Vector3.ZERO)
+	a.position_track_insert_key(sparse, (n - 1) / FighterPose.FPS, Vector3(4, 0, 0))
+	a.length = (n - 1) / FighterPose.FPS
+	for k in n:
+		var t := k / FighterPose.FPS
+		check(FighterPose.pos_at(a, tp, t) == at.call(k) and FighterPose.rot_at(a, tr, t) == turn.call(k), "frame %d is its key: %s"
+				% [k, FighterPose.pos_at(a, tp, t)])
+	check(a.position_track_interpolate(tp, 2 / FighterPose.FPS) != at.call(2), "Godot's own sample is off it (else this checks nothing)")
+	var mid := FighterPose.pos_at(a, tp, 1.25 / FighterPose.FPS)
+	check(mid.distance_to((at.call(1) as Vector3).lerp(at.call(2), 0.25)) < 1e-4, "between two frames a blend: %s" % mid)
+	check(FighterPose.rot_at(a, tr, 1.25 / FighterPose.FPS).is_equal_approx((turn.call(1) as Quaternion).slerp(turn.call(2), 0.25)), "a turn's too")
+	for t: float in [-0.4, 3.7, 4.0, 4.3, 4.8, 9.0]:
+		var want: Vector3 = at.call(0) if t < 0.0 else at.call(n - 1) if t >= n - 1 else (at.call(3) as Vector3).lerp(at.call(4), t - 3.0)
+		var got := FighterPose.pos_at(a, tp, t / FighterPose.FPS)
+		check(got.distance_to(want) < 1e-3, "at %.1f of 4 frames: %s, not %s" % [t, got, want])
+		check(FighterPose.rot_at(a, tr, t / FighterPose.FPS).is_finite(), "a turn at %.1f" % t)
+	check(FighterPose.pos_at(a, sparse, 2 / FighterPose.FPS).is_equal_approx(Vector3(2, 0, 0)), "a track without a key a frame: Godot's sample")
+
+
+## The root node's height on the VU: the stored short x the unit, x the layer's axis scale, x the hip scale, each product cut toward
+## zero; and the placement's rows, whose cosine of the turns 0 about x and z is 0x3f800001.
+func _root_in_vu() -> void:
+	var r := _tiny()
+	var pose: FighterPose = r.pose
+	pose.hip_scale = 0.96
+	var h := EeMem.f(1.0)
+	var layer := _layer(0, 0)
+	layer.axes = Vector3(1.0, 0.7, 1.0)
+	pose.apply([layer])
+	var want := StageAnim.chop(StageAnim.chop(h * EeMem.f(0.7)) * EeMem.f(0.96))
+	check((r.root as Node3D).position.y == want and want != EeMem.f(0.7 * 0.96), "the root's height %.9f, the VU's %.9f"
+			% [(r.root as Node3D).position.y, want])
+	(r.place as Node).free()
+	var b := FighterRig.placement_basis(0.0)
+	check(b.x.x == VuTrig.word(0x3f800002) and b.y.y == b.x.x and b.z.z == b.x.x, "the rows of no turn: %.9f" % b.y.y)
+	for f: float in [0.0, 0.1, -0.37]:
+		check(FighterRig.placement_basis(f).is_equal_approx(Basis(Vector3.UP, f * TAU)), "a turn of %.2f about y" % f)
+	var q := FighterPose.turn_about_y(0.15)
+	check(q.is_equal_approx(Quaternion(Vector3.UP, 0.15 * TAU)), "the body's turn: %s" % q)
 
 
 ## Regression (Night Terror's wings torn at the first link while the look turned mune2, formats/animation.md 2.4): a weapon

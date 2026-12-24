@@ -262,6 +262,53 @@ static func load_glb(path: String) -> Node:
 	return doc.generate_scene(state, BAKE_FPS, false, KEEP_IMMUTABLE)
 
 
+const ON_KEY := 1e-6                      # frames: a time this near a whole frame is that frame
+
+
+## Rotation track `i` of clip `a` at `t` seconds.  The imported clips have a key a frame (one key alone for a value that never changes),
+## at times that lie up to 1.4e-5 frames off the frame's own (float32 seconds in the glb): Godot's interpolation mixed that share of the
+## next key in on every whole frame.  So the frame's number picks the key, and only a time between two frames blends (`_beside`).
+static func rot_at(a: Animation, i: int, t: float) -> Quaternion:
+	var f := t * FPS
+	var k := roundi(f)
+	if k >= 0 and absf(f - k) < ON_KEY and k < a.track_get_key_count(i) and absf(a.track_get_key_time(i, k) * FPS - k) < KEY_NEAR:
+		return a.track_get_key_value(i, k)                    # most calls
+	k = _beside(a, i, f)
+	if k < 0:
+		return a.rotation_track_interpolate(i, t)
+	return (a.track_get_key_value(i, k) as Quaternion).slerp(a.track_get_key_value(i, k + 1), f - k)
+
+
+## The same for a translation track.
+static func pos_at(a: Animation, i: int, t: float) -> Vector3:
+	var f := t * FPS
+	var k := roundi(f)
+	if k >= 0 and absf(f - k) < ON_KEY and k < a.track_get_key_count(i) and absf(a.track_get_key_time(i, k) * FPS - k) < KEY_NEAR:
+		return a.track_get_key_value(i, k)                    # most calls
+	k = _beside(a, i, f)
+	if k < 0:
+		return a.position_track_interpolate(i, t)
+	return (a.track_get_key_value(i, k) as Vector3).lerp(a.track_get_key_value(i, k + 1), f - k)
+
+
+## The key before frame `f` of track `i` where it and the next stand at their frames; -1: Godot's sample does (outside the keys the
+## end one, exactly, and a track without a key a frame).
+static func _beside(a: Animation, i: int, f: float) -> int:
+	var k := int(f)
+	if f <= 0.0 or k + 1 >= a.track_get_key_count(i) or absf(a.track_get_key_time(i, k + 1) * FPS - k - 1) >= KEY_NEAR:
+		return -1
+	return k
+
+
+const KEY_NEAR := 1e-3                    # frames: the float32 key times' error is far below it
+
+
+## A turn by `a` turns about y (FUN_00100438 on the axis (0, 1, 0)): the VU's sine and cosine of half of it.
+static func turn_about_y(a: float) -> Quaternion:
+	var sc := VuTrig.sincos(StageAnim.chop(a * 0.5))
+	return Quaternion(0.0, sc.x, 0.0, sc.y)
+
+
 ## Pose the skeleton from the layers; returns false when no layer has a clip the libraries hold.
 func apply(layers: Array) -> bool:
 	var rot := {}
@@ -285,7 +332,7 @@ func apply(layers: Array) -> bool:
 		var first: bool = rot.is_empty()
 		var have: int = _clip_extra(clip_slots, L.bank, L.clip, ALL_SLOTS)
 		var base: float = _clip_extra(clip_yaw, L.bank, L.clip, 0.0)
-		var qr := Quaternion(Vector3.UP, (float(L.get("yaw", 0.0)) + base) * TAU)   # the body's turn, to the root's children
+		var qr := turn_about_y(EeMem.f(float(L.get("yaw", 0.0)) + base))   # the body's turn, to the root's children
 		var body := _layer_weapons(L, a, t, tracks, qr, parent_of, first)
 		if ik_walk:
 			_mix_hand_targets(L, _ik_targets(L, a), have, first)
@@ -313,20 +360,20 @@ func apply(layers: Array) -> bool:
 					continue
 			if b == -1:
 				if tr[0] >= 0:
-					var rs := a.position_track_interpolate(tr[0], t)
-					var y := _root_height(L, rs.y)
-					height = y if first else lerpf(height, y, w)
+					var rs := pos_at(a, tr[0], t)
+					var y := _root_height(L, a, rs.y, base)
+					height = y if first else StageAnim.chop_add(StageAnim.chop_add(height, -StageAnim.chop(height * w)), StageAnim.chop(y * w))
 					var g := _root_ground(L, rs, base)
 					ground = g if first else ground.lerp(g, w)
 				continue
 			var held: bool = b in root_weapons        # a weapon in the hands turns with the body about the root
 			if tr[1] >= 0:
-				var q := a.rotation_track_interpolate(tr[1], t)
+				var q := rot_at(a, tr[1], t)
 				if held or b in root_children:
 					q = qr * q
 				rot[b] = q if first or not rot.has(b) else (rot[b] as Quaternion).slerp(q, w)
 			if tr[0] >= 0:
-				var p := a.position_track_interpolate(tr[0], t)
+				var p := pos_at(a, tr[0], t)
 				if held:
 					p = qr * p
 				pos[b] = p if first or not pos.has(b) else (pos[b] as Vector3).lerp(p, w)
@@ -594,10 +641,10 @@ func _placement_local(L: Dictionary, a: Animation, t: float, tracks: Dictionary,
 	if tw[0] < 0 or tw[1] < 0:
 		return null
 	var rt: Array = tracks.get(-1, [-1, -1])
-	var root_t := a.position_track_interpolate(rt[0], t) if rt[0] >= 0 else Vector3.ZERO
-	var root_q := a.rotation_track_interpolate(rt[1], t) if rt[1] >= 0 else Quaternion.IDENTITY
+	var root_t := pos_at(a, rt[0], t) if rt[0] >= 0 else Vector3.ZERO
+	var root_q := rot_at(a, rt[1], t) if rt[1] >= 0 else Quaternion.IDENTITY
 	var local := Transform3D(Basis(root_q), root_t) \
-			* Transform3D(Basis(a.rotation_track_interpolate(tw[1], t)), a.position_track_interpolate(tw[0], t))
+			* Transform3D(Basis(rot_at(a, tw[1], t)), pos_at(a, tw[0], t))
 	var iq := qr.inverse()
 	return Transform3D(Basis(iq * local.basis.get_rotation_quaternion()), iq * local.origin - _root_offset(L, root_t))
 
@@ -606,7 +653,7 @@ func _placement_local(L: Dictionary, a: Animation, t: float, tracks: Dictionary,
 ## `_root_height` computes the height.
 func _root_offset(L: Dictionary, t: Vector3) -> Vector3:
 	var axes := L.get("axes", Vector3.ONE) as Vector3
-	return Vector3(t.x * float(axes.x) * hip_scale, _root_height(L, t.y), t.z * float(axes.z) * hip_scale)
+	return Vector3(t.x * float(axes.x) * hip_scale, _axis_height(L, t.y), t.z * float(axes.z) * hip_scale)
 
 
 ## The root slot's ground translation from layer `L`'s root sample `s` (y 0): turned by the clip's base turn `base` plus the
@@ -619,9 +666,16 @@ func _root_ground(L: Dictionary, s: Vector3, base: float) -> Vector3:
 			(-s.x * sin(yaw) + s.z * cos(yaw)) * axes.z * hip_scale)
 
 
-## The root node's height from layer `L`'s root sample height `y`: the root slot's translation's, the part the root node takes.
-func _root_height(L: Dictionary, y: float) -> float:
-	return y * float((L.get("axes", Vector3.ONE) as Vector3).y) * hip_scale
+## The root node's height from layer `L`'s clip `a`, the part of the root slot's translation the root node takes: the stored shorts in
+## the VU's arithmetic (RootKeys.pos_at under the clip's base turn `base` + the layer's +0x98), or its sample `y` for a clip without them.
+func _root_height(L: Dictionary, a: Animation, y: float, base: float) -> float:
+	var keys := RootKeys.of(a, _clip_extra(clip_ik, L.bank, L.clip, {}))
+	return _axis_height(L, y if keys == null else keys.pos_at(L.time, EeMem.f(base + float(L.get("turn", 0.0)))).y)
+
+
+## A root sample's height `y` x the layer's axis scale (FUN_00102f90) x the hip scale (FUN_00102ed0), on the VU.
+func _axis_height(L: Dictionary, y: float) -> float:
+	return StageAnim.chop(StageAnim.chop(EeMem.f(y) * EeMem.f((L.get("axes", Vector3.ONE) as Vector3).y)) * EeMem.f(hip_scale))
 
 
 ## The shoulder slot (7 / 0xb) a walk from bone `b` up passes, through the weapon joints by their bytes (`_joints`) and the body
@@ -712,7 +766,7 @@ func _weapon_source(a: Animation, t: float, tracks: Dictionary, wb: int, par: Di
 	if (b < 0 and v != ROOT_BYTE) or lt[0] < 0 or lt[1] < 0:
 		return []
 	return [b, ROOT_SLOT if v == ROOT_BYTE else v + 2,
-			Transform3D(Basis(a.rotation_track_interpolate(lt[1], t)), a.position_track_interpolate(lt[0], t) * size)]
+			Transform3D(Basis(rot_at(a, lt[1], t)), pos_at(a, lt[0], t) * size)]
 
 
 ## The frame of a `_weapon_source` in the skeleton's: the source bone's in this layer's pose, the root slot's (and, for a weapon
@@ -743,8 +797,8 @@ func _layer_pose(a: Animation, t: float, tracks: Dictionary, b: int, qr: Quatern
 		return _joint_pose(a, t, tracks, b, qr, cache, hands)
 	var tr: Array = tracks.get(b, [-1, -1])
 	var rest := skeleton.get_bone_rest(b)
-	var q := a.rotation_track_interpolate(tr[1], t) if tr[1] >= 0 else rest.basis.get_rotation_quaternion()
-	var p := a.position_track_interpolate(tr[0], t) if tr[0] >= 0 else rest.origin
+	var q := rot_at(a, tr[1], t) if tr[1] >= 0 else rest.basis.get_rotation_quaternion()
+	var p := pos_at(a, tr[0], t) if tr[0] >= 0 else rest.origin
 	if hands and SHOULDERS.has(slot_of[b]) and _slot_bone(slot_of[b]) == b:
 		p += size * (SHOULDERS[slot_of[b]] as Vector3) - rest.origin
 	var top := b in root_weapons
