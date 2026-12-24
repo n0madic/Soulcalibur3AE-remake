@@ -95,7 +95,7 @@ func draw(camera: Transform3D) -> void:
 		var row: Dictionary = bu.row
 		var grid: Vector2i = row.grid
 		var c: Color = row.colour
-		c.a = clampf(bu.alpha / 128.0, 0.0, 1.0)
+		c = GsDepth.stored(Color(c, clampf(bu.alpha / 128.0, 0.0, 1.0)))
 		for p in bu.parts:
 			var cell := mini(int(p.counter), int(row.cells))
 			var u0 := float(cell % grid.x) / grid.x

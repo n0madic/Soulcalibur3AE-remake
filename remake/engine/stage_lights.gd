@@ -25,6 +25,8 @@ const SHADOW_COL := 0x1510              # + 0x10 ch
 const DOM := 0x1690                     # + 0x20 ch: dominant node, flag, fade, elevation, yaw, level, step, view dot
 const STAMPS := 0x18d4                  # + 4 ch: the frame a channel was evaluated
 const LEVELS := 0x1894                  # + 4 ch
+const FACTOR_DIM := 0x8c                # + 4 ch: the channel's factor of an effect's dimming (FUN_00144570)
+const FACTOR_FADE := 0xcc               # + 4 ch: the select's previews and stage coming out of the dark (FUN_001445d0)
 const SLOT_STATE := 0x174               # + 0x30 ch: 4 x {main node, weight, step}
 const HUE_LUMA := [0.509804, 0.972549, 0.862745, 0.894118, 0.27451, 0.568627, 0.509804]   # 0x3926f0
 const ATTENUATION := [Vector3(0.25, 0.5, 1.0), Vector3(0.175, 0.375, 1.0), Vector3(0.125, 0.25, 1.0)]   # 0x39bbb0
@@ -359,14 +361,16 @@ func remove_light(li: int, mask: int) -> void:
 	_free.append(li)
 
 
-## FUN_00144570: the channel factor +0x8c of the channels of `mask` (bit 31 set: a mask of the low 16 bits; else one channel).
-func set_factor(v: float, mask: int) -> void:
+## A channel factor of the channels of `mask` (bit 31 set: a mask of the low 16 bits; else one channel): FACTOR_DIM
+## (FUN_00144570: an effect's dimming) or FACTOR_FADE (FUN_001445d0: the select's previews and stage, which come out of the
+## dark by it).  Both scale the channel's lights, its brightness and channel 0's the fog.
+func set_factor(v: float, mask: int, word := FACTOR_DIM) -> void:
 	if mask & 0x80000000:
 		for c in CHANNELS:
 			if mask & (1 << c):
-				sf(ev, 0x8c + 4 * c, v)
+				sf(ev, word + 4 * c, v)
 	elif mask < CHANNELS:
-		sf(ev, 0x8c + 4 * mask, v)
+		sf(ev, word + 4 * mask, v)
 
 
 ## FUN_0022b770 / FUN_0022bbc0: the stage's light table (a4 chunk 2, root-a4.md 4.1) into light objects on their channels

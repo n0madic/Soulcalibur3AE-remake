@@ -455,8 +455,8 @@ func _trail_frames() -> void:
 	check((st[1] as PackedVector2Array)[0] == Vector2(0.5, 0.5) and (st[1] as PackedVector2Array)[1].is_equal_approx(Vector2(0.5, 0.0)),
 			"UV: centre (0.5, 0.5), rim from the top")
 	var c0: Color = tr.colours[0]
-	check(((st[2] as PackedColorArray)[1] as Color).is_equal_approx(Color(c0.r, c0.g, c0.b, c0.a * WeaponTrail.VERTEX_ALPHA_SCALE)),
-			"rim head colour c0, its alpha kept halved")
+	check(((st[2] as PackedColorArray)[1] as Color).is_equal_approx(GsDepth.stored(c0)),
+			"rim head colour c0, the GS's bytes")
 	for k in 20:
 		fx.step(_blade, _ground)
 	check(tr.n == WeaponTrail.POINTS, "n stops at the point count")
@@ -617,13 +617,13 @@ func _trail_alpha() -> void:
 	tr.colours = WeaponTrail.kind_colours(0, WeaponTrail.HUE_OWN, 3.0)
 	tr.shown_alpha = 0.25
 	var col: PackedColorArray = tr.strip()[2]
-	near(col[1].a, 0.25 * WeaponTrail.VERTEX_ALPHA_SCALE, "the head rim's alpha 1 x the fade 0.25, halved")
-	near(col[0].a, 0.9 * 0.25 * WeaponTrail.VERTEX_ALPHA_SCALE, "the head centre's 0.9")
-	near(col[3].a, 0.4 * 0.25 * WeaponTrail.VERTEX_ALPHA_SCALE, "the tail rim's 0.4")
-	check(col[1].r == (tr.colours[0] as Color).r, "the colour not scaled by the alpha (FUN_00218558)")
+	check(col[1].a8 == 32, "the head rim's alpha 1 x the fade 0.25 (%d)" % col[1].a8)
+	check(col[0].a8 == 28, "the head centre's 0.9 (%d)" % col[0].a8)
+	check(col[3].a8 == 12, "the tail rim's 0.4 (%d)" % col[3].a8)
+	check(col[1].r == GsDepth.stored(tr.colours[0]).r, "the colour not scaled by the alpha (FUN_00218558)")
 	tr.scale = 100.0                                   # mode 3's half 0x5640
 	col = tr.strip()[2]
-	near(col[1].a, WeaponTrail.VERTEX_ALPHA_MAX * WeaponTrail.VERTEX_ALPHA_SCALE, "x 100: capped at 255 / 128")
+	check(col[1].a8 == 255, "x 100: at most 255")
 	var path := OS.get_environment("SC3_B03_IMAGE")
 	if path == "":
 		print("trail ALPHA table check skipped (SC3_B03_IMAGE not set)")
@@ -1108,8 +1108,8 @@ func _ribbon_strip() -> void:
 	var cols := PackedColorArray()
 	var n := FighterSprites.ribbon_vertices(st, 0, Vector2(1, 1), 2.0, Color(0.33, 0.33, 1.0, 2.0), verts, uvs, cols)
 	check(n == 17 and verts.size() == 34 and verts[0] == hi[0] and verts[1] == lo[0], "pairs (+ side, - side)")
-	near(cols[0].a, 1.0, "alpha 2 stored halved")
-	near(cols[33].a, (2.0 / 17.0) * 0.5, "the last pair: a / n")
+	check(cols[0].a8 == 255 and cols[0].b8 == 128, "alpha 2 at most 255, blue 1 = 0x80 (%s)" % cols[0])
+	check(cols[33].a8 == 15, "the last pair: a / n (%d)" % cols[33].a8)
 	check(uvs[0] == Vector2(0.5, 0.5) and uvs[1].is_equal_approx(Vector2(0.5, 0.0)) and uvs[33].is_equal_approx(
 			Vector2(0.5, 0.0)), "the centre; the circle's top at both ends")
 	check(FighterSprites.ribbon_strip(cam, PackedVector3Array([Vector3.ONE, Vector3.ONE]), 0.1)[0].size() == 2,

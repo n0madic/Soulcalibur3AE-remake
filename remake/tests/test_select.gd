@@ -278,9 +278,12 @@ func _choose(sc: Node) -> void:
 		sc._tick()
 
 
-## Ticks the select until both chosen sides stand (SelectModel._place): the frame after the last confirm, once their files are in.
+## Ticks the select, its 3D half too, until both chosen sides stand (SelectModel._place): the frame after the last confirm, once
+## their files are in and the smoke has gathered on them (SelectView3D._ready_side counts in the 3D half's frames).
 func _stand(sc: Node) -> void:
 	for _i in 2000:
+		if sc.view:
+			sc.view.tick()
 		sc._tick()
 		if sc.model.both_stand():
 			return

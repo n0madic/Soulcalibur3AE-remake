@@ -118,8 +118,6 @@ const KIND_HSVA := {
 ## 0x44].  The scripts pass no a8 (none of the 9495 commands 1000 / 1024 of the KH11 packages), so entry 0 and Abyss's / Night
 ## Terror's entry 5 are the only ones reached.
 const ALPHA_REGS := [0x48, 0x42, 0x89, 0x09, 0x49, 0x44, 0x01, 0x54, 0x2a]
-const VERTEX_ALPHA_MAX := 255.0 / 128.0   # FUN_00113388: the vertex colour x 128 capped at 255
-const VERTEX_ALPHA_SCALE := 0.5           # the vertex alpha (up to VERTEX_ALPHA_MAX) kept halved in the 8-bit vertex colour
 const GS_CD := 1                          # ALPHA's A / B / D selectors: 0 Cs, 1 Cd (2, and the reserved 3, are 0)
 const GS_C_AD := 1                        # C: 0 As, 1 Ad, 2 FIX
 const GS_C_FIX := 2
@@ -142,8 +140,9 @@ void fragment() {
 		discard;                                  // a triangle with a vertex off the GS's coordinates
 	}
 	vec4 t = texture(tex, UV);
-	float a_s = gs_as(t.a, (COLOR.a + GS_STORED) * 2.0) / 128.0;
-	vec3 c = gs_cs(t.rgb, COLOR.rgb + GS_STORED) * (src.x + src.y * a_s);
+	vec4 f = gs_colour(COLOR);
+	float a_s = gs_as(t.a, f.a) / 128.0;
+	vec3 c = gs_cs(t.rgb, f.rgb) * (src.x + src.y * a_s);
 	ALBEDO = (dst.y == 0.0 ? floor(c) : c) / 255.0;    // the shift of a share that does not hang on Cd (GsDepth.funcs)
 	ALPHA = 1.0 - (dst.x + dst.y * a_s);
 }
@@ -684,8 +683,8 @@ static func ribbon_sides(p: PackedVector3Array, s: PackedFloat32Array, w: float)
 	return [a, b]
 
 
-## FUN_00218558 / FUN_00218070: the triangle strip (B, A) per point: vertices, UVs and colours (only the alpha x scale x fade,
-## capped at VERTEX_ALPHA_MAX as FUN_00113388 caps it and kept x VERTEX_ALPHA_SCALE); the ribbon's sides from the camera `cam`
+## FUN_00218558 / FUN_00218070: the triangle strip (B, A) per point: vertices, UVs and colours (only the alpha x scale x fade;
+## at most 255 / 128, FUN_00113388) as the mesh stores them (GsDepth.stored); the ribbon's sides from the camera `cam`
 ## (its global transform).
 func strip(cam := Transform3D.IDENTITY) -> Array:
 	var c := rim.size()
@@ -710,15 +709,15 @@ func strip(cam := Transform3D.IDENTITY) -> Array:
 		var f := float(i) / den
 		var cb: Color = (colours[1] as Color).lerp(colours[3], f)
 		var ca: Color = (colours[0] as Color).lerp(colours[2], f)
-		cb.a = minf(cb.a * k, VERTEX_ALPHA_MAX) * VERTEX_ALPHA_SCALE
-		ca.a = minf(ca.a * k, VERTEX_ALPHA_MAX) * VERTEX_ALPHA_SCALE
+		cb.a *= k
+		ca.a *= k
 		v.append(sides[1][i] if ribbon else centre[i])
 		uv.append(Vector2(0.5, 0.5))
-		col.append(cb)
+		col.append(GsDepth.stored(cb))
 		v.append(sides[0][i] if ribbon else rim[i])
 		var a := float(arc[i]) * TAU
 		uv.append(Vector2((sin(a) + 1.0) * 0.5, (1.0 - cos(a)) * 0.5))
-		col.append(ca)
+		col.append(GsDepth.stored(ca))
 	return [v, uv, col]
 
 

@@ -106,6 +106,17 @@ def of_memory(ee: bytes) -> dict[str, Any] | None:
                 glows=[[*struct.unpack_from('<3f', ee, a + GLOW_AT), *struct.unpack_from('<f', ee, a + GLOW_SIZE)] for a in of['glow']])
 
 
+def is_flame(p: dict[str, Any]) -> bool:
+    """Whether a packet of draw_records.picture_strips is one of the flames' or the particles' sprites."""
+    if not p.get('sprite') or p['texture'] is not None or p['alpha'] != draw_records.ADD_ALPHA:
+        return False
+    return _rgb(p) in (FLAME_RGB, SPARK_RGB)
+
+
+def _rgb(p: dict[str, Any]) -> tuple[int, ...]:
+    return tuple(int(round(float(c) * draw_records.COLOUR_ONE)) for c in draw_records.strip_vertices(p)[0][2][:3])
+
+
 def of_packets(packets: list[dict[str, Any]], viewproj: np.ndarray, proj: np.ndarray, across: float) -> dict[str, Any]:
     """The flames and particles the picture's frame drew, as of_memory gives the state's, whose tasks have stepped on since (another
     cell, another place): from its sprite packets (draw_records.picture_strips), their middle put back into the world through `viewproj`
@@ -114,21 +125,18 @@ def of_packets(packets: list[dict[str, Any]], viewproj: np.ndarray, proj: np.nda
     back = np.linalg.inv(viewproj.astype(np.float64))
     out: dict[str, Any] = dict(flames=[], sparks=[])
     for p in packets:
-        if not p.get('sprite') or p['texture'] is not None or p['alpha'] != draw_records.ADD_ALPHA:
+        if not is_flame(p):
             continue
         vs = draw_records.strip_vertices(p)
-        rgba = [int(round(float(c) * draw_records.COLOUR_ONE)) for c in vs[0][2]]
         (x0, y0, z), (x1, y1, _) = vs[0][0], vs[3][0]
-        if tuple(rgba[:3]) not in (FLAME_RGB, SPARK_RGB):
-            continue
         z += 0.5                                         # the field is cut to a whole number
         w = float(proj[3][2] / (z - proj[2][2]))
         x, y = (x0 + x1) / 2 + draw_records.XY_OFFSET[0], (y0 + y1) / 2 + draw_records.XY_OFFSET[1]
         at = (np.array([x * w, y * w, z * w, w]) @ back)[:3]
         (u0, v0), (u1, v1) = vs[0][1], vs[3][1]
         cell = int((u0 + u1) / 2 * GRID) + GRID * int((v0 + v1) / 2 * GRID)
-        out['flames' if tuple(rgba[:3]) == FLAME_RGB else 'sparks'].append(
-            [*map(float, at), (x1 - x0) / 2 * w / across, (rgba[3] + 0.5) / draw_records.COLOUR_ONE, cell, int(u0 > u1)])
+        out['flames' if _rgb(p) == FLAME_RGB else 'sparks'].append(
+            [*map(float, at), (x1 - x0) / 2 * w / across, float(vs[0][2][3]) + 0.5 / draw_records.COLOUR_ONE, cell, int(u0 > u1)])
     return out
 
 

@@ -183,7 +183,7 @@ void fragment() {
 	if (lost > 0.0) {
 		discard;                                  // a triangle with a vertex off the GS's coordinates
 	}
-	vec4 o = gs_added(texture(tex, UV), COLOR + GS_STORED);
+	vec4 o = gs_added(texture(tex, UV), gs_colour(COLOR));
 	ALBEDO = o.rgb;
 	ALPHA = o.a;
 }
@@ -595,7 +595,7 @@ func _snow_mesh(parent: Node, sn: Dictionary) -> MultiMeshInstance3D:
 
 ## An additive shader's code, `mix`: with the blend (Cs - Cd) As + Cd instead.
 static func _blended(code: String, mix: bool) -> String:
-	return GsDepth.with_funcs(code.replace("blend_add", "blend_mix").replace("gs_added(", "gs_mixed(").replace("COLOR + GS_STORED", "COLOR") if mix else code)
+	return GsDepth.with_funcs(code.replace("blend_add", "blend_mix").replace("gs_added(", "gs_mixed(") if mix else code)
 
 
 func _quad_mesh(parent: Node, tex: Texture2D, mix := false, code := RAIN_SHADER) -> MeshInstance3D:
@@ -942,9 +942,10 @@ static func _fill(mi: MeshInstance3D, quads: Array) -> void:
 	var idx := PackedInt32Array()
 	for q in quads:
 		var b := v.size()
+		var c := GsDepth.stored(Color(1, 1, 1, clampf(q[4], 0.0, 1.0)))
 		for k in 4:
 			v.append(q[k])
-			col.append(Color(1, 1, 1, clampf(q[4], 0.0, 1.0)))
+			col.append(c)
 		uv.append_array([Vector2(0, 0), Vector2(0, 1), Vector2(1, 0), Vector2(1, 1)])
 		idx.append_array([b, b + 1, b + 2, b + 2, b + 1, b + 3])
 	var arr := []
@@ -1220,10 +1221,11 @@ static func _fill_tris(mi: MeshInstance3D, tris: Array) -> void:
 	var uv := PackedVector2Array()
 	var col := PackedColorArray()
 	for t in tris:
+		var c := GsDepth.stored(Color(1, 1, 1, clampf(t[3], 0.0, 1.0)))
 		for k in 3:
 			v.append(t[k])
 			uv.append(LEAF_UV[k])
-			col.append(Color(1, 1, 1, clampf(t[3], 0.0, 1.0)))
+			col.append(c)
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = v
@@ -1297,7 +1299,7 @@ static func _fill_uv_tris(mi: MeshInstance3D, tris: Array) -> void:
 			v.append(e[0])
 			uv.append(e[1])
 			uv2.append(Vector2(float(e[3]) - 1.0 if e.size() > 3 else 0.0, 0.0))
-			col.append(Color(1, 1, 1, clampf(e[2], 0.0, 1.0)))
+			col.append(GsDepth.stored(Color(1, 1, 1, clampf(e[2], 0.0, 1.0))))
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = v
@@ -1870,7 +1872,7 @@ void fragment() {
 		discard;                                  // a triangle with a vertex off the GS's coordinates
 	}
 	vec4 t = texture(tex, UV);
-	ALBEDO = gs_added(t, vec4(vec3(1.0), (COLOR.a + GS_STORED) * 2.0)).rgb;
+	ALBEDO = gs_added(t, gs_colour(COLOR)).rgb;
 	ALPHA = 1.0;
 }
 """
@@ -2532,7 +2534,7 @@ static func _lgt_fill(mi: MeshInstance3D, quads: Array) -> void:
 	for q in quads:
 		var b := v.size()
 		v.append_array([q[0], q[1], q[2], q[3]])
-		var c := Color(1, 1, 1, float(q[4]) * 0.5)
+		var c := GsDepth.stored(Color(1, 1, 1, float(q[4])))
 		col.append_array([c, c, c, c])
 		if q.size() > 7:
 			uv.append_array([Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1)])
@@ -2675,7 +2677,7 @@ func _fb_draw(f: Dictionary) -> void:
 			var i := k + j
 			v.append(f.verts[i])
 			uv.append((f.uvs[i] as Vector2) + off)
-			col.append(Color(1, 1, 1, clampf(float(f.alpha[i]) * fb_alpha, 0.0, 1.0)))
+			col.append(GsDepth.stored(Color(1, 1, 1, clampf(float(f.alpha[i]) * fb_alpha, 0.0, 1.0))))
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = v

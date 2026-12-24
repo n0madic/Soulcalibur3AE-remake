@@ -878,10 +878,15 @@ does [C code + state, 2026-11-28].
 
 **The shifts of the added layers** [C picture, 2026-12-24]: each `>> 7` cuts a fraction, so a pile of faint additive layers comes out darker than
 its sum in floats. The effects' shaders (`GsDepth.funcs`: `gs_added` for ALPHA 0x48, `gs_taken` for 0x42; the sprites, strips, streaks,
-waves, glare, trails, the select's smoke and `FxDraw`) compute the modulate and the blend's share in the GS's integers. Under the 23 floor glows of
+waves, glare, trails, the select's smoke and `FxDraw`) compute the modulate and the blend's share in the GS's integers. Their vertex colours are
+the GS's bytes: Godot keeps a mesh's COLOR in 8 bits, so the mesh stores the byte itself (`GsDepth.stored`: colour x 128 cut, at most 255) and the shader
+reads it back (`gs_colour`); stored as the colour, 0.25 came back as 31 of 128 and nothing above 1 fitted [port, 2026-12-24]. A MultiMesh's
+colours are floats. Under the 23 floor glows of
 Inferno's flames the port was 6 / 10 / 7 levels too bright in floats (R / G / B at the patch between his feet, state `strong_001403_d6`); with the
 integers the median difference is a level at most wherever the flames shine, on three states (`tools/test_flame_capture.py` `SC3_FLAME_STATES`; `tests/render_fx_layers.gd` with a display). Left in floats: the
-mix 0x44, whose shift also takes the frame's colour, and the stages' and fighters' own additive layers, one or two deep [L].
+mix 0x44, whose shift also takes the frame's colour, and the stages' and fighters' own additive layers, one or two deep [L]. Nor does the
+float frame clamp each draw to 0 .. 255 as the GS does; in the select's smoke, drawn both ways from the game's records, that only darkens the
+thin wisps a little.
 
 ## 4. Text and fonts
 

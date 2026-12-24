@@ -115,6 +115,9 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     hits and the VSync count; `summary FILE`; replay: SC3_FLAME_CAPTURE
 #                                                     tests/test_inferno_flames.gd; the port's pictures of Inferno's save states:
 #                                                     SC3_FLAME_STATES tools/test_flame_capture.py)
+#   work/captures/states_select/smoke_1.p2s .. smoke_5.p2s: save states of the character select while a preview comes in
+#                                                     (their screenshots a frame or two older than the memory): the smoke's draw
+#                                                     records and the fighters' light (docs/04 2.2.2 "The smoke")
 #   tools/legend_capture.py capture --seconds 1000 --out work/captures/legend_screens2.json   (from the attract: free play, the
 #                                                     mode select's LEGEND, a Legend run whose bouts the human wins (the computer's
 #                                                     life set to 1); per frame the battle globals, the load's intro, the help window,

@@ -225,7 +225,7 @@ func draw() -> void:
 					for i in tri:
 						v.append(m * (w.p[i] as Vector3))
 						uv.append(w.st[i])
-						col.append(Color(1, 1, 1, clampf(w.alpha[i], 0.0, 1.0)))
+						col.append(GsDepth.stored(Color(1, 1, 1, clampf(w.alpha[i], 0.0, 1.0))))
 		_fill(wave_mesh, v, uv, col)
 	if ripple_mesh:
 		var v := PackedVector3Array()
@@ -243,7 +243,7 @@ func draw() -> void:
 					for i in [0, 1, 2, 2, 1, 3]:
 						v.append(q[i])
 						uv.append(t[i])
-						col.append(Color(1, 1, 1, clampf(r.a, 0.0, 1.0)))
+						col.append(GsDepth.stored(Color(1, 1, 1, clampf(r.a, 0.0, 1.0))))
 		_fill(ripple_mesh, v, uv, col)
 	if drop_mm:
 		var mm := drop_mm.multimesh

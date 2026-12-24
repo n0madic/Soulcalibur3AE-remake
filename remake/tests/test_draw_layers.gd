@@ -151,7 +151,7 @@ func _weapon_layers() -> void:
 		var sm := (mi.get_child(0) as MeshInstance3D).get_surface_override_material(0) as ShaderMaterial
 		var p := FighterLight.priority(1, mi == body, 1)
 		check(sm != null and sm.render_priority == p, "%s's layer: the late priority of the %s (%d)" % [mi.name, "body" if mi == body else "weapon", p])
-	SelectView3D._set_draw(root, 1.0, false, true)
+	SelectView3D._set_draw(root, false, true)
 	check(not body.visible and not (body.get_child(0) as Node3D).visible, "body off: its layer too")
 	check(skinned.visible and (skinned.get_child(0) as Node3D).visible and (rigid.get_child(0) as Node3D).visible,
 			"the weapon alone: its layers with it")

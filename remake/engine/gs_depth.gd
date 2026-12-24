@@ -119,9 +119,10 @@ static func turned_box(half: Vector2, turn: float) -> Vector2:
 ## prefixed gs_: the shaders' uniforms, such as `bias`, stay apart), and of a fragment's colour and alpha for a texel t and a vertex
 ## colour f (1 = the GS's 0x80) in the GS's integers: `gs_cs` / `gs_as` the modulate Ct Cf >> 7, At Af >> 7 (at most 255); `gs_added` for
 ## blend_add what ALPHA 0x48 adds, Cs As >> 7; `gs_taken` for blend_sub what 0x42 takes, -(-Cs As >> 7); `gs_mixed` for blend_mix the
-## plain product (0x44's (Cs - Cd) As >> 7 hangs on Cd).  A mesh's COLOR is stored in 8 bits, cut: GS_STORED, half a step, brings its
-## 0.5 back to 0x40 (a MultiMesh's and CUSTOM0 hold floats).  Regression: in floats every additive layer left up to a level more than
-## the game's, 7 .. 10 levels under the many glows of Inferno's flames (state strong_001403_d6, tools/test_flame_capture.py).
+## plain product (0x44's (Cs - Cd) As >> 7 hangs on Cd).  A mesh's COLOR has 8 bits: it holds the GS's byte itself
+## (`stored`), which `gs_colour` reads; a MultiMesh's colours and CUSTOM0 are floats.  Regression: in floats every additive layer left
+## up to a level more than the game's, 7 .. 10 levels under the many glows of Inferno's flames (state strong_001403_d6,
+## tools/test_flame_capture.py).
 static func funcs() -> String:
 	return """
 float gs_field(float gs_z) {
@@ -152,7 +153,9 @@ bool gs_lost(mat4 gs_proj, vec3 gs_p, vec2 gs_half) {
 	vec2 gs_at = (abs(gs_p.xy) + gs_half) * abs(gs_proj[1][1]) * vec2(%.9f, %.9f);
 	return -gs_p.z < %.2f || max(gs_at.x, gs_at.y) >= -gs_p.z;
 }
-const float GS_STORED = 0.5 / 255.0;
+vec4 gs_colour(vec4 gs_stored) {
+	return gs_stored * (255.0 / 128.0);
+}
 vec3 gs_cs(vec3 gs_ct, vec3 gs_cf) {
 	return min(floor(floor(gs_ct * 255.0 + 0.01) * floor(gs_cf * 128.0 + 0.01) / 128.0), vec3(255.0));
 }
@@ -169,6 +172,16 @@ vec4 gs_mixed(vec4 gs_t, vec4 gs_f) {
 	return vec4(min(gs_t.rgb * gs_f.rgb, vec3(1.0)), gs_t.a * gs_f.a);
 }
 """ % [FTOI4, INT_MAX_F32, Z_WRAP, Z_WRAP, B, A, NEAR, A, B, NEAR, A, B, NEAR, 1.0 / reach(1.0).x, 1.0 / reach(1.0).y, NEAR]
+
+
+## The vertex colour of a mesh for the GS colour `c` (1 = 0x80): each channel's byte, c x 128 cut and at most 255, as the 8 bits Godot
+## stores (it cuts c x 255 too, hence the quarter).  Regression: stored as c, 0.25 came back as 31 of 128, not 32, and nothing above 1 fitted.
+static func stored(c: Color) -> Color:
+	return Color(_byte(c.r), _byte(c.g), _byte(c.b), _byte(c.a))
+
+
+static func _byte(v: float) -> float:
+	return (clampf(floorf(v * 128.0 + 0.01), 0.0, 255.0) + 0.25) / 255.0
 
 
 ## `code` with TOKEN replaced by `funcs`.

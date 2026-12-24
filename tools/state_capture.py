@@ -681,6 +681,12 @@ def effects(data: dict[str, Any], packs: dict[str, draw_records.Pack], depth_pat
     return add, change
 
 
+def without_flames(data: dict[str, Any]) -> dict[str, Any]:
+    """The extract without the sprite packets of Inferno's flames, which render_state.gd draws: the effects it leaves out."""
+    draws = data['draws']
+    return dict(data, draws=dict(draws, picture=[p for p in draws['picture'] if not flame_capture.is_flame(p)]))
+
+
 def scene_only(scene: Image.Image, port: Image.Image) -> Image.Image:
     """The scene picture (render_state.gd `<state>_scene_<age>.png`: the stage under the fighters) with only the stage's pixels
     drawn: those where the port picture has no trace of a fighter, its shadow darkening them included."""
@@ -752,13 +758,17 @@ def compare(json_path: str, side_by_side: str | None = None, a4dir: str | None =
     with fewer than FIT_PIXELS pixels outside the overlays on both fighters' placement, nudged by up to NUDGE_MAX).
     `a4dir` (the extracted a4 files): the effects drawn with the stage's textures (draw_records.load_stage_pack), else those
     untextured, and the soft glow of the state's stage over the fighters and the stage (`glowed`); the distortion haze of the
-    extract's `haze` packet runs over both too (`haze_change`)."""
+    extract's `haze` packet runs over both too (`haze_change`).  With Inferno in the state both take what his flames add
+    (render_state.gd's `<state>_flames_<age>.png` less the scene).  Regression: the flames before a fighter counted as his error."""
     base = os.path.splitext(json_path)[0]
     game = np.asarray(Image.open(base + '.png').convert('RGB'), dtype=np.float32)
     with open(json_path) as f:
         data = json.load(f)
     hits = [p for p in (frame_point(data, s['pos']) for s in data.get('strong', [])) if p is not None]
     panel = data.get('panel')
+    burning = bool((data.get('flames') or {}).get('picture'))
+    if burning:                                  # Inferno's flames: drawn by the port, no effect it leaves out
+        data = without_flames(data)
     packs = draw_records.load_packs() if 'draws' in data else {}
     if a4dir and 'draws' in data:
         packs['stage'] = draw_records.load_stage_pack(a4dir, data['draws'].get('stage_file'))
@@ -779,6 +789,11 @@ def compare(json_path: str, side_by_side: str | None = None, a4dir: str | None =
         scene = lit = None
         if os.path.exists(scene_path):
             scene = lit = Image.open(scene_path)
+            flames_path = '%s_flames_%d.png' % (base, a)
+            if burning and os.path.exists(flames_path):
+                d = np.asarray(Image.open(flames_path).convert('RGB')).astype(np.int64) - np.asarray(scene.convert('RGB'))
+                port, scene, nored = changed(port, d), changed(scene, d), nored and changed(nored, d)
+                lit = scene
             mask = '%s_glowmask_%d.png' % (base, a)
             if a4dir and data.get('stage_nodes'):       # the stage's soft glow lies over the fighters too
                 lit = glowed(scene, data['stage_nodes']['slot'], a4dir, mask if os.path.exists(mask) else None, fx)

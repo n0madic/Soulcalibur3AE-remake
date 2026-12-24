@@ -8,11 +8,11 @@ extends SubViewportContainer
 ## sides of one Bout, each the other's opponent (+0x22cc) as the select's two player objects are: a side whose files are not in
 ## stands as a fighter object without its model (the common KH11 only), placed by the select but not stepped, and a side's new
 ## fighter is spawned again in its place (Bout.respawn).  The preview's files load on a thread
-## (ResourceLoader.load_threaded_request); until they are in, the preview stays in its load state and the smoke stands on the
-## last bones it had.  Every request is fetched once (load_threaded_get): an unfetched one keeps
-## its task and resource for good, so a preview the cursor left before its files came in hands them to `_stale`; the fetched
-## resources stay held while the preview shows them (FighterRig's loads then hit the cache).  Without the select files it
-## reports `ok` false and the select keeps its 2D grid.
+## (ResourceLoader.load_threaded_request).  The preview then stays in its load state, its rig hidden but posed at the slide's
+## far end, until the smoke's emitters stand on its bones in full (`_ready_side`).  Every request is fetched once (load_threaded_get):
+## an unfetched one keeps its task and resource for good, so a preview the cursor left before its files came in hands them to
+## `_stale`; the fetched resources stay held while the preview shows them (FighterRig's loads then hit the cache).  Without the
+## select files it reports `ok` false and the select keeps its 2D grid.
 ## A headless run (the tests) loads each request on the main thread at once through the same bookkeeping (`threaded` false):
 ## Godot 4.7's dummy renderer keeps its textures in an RID owner that is not thread-safe (RID_PtrOwner<DummyTexture>, dummy
 ## texture_storage.h), so a loader thread allocating a texture while the main thread freed or initialised another left a
@@ -38,12 +38,12 @@ const YAW_STEP := 0.00019999999           # 0x3951b717
 const YAW_STILL := [4, 0x11]
 const YAW_TABLE_END := 0x1a
 const YAW_PLAIN_CODE := 0x109             # stage 9 in layout 1: YAW_OFFSET alone
-## The previewed stage's draw layer 0x80000001 (FUN_001445d0): +0x2c from FADE_START by FADE_STEP a frame once loaded (clamped to
-## -1 .. 1), the alpha 1 + sin(0.75 + 0.25 clamp(+0x2c, 0, 1) turns).
+## The previewed stage's light (channel 0's factor, FUN_001445d0): +0x2c from FADE_START by FADE_STEP a frame once loaded (clamped
+## to -1 .. 1), the factor 1 + sin(0.75 + 0.25 clamp(+0x2c, 0, 1) turns).
 const FADE_START := -0.099999994          # 0xbdcccccc
 const FADE_STEP := 0.016666666
 ## The curtain task (vtable 0x4b4af0, FUN_0026a710 / FUN_0026a8e8 / FUN_0026a9b8): a black screen-wide quad over the 3D (its map
-## sprite and STGNAME's dots on it: SelectView2D._map), its alpha up by CURTAIN_UP a frame while the stage layer is at 0 (+0xc4 =
+## sprite and STGNAME's dots on it: SelectView2D._map), its alpha up by CURTAIN_UP a frame while the stage's light is at 0 (+0xc4 =
 ## 0), down by CURTAIN_DOWN once it shows.
 const VOICE_LINE := 2001                  # the motion command PLAY_VOICE_LINE (FUN_0027bc90 [B03 0x27b6d8]): voice id, [variant]
 const CURTAIN_UP := 0.08333333
@@ -130,7 +130,7 @@ func _init(bg := BG_STANDARD) -> void:
 		smoke.share(GameFlow.current.rng)
 	for s in 2:
 		sides.append({preview = SelectPreview.new(s), want = {}, loading = [], res = [], rig = null, fm = null,
-				confirmed = false, root = null, glare = null, roll_want = [], roll = []})
+				confirmed = false, root = null, glare = null, roll_want = [], roll = [], ready = false, random = false})
 	bout = Bout.new()
 	SelectPreview.select_globals(bout)
 	sound = SoundSE.new()
@@ -425,7 +425,7 @@ static func instance_stage(scene: PackedScene, parent: Node, id := -1, wind_root
 
 
 ## The stage select shows stage `e` = (stage id, layout) from the glb `path` ("" none): a new stage (a cursor move) loads on a
-## thread, its layer at 0 (+0x2c = FADE_START) and the camera's yaw back to the stage's start.  `held`: the RANDOM cell's draw,
+## thread, its light at 0 (+0x2c = FADE_START) and the camera's yaw back to the stage's start.  `held`: the RANDOM cell's draw,
 ## which FUN_00269818 sends to the loader (FUN_001e9250) while the cell's help box sets the hold DAT_00455400 = 1 (FUN_00268e38:
 ## its code 0), so the loader reads the files and waits in its state 2 (sc3_stage_load_task): the stage never goes in, the floor
 ## and wind stay the background's and the curtain stays up [C code + PINE capture, 2026-11-28: `wind_select3.json`, the gates 0
@@ -437,7 +437,7 @@ func show_stage(e: Vector2i, path: String, held := false) -> void:
 	if stage.get("e", Vector2i(-1, -1)) == e and stage.get("path", "") == path and stage.get("held", false) == held:
 		return
 	_drop_stage()
-	stage = {e = e, path = path, held = held, loading = false, root = null, fade = FADE_START, alpha = 0.0, moved = true}
+	stage = {e = e, path = path, held = held, loading = false, root = null, fade = FADE_START, light = 0.0, moved = true}
 	if path != "" and _request(path):
 		stage.loading = true
 
@@ -499,7 +499,7 @@ func _stage_loaded() -> bool:
 		return false
 	# the stage's wind record rebuilds the background's root (the one WindRoot), which the background's frame steps
 	stage.merge(instance_stage(scene, viewport, (stage.e as Vector2i).x, background_run.wind, false), true)
-	_set_alpha(stage.root, 0.0)
+	(stage.root as Node3D).visible = false
 	if stage.bg:
 		(stage.bg as StageBackground).bind(world_env.environment)
 	var run: StageRun = stage.run
@@ -510,8 +510,8 @@ func _stage_loaded() -> bool:
 	return true
 
 
-## One frame of the stage select's stage and camera (sc3_charselect_main state 6, B03 0x264510 ..): the layer's fade once the
-## stage is in, the curtain while the layer is below 1, then sub-camera 5's yaw.
+## One frame of the stage select's stage and camera (sc3_charselect_main state 6, B03 0x264510 ..): the light's fade once the
+## stage is in, the curtain while the light is below 1, then sub-camera 5's yaw.
 func stage_step() -> void:
 	var moved: bool = stage.get("moved", false)
 	stage.moved = false
@@ -519,9 +519,9 @@ func stage_step() -> void:
 	var a := 0.0
 	if stage.has("e") and loaded:
 		stage.fade = clampf(EeMem.f(stage.fade + FADE_STEP), -1.0, 1.0)
-		a = stage_alpha(stage.fade)
-		stage.alpha = a
-		_set_alpha(stage.root, a)
+		a = stage_light(stage.fade)
+		(stage.root as Node3D).visible = a > 0.0     # DAT_004196bc -> STG_MDL +0x69: at 0 neither it nor its effects are drawn
+	stage.light = a
 	if a < 1.0:
 		curtain_rising = a == 0.0
 	curtain = clampf(EeMem.f(curtain + (CURTAIN_UP if curtain_rising else -CURTAIN_DOWN)), 0.0, 1.0)
@@ -531,8 +531,8 @@ func stage_step() -> void:
 	_aim()
 
 
-## The stage layer's alpha for its fade word: 1 + sin(0.75 + 0.25 clamp(fade, 0, 1) turns), 0 .. 1 (FUN_001009b8).
-static func stage_alpha(fade: float) -> float:
+## The stage's light for its fade word: 1 + sin(0.75 + 0.25 clamp(fade, 0, 1) turns), 0 .. 1 (FUN_001009b8).
+static func stage_light(fade: float) -> float:
 	return EeMem.f(1.0 + EeMem.f(sin(TAU * EeMem.f(EeMem.f(clampf(fade, 0.0, 1.0) * 0.25) + 0.75))))
 
 
@@ -562,6 +562,7 @@ func show_side(s: int, id: int, k: int, w: int, fighter: String, motions: String
 		return
 	var d: Dictionary = sides[s]
 	d.confirmed = confirmed
+	d.random = id == Roster.GRID_RANDOM
 	var want := {} if id < 0 or fighter == "" else {id = id, k = k, w = w, fighter = fighter,
 			motions = motions if motions != "" else FighterRig.COMMON_MOTIONS, weapon = weapon}
 	if want == d.want:
@@ -600,16 +601,14 @@ func roll_ready(s: int) -> bool:
 	return true
 
 
-## sc3_fighter_ready for side `s`'s fighter, the previewed one's files or the RANDOM cell's roll's: none still loading.
+## sc3_fighter_ready for side `s`'s fighter: the previewed one is in (`_ready_side`), or none of the RANDOM cell's roll's files is
+## still loading.
 func side_ready(s: int) -> bool:
 	if not ok:
 		return true
 	if sides[s].want.is_empty():
 		return roll_ready(s)
-	for p in sides[s].loading:
-		if _status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-			return false
-	return true
+	return sides[s].ready
 
 
 ## The side's preview goes: its rig, its held resources and its requests still out (to `_stale`).  Its fighter object stays (the
@@ -620,6 +619,7 @@ func _drop(d: Dictionary) -> void:
 	d.root = null
 	d.rig = null
 	d.glare = null
+	d.ready = false
 	d.res = []
 	_stale.append_array(d.loading)
 	d.loading = []
@@ -713,13 +713,22 @@ func _exit_tree() -> void:
 	close()
 
 
-## The preview fighter's model is in (+0x5350 = 5): its fighter file's request has loaded, whatever the weapon and motions do
-## (a request that never started is not in; `_loaded` fetches them all and builds the rig in one go).
-func _model_in(d: Dictionary) -> bool:
-	if d.rig:
+## sc3_fighter_ready(side `d`'s fighter, 1) for the preview task: its rig is built and the smoke's emitters of this reload stand on
+## its bones in full.  In the game the load outlasts the emitters, one a frame (about 21) and each fading in over 12: 45 and 35
+## frames in `smoke_select6.json` (a shorter load leaves the last ones thin or at the origin [C: the select's save states]).
+## Meanwhile the fighter's 1ST task runs in scene 0xb whether its model is in or not (B03 0x1d7288, without the ready test), so
+## the new fighter stands hidden in its select clip at the slide's far end and the smoke gathers there [C capture: its slots are
+## the new fighter's skeleton in that clip's first frames].  The port's files are in after some 10 frames: the rig runs hidden for
+## the rest, then spawns again, as the game's fighter starts its clip anew once its model is in [C capture].
+func _ready_side(d: Dictionary) -> bool:
+	if d.ready:
 		return true
-	var path: String = d.want.get("fighter", "")
-	return path != "" and d.loading.has(path) and _status(path) == ResourceLoader.THREAD_LOAD_LOADED
+	var p: SelectPreview = d.preview
+	if not _loaded(d) or p.key != [d.want.id, d.want.k] or not smoke.gathered(p.side, p.reloads):
+		return false
+	_spawn(d)
+	d.ready = true
+	return true
 
 
 func _loaded(d: Dictionary) -> bool:
@@ -752,27 +761,34 @@ func _build(d: Dictionary) -> void:
 	var armed := not SelectPreview.NO_WEAPON_IDS.has(int(w.id))     # their weapon is never drawn here; Olcadan has no file
 	var rig := FighterRig.new(w.fighter, w.motions, root, false, w.weapon, armed)
 	rig.kh11 = SelectPreview.kh11(select_kh11, rig.kh11, w.id, w.id, w.k, w.w)
-	var p: SelectPreview = d.preview
-	var at := _spot(d, w.id)
-	p.placed = false
-	rig.join(bout, Vector3(at.x, at.y, at.z), at.w * TAU, p.side)   # the side's object spawned again with the fighter's tables
-	rig.set_select_clips(select_lib, select_extras)
-	rig.setup_controls(FighterRig.hands_extras())      # the face, the fingers and the weapon's mechanisms: the 2ND task's tail runs on the preview
+	d.root = root
+	d.rig = rig
+	_spawn(d)
 	rig.setup_swing()                                # its springs (the spawn's reset request settles them at the first tail)
 	rig.bind_env()
 	if lights:
 		rig.bind_light()
-	d.root = root
-	d.rig = rig
-	d.fm = rig.fm
 	d.glare = WeaponGlare.of_rig(rig)                # the weapon's glare (GlareMan), its meshes beside the rig
 	if d.glare:
 		(d.glare as WeaponGlare).attach(root)
 	var sx := FighterRig.sound_extras(rig.extras, english)   # the CHAR load's voice package (FUN_001e1680, every scene's: the bank
 	if sound:                                        # of the side, its voice table) and the lines' lip sync
-		sound.voice[p.side] = String(sx.get("voice", ""))
-		sound.voice_index[p.side] = sx.get("voice_index", [])
-	var lx: Dictionary = sx.get("lips", {})
+		sound.voice[rig.side] = String(sx.get("voice", ""))
+		sound.voice_index[rig.side] = sx.get("voice_index", [])
+
+
+## The rig of side `d` as a new fighter object in its side's place, where the old one stands: the fighter's tables, the select's
+## clips, and what the 2ND task's tail runs on the preview: the face with its lip sync, the fingers and the weapon's mechanisms.
+func _spawn(d: Dictionary) -> void:
+	var rig: FighterRig = d.rig
+	var p: SelectPreview = d.preview
+	var at := _spot(d, d.want.id)
+	p.placed = false
+	rig.join(bout, Vector3(at.x, at.y, at.z), at.w * TAU, p.side)
+	rig.set_select_clips(select_lib, select_extras)
+	rig.setup_controls(FighterRig.hands_extras())
+	d.fm = rig.fm
+	var lx: Dictionary = FighterRig.sound_extras(rig.extras, english).get("lips", {})
 	if rig.fm.task_2nd and rig.fm.task_2nd.face and not lx.is_empty():
 		rig.fm.task_2nd.face.lips = LipSync.new(lx)
 
@@ -802,17 +818,18 @@ func tick() -> void:
 	for d in sides:
 		var p: SelectPreview = d.preview
 		inputs.append({preview = p, id = -1})
-		if d.want.is_empty():                       # no fighter on the cell (the RANDOM cell): no preview, no smoke
-			p.smoke = 0.0
-			p.shown = false
+		if d.want.is_empty():
+			_step_empty(d, inputs)
 			continue
-		var loaded := _loaded(d)
-		p.step(loaded, [d.want.id, d.want.k], CONFIRMED if d.confirmed else CHOOSING, 1.0, _model_in(d), not stage_on)
+		var ready := _ready_side(d)
+		if d.want.is_empty():                       # a file failed: no preview
+			continue
+		p.step(ready, [d.want.id, d.want.k], CONFIRMED if d.confirmed else CHOOSING, 1.0, ready, not stage_on)
 		if stage_on:                                # state 6: FUN_001e1c20(either fighter, 0), DAT_00528b30 / 31 = 0
 			p.shown = false
 			p.called = true
 		SelectPreview.draw_flags(d.fm, p.shown)
-		p.place_fighter(d.fm, int(d.want.id), chrpos, d.confirmed, loaded)
+		p.place_fighter(d.fm, int(d.want.id), chrpos, d.confirmed, ready)
 		if d.rig:
 			poses[p.side] = (d.rig as FighterRig).pose
 	bout.step(PackedInt32Array([0, 0]), poses)
@@ -825,8 +842,9 @@ func tick() -> void:
 	for d in sides:
 		if d.rig:
 			var fm: FighterMotion = d.fm
-			_set_draw((d.rig as FighterRig).node, (d.preview as SelectPreview).alpha, fm.m.s32(fm.f + SelectPreview.F_BODY_ON) != 0,
-					fm.m.s32(fm.f + SelectPreview.F_WEAPON_ON) != 0)
+			# until it is ready the game has no model to draw: the draw words still hold the last fighter's 1 in the reload's frame
+			_set_draw((d.rig as FighterRig).node, d.ready and fm.m.s32(fm.f + SelectPreview.F_BODY_ON) != 0,
+					d.ready and fm.m.s32(fm.f + SelectPreview.F_WEAPON_ON) != 0)
 	for i in sides.size():
 		var d: Dictionary = sides[i]
 		if not d.want.is_empty():
@@ -858,6 +876,22 @@ func tick() -> void:
 	if bg:
 		bg.update(cam)
 	_glare_frame(cam)
+
+
+## A frame of side `d`'s preview task without a preview.  On the RANDOM cell it follows the cell's code 0xf0: a reload whose list
+## is empty (FUN_002677e8 from 0xf0 on), so the last preview's smoke fades out, then its states on the roll's load.  A side
+## whose player object is off (+0x2340 = 0) has its smoke killed (FUN_00267d68), and its next fighter reloads.
+func _step_empty(d: Dictionary, inputs: Array) -> void:
+	var p: SelectPreview = d.preview
+	if d.random:
+		var key := [Roster.GRID_RANDOM, 0]
+		var ready: bool = p.key == key and roll_ready(p.side)
+		p.step(ready, key, CONFIRMED if d.confirmed else CHOOSING, 1.0, ready, false)
+		inputs[p.side] = {preview = p, id = Roster.GRID_RANDOM}
+	else:
+		p.key = null
+		p.smoke = 0.0
+	p.shown = false
 
 
 ## The voice lines of side `d`'s commands this frame (the select's confirmed motion 4k + 5 asks for one: command 2001 with the
@@ -916,7 +950,7 @@ func _spring_floor(p: Vector3) -> float:
 ## 0 / 1 / 4 and the stage select's state 6: WeaponGlare.immediate; the preview tasks run inside the select task, before GlareMan),
 ## on while the fighter's weapon is drawn (+0x2338, which the
 ## select's FUN_001e1c20 sets; WPNMDL's weapon test holds once the glare is built, WeaponGlare.switch_on) and the preview is
-## visible [L: the layer's alpha is not applied to it], lit
+## visible (an effect: the channel's factor does not dim it), lit
 ## by channel 0's shadow direction of the select's light table, seen from the camera.
 func _glare_frame(cam: Transform3D) -> void:
 	var shadow := Vector3(0, 1, 0)
@@ -966,18 +1000,10 @@ static func _slots(rig: FighterRig) -> Array:
 	return out
 
 
-## The draw layer's alpha (FUN_001445d0) on every mesh under `node`.
-static func _set_alpha(node: Node, a: float) -> void:
-	node.visible = a > 0.0
-	for mi in node.find_children("*", "GeometryInstance3D", true, false):
-		(mi as GeometryInstance3D).transparency = 1.0 - a
-
-
-## A preview fighter drawn at the layer's alpha `a` with its body (the model task +0x22d0, FUN_001e1878: +0x2334) and its weapon (the
-## WPNMDL task +0x22d4: +0x2338, WeaponAttach.PART meshes) on or off.
-static func _set_draw(node: Node, a: float, body: bool, weapon: bool) -> void:
-	_set_alpha(node, a)
-	node.visible = node.visible and (body or weapon)
+## A preview fighter drawn with its body (the model task +0x22d0, FUN_001e1878: +0x2334) and its weapon (the WPNMDL task +0x22d4:
+## +0x2338, WeaponAttach.PART meshes) on or off.
+static func _set_draw(node: Node, body: bool, weapon: bool) -> void:
+	node.visible = body or weapon
 	for mi in node.find_children("*", "GeometryInstance3D", true, false):
 		# a blended layer (DrawLayers) follows its mesh node: a weapon's layers are the weapon's
 		(mi as GeometryInstance3D).visible = weapon if DrawLayers.source_of(mi).has_meta(WeaponAttach.PART) else body
@@ -988,7 +1014,12 @@ func _light_frame(cam: Transform3D) -> void:
 	if lights == null:
 		return
 	aim_lights(lights, cam)
+	var sl: StageLights = stage.lights if stage.get("root") != null and stage.get("lights") != null else null
+	for l: StageLights in [lights, sl]:              # channel 0 lights the background and the previewed stage
+		if l:
+			l.set_factor(stage.get("light", 0.0) if stage_on else 1.0, 0, StageLights.FACTOR_FADE)
 	for d in sides:
+		lights.set_factor((d.preview as SelectPreview).light, (d.preview as SelectPreview).side + 1, StageLights.FACTOR_FADE)
 		var rig: FighterRig = d.rig
 		if rig and rig.light:
 			var ch: int = (d.preview as SelectPreview).side + 1
@@ -999,7 +1030,6 @@ func _light_frame(cam: Transform3D) -> void:
 	lights.step()
 	stage_shade.update(lights.block(0), lights.stage_brightness())
 	stage_tex.set_light(lights.fog(), lights.stage_brightness())
-	var sl: StageLights = stage.lights if stage.get("root") != null and stage.get("lights") != null else null
 	if sl:                                           # the previewed stage under its own light table
 		light_stage(sl, stage.shade, stage.tex, cam)
 	for d in sides:

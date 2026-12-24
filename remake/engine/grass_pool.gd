@@ -109,7 +109,7 @@ func draw(camera: Transform3D) -> void:
 	for p in parts:
 		if not p.on:
 			continue
-		var c := Color(1, 1, 1, clampf(float(p.alpha) / 128.0, 0.0, 1.0))
+		var c := GsDepth.stored(Color(1, 1, 1, clampf(float(p.alpha) / 128.0, 0.0, 1.0)))
 		var u0 := float(p.cell) / GRID.x
 		var us := [u0, u0 + 1.0 / GRID.x]
 		var vs := [float(ROW) / GRID.y, 1.0]

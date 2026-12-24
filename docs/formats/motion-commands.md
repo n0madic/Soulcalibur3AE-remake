@@ -1274,7 +1274,9 @@ their ten vertices and alphas on 18, the spark mesh's pieces (clock, position, v
   `tools/draw_records.py` rasterizes them with the effect
   sets' textures through the other camera buffer (`fx_camera`: every visible sprite keeps that camera's w, written by its
   draw), the picture's frame from the game's own packets (below), and tests them against the port's fighters' depth in the GS's Z (`stage-geometry.md` 3.3 "The effects' depth": the
-  records' depth scales and w biases), so the pixels where the game drew an effect in front of a fighter are left out.
+  records' depth scales and w biases), so the pixels where the game drew an effect in front of a fighter are left out.  Inferno's flames,
+  which the port's pictures draw (`render_state.gd`'s `_flames_`), are no effect left out: their packets leave the mask and what they add
+  goes onto the port's fighters and stage (`without_flames`, 2026-12-24; before, the flames before a fighter counted as his error).
   **Results** (`tools/test_state_capture.py`, `SC3_STATE_RENDER` with `SC3_A4_DIR`; 2026-12-22: 58 states, 46 of 24 stages, one or two an
   attract bout forced to the stage, at the bout's frames 300 and 900, and 4 more of 0750, `work/captures/states_stages`, and 8 states at strong hits,
   `states_strong`; each cell the mean difference on a side's pixels after its placement and mean colour are taken off / the

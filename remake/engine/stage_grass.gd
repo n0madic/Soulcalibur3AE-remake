@@ -163,5 +163,5 @@ func draw() -> void:
 			for j in 3:
 				v.append(m * (SHAPE[k + j] as Vector3))
 				uv.append(o + st[k + j])
-				col.append(Color(1, 1, 1, b.a))
+				col.append(GsDepth.stored(Color(1, 1, 1, b.a)))
 	StageSplash._fill(mesh, v, uv, col)

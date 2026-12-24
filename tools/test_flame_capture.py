@@ -148,8 +148,7 @@ class States(unittest.TestCase):
             packs = D.load_packs()
             if A4_DIR:
                 packs['stage'] = D.load_stage_pack(A4_DIR, draws.get('stage_file'))
-            others = dict(draws, picture=[p for p in draws['picture'] if p['texture'] is not None])      # but the flames' own
-            change = S.effects(dict(data, draws=others), packs, '%s_depth_%d.png' % (base, S.DRAWN_AGE))[1]
+            change = S.effects(S.without_flames(data), packs, '%s_depth_%d.png' % (base, S.DRAWN_AGE))[1]
             game = np.asarray(Image.open(base + '.png').convert('RGB'), np.float32)
             size = (game.shape[1], game.shape[0])
             with_flames, scene = (S.place(Image.open('%s_%s_%d.png' % (base, k, S.DRAWN_AGE)).convert('RGBA'), size, *S.FIT_START)[0]

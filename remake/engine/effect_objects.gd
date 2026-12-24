@@ -88,7 +88,7 @@ render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
 uniform sampler2D tex : filter_linear, repeat_disable;
 GS_DEPTH_FUNCS
 void fragment() {
-	ALBEDO = gs_added(texture(tex, UV), COLOR + GS_STORED).rgb;
+	ALBEDO = gs_added(texture(tex, UV), gs_colour(COLOR)).rgb;
 	ALPHA = 1.0;
 }
 """
@@ -397,7 +397,7 @@ func draw(host: StageFx, parent: Node, sprites: Dictionary) -> void:
 		for i in fan_indices(seen, lim):
 			verts.append(at[i])
 			uvs.append(p.uv[i])
-			cols.append(Color(p.colour.r, p.colour.g, p.colour.b, p.alpha[i]))
+			cols.append(GsDepth.stored(Color(p.colour, p.alpha[i])))
 		if not verts.is_empty():                       # nothing on the frame: no surface (regression: an empty one is an engine error)
 			fans[p.sprite] = [verts, uvs, cols]
 	for id in _meshes.keys():

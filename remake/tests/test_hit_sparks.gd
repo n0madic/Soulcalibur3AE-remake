@@ -411,15 +411,15 @@ func _bursts() -> void:
 	var g := sp.start_burst(0x25, 1.0, 0.5, 3, 11, Vector3(0, 1, 0), Vector3(1, 2, 3))
 	check(g.annulus and g.ringed and g.limit == 3 and g.slots == [-1] and g.source.ready and g.source.point == Vector3(1, 2, 3),
 			"class 0x25: the annulus, 3 particles at a ready point")
-	check(is_equal_approx(g.angles.x, -0.25) and g.colour == FighterSprites.FIXED[11] and g.gain == FighterSprites.VERTEX_GAIN and
-			g.size_scale == 0.5, "up: pitch -0.25 turn; colour 11, gain 2, scale 0.5 (%s)" % [g.angles])
+	check(is_equal_approx(g.angles.x, -0.25) and g.colour == FighterSprites.FIXED[11] and
+			g.size_scale == 0.5, "up: pitch -0.25 turn; colour 11, scale 0.5 (%s)" % [g.angles])
 	g = sp.start_burst(0x25, 1.0, 1.0, 1, -1, Vector3(0, 0, 1), Vector3.ZERO)
 	check(absf(g.angles.x) < EPS and absf(g.angles.y) < EPS, "along +z: no turn (%s)" % [g.angles])
 	g = sp.start_burst(0x25, 1.0, 1.0, 1, -1, Vector3(1, 0, 0), Vector3.ZERO)
 	check(absf(g.angles.x) < EPS and is_equal_approx(g.angles.y, VuTrig.atan_t(1.0, 0.0)), "along +x: the yaw atan(x, z) (%s)" % [g.angles])
 	g.colour = FighterSprites.FIXED[11]
 	var c := FighterSprites._vcol(g, 3.0)
-	check(is_equal_approx(c.r, 0.5) and is_equal_approx(c.g, 0.15) and is_equal_approx(c.a, 1.0), "vertex colour: rgb / 2, alpha clamped to 2 / 2 (%s)" % [c])
+	check([c.r8, c.g8, c.a8] == [128, 38, 255], "vertex colour: the GS's bytes, alpha 3 at most 255 (%s)" % [c])
 	check(FighterSprites.circle_uv(Vector2.ZERO, Vector2.ONE, 0.0).is_equal_approx(Vector2(0.5, 0.0)) and
 			FighterSprites.circle_uv(Vector2.ZERO, Vector2.ONE, 0.25).is_equal_approx(Vector2(1.0, 0.5)), "the cell's circle UV")
 	var f := FighterSprites.Follow.new()

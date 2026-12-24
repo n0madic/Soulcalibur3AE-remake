@@ -166,7 +166,6 @@ enum Emitter { DEFAULT, STREAK, RIBBON, QUAD, BURST, DISC, ANNULUS }
 const BURST_EMITTERS := {5: Emitter.QUAD, 0xb: Emitter.DISC, 0xd: Emitter.RIBBON, 0xe: Emitter.RIBBON, 0x12: Emitter.STREAK,
 	0x25: Emitter.ANNULUS, 0x26: Emitter.BURST}
 const BURST_RIBBON_WEIGHTS := 2              # its 0xd / 0xe ribbons: +0xa8 = 2
-const VERTEX_GAIN := 2.0                     # the bursts' fixed colours reach 2: their vertex colours are kept halved
 ## FUN_0020ca90 (B03 FUN_0020c5a8): the disc emitter's 16 points (FUN_00214338 (0, 1, 1, 0x442d70 = (0, 1, 0), 1, 2, 16, 0)),
 ## each x (0.3 + 0.7 r).
 const DISC_POINTS := 16
@@ -225,14 +224,12 @@ const FIGHTER_WIDTH_IDS := 232
 const STREAK_MIN := 9.9999994e-08        # FUN_00214228: shorter vectors are not normalised (no quad)
 const STREAK_UP := Vector3(0.0, 1.0, 0.0)
 const CAMERA_AXIS := Vector3(0.0, 0.0, -1.0)  # FUN_00208428's z through Godot's camera, which looks along -z
-const ALPHA_MAX := 2.0                      # vertex alpha x 128 clamped to 255: As up to ~2 on the opaque texels [L]
-## The draw type 9 triangles: Cs As + Cd with As = vertex alpha (up to 2, kept halved in the 8-bit vertex colour) x texel
-## alpha; a group whose colour exceeds 1 (the fixed colours) keeps its vertex rgb / `gain`.
+## The draw type 9 triangles: Cs As + Cd with As = vertex alpha x texel alpha, the vertex colours the GS's bytes (GsDepth.stored: up to
+## 255 / 128, which some fixed colours reach).
 const STREAK_SHADER := """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
 uniform sampler2D tex : filter_linear;
-uniform float gain = 1.0;
 uniform float bias = 0.0;                  // the streaks' STREAK_BIAS: the depth of w less it (FUN_00113388 with +0x1f)
 varying float lost;
 GS_DEPTH_FUNCS
@@ -246,7 +243,7 @@ void fragment() {
 		discard;                                  // a triangle with a vertex off the GS's coordinates
 	}
 	vec4 t = texture(tex, UV);
-	ALBEDO = gs_added(t, vec4((COLOR.rgb + GS_STORED) * gain, (COLOR.a + GS_STORED) * 2.0)).rgb;
+	ALBEDO = gs_added(t, gs_colour(COLOR)).rgb;
 	ALPHA = 1.0;
 }
 """
@@ -529,7 +526,6 @@ class Group:
 	var dir := Vector3.ZERO                 # +0xe0: the spawn direction's bias (FUN_0020c140)
 	var angles := Vector3.ZERO              # the annulus emitter's +0xa0: the direction's pitch / yaw (FUN_002148e8)
 	var size_scale := 1.0                   # FUN_0020af00's scale of the size callback's terms
-	var gain := 1.0                         # the colour's rgb above 1 (the fixed colours): vertex colours kept / gain
 	var mesh: MultiMeshInstance3D
 	var quads: MeshInstance3D               # the streaks' and ribbons' draw type 9 triangles
 
@@ -745,7 +741,6 @@ func start_burst(cls: int, time: float, scale: float, count: int, colour: int, d
 	var em_ch: Array = EMITS[int(cl.emit)]
 	g.emit = Vector2(em_ch[0], em_ch[1])
 	g.colour = FIXED[colour if colour >= 0 else int(cl.get("fixed", 0))]
-	g.gain = VERTEX_GAIN
 	g.size_scale = scale
 	g.dir = dir
 	if g.annulus:
@@ -1243,7 +1238,6 @@ func _quads_mesh(g: Group, parent: Node, tex: Texture2D) -> void:
 	mat.shader = sh
 	mat.render_priority = StageFx.EFFECT_PRIORITY
 	mat.set_shader_parameter("tex", tex)
-	mat.set_shader_parameter("gain", g.gain)
 	mat.set_shader_parameter("bias", g.streak_bias if g.streak else 0.0)
 	g.quads = MeshInstance3D.new()
 	g.quads.mesh = ArrayMesh.new()
@@ -1252,9 +1246,9 @@ func _quads_mesh(g: Group, parent: Node, tex: Texture2D) -> void:
 	parent.add_child(g.quads)
 
 
-## A draw type 9 vertex colour of the group: rgb / gain, alpha `a` (up to 2) halved.
+## A draw type 9 vertex colour of the group with alpha `a`, as the mesh stores it.
 static func _vcol(g: Group, a: float) -> Color:
-	return Color(g.colour.r / g.gain, g.colour.g / g.gain, g.colour.b / g.gain, clampf(a, 0.0, ALPHA_MAX) / ALPHA_MAX)
+	return GsDepth.stored(Color(g.colour, a))
 
 
 ## The UV of the cell's circle at the angle `a` (turns) in the cell at `c0` of size `du` (FUN_00100ae0's sine / cosine):
@@ -1524,7 +1518,7 @@ func _draw_ribbons(g: Group, parent: Node, tex: Texture2D, grid: Vector2) -> voi
 			continue
 		var st := ribbon_strip(cam, ribbon_path(p.ring, g.head, g.weights), p.half)
 		var o := verts.size()
-		var n := ribbon_vertices(st, int(sprite(g, p)[3]), grid, p.ch[2 * CH_ALPHA] * g.colour.a, _vcol(g, 0.0), verts,
+		var n := ribbon_vertices(st, int(sprite(g, p)[3]), grid, p.ch[2 * CH_ALPHA] * g.colour.a, g.colour, verts,
 				uvs, cols)
 		for i in n - 1:
 			var k := o + 2 * i
@@ -1533,7 +1527,7 @@ func _draw_ribbons(g: Group, parent: Node, tex: Texture2D, grid: Vector2) -> voi
 
 
 ## FUN_00215788: the pairs of a strip `st` (ribbon_strip) with cell `cell` of the grid, alpha `a` falling by a / n a pair
-## (the vertex alpha stored halved, STREAK_SHADER); appends them and returns the pair count.
+## (as the mesh stores them); appends them and returns the pair count.
 static func ribbon_vertices(st: Array, cell: int, grid: Vector2, a: float, colour: Color, verts: PackedVector3Array,
 		uvs: PackedVector2Array, cols: PackedColorArray) -> int:
 	var hi: PackedVector3Array = st[0]
@@ -1544,7 +1538,7 @@ static func ribbon_vertices(st: Array, cell: int, grid: Vector2, a: float, colou
 	var c0 := Vector2(cell % gx, floorf(float(cell) / gx)) / grid
 	var du := Vector2.ONE / grid
 	for i in n:
-		var c := Color(colour.r, colour.g, colour.b, clampf(a * (1.0 - float(i) / n), 0.0, ALPHA_MAX) / ALPHA_MAX)
+		var c := GsDepth.stored(Color(colour, a * (1.0 - float(i) / n)))
 		var t := arc[i] * TAU
 		verts.append(hi[i])
 		uvs.append(c0 + du * HALF)

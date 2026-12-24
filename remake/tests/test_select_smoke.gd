@@ -222,6 +222,25 @@ func _list() -> void:
 	# n + 4 steps so far; the first expands the lists, so emitter 0 has stepped n + 3 times (below 1 on the synthetic list)
 	check(n + 3 < 12 and near(e.fade, (n + 3) * SelectSmoke.FADE_IN, 1e-5), "the fade rises 1/12 a frame: %f after %d" % [e.fade, n + 3])
 	check(sm.drawn > 0, "the smoke draws (%d)" % sm.drawn)
+	check(not sm.gathered(0, p.reloads), "not gathered while the emitters fade in")
+	for i in 12:
+		sm.step(_inputs(p))
+	check(sm.gathered(0, p.reloads) and not sm.gathered(0, p.reloads + 1), "gathered at full strength, for this reload")
+	# without the fighter's bones (its rig is not in yet) the list goes on, the fade waits
+	var sm2 := SelectSmoke.new(7)
+	var bare := _inputs(p)
+	bare[0].bones = []
+	for i in n + 20:
+		sm2.step(bare)
+	var sd2: SelectSmoke.SideList = sm2.sides[0]
+	check(sd2.step == -1 and sd2.emitters.size() == made + 3 and sm2.drawn == 0
+			and sd2.emitters.all(func(q): return q.fade == 0.0 and not q.matrix), "no bones: the list is out, nothing fades in or draws")
+	# FUN_002677e8 from the code 0xf0 on (the RANDOM cell): no list
+	var sm3 := SelectSmoke.new(7)
+	for i in 3:
+		sm3.step(_inputs(p, Roster.GRID_RANDOM))
+	var sd3: SelectSmoke.SideList = sm3.sides[0]
+	check(sd3.created == SelectSmoke.DONE and sd3.step == -1 and sd3.emitters.is_empty(), "the RANDOM cell's list is empty")
 
 
 func _handover() -> void:

@@ -61,7 +61,7 @@ const COLOURS_BROWN := [Color(0.21, 0.19, 0.13999999, 0.84999996), Color(0.54999
 # the layers in creation order (task priorities 2, 1, 0): [kind, size table index, scroll a frame, spread across]
 const LAYERS := [[2, 0, 0.00729927, 0.9], [0, 1, 0.009708737, 0.75], [1, 2, 0.014925373, 0.32999998]]
 const UPDATE_ORDER := [1, 0, 2]           # the layers run by task priority: SmokeS, SmokeL, SmokeD
-const FACTOR := [1.25, 1.149999976158142, 1.0999999046325684]   # +0x38: the ordering table's key factor
+const FACTOR := [1.25, 1.149999976158142, 1.0999999046325684]   # +0x38: the ordering table's key factor and the Z's scale
 # the effect pool (PTR_DAT_0043f230 + 0x44: FUN_0020fb70 / FUN_0020afa0 / FUN_0020b140; FUN_00266028's request)
 const POOL_BLOCK := 0x800                 # FUN_0020afa0's block size
 const POOL_BLOCKS := 282                  # the region 0x41aaa8 (0x18e000) less FUN_001a5ba0's 1 MB, its block table taken out [L]
@@ -78,7 +78,10 @@ const OT_BUCKETS := float(OT_ENTRIES / OT_SEGMENTS - 2)   # DAT_004e4d34
 const FLIP_CODE := 256                    # the instance's code: frame + 256 flips + 1024 blend
 const BLEND_CODE := 1024
 const RENDER_PRIORITY := StageFx.EFFECT_PRIORITY   # after the fighters' blended layers: the table goes out after the models [L]
-# one MultiMesh in the table's order: each blend as a premultiplied blend Cs' + (1 - As') Cd on the float colour buffer
+# FUN_00110d30 without +0x1f: Z = FACTOR z' / w (GsDepth), so the smoke shows over the fighter it stands a little behind (at 4.5 m
+# the additive layer is drawn as at 3.6 m) [C: the select's save states, states_select, every record's +0x38 and header +0x1f].
+# Regression: drawn at its own depth, a fighter coming out of it stood in front of the smoke.
+# One MultiMesh in the table's order: each blend as a premultiplied blend Cs' + (1 - As') Cd on the float colour buffer
 # (additive: Cs As, As' 0; mix: Cs As, As; subtractive: -Cs As, 0), so the order between the blends is kept; the GS clamps
 # every blend to 0 .. 255, this buffer does not.
 const SHADER := """
@@ -86,6 +89,7 @@ shader_type spatial;
 render_mode unshaded, blend_premul_alpha, depth_draw_never, cull_disabled;
 uniform sampler2D tex : filter_linear;
 uniform vec2 grid = vec2(1.0);
+uniform vec3 z_scale = vec3(1.0);                                 // per blend: FACTOR
 varying vec2 local_uv;
 varying vec2 cell0;
 varying flat int flips;
@@ -97,13 +101,14 @@ void vertex() {
 	vec2 q = VERTEX.xy * 2.0 * INSTANCE_CUSTOM.xy;
 	q = vec2(q.x * cos(a) - q.y * sin(a), q.x * sin(a) + q.y * cos(a));
 	vec2 h = mat2(vec2(abs(cos(a)), abs(sin(a))), vec2(abs(sin(a)), abs(cos(a)))) * abs(INSTANCE_CUSTOM.xy);
-	POSITION = gs_lost(PROJECTION_MATRIX, c, h) ? GS_NOWHERE : PROJECTION_MATRIX * vec4(c + vec3(q, 0.0), 1.0);
 	int code = int(INSTANCE_CUSTOM.w + 0.5);
 	int cell = code % 256;
 	local_uv = UV;
 	cell0 = vec2(float(cell % int(grid.x)), float(cell / int(grid.x)));
 	flips = (code / 256) % 4;
 	blend = code / 1024;
+	POSITION = gs_lost(PROJECTION_MATRIX, c, h) ? GS_NOWHERE
+			: gs_at_depth(PROJECTION_MATRIX, vec4(c + vec3(q, 0.0), 1.0), gs_scaled_w(-c.z, z_scale[blend]));
 }
 void fragment() {
 	vec2 uv = local_uv;
@@ -221,7 +226,7 @@ class SideList:
 	var reloads := -1                     # the preview's reloads the list started for
 	var emitters: Array = []
 	var mask := ALL_ON                    # the preview's +0x7c
-	var bones: Array = []                 # the last 32 slots (the game's array keeps the old fighter's pose while it loads)
+	var bones: Array = []                 # the preview's 32 slots this frame, [] while the port has no rig of it
 	var id := -1
 	var resource := -1                    # the preview fighter's resource id (+0x2322)
 	var hidden := false                   # the preview's task flag 0x800 (select byte 1 .. 5)
@@ -467,7 +472,8 @@ func emitter_step(e: Emitter, sd: SideList, p: SelectPreview, rate := 1.0) -> bo
 		if not e.dying and (sd.created >= idx or pool_out):   # the new list is up to its index, or the pool ran out
 			e.dying = true
 	if not e.detached:
-		e.fade = clampf(StageAnim.fpu_add(e.fade, StageAnim.chop(rate * FADE_IN)), 0.0, 1.0)
+		if not sd.bones.is_empty():            # the port's: no fade before its fighter's rig is in (the game always has a pose)
+			e.fade = clampf(StageAnim.fpu_add(e.fade, StageAnim.chop(rate * FADE_IN)), 0.0, 1.0)
 		e.strength = p.smoke
 	else:
 		if p.reloads - e.start >= (1 if drawn_prev > DRAWN_FULL else LIFE_RELOADS):
@@ -693,9 +699,9 @@ static func screen_mask(bones: Array, camera: Camera3D) -> int:
 	return mask
 
 
-## One frame for both sides, after the previews' steps.  `inputs[side]` = {preview: SelectPreview, id (-1: no preview, e.g.
-## the RANDOM cell), variant, weapon, bones: the preview's 32 slot matrices (world, engine rows as basis columns; [] while its
-## fighter loads: the last ones stay)}; `camera`: for the off-screen bones.
+## One frame for both sides, after the previews' steps.  `inputs[side]` = {preview: SelectPreview, id (-1: its player object
+## is off; from 0xf0, the RANDOM cell, its list is empty), variant, weapon, bones: the preview's 32 slot matrices (world, engine rows as basis columns; [] until the
+## port has its rig: the reload's emitters wait, `emitter_step`)}; `camera`: for the off-screen bones.
 func step(inputs: Array, camera: Camera3D = null, rate := 1.0) -> void:
 	drawn_prev = drawn
 	drawn = 0
@@ -705,9 +711,7 @@ func step(inputs: Array, camera: Camera3D = null, rate := 1.0) -> void:
 		var inp: Dictionary = inputs[s]
 		var sd: SideList = sides[s]
 		var p: SelectPreview = inp.preview
-		var b: Array = inp.get("bones", [])
-		if b.size() >= SLOTS:
-			sd.bones = b
+		sd.bones = inp.get("bones", [])
 		if int(inp.get("id", -1)) < 0:
 			_clear(sd)
 			sd.step = -1
@@ -742,6 +746,14 @@ func step(inputs: Array, camera: Camera3D = null, rate := 1.0) -> void:
 						layer_step(y, e, p)
 
 
+## Side `s`'s list of its preview's reload `reloads` is built and every emitter of it stands on its bone at its full strength: the
+## cloud the game's flare starts from (its loads take 35 / 45 frames in `smoke_select6.json`, the list's 21 and the fade's 12 fit in).
+func gathered(s: int, reloads: int) -> bool:
+	var sd: SideList = sides[s]
+	return sd.reloads == reloads and sd.step < 0 \
+			and sd.emitters.all(func(e: Emitter) -> bool: return e.start != reloads or (e.matrix and e.fade >= 1.0))
+
+
 func _clear(sd: SideList) -> void:
 	for e in sd.emitters:
 		release(e)
@@ -752,6 +764,10 @@ func _clear(sd: SideList) -> void:
 func list_step(sd: SideList, p: SelectPreview, variant: int, weapon: int) -> void:
 	match sd.step:
 		0:
+			if sd.id >= Roster.GRID_RANDOM:    # no list: the old emitters fade out
+				sd.created = DONE
+				sd.step = -1
+				return
 			sd.records = records(sd.id, variant, weapon)
 			sd.created = 0
 			sd.step = 1
@@ -789,6 +805,7 @@ func bind(parent: Node, moya: Texture2D) -> void:
 	mat.shader = sh
 	mat.set_shader_parameter("tex", moya)
 	mat.set_shader_parameter("grid", GRID)
+	mat.set_shader_parameter("z_scale", Vector3(FACTOR[0], FACTOR[1], FACTOR[2]))
 	mat.render_priority = RENDER_PRIORITY
 	mesh = MultiMeshInstance3D.new()
 	mesh.multimesh = mm

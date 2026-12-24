@@ -116,9 +116,8 @@ void fragment() {
 	if (lost > 0.0) {
 		discard;                                  // a triangle with a vertex off the GS's coordinates
 	}
-	// vertex colours reach the shader as 8-bit unorm (0 .. 1): the records' colours are <= 1 and the alphas <= 0.55
 	vec4 t = texture(tex, UV);
-	ALBEDO = gs_added(t, COLOR + GS_STORED).rgb;
+	ALBEDO = gs_added(t, gs_colour(COLOR)).rgb;
 }
 """
 
@@ -853,7 +852,7 @@ func strips(cam := Transform3D.IDENTITY, culled := false) -> Dictionary:
 			var a := p.alphas[base]
 			if a <= 0.0:
 				continue
-			var c := Color(p.colour.r, p.colour.g, p.colour.b, a)
+			var c := GsDepth.stored(Color(p.colour, a))
 			var out := PackedByteArray()                   # per vertex of the block: rejected
 			out.resize(2 * p.segs)
 			if culled:
@@ -893,7 +892,7 @@ func flash_quads(cam: Transform3D, lim := Vector2(INF, INF)) -> Dictionary:
 		var by := cam.basis.y / GsDepth.CONTEXT_ASPECT.y
 		var x := (bx * cos(ang) + by * sin(ang)) * f.half
 		var y := (by * cos(ang) - bx * sin(ang)) * f.half
-		var c := Color(1, 1, 1, f.alpha)
+		var c := GsDepth.stored(Color(1, 1, 1, f.alpha))
 		for q in [[-1, 1, 0, 0], [1, 1, 1, 0], [-1, -1, 0, 1], [1, 1, 1, 0], [1, -1, 1, 1], [-1, -1, 0, 1]]:
 			v.append(f.pos + x * q[0] + y * q[1])
 			uv.append(Vector2(q[2], q[3]))

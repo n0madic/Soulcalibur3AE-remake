@@ -153,7 +153,7 @@ func draw(camera: Transform3D) -> void:
 			if q.is_empty():
 				continue
 			var t := [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1)]
-			var c := [TAIL, TAIL, HEAD, HEAD]
+			var c := [GsDepth.stored(TAIL), GsDepth.stored(TAIL), GsDepth.stored(HEAD), GsDepth.stored(HEAD)]
 			for i in [0, 1, 2, 2, 1, 3]:
 				v.append(camera * (q[i] as Vector3))
 				uv.append(t[i])

@@ -13,7 +13,8 @@ extends SceneTree
 ## capture of the select, 2026-11-22: 36 0x6f, 1 0xf, 3 0x17, 5 0x1f, 11 0x2b, 18 0x3f, 23 0x4f, 35 0x6b), +0x5254 = 3 starts
 ## 4k + 5, and Zasalamel's confirmed walk follows the Standard select's capture frame by frame.  Regression: bank 2 of a preview
 ## is the select's pack (with the common pack's clips in bank 2, fighters 5 and 11 fell from their select motion back to 0 in
-## the first tick).  With the select files, the previews' threaded loads and their shared bout (each the other's opponent).
+## the first tick).  With the select files, the previews' threaded loads and their shared bout (each the other's opponent), and
+## the smoke of a load: where it gathers, the flare it waits for, the light the fighter comes out of the dark with, the RANDOM cell.
 
 const CAPTURED := {36: 0x6f, 1: 0xf, 3: 0x17, 5: 0x1f, 11: 0x2b, 18: 0x3f, 23: 0x4f, 35: 0x6b}
 ## Regression: a confirmed side's fighter is placed once and then moved by its motions (side state 0xc places nothing; pinned to its
@@ -73,6 +74,7 @@ func _initialize() -> void:
 	_threaded()
 	_roll_load()
 	_random_preview()
+	await _gathering()
 	OS.remove_logger(errors)
 	# regression: headless, the loader threads' texture allocations raced the main thread's on the dummy renderer's RID owner
 	# (not thread-safe): now and then a queued texture init met a freed RID ("Parameter "t" is null") or a texture leaked at exit
@@ -176,7 +178,7 @@ func _draw_flags() -> void:
 
 
 ## The stage select's camera (sc3_charselect_main state 6): the yaw from B03 0x4d2270 - 0.024 on a move and while the stage loads,
-## then 0.0002 turns a frame but on stages 4 and 0x11; -0.024 alone from stage 0x1a and for the code 0x109; the layer's fade.
+## then 0.0002 turns a frame but on stages 4 and 0x11; -0.024 alone from stage 0x1a and for the code 0x109; the light's fade.
 func _stage_camera() -> void:
 	check(absf(SelectView3D.stage_yaw(Vector2i(1, 0), 0.3, true) - 0.726) < 1e-6, "stage 1: 0.75 - 0.024")
 	check(absf(SelectView3D.stage_yaw(Vector2i(9, 0), 0.3, true) - 0.876) < 1e-6, "stage 9 layout 0: 0.9 - 0.024")
@@ -185,12 +187,12 @@ func _stage_camera() -> void:
 	check(absf(SelectView3D.stage_yaw(Vector2i(1, 0), 0.5, false) - 0.5002) < 1e-6, "loaded and resting: +0.0002")
 	check(SelectView3D.stage_yaw(Vector2i(4, 0), 0.5, false) == 0.5 and SelectView3D.stage_yaw(Vector2i(0x11, 0), 0.5, false) == 0.5,
 			"stages 4 and 0x11 stand still")
-	check(SelectView3D.stage_alpha(SelectView3D.FADE_START) == 0.0 and SelectView3D.stage_alpha(0.0) == 0.0, "the layer is 0 below +0x2c 0")
-	check(absf(SelectView3D.stage_alpha(1.0) - 1.0) < 1e-6 and absf(SelectView3D.stage_alpha(0.5) - (1.0 - cos(PI / 4.0))) < 1e-6,
+	check(SelectView3D.stage_light(SelectView3D.FADE_START) == 0.0 and SelectView3D.stage_light(0.0) == 0.0, "the light is 0 below +0x2c 0")
+	check(absf(SelectView3D.stage_light(1.0) - 1.0) < 1e-6 and absf(SelectView3D.stage_light(0.5) - (1.0 - cos(PI / 4.0))) < 1e-6,
 			"1 - cos(pi f / 2)")
 	var frames := 0                                 # from FADE_START: 6 frames to 0, 60 more to 1
 	var f := SelectView3D.FADE_START
-	while SelectView3D.stage_alpha(f) < 1.0 and frames < 200:
+	while SelectView3D.stage_light(f) < 1.0 and frames < 200:
 		f = clampf(EeMem.f(f + SelectView3D.FADE_STEP), -1.0, 1.0)
 		frames += 1
 	check(frames >= 65 and frames <= 67, "the stage fades in over %d frames" % frames)
@@ -239,7 +241,7 @@ func _cycle() -> void:
 	for i in FLARE.size():
 		p.step(true, key, 0)
 		check(p.state == SelectPreview.State.FLARE and p.smoke == EeMem.f(FLARE[i]), "flare %d: +0x74 %.9f (the game's %.9f)" % [i, p.smoke, FLARE[i]])
-		check(p.alpha == 0.0 and p.slide == 1.0, "hidden and back while the smoke flares")
+		check(p.light == 0.0 and p.slide == 1.0, "hidden and back while the smoke flares")
 	for i in FADE.size():
 		p.step(true, key, 0)
 		var w: Array = FADE[i]
@@ -247,7 +249,7 @@ func _cycle() -> void:
 				"fade %d: +0x74 %.9f +0x78 %.9f (the game's %.9f %.9f)" % [i, p.smoke, p.fade, w[0], w[1]])
 		check(absf(p.slide - w[2]) <= EASE_TOL, "fade %d: slide %.9f (the game's %.9f)" % [i, p.slide, w[2]])
 		check(p.called == (i > 0), "fade %d: state 4 calls FUN_001e1c20 with the select's flag (row 0 still ran state 3)" % i)
-	check(p.smoke_gone and p.alpha == 1.0 and p.slide == 0.0, "settled: shown, at its stand, the smoke's emitters killed")
+	check(p.smoke_gone and p.light == 1.0 and p.slide == 0.0, "settled: shown, at its stand, the smoke's emitters killed")
 	p.step(true, key, 0)
 	check(p.state == SelectPreview.State.FADE and p.smoke == 0.0, "the task stays in state 4 once settled")
 	p.step(false, [1, 0], 0)
@@ -668,6 +670,106 @@ func _random_preview() -> void:
 	view.close()                                       # (no _exit_tree inside _initialize: the bout holds the fighters' clips)
 	root.remove_child(view)
 	view.free()
+
+
+## The smoke while a preview loads [C capture `smoke_select6.json`: fighters 0x24 and 0x17 on side 0]: its emitters gather on the new
+## fighter's own skeleton in its select clip's first frames at the slide's far end, each fading in over 12 frames, and the load
+## outlasts them.  GATHERED: per fighter the raw box place of the emitter on bone 2 when the flare starts.
+## Regressions: a load without bones drew no smoke at the first previews and, after a cursor move, left the new emitters on the last
+## fighter's bones near the camera (a white screen); a load over before the emitters had faded in flared a thin cloud; the
+## fighter came in see-through (FUN_001445d0's word taken for an alpha: it is the light channel's factor, FACTOR_FADE); the
+## RANDOM cell cut the smoke off at once, and going back to the same fighter did not load it anew.
+const GATHERED := {0x24: Vector3(-0.93708, 1.636, -1.69022), 0x17: Vector3(-0.97523, 1.65649, -1.40818)}
+const GATHERED_TOL := 0.002
+const F_COUNTER := 0x4388                 # the fighter's frames since its reset
+
+
+func _gathering() -> void:
+	var model := SelectModel.new()
+	var files := [model.files_of(0x24, 0), model.files_of(0x17, 0)]
+	if not ResourceLoader.exists(SelectView3D.SELECT_UI) \
+			or files.any(func(a: Dictionary) -> bool: return a.get("fighter", "") == "" or not ResourceLoader.exists(a.fighter)):
+		print("select smoke gathering skipped (run make import)")
+		return
+	await process_frame                                 # the root is in the tree from here on
+	var view := SelectView3D.new()
+	root.add_child(view)
+	view.set_process(false)
+	var d: Dictionary = view.sides[0]
+	var p: SelectPreview = d.preview
+	var sd: SelectSmoke.SideList = view.smoke.sides[0]
+	for n in 2:
+		var id: int = [0x24, 0x17][n]
+		var a: Dictionary = files[n]
+		view.show_side(0, id, 0, a.w, a.fighter, a.motions, a.weapon, false)
+		var before := p.reloads
+		var frames := 0
+		while frames < 2000 and (p.reloads == before or p.state != SelectPreview.State.FLARE):
+			view.tick()
+			await process_frame
+			frames += 1
+			if d.rig and p.state != SelectPreview.State.FADE:
+				check(not (d.rig as FighterRig).node.visible, "0x%x hidden while it loads (state %d, frame %d)" % [id, p.state, frames])
+		check(p.reloads == before + 1 and p.state == SelectPreview.State.FLARE and d.rig != null, "0x%x: one reload, in after %d frames" % [id, frames])
+		var own := sd.emitters.filter(func(e: SelectSmoke.Emitter) -> bool: return e.start == p.reloads)
+		check(own.size() == sd.emitters.size() or n == 1, "0x%x: the first list has no old emitters" % id)
+		check(own.size() > 15 and own.all(func(e: SelectSmoke.Emitter) -> bool: return e.matrix and e.fade == 1.0),
+				"0x%x flares from a full cloud (%d emitters)" % [id, own.size()])
+		check(view.smoke.count() > 200, "0x%x: its smoke is drawn (%d)" % [id, view.smoke.count()])
+		check(own.all(func(e: SelectSmoke.Emitter) -> bool: return e.raw.origin.z < -0.5), "0x%x: every emitter at the slide's far end" % id)
+		var hips := own.filter(func(e: SelectSmoke.Emitter) -> bool: return e.bone == 2)
+		check(not hips.is_empty() and (hips[0].raw.origin as Vector3).distance_to(GATHERED[id]) < GATHERED_TOL,
+				"0x%x: bone 2's emitter stands at %s, the game's at %s" % [id, hips[0].raw.origin if hips else null, GATHERED[id]])
+		var counter: int = (d.fm as FighterMotion).m.s32((d.fm as FighterMotion).f + F_COUNTER)
+		check(counter <= 2, "0x%x starts its clip anew once it is in (counter %d)" % [id, counter])
+		var node: Node3D = (d.rig as FighterRig).node
+		var last := -1.0
+		while frames < 2100 and p.light < 1.0:
+			view.tick()
+			await process_frame
+			frames += 1
+			if p.state != SelectPreview.State.FADE or p.fade <= 0.0:
+				continue
+			check(node.visible and p.light > last, "0x%x comes in (light %f)" % [id, p.light])
+			last = p.light
+			check(StageLights.gf(view.lights.ev, StageLights.FACTOR_FADE + 4) == EeMem.f(p.light), "its light channel's factor")
+			check(absf(FighterLight.brightness(view.lights.ev, 1) - p.light) < 1e-5, "its brightness %f" % p.light)
+			check(node.find_children("*", "GeometryInstance3D", true, false).all(
+					func(g: Node) -> bool: return (g as GeometryInstance3D).transparency == 0.0), "opaque while it comes in")
+		check(last == 1.0, "0x%x ends in full light (%f)" % [id, last])
+		for i in 60:
+			view.tick()
+			await process_frame
+		check(sd.emitters.is_empty(), "0x%x: the settled preview keeps no emitter (%d)" % [id, sd.emitters.size()])
+	# the RANDOM cell's code 0xf0: a reload with an empty list
+	var reloads := p.reloads
+	view.show_side(0, 0x24, 0, files[0].w, files[0].fighter, files[0].motions, files[0].weapon, false)
+	for i in 2000:
+		view.tick()
+		await process_frame
+		if p.state == SelectPreview.State.FLARE:
+			break
+	view.show_side(0, Roster.GRID_RANDOM, 0, 0, "", "", "", false)
+	view.tick()
+	await process_frame
+	check(p.reloads == reloads + 2 and not sd.emitters.is_empty() and sd.emitters.all(func(e: SelectSmoke.Emitter) -> bool: return e.detached),
+			"the RANDOM cell reloads an empty list: the smoke is let go, not cut (%d)" % sd.emitters.size())
+	for i in 40:
+		view.tick()
+		await process_frame
+	check(sd.emitters.is_empty(), "and fades out")
+	view.show_side(0, 0x24, 0, files[0].w, files[0].fighter, files[0].motions, files[0].weapon, false)
+	for i in 5:
+		view.tick()
+		await process_frame
+	check(p.reloads == reloads + 3 and not sd.emitters.is_empty(), "back on the same fighter: loaded anew")
+	view.show_side(0, -1, 0, 0, "", "", "", false)
+	view.tick()
+	check(sd.emitters.is_empty(), "a side without a player keeps no smoke")
+	view.close()
+	root.remove_child(view)
+	view.free()
+	await process_frame
 
 
 ## Regression: a stage the stage select's cursor left kept its sky bound to the environment (no longer following the camera) until

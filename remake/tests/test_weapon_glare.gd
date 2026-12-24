@@ -229,7 +229,7 @@ func _strip() -> void:
 			p.flash.life if p.flash != null else -1, p.counter - made + 1])
 	var tri := g.strips()
 	check((tri.vertices as PackedVector3Array).size() % 6 == 0 and not (tri.vertices as PackedVector3Array).is_empty()
-			and is_equal_approx(tri.colours[0].r, 0.5), "triangles with the record's colour")
+			and tri.colours[0].r8 == 64, "triangles with the record's colour")
 	_reject(g, (tri.vertices as PackedVector3Array).size())
 	# turned edge-on (the axis across the view): the width is capped to 0.015 and the facing alpha drops to 0
 	p.axis = Vector3(0, 1, 0)

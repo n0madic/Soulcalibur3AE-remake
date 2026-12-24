@@ -2,7 +2,7 @@ class_name SelectPreview
 extends RefCounted
 ## One side's 3D preview on the character select (docs/04 2.2.2 "The previews", "The camera and the preview placement"): the
 ## state machine of the preview task (`ｽﾓｰｸMan1` / `ｽﾓｰｸMan2`, FUN_00267d68 on +0x50: 2 reload, 0 load, 1 stand, 3 smoke flare,
-## 4 fade in) with its smoke strength +0x74, its fade +0x78, the fighter's draw alpha (FUN_001445d0 on the side's draw layer)
+## 4 fade in) with its smoke strength +0x74, its fade +0x78, the brightness of the fighter's light channel (FUN_001445d0)
 ## and the slide DAT_00528b28[side] (1 - the eased fade), and the placement of the side's fighter (sc3_charselect_main /
 ## FUN_002609f0: FUN_00265dc0 with the slide FUN_00265c50, FUN_0022c158, the facing FUN_00265f70) and its draw flags
 ## (FUN_001e1c20, `draw_flags`: the body and the weapon shown from state 4).  The preview fighter runs the
@@ -29,7 +29,7 @@ const SMOKE_MAX := 2.25                   # FUN_0012f658's clamp of +0x74
 const FADE_STEP := 0.05555556             # +0x78 a frame in state 4 (1/18)
 const FADE_GATE := 0.099999994            # +0x74 falls once +0x78 passes it
 const SMOKE_DROP := 0.0952381             # 2/21 a frame
-const EASE_TURN := 0.75                   # the alpha (1 + sin(0.75 + 0.25 fade turns)) ^ 1.5 = (1 - cos(pi fade / 2)) ^ 1.5
+const EASE_TURN := 0.75                   # the light (1 + sin(0.75 + 0.25 fade turns)) ^ 1.5 = (1 - cos(pi fade / 2)) ^ 1.5
 const EASE_POWER := 1.5
 ## +0x5254 of the select's fighters: 2 from the select's set-up (FUN_002609f0), 3 once a confirmed side's fighter is placed
 ## (sc3_charselect_main side states 6 / 7); the common KH11's select motions start 4k + 5 at 3 (query 0x2f: +0x5254 >= 3).
@@ -50,7 +50,8 @@ var side := 0
 var state := State.RELOAD
 var smoke := 0.0                          # +0x74: the smoke's strength (the emitters' fade factor, select_smoke)
 var fade := 0.0                           # +0x78
-var alpha := 0.0                          # the fighter's draw alpha (FUN_001445d0)
+var light := 0.0                          # the factor of the fighter's light channel (FUN_001445d0, StageLights.FACTOR_FADE): the
+                                          # fighter comes out of the dark opaque, its smoke added over it
 var slide := 1.0                          # DAT_00528b28[side] (the task's +0x2c): 1 until the fade-in, 0 once settled
 var hidden := false                       # +0x59: the side's select byte is 1 .. 5 (task flag 0x800)
 var settled := false                      # +0x52: the side's select byte is 6 or more (its fighter confirmed)
@@ -80,7 +81,7 @@ func step(loaded: bool, want: Variant, select_byte: int, rate := 1.0, model := l
 	smoke_gone = false
 	called = false
 	if hidden:
-		alpha = 1.0
+		light = 1.0
 	if loaded and state < State.RELOAD:
 		state = State.FLARE
 	if state != State.RELOAD and not loaded and want != key:
@@ -100,7 +101,7 @@ func step(loaded: bool, want: Variant, select_byte: int, rate := 1.0, model := l
 		State.FLARE:
 			smoke = clampf(StageAnim.fpu_add(smoke, StageAnim.chop(rate * FLARE_STEP)), 0.0, SMOKE_MAX)
 			if not hidden:
-				alpha = 0.0
+				light = 0.0
 			fade = 0.0
 			if smoke > FLARE_END:
 				state = State.FADE
@@ -110,7 +111,7 @@ func step(loaded: bool, want: Variant, select_byte: int, rate := 1.0, model := l
 			fade = clampf(StageAnim.fpu_add(fade, StageAnim.chop(rate * FADE_STEP)), 0.0, 1.0)
 			var eased := ease_fade(fade)
 			if not hidden:
-				alpha = eased
+				light = eased
 			if fade > FADE_GATE:
 				smoke = clampf(StageAnim.fpu_add(smoke, -StageAnim.chop(rate * SMOKE_DROP)), 0.0, SMOKE_MAX)
 			smoke_gone = smoke == 0.0

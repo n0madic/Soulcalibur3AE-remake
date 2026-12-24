@@ -197,7 +197,7 @@ ambient colour (w = 1), +0xb0 the constant colour (zero in the captures, `work/c
 **Into VU1** [C code]: a draw method queues render-context entry 7 with the channel's block (FUN_001078b8; e.g. the stage's
 FUN_00115b08 with `channel = record byte 7`) and entry 8 with a brightness (FUN_001078f0: `sin(x/4) x` the evaluator's per-channel
 +0x8c / +0xcc / +0x10c factors: `sin(+0x10c / 4 turn) x +0x8c x +0xcc` of the stage's channel 0; it scales every op 0x0b's ambient and is the
-env passes' whole colour. The port held 1 for the stage until 2026-12-22, `StageLights.stage_brightness`); the entry interpreter FUN_001050e8 keeps them in 0x70001bf8 / 0x70001be4 (clamped 0..1). FUN_00108dd0 /
+env passes' whole colour. The port held 1 for the stage until 2026-12-22, `StageLights.stage_brightness`; who writes the factors: below); the entry interpreter FUN_001050e8 keeps them in 0x70001bf8 / 0x70001be4 (clamped 0..1). FUN_00108dd0 /
 FUN_00109100 build the colour constants per material (indices into the model's tables at 0x70001c14 (ambient / diffuse, 0x10) and
 0x70001c18 (specular, 0x20)): ambient `0x70000260 = min(material ambient + block +0xa0, 1) x brightness` (w = 0x70001be0), diffuse
 `0x70000220..0x70000250 = block +0x60..+0x90 x material diffuse`, specular `0x70000280 = block +0x50 x material specular` (+ its
@@ -242,6 +242,14 @@ factors at 1). The clamp (vf16.x) is 255: FUN_0010a710 stores 255.0 at scratchpa
 `asin(-forward.y)` and yaw +0x5d4 = `0.75 - atan2(forward.z, forward.x)` of the view's forward axis (turns) [C capture]; the vector
 0x39bb80 is (0, 0, 0, 1) in the captures. The viewer runs all of it (`remake/engine/fighter_light.gd` with `StageLights`; the
 channel point there is the mean of the body node (the hips' slot 1) and the weapon bone `buki_1` (slot 0x17), as in the game [C PCSX2x6 probe, 2026-11-27, below; corrected: earlier L]; `docs/samples/remake/viewer_0008_stage0040_light_on_off.png`).
+**The channels' factors** [C code, B03, 2026-12-24]: the evaluator (0x399c50, by the pointers 0x39b570 and 0x39b574) holds three factors a
+channel. `+0x8c` is the effects' dimming (FUN_00144570, `motion-commands.md` 5), `+0x10c` the level the sines take (FUN_00144630, the meteor's
+flash above 1), and **`+0xcc` a fade**,
+set by FUN_001445d0(value, evaluator, mask: the low 16 bits a channel each with bit 31 set, else one channel's number). It multiplies the
+colour of every light of the channel (FUN_001447e8 / FUN_00145378), the stage's brightness (FUN_00115b08), the fighters' (FUN_00115d70)
+and, channel 0's, the fog colour (FUN_00147df0). Only the character select moves it: channel 1 / 2 for a preview coming in
+(FUN_00267d68), channel 0 for the previewed stage (sc3_charselect_main; `04-content-tables.md` 2.2.2); FUN_001945b8 sets the fighters'
+back to 1. The port: `StageLights.set_factor(value, mask, FACTOR_FADE)`, `SelectView3D._light_frame`.
 **The viewer's `--light=off`** (port, 2026-12-22): the same shaders, blends, passes and `GammaFrame` without the stage's table: the
 fighters under one white light over a high ambient (`FighterLight.PLAIN_BLOCK`), the stage on its vertex colours alone (every state
 row at an ambient of 1 and program 0), no fog, no effect lights, no shadows [corrected 2026-12-22: Godot's own materials in linear

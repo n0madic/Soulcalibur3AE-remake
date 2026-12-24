@@ -663,7 +663,8 @@ func _show_previews() -> void:
 		var kk := model.chosen_k(s)
 		var path := model.fighter_path(id, kk) if id >= 0 else ""
 		var wi := model.weapon_of(s) if model.fighter_id(s) >= 0 else Roster.default_weapon(id, kk)
-		view.show_side(s, id, kk, wi, path, ViewerCatalog.motions_of(path, model.dir) if path != "" else "",
+		var random := id < 0 and model.legend.is_empty() and model.picks(s)
+		view.show_side(s, Roster.GRID_RANDOM if random else id, kk, wi, path, ViewerCatalog.motions_of(path, model.dir) if path != "" else "",
 				WeaponAttach.path_of(id, wi, model.dir) if id >= 0 else "", model.confirmed[s])
 
 

@@ -1304,7 +1304,8 @@ write none.  The packed XYZF2's Z is the 24-bit field (bits 68 .. 91) of `vftoi4
 + B the projection's (`+0x454` [2][2] / [3][2]: A = -132.60104, B = 1336010.25 in all twelve states), with one of two changes:
 * a draw record whose byte `+0x1f` is 0 scales it: Z = k z' / w, k = a sprite's `+0x38` (FUN_00110d30) or a triangle record's
   header `+0x28` (FUN_00113388).  In the states the hit glow's sprites (the sprite system's Sprite kind, `motion-commands.md` 5)
-  carry 1.2 and show in front of what they are a little behind; the cherry petals 0.9 / 1.0 / 1.02 (below); the others 1.0;
+  carry 1.2 and show in front of what they are a little behind; the cherry petals 0.9 / 1.0 / 1.02 (below); the character select's
+  smoke 1.25 / 1.15 / 1.1 by its blend 0x48 / 0x44 / 0x42 (`04-content-tables.md` 2.2.2) [C state, 2026-12-24]; the others 1.0;
 * with `+0x1f` set the Z is the plain one at w less a bias (the same words): Z = A + B / (w - bias); FUN_00110d30 holds that w in
   0.08 .. 10000, FUN_00113388 does not.  The glare's strips carry 0.05, its flash 0.15 (`model.md` 5.10), the sprite system's
   streaks 0.5 (-0.5 with the emitter's flags bit 0, FUN_00207f80).
@@ -1319,7 +1320,7 @@ a sprite keeps its world size on both axes.  **The packet** goes through 0x39249
 1 = the ordering table FUN_0010d868 with the key +0x38 / w, which drops a key above 12.5).  `tools/draw_records.py` rasterizes the
 states' records so; the port draws them at the view depth whose plain Z is the game's field (`remake/engine/gs_depth.gd`,
 `GsDepth.depth` of `k (A + B / w)` or `A + B / (w - bias)`, at least 0.08, in the vertex shader's z, Z being affine in 1 / w on
-both sides), the petals, the rain, the billboards and the sprite system's sprites and streaks, and the glare's strips (its
+both sides), the petals, the rain, the billboards, the select's smoke and the sprite system's sprites and streaks, and the glare's strips (its
 flash held as FUN_00110d30 holds it, `engine/weapon_glare.gd`); the billboards take their size in view space, which the camera
 projects as the game's factors do.  The sorted sprites are ordered within each group (`FighterSprites.sort_order`), not across
 groups.

@@ -22,7 +22,32 @@ func check(cond: bool, what: String) -> void:
 		print("FAIL: ", what)
 
 
+## A mesh keeps the GS's byte of a colour whole, for every byte (Godot cuts x 255 to 8 bits).
+func _stored_bytes() -> void:
+	var cols := PackedColorArray()
+	var verts := PackedVector3Array()
+	for k in 256:
+		cols.append(GsDepth.stored(Color(k / 128.0, k / 128.0, k / 128.0, k / 128.0)))
+		verts.append(Vector3.ZERO)
+	cols.append_array([GsDepth.stored(Color(3.0, -1.0, 0.3, 0.99)), Color.BLACK])
+	verts.append_array([Vector3.ZERO, Vector3.ZERO])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_COLOR] = cols
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_POINTS, arr)
+	var got: PackedColorArray = am.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+	var off := []
+	for k in 256:
+		if got[k].r8 != k or got[k].a8 != k:
+			off.append(k)
+	check(off.is_empty(), "bytes a mesh does not keep: %s" % [off])
+	check([got[256].r8, got[256].g8, got[256].b8, got[256].a8] == [255, 0, 38, 126], "held in 0 .. 255 and cut (%s)" % got[256])
+
+
 func _unit_tests() -> void:
+	_stored_bytes()
 	_generators()
 	_splash()
 	_fireflies()
@@ -211,7 +236,7 @@ func _unit_tests() -> void:
 	mi.mesh = ArrayMesh.new()
 	StageFx._fill(mi, [[Vector3.ZERO, Vector3.DOWN, Vector3.RIGHT, Vector3(1, -1, 0), 0.5]])
 	var arr := (mi.mesh as ArrayMesh).surface_get_arrays(0)
-	check((arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size() == 6 and absf((arr[Mesh.ARRAY_COLOR] as PackedColorArray)[0].a - 0.5) < 0.01, "a quad = 2 triangles with the alpha")
+	check((arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size() == 6 and (arr[Mesh.ARRAY_COLOR] as PackedColorArray)[0].a8 == 64, "a quad = 2 triangles with the alpha")
 	mi.free()
 
 
