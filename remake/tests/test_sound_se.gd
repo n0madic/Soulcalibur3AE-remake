@@ -127,6 +127,9 @@ func _synthetic() -> void:
 	check(se.request(0x1000, 1) == [{stop = 1}] and se.request(0x2000, 0) == [{stop = -1}] and se.request(0x4005, 0).is_empty()
 			and se.unported.is_empty(), "the classes: 0x1000 stops the side, 0x2000 everything, 0x4000 nothing")
 	check(not se.stage_request(0xc6).is_empty(), "FUN_0027c3f0: a stage-bank entry")
+	check(se.surface_request(SoundSE.SOUND_WALL, 3).index == 3 * 0x13 + 0x12 and se.surface_request(SoundSE.SOUND_BREAK, 0).index == 0x10
+			and se.surface_request(0x13, 3).is_empty() and se.surface_request(0xf, 3).is_empty()
+			and se.surface_request(SoundSE.SOUND_WALL, 31).is_empty(), "FUN_0027c338: 0x10 .. 0x12 of a surface class, others nothing")
 
 
 ## FUN_0027e138 and the voice sequences (FUN_00278588 / FUN_00277fa8).

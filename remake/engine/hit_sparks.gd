@@ -4,8 +4,8 @@ extends RefCounted
 ## the dispatcher FUN_001dc878 [0x1dc898], which the defender's 2ND task (HitReact.on_sparks) calls, visits the defender's 19
 ## contact codes (+0x3bc4 + c) in an order picked by the attack record's +0x34 bit 3 and the screen order (FUN_001a6560: the
 ## camera's left / right of the fighters, FUN_0022c5b0, unless the heaviest sub-camera is of type 2 / 3), and runs per code:
-## * 1 / 9 (FUN_00212490): at most n calls a dispatch (n by the frame load FUN_00213ba0: 4 below 0.8 [L: the load is taken
-##   below 0.8]); in a combo (+0x237e, +0x3a58 >= 2) only the first.  Weak (+0x3a68 < 2 and +0x3d6c == 0): spark kind 0 and
+## * 1 / 9 (FUN_00212490): at most n calls a dispatch (n by the frame load FUN_00213ba0: 4, the load being always
+##   0); in a combo (+0x237e, +0x3a58 >= 2) only the first.  Weak (+0x3a68 < 2 and +0x3d6c == 0): spark kind 0 and
 ##   light 0x5284a0; strong: the shock wave, kind 1 / 9 by HIT COLOR (DAT_0055b766: NORMAL / MILD), light 0x5284b0 / c0 and
 ##   sound 0x30 -- these on the first call only; the wave (FUN_002ab300) moves the point 1/4 along the direction turned to
 ##   face the opponent, in place, so the sparks, the light and the burst start there [quirk, EffectObjects.wave_frame]; then
@@ -48,10 +48,10 @@ const ORDER_A := [20, 3, 6, 14, 12, 7, 15, 13, 2, 8, 10, 4, 9, 11, 5, 0, 16, 17,
 const ORDER_B := [20, 3, 7, 15, 13, 6, 14, 12, 2, 9, 11, 5, 8, 10, 4, 0, 16, 17, 18]
 const ORDER_C := [20, 0, 2, 3, 8, 10, 4, 9, 11, 5, 12, 14, 6, 13, 15, 7, 16, 17, 18]
 const ORDER_D := [20, 0, 2, 3, 9, 11, 5, 8, 10, 4, 13, 15, 7, 12, 14, 6, 16, 17, 18]
-## FUN_00213ba0's load thresholds (>= 1: 1 call, >= 0.9: 2, >= 0.8: 3, else 4); the load itself (the last frame's GS / DMA
-## counters, FUN_00148818 x 16.67) is not modelled: FRAME_LOAD.
+## FUN_00213ba0's load thresholds (>= 1: 1 call, >= 0.9: 2, >= 0.8: 3, else 4); the load itself (FUN_00148818 x 16.67, five
+## words the game only clears) is always 0: FRAME_LOAD [C code; C state].
 const LOAD_STEPS := [1.0, 0.9, 0.79999995]
-const FRAME_LOAD := 0.0                    # [L]
+const FRAME_LOAD := 0.0
 ## FUN_00211d30: the contact bits -> the attacker's layer (direction) and trail slot (codes 1 / 9).
 const LAYER_BITS := [[0x100000, 0x14], [0x200000, 0x15], [0x400000, 0x16], [0x800000, 0x17], [0x1000000, 0x18],
 	[0x2000000, 0x19], [0x4000000, 0x1a], [0x20000, 0x11], [0x40000, 0x12]]
@@ -163,7 +163,8 @@ func order(f: int) -> Array:
 	return ORDER_C if own else ORDER_D
 
 
-## FUN_001a6560 [0x1a6520]: 0 under a camera of type 2 / 3 (FUN_00136290), else FUN_0022c5b0 of P1 and P2.
+## FUN_001a6560 [0x1a6520]: 0 under a camera of type 2 / 3 (FUN_00136290; the free and the player-watch cameras, which no bout
+## of the arcade has [C code]), else FUN_0022c5b0 of P1 and P2.
 func screen_side() -> int:
 	var t: int = camera_type.call() if camera_type.is_valid() else 0
 	if t == 2 or t == 3:

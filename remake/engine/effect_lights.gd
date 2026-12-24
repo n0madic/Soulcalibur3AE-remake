@@ -34,8 +34,8 @@ extends RefCounted
 ##   FUN_0020fff8 [0x2104e0] (a draw callback of the effect root) every drawn frame while nothing holds (FUN_001997d8(0x419754):
 ##   the pause or either fighter's hit-stop +0x22c5): v = the least of the ready fighters' entries (each stepped), the light
 ##   list's channel factor (FUN_00144570, +0x8c) of channel 0 = v and of channels 1 / 2 = sin(v / 4 turn).
-## Not ported: 1021 / 1022's second ramp (0x4379d0: FUN_00204028 writes its largest to DAT_00393bb0 + 0x114, whose reader is
-## not found [H]); the sprite emitters' kind-4 lights (FUN_0020d8a8 / FUN_0020e490 [0x20dd90 / 0x20e978]) sit on the path of
+## Not ported: 1021 / 1022's second ramp (0x4379d0: FUN_00204028 writes its largest to DAT_00393bb0 + 0x114, the picture output's
+## motion blur, which only the console's scenes ask for: motion-commands.md 5 "The motion blur"); the sprite emitters' kind-4 lights (FUN_0020d8a8 / FUN_0020e490 [0x20dd90 / 0x20e978]) sit on the path of
 ## the class flag 0x200000, which no call passes.
 
 const RANGES := [6.0, 6.0, 6.0, 2.0, 1.0, 6.0]            # 0x437b88 [0x438188]

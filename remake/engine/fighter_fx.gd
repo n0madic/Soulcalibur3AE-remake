@@ -86,7 +86,7 @@ extends RefCounted
 ##   AURA_STREAKS.  Levels 4 / 5 / 6 (after BEGIN_STUN), the same colours, on their first frame only: a streak on the
 ##   resource's set (AURA_SETS; none for fighter 0x19), one on set 0x72 with the streak block {1, 1.4} and the sprite trail
 ##   FUN_00213500 of kind 10 on set 0x5d (scale 0.5, time 2, endless).  The other levels (0, the battle rule's 8 / 9) draw
-##   nothing.  The game's 1010 point is one global (DAT_0043f1f4); the port's is the side's.
+##   nothing.  The 1010 point is one global of both sides (DAT_0043f1f4, `join`).
 ## The shakes (15 .. 17 too) are CameraShake's, the sounds BoutSound's, the other effect commands CommandFx's and EffectLights'.
 
 const TICK := 1.0                         # DAT_00399570 at 60 Hz (the scheduler's +0x3c)
@@ -278,6 +278,11 @@ func share(shared: GameRng) -> void:
 	sprites.share(shared)
 	for ih: InhaleFx in inhales:
 		ih._rng = shared
+
+
+## The other side's effects `other`: both sides have one last 1010 point (FighterSprites.join).
+func join(other: FighterFx) -> void:
+	sprites.join(other.sprites)
 
 
 ## `extras.sc3_fx_pack` of an instanced fx_0000.glb: Godot puts the glb's root node under a scene root, so the extras sit on
@@ -796,6 +801,11 @@ func _ring_step(rg: Dictionary, now: Transform3D, ground: Callable) -> void:
 		a += 1.0 / n
 		var v := Vector3(sin(ang * TAU) * sp, 0.0, cos(ang * TAU) * sp)
 		spawn(rg.size * (RING_SHRINK - k), rg.life, p, v, rg.colour, int(g.y))
+
+
+## The 1010 points' frame, run for both sides before either's `step` (FighterSprites.step_points).
+func step_points(slot_world: Callable) -> void:
+	sprites.step_points(slot_world, func(s: int) -> Transform3D: return last_world(s, slot_world))
 
 
 ## One frame (after the pose): `slot_world(slot) -> Transform3D` gives a matrix-array slot's world matrix, `ground(x, z) ->

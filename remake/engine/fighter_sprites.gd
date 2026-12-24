@@ -466,7 +466,13 @@ const BODY_VECTORS := [
 ]
 
 var groups: Array = []                    # live Group, in creation order
-var follow: Follow                        # DAT_0043f7f4: the last 1010 point (FUN_0020fe60)
+var last_point := LastPoint.new()         # DAT_0043f7f4: one for both sides (`join`)
+var follow: Follow:                       # .. its last 1010 point (FUN_0020fe60)
+	get:
+		return last_point.follow
+	set(f):
+		last_point.follow = f
+var points: Array[WeakRef] = []           # this side's 1010 tasks: each runs while something holds its point (start_follow)
 var rng: GameRng                          # taus88: every draw of the sprite system (A10 0x205130 .. 0x214bd0) [C call sites]
 ## FUN_001bfda8 (old head, new head) -> StagePush.bounce's [-1] / [0] / [1, hit point, reflected step]; unset: [-1].
 var floor_hit := Callable()
@@ -541,8 +547,19 @@ class Follow:
 	var ready := false
 
 
+## DAT_0043f7f4 [B03 0x43f1f4]: the last 1010 point of either fighter.
+class LastPoint:
+	extends RefCounted
+	var follow: Follow
+
+
 func _init(seed_value := 0) -> void:
 	rng = GameRng.seeded(seed_value)
+
+
+## Take the last 1010 point of `other` for one's own from now on: the game keeps one for both fighters.
+func join(other: FighterSprites) -> void:
+	last_point = other.last_point
 
 
 ## The host's generator from now on (the game's one state of each generator).
@@ -777,12 +794,17 @@ static func _frozen(slot: int) -> Follow:
 
 
 ## FUN_0020fce0 (1010): the follow point on matrix slot `slot` (`vec` null: its origin, else M vec), every frame when `live`.
+## Its task runs on as long as an array or an effect light uses the point (its count +0x60 [B03 FUN_0020f988]), also after
+## the next 1010, and ends once nothing does and it is not the last one (FUN_0020ff10 [B03 FUN_0020fa28]): `points` holds it
+## weakly.  Regression: only the last point and the arrays' ran, and an effect light stood still from the next 1010 on.
 func start_follow(slot: int, vec: Variant, live: bool) -> Follow:
-	follow = Follow.new()
-	follow.slot = slot
-	follow.vec = vec
-	follow.live = live
-	return follow
+	var f := Follow.new()
+	f.slot = slot
+	f.vec = vec
+	f.live = live
+	follow = f
+	points.append(weakref(f))
+	return f
 
 
 ## FUN_0020fe98 (by FUN_0020ff10 every frame when live; once at the start otherwise, on the matrices of the command's frame).
@@ -801,18 +823,23 @@ static func fighter_width(fighter_id: int) -> float:
 	return FIGHTER_WIDTH_REST if fighter_id >= 0 and fighter_id < FIGHTER_WIDTH_IDS else 0.0
 
 
+## One frame of this side's points: the 1010 tasks and the arrays' own (`_frozen`), which run before the sprite tasks [L].  A
+## host with two sides runs it for both before their `step` (which runs it too): a side's array may use the other's point.
+func step_points(now: Callable, last: Callable) -> void:
+	points = points.filter(func(w: WeakRef) -> bool: return w.get_ref() != null)
+	for w in points:
+		follow_step(w.get_ref(), now, last)
+	for g: Group in groups:
+		if g.source:
+			follow_step(g.source, now, last)
+
+
 ## One frame of every group: its array moves the particles (FUN_0020d8d8), the group spawns (FUN_0020e7d8), the emitter
 ## sets the new ones' sprites up (FUN_0020f1e8; streaks FUN_002080f8 also place the older ones) [L for the order of the three
 ## tasks].  `now(slot)` / `last(slot)` = this and last frame's world matrix of a matrix-array slot, `ground(x, z) ->
 ## Vector2(height (< 0: none), class)`, `vectors(slot) -> [matrix slot, v0, v1, half width]` the bone's vector pair.
 func step(now: Callable, last: Callable, ground: Callable, vectors: Callable) -> void:
-	var points: Array = [follow] if follow else []   # the 1010 tasks run before the sprite tasks [L]
-	for g: Group in groups:
-		for f in [g.target, g.source]:
-			if f and not f in points:
-				points.append(f)
-	for f: Follow in points:
-		follow_step(f, now, last)
+	step_points(now, last)
 	var keep: Array = []
 	for g: Group in groups:
 		if not g.started:

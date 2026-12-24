@@ -35,7 +35,7 @@ extends RefCounted
 ##   size x f, turn rate (0.5 r + 0.5) x 0.1, life x (0.5 r + 0.5), cell rand & 3; the piece's init FUN_002a5f10 a random
 ##   turn.  Update FUN_002a5f50: life -= dt (none left: it ends), turn += rate, vy -= 0.003, position += velocity; below
 ##   the floor FUN_001c28b0 + size while falling: rate x 0.8, vy = -vy (0.875 r + 0.25), y = that floor.  r = libc `rand`
-##   (FUN_00154d30 / FUN_00154740); the port draws them from its own stream [L: the game's is shared].
+##   (FUN_00154d30 / FUN_00154740), the bout's generator in the viewer (`rng`: the game's one libc state).
 ## * FUN_00212490's own spark mesh for the defender's fighter id 0x31 (the same class with an owner: a bone of the set
 ##   0x43f2c0[contact], life 60, size 0.07, speed 0.051, ALPHA 0x44) has no arcade fighter (`docs/04` 2.2.1): logged in
 ##   `unreached`, not drawn.

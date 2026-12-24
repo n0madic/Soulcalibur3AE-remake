@@ -1392,6 +1392,7 @@ func _break_checks() -> void:
 	check(code == 2, "breakable code under P1's start on 0102: %d" % code)
 	check(v.stage_anim.break_group(code, Vector3(START_P1.x, 0.0, START_P1.z), 1.0), "the hit breaks 0102's group-2 pieces")
 	v.stage_anim.reset_breakables()
+	_surface_sound_checks()
 	# regression: under the ring-edge polygons (kind 3, 12 .. 14 m up) the ray answered their class 0 (stone) and code 0, not
 	# the deck's wood
 	check(v._break_code(LEVEL3_POINT.x, LEVEL3_POINT.z) == 2, "the deck's code under the ring-edge polygons: %d" % v._break_code(LEVEL3_POINT.x, LEVEL3_POINT.z))
@@ -1399,6 +1400,29 @@ func _break_checks() -> void:
 	check(absf(g.x) < 1e-4 and g.y == 2.0, "the smoke's floor and class there are the deck's, wood: %s" % g)
 	check(v._ground(OUTSIDE_POINT.x, OUTSIDE_POINT.z) == Vector2(StagePush.NONE, -1), "no polygon: (-40, -1)")
 	_stacked_floor_checks()
+
+
+## The stage bank's sounds of a surface class (FUN_0027bd80): a wall hit, a crack live and from the replay's record, broken pieces
+## key their entry on, centred.  Regression: the viewer dropped the stage push's sounds and the breakables had none.
+func _surface_sound_checks() -> void:
+	const DECK := 2                                       # 0102's wood
+	if v.audio.sound == null:
+		print("surface sound checks skipped (no converted banks)")
+		return
+	var f := MotionVM.P1
+	var at := Vector3(START_P1.x, 0.0, START_P1.z)
+	for c in [["a wall hit", SoundSE.SOUND_WALL, func() -> void: v._stage_event("sound", f, [SoundSE.SOUND_WALL, DECK])],
+			["a crack", SoundSE.SOUND_CRACK, func() -> void: v._stage_event("sound", f, [SoundSE.SOUND_CRACK, DECK])],
+			["the replay's crack", SoundSE.SOUND_CRACK, func() -> void: v._replay_event(KoReplay.crack_record(0, 1.0, DECK))],
+			["broken pieces", SoundSE.SOUND_BREAK, func() -> void: v._break_hit(at, 1.0)]]:
+		var want: AudioStream = v.audio.sound.surface_request(int(c[1]), DECK).get("stream")
+		v.audio.play_sound({stop = 0}, Vector3.ZERO)
+		(c[2] as Callable).call()
+		var on: Array = v.audio.sound_players.filter(func(pl: AudioStreamPlayer3D) -> bool: return pl.playing)
+		check(want != null and on.size() == 1 and on[0].stream == want
+				and on[0].attenuation_model == AudioStreamPlayer3D.ATTENUATION_DISABLED, "%s sounds: %d voices" % [c[0], on.size()])
+	v.audio.play_sound({stop = 0}, Vector3.ZERO)
+	v.stage_anim.reset_breakables()
 
 
 ## Stages 14 and 26 (a4 0250 / 0442, from make import) lay one ring-edge polygon (kind 3, level 0) 14 m over the whole

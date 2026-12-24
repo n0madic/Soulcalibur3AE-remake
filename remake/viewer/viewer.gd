@@ -854,6 +854,7 @@ func _side_setup(r: FighterRig) -> void:
 		fx1.fx_sprites = fxs[0].fx_sprites
 		fx1.fx_palettes = fxs[0].fx_palettes
 		fx1.share(bout.vm.rng)
+		fx1.join(fxs[0])
 		fxs[1] = fx1
 	_side_files(r)
 
@@ -1134,6 +1135,9 @@ func _vm_tick() -> void:
 	for r in rigs:                                        # .. and their children, Inferno's flames
 		_flame_frame(r)
 	var bright := 1.0
+	for s in rigs.size():                                 # the 1010 points of both sides before the sprites that use them
+		if fxs[s] and not fx_off:
+			fxs[s].step_points(rigs[s].slot_world)
 	for s in rigs.size():
 		var fx: FighterFx = fxs[s]
 		if fx == null or fx_off:
@@ -1147,10 +1151,8 @@ func _vm_tick() -> void:
 			fx.aura_step(m.u16(fi + MotionVM.F_VALUES + 2 * 0x13))
 		fx.step(r.slot_world, _ground, wind if wind and wind.enabled else null)
 		bright = fx.brightness(bright)
-		for br in fx.breaks:                            # 6022's and 6025's hit on the breakable pieces of the polygon's group
-			var code := _break_code(br.at.x, br.at.z)
-			if code >= 0 and stage_anim:
-				stage_anim.break_group(code, br.at, br.power, camera.global_transform)
+		for br in fx.breaks:
+			_break_hit(br.at, br.power)
 	GsDepth.set_brightness(bright)                        # the render context's word: 1 but for 1029's ramp
 	if effect_lights:
 		effect_lights.brightness = bright
@@ -1185,10 +1187,10 @@ func _held_pose() -> Callable:
 
 
 ## The K.O. replay's stream records the host plays back (KoReplay.on_event): 1 the hit sparks (HitSparks.replay, FUN_00219088),
-## 5 the floor dust (FootSteps.replay, FUN_002843f0), 6 a wall crack (FUN_002844b0: StageWalls.crack, its sound 0x11 has no
-## consumer, as the live one), 7 a wall break (FUN_00284598: StageWalls.break_at at the record's point).
+## 5 the floor dust (FootSteps.replay, FUN_002843f0), 6 a wall crack (FUN_002844b0: StageWalls.crack and its sound 0x11 of the
+## record's class), 7 a wall break (FUN_00284598: StageWalls.break_at at the record's point).
 func _replay_event(e: Array) -> void:
-	var rp := bout.round.replay
+	var rp: KoReplay = bout.round.replay if bout else null
 	match int(e[0]):
 		KoReplay.EV_SPARKS:
 			if sparks:
@@ -1199,6 +1201,7 @@ func _replay_event(e: Array) -> void:
 		KoReplay.EV_CRACK:
 			if stage_anim and stage_anim.walls:
 				stage_anim.walls.crack(int(e[1]))
+			_surface_sound(SoundSE.SOUND_CRACK, int(e[3]))
 		KoReplay.EV_BREAK:
 			if stage_anim and stage_anim.walls:
 				stage_anim.walls.break_at(int(e[1]), KoReplay.break_point(e))
@@ -1261,7 +1264,8 @@ func _side_of(f: int) -> int:
 
 
 ## The stage push's events (StagePush.on_effect) of fighter `f`: breakable walls to StageWalls (the stage-event kinds 1 / 2 of
-## FUN_0016f3f0 / 0016f460), the water splash to StageSplash; the wall-hit effect and the sounds have no consumer in the viewer.
+## FUN_0016f3f0 / 0016f460), the water splash to StageSplash, the wall hit to its burst and blast, and the sounds of the hit
+## (0x12) and the crack (0x11) by the wall's surface class (`_surface_sound`).
 func _stage_event(kind: String, f: int, args: Array) -> void:
 	var s := _side_of(f)
 	if kind == "splash" and stage_fx and stage_fx.water:          # FUN_002ed958 -> FUN_002edaf0 at the fighter's slot 2
@@ -1277,6 +1281,9 @@ func _stage_event(kind: String, f: int, args: Array) -> void:
 			hit_burst.wall_hit(args[4], args[3])
 		_wall_blast(args[4], s)
 		return
+	if kind == "sound":
+		_surface_sound(int(args[0]), int(args[1]))
+		return
 	if stage_anim == null or stage_anim.walls == null:
 		return
 	match kind:
@@ -1284,6 +1291,19 @@ func _stage_event(kind: String, f: int, args: Array) -> void:
 			stage_anim.walls.crack(int(args[0]))
 		"wall_break":
 			stage_anim.walls.break_at(int(args[0]), args[1])
+
+
+## 6022's and 6025's hit on the breakable pieces of the polygon's group (FUN_00170b48): their sound when something broke.
+func _break_hit(at: Vector3, power: float) -> void:
+	var code := _break_code(at.x, at.z)
+	if code >= 0 and stage_anim and stage_anim.break_group(code, at, power, camera.global_transform):
+		_surface_sound(SoundSE.SOUND_BREAK, code & StagePush.CODE_CLASS)
+
+
+## FUN_0027bd80 [B03] (id, class): the stage bank's sound of a surface class (SoundSE.surface_request), centred.
+func _surface_sound(id: int, surface: int) -> void:
+	if audio.sound:
+		audio.play_centred(audio.sound.surface_request(id, surface))
 
 
 ## The gimmick objects' smokes of this step (the animals' dust, FUN_00169918): the floor's surface class under each (FUN_001bf6f8

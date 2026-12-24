@@ -47,6 +47,7 @@ func _init() -> void:
 	_streak_quad()
 	_ribbon_command()
 	_ribbon_follow()
+	_last_point()
 	_ribbon_ring()
 	_ribbon_strip()
 	_flash()
@@ -1038,6 +1039,39 @@ func _ribbon_follow() -> void:
 	foot = Transform3D(Basis.IDENTITY, Vector3(0, 4, 0))
 	fx2.step(_slot, _ground)
 	check(fx2.sprites.follow.point == Vector3(0, 2, 0), "frozen: the matrices of the command's frame")
+	foot = Transform3D.IDENTITY
+
+
+## The game's 1010 point is one for both fighters (DAT_0043f1f4), and a point's task runs as long as something uses it: an
+## effect light goes on after its point when the next 1010 comes.  Regression: the port had a point a side, and stepped the
+## last one alone, so the light stood still from the next 1010 on.
+func _last_point() -> void:
+	var a := _fx()
+	var b := FighterFx.new({}, -1, 1)
+	b.join(a)
+	var far := func(_s: int) -> Transform3D: return Transform3D(Basis.IDENTITY, Vector3(9, 1, 0))
+	foot = Transform3D(Basis.IDENTITY, Vector3(0, 1, 0))
+	a.command(PackedInt32Array([1010, 9, 1]))
+	var first := a.sprites.follow
+	check(b.sprites.follow == first, "P1's point is P2's too")
+	b.command(PackedInt32Array([1010, 9, 1]))
+	check(a.sprites.follow == b.sprites.follow and a.sprites.follow != first, "P2's 1010 takes P1's place")
+	a.command(PackedInt32Array([1018]))
+	a.step_points(_slot)
+	b.step_points(far)
+	a.step(_slot, _ground)
+	b.step(far, _ground)
+	var tgt: FighterSprites.Follow = (a.sprites.groups[1] as FighterSprites.Group).target
+	check(tgt == b.sprites.follow and tgt.point == Vector3(9, 1, 0), "P1's 1018 runs on P2's point, on P2's matrices (%s)" % tgt.point)
+	foot = Transform3D(Basis.IDENTITY, Vector3(2, 1, 0))
+	a.step(_slot, _ground)
+	check(first.point == Vector3(2, 1, 0), "the first point, still held here, follows on (%s)" % first.point)
+	check(a.sprites.points.size() == 1, "one task of P1's")
+	first = null
+	a.step(_slot, _ground)
+	check(a.sprites.points.is_empty(), "nothing holds it: its task ends")
+	b.clear_side()
+	check(a.sprites.follow == null, "either side's 1031 clears it")
 	foot = Transform3D.IDENTITY
 
 

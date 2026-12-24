@@ -186,8 +186,8 @@ Typical patterns (fighter Mitsurugi):
 | 1008 | `FADE_SCREEN_OUT` | [time(frames)=100], [level(half)=1.0] | restore the light: ramp to `level` (FUN_00204990 [B03 0x2044a8]) [corrected: not a screen tint]; ported (remake/engine/effect_lights.gd) | C | 20460 (51) |
 | 1009 | `FADE_SCREEN_RGB` | [time=12], [hold=20], [back=100], [low(half)=0.7], [high(half)=1.0] | dim flash: down to `low`, held, back to `high` (FUN_002049e8 [B03 0x204500]) [corrected: not an RGB tint]; ported (remake/engine/effect_lights.gd) | C | 81 (27) |
 | 1019 | `SCREEN_FLASH` | - | kill the side's effect group 2 side + 4 (its sprite groups without flags 0x100000 and its effect lights) and restore its light dimming over 100 frames (FUN_00211ff0 [B03 0x211b08]) [corrected: not a screen flash]; ported (remake/engine/effect_lights.gd, FighterFx) | C | 10795 (47) |
-| 1021 | `SCREEN_PARAM_RAMP` | [time=12], [level(half)=0.98], [c] | ramp of the side's second value (table 0x437fd0 [B03 0x4379d0]) to `level`; the largest of the five goes to DAT_003941b0 + 0x114 each frame; its reader was not found (FUN_00204580 [B03 0x204098]) | L | 108 (27) |
-| 1022 | `SCREEN_PARAM_RAMP2` | [time=12] | ramp that value back to 0 (FUN_002045c0 [B03 0x2040d8]) | L | 109 (27) |
+| 1021 | `SCREEN_PARAM_RAMP` | [time=12], [level(half)=0.98], [c] | ramp of the side's second value (table 0x437fd0 [B03 0x4379d0]) to `level`; the largest of the five goes to DAT_003941b0 + 0x114 each frame: the picture output's motion blur (section 5 "The motion blur"); no bout of the arcade reaches it (FUN_00204580 [B03 0x204098]) | C | 108 (27) |
+| 1022 | `SCREEN_PARAM_RAMP2` | [time=12] | ramp that value back to 0 (FUN_002045c0 [B03 0x2040d8]) | C | 109 (27) |
 | 1030 | `OVERLAY_SPAWN` | a, b, c | create a full-screen overlay object (0x129718) | H | 27 (27) |
 
 ### vfx
@@ -971,7 +971,7 @@ Typical patterns (fighter Mitsurugi):
 * Commands 15-17 (the camera shake across the view, up and along it: `05-rendering-audio-ui.md` 3.2 "The shake") also trigger pad rumble (`0x1e93d8`, in B03 the empty
   FUN_001e8ef0); 49 vibrates explicitly.  Argument -1 is no default amplitude: it stores the decay alone [C code] [corrected].
 * Ids in the 4000s and 3002 mostly belong to the event-scene side and are only sparsely used by fighters (a few hundred calls).
-* The **1000 series** commands 1007..1009, 1019, 1021, 1022 write per-side ramps (below, "Light dimming") [corrected: not a screen tint].
+* The **1000 series** commands 1007..1009, 1019, 1021, 1022 write per-side ramps (below, "Light dimming", "The motion blur") [corrected: not a screen tint].
 
 ### Hit effects, effect lights and light dimming (phase 6.11)
 
@@ -987,8 +987,10 @@ wave and the spark mesh (`effect_objects.gd`) and FUN_001e8648 (`MotionVM.attack
 `p0 / 1000`, `p1 / 360`, `p2 / 360` (passed on to the contact helper).  The fighter's 19 contact bytes `+0x3bc4 + c` are
 visited in an order picked by the attacker's contact record `+0x3b50` and the screen order FUN_001a6560 [0x1a6520]
 (the camera's left / right, FUN_0022c5b0: P1 left of the line from P2 toward the eye on the floor plane; 0 when the
-heaviest sub-camera, FUN_00136290(0x394040), is of type 2 / 3, the free and the player-watch cameras; the port's viewer
-does not track the sub-camera types and takes 0 [L]):
+heaviest sub-camera, FUN_00136290(0x394040), is of type 2 / 3, the free and the player-watch cameras.  No bout of the arcade
+has such a camera: of all the calls that make a sub-camera (FUN_00227240 [B03], its type argument) none passes 3, and 2 comes
+from the director's mode 0x10, the title's scene and FUN_00292fa8 alone, so the port takes the type 0 [C code, 2026-12-24;
+corrected: L]):
 
 | record `+0x34` bit 3 | screen order == own side | table | order of c |
 |---|---|---|---|
@@ -1016,7 +1018,7 @@ sixths; replay kind: the K.O. replay's record):
 
 | code | function | effects | light(s) | replay |
 |---|---|---|---|---|
-| 1, 9 | FUN_00212490 [0x212978] | at most n calls a dispatch (n by the frame load FUN_00213ba0: >= 1 -> 1, >= 0.9 -> 2, >= 0.8 -> 3, else 4; the load is the last frame's GS / DMA time x 16.67, FUN_00148818, not modelled: the port takes 4 [L]); in a combo (`+0x237e`, `+0x3a58 >= 2`) only the first.  Weak (`+0x3a68 < 2` and `+0x3d6c == 0`): kind 0; strong: shock wave FUN_002ab300, kind 1 (HIT COLOR NORMAL, `DAT_0055b766` [0x55bd66] == 0, the operator setting `OperatorSettings.G_HIT_COLOUR`) or 9 (MILD), sound 0x30.  Both, every call: a class-0xd burst of 2 particles (in a combo 1 while `+0x3a58 < 4`, none from 4), colour 0xd (weak) / 0xc (strong).  Sparks, lights, wave and the sound only on the first call.  Fighter id 0x31: also the spark mesh (bone set `0x43f2c0[c]`, life 60, sound 0xf2) | weak 0x5284a0 (0.65, 1, 1, 1); strong 0x5284b0 (0.015, 1, 1, 1) / MILD 0x5284c0 (4.3, 1, 1, 1) | 0 |
+| 1, 9 | FUN_00212490 [0x212978] | at most n calls a dispatch (n by the frame load FUN_00213ba0: >= 1 -> 1, >= 0.9 -> 2, >= 0.8 -> 3, else 4; the load is FUN_00148818 x 16.67, the sum of the five words 0x39b7c8 + 0x90 k [B03], which the code only clears and saves: 0 on all 104 save states, so n is always 4 [C code, C state, 2026-12-24; corrected: "the last frame's GS / DMA time", L]); in a combo (`+0x237e`, `+0x3a58 >= 2`) only the first.  Weak (`+0x3a68 < 2` and `+0x3d6c == 0`): kind 0; strong: shock wave FUN_002ab300, kind 1 (HIT COLOR NORMAL, `DAT_0055b766` [0x55bd66] == 0, the operator setting `OperatorSettings.G_HIT_COLOUR`) or 9 (MILD), sound 0x30.  Both, every call: a class-0xd burst of 2 particles (in a combo 1 while `+0x3a58 < 4`, none from 4), colour 0xd (weak) / 0xc (strong).  Sparks, lights, wave and the sound only on the first call.  Fighter id 0x31: also the spark mesh (bone set `0x43f2c0[c]`, life 60, sound 0xf2) | weak 0x5284a0 (0.65, 1, 1, 1); strong 0x5284b0 (0.015, 1, 1, 1) / MILD 0x5284c0 (4.3, 1, 1, 1) | 0 |
 | 2 | FUN_00212c48 [0x213130] | reversed; kind 3 | 0x528460 (3.8, .75, .765, 1) | 1 |
 | 4 | FUN_00212d68 [0x213250] | reversed; class 6 x 1, class 7 x 16 | 0x528470 (0, 0, 1, 1) | 4 |
 | 3 (a guard broken by Auto-Break, `+0x272c` [C capture, 2026-12-23]) | FUN_00212ed0 [0x2133b8] | reversed; spark mesh FUN_002a5740; class 0x34 x 1, 0x35 x 16 | 0x528480 (4.8, .75, .765, 1) | 5 |
@@ -1077,7 +1079,9 @@ sprite 0x2a (NORMAL) / 0x30 (MILD).  Its init FUN_002acd20 makes six pieces (`SH
 (the cone up) / 0x4b6048 (the cone down) on the wave's matrix, and four whose rotation is the wave's after a turn of
 +-0.03125 about x / z (FUN_00101110: the tilt in the local frame) with radius and growth x 0.75 and half the alpha.
 * A piece's init FUN_002add58 takes 10 vertices of 0x40 bytes (st, position, float RGBA colour, unused) from the effect
-  vertex pool (FUN_0020b140; none free: the piece ends at once [L: the pool's exhaustion is not modelled]); FUN_002adf58
+  vertex pool (FUN_0020b140; none free: the piece ends at once.  The pool, 0x43f230 + 0x44 [B03], holds 581 632 bytes in
+  284 units of 2 KB, compacts itself once a frame when no run is long enough (FUN_0020b400), and at least 132 units are free on
+  all 104 save states: it does not run out, and the port has no limit [C code, C state, 2026-12-24]); FUN_002adf58
   sets st (1, 1), position (0, 0, 0, 1), the colour, the UVs (thickness >= 0.25: FUN_002ae198, else FUN_002ae0a8) and
   alpha 0 on the back vertices 1, 2, 8, 9 (FUN_002ae8f8 / 2ae8d0).
 * Update FUN_002ae2c8: life -= dt (none left: it ends), the translation += (speed, 0, 0) through the rotation, radius +=
@@ -1168,7 +1172,19 @@ light list's channel factors (FUN_00144570, list `+0x8c + 4 ch`): channel 0 (the
 fighters) = sin(v x 0.25 turns).  [C code; ported, `remake/engine/effect_lights.gd`; C on `effect_attract2.json`]  So Mitsurugi's
 specials darken the stage to 0.7 and the fighters to 0.89.  A second ramp table 0x4379d0 (0x30 each, entries 0..3 by
 side and 4 global): 1021 (FUN_00204098: time 12, level 0.98) and 1022 (FUN_002040d8: back to 0 over 12 frames);
-FUN_00204028 writes the maximum to `DAT_00393bb0 + 0x114` every frame; its reader was not found [H: a screen filter].
+FUN_00204028 writes the maximum to `DAT_00393bb0 + 0x114` every frame, the picture output's motion blur (next).
+
+**The motion blur** (2026-12-24, B03 addresses) [C code]: the word `+0x114` of the render context (0x393a00) is read by the
+functions that copy the finished frame into the shown picture: FUN_0013e0e8, FUN_0013f868, FUN_00140390, FUN_00140a00 and
+FUN_00141928, picked from the tables 0x399c00 .. 0x399c48 in sc3_display_flip (0x141fc8) and FUN_00142108 by the context's
+`+0xe8` and the video mode `+0xea` (2 / 2, FUN_00140a00, on all 93 states that hold them [C state]).  f = the larger of `+0x114`
+and `+0x118` (only ever written 0), at least 0.375 sin(min(`+0x11c`, 1) / 4 turn), less DAT_0039b9b0 x 0.0104, in 0 .. 1; `+0x11c`
+rises by 0.5 on a frame that comes late and falls by 0.05 a frame (0 on all the states).  Below 0.03125 the frame is copied
+as it is (FUN_0013ee80), else it is drawn over the picture shown last with ALPHA 0x44 and As = 128 (1 - f (1 - f / 2)): each picture keeps
+a share of the one before.  Who asks for it [C data]: 1021 stands in four motions of the KH11 packs, all reached through
+command 0x103f when the query 4004 gives 71 or 107 (the console's story scenes), and in the a3 scenes 0004, 0007, 0011, 0013,
+0017, 0018, 0022, 0026 and 0104, not in the ending nor the exhibitions; 1022 alone (motion 0x1c0 of pack 0635) ramps 0 to 0.
+So the arcade never blurs but on a late frame, and there is nothing to port.
 
 **Effect commands 1011..1017**: 1011 (set, kind, colour, life) and 1012..1015 (colour, life; sets 0x5a / 0x5a / 0x59 /
 0x59, kinds 0 / 1 / 0 / 1) = FUN_00204700: an effect
@@ -1625,10 +1641,11 @@ table's bytes; none for fighter 0x19), one on set 0x72 with the streak block {1,
 FUN_00213500 of kind 10 on set 0x5d (scale 0.5, time 2, endless).  Levels 0, 8, 9: nothing.  The bone sets 106 .. 110 of
 the table 0x43f098 [B03 0x43ea98] (u16 count, s16 first, 96-bit mask): 106 the weapon slots 24 .. 31, 107 {9, 13, 23},
 108 {9, 13, 23, 24}, 109 {9, 13, 23 .. 25}, 110 {9, 13, 24 .. 31}.  The game's 1010 point is one global (DAT_0043f1f4)
-[L: the second fighter's aura moves the first's point].  The words per side: the level, the three groups' array handles
+[C code]: every 1010 of either fighter makes a task of its own (FUN_0020f7f8, step FUN_0020fa28) and the global names the last;
+a task goes on while its use count `+0x60` is above 0, so the effects started on an older point keep following it.  The words per side: the level, the three groups' array handles
 (the class-0x18 sparks, the streak, the class-0x3d sparks), the count as a float and the light's object (task + 0x50).  A
 streak's group ends once it has emitted its particles; its array then holds no group (+0x28 = 0) [C capture].  Ported:
-`FighterFx.aura_step` (the port keeps a point a side).  **Checked against the game** [C capture, 2026-11-26]:
+`FighterFx.aura_step` (the point shared by both sides since 2026-12-24, `FighterSprites.LastPoint`; before, one a side).  **Checked against the game** [C capture, 2026-11-26]:
 `aura_training1.json`, a Soul Charge of P1 in the arcade's training (`tools/sprite_capture.py`, whose frames keep the
 words), 898 clean frames over the levels 0 .. 4; `test_fighter_fx.gd` (`SC3_AURA_CAPTURE`) runs the port on the captured
 levels: it counts the same frames, makes and drops its groups on the same frames with the game's class (the group task's

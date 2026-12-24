@@ -1689,7 +1689,9 @@ Diagram there is the same class at the scale 1 at (496 + the slide, 212).
   DATA's FUN_001d4660 are dead in the arcade [L]. Ported 2026-11-24 (`engine/sound_bus.gd` SoundBus on `Bgm.buses`, the phases'
   levels `RoundFlow.SLIDER_*`, `GameFlow.menu_sliders` / `_sound_reset`, `tests/test_sound_bus.gd` with `SC3_SOUND_CAPTURE`);
   the viewer and the arcade's sounds play x their bus's gain, the bus's volume times its parents' [L: the IOP's mix]. Not
-  modelled: the bus 1's FX send and reverb, the bus 24's ramps of FUN_001be368 [0x1be3a8] (no voice of the port plays there).
+  modelled: the bus 1's FX send and reverb.  The ring levels' ramps of FUN_001be368 [0x1be3a8] on bus 24 (the table 0x425548
+  [B03] over 0x46 frames) are not heard in the game either: a voice plays on its entry's bus, and no entry of any bank names
+  bus 24 [C code, C data, 2026-12-24].
 * **The streams' levels** [C code, 2026-12-11, read on B03; A10 names, B03 in brackets]. The voice.afs streams play on no bus:
   each start sets its ADX handle's output volume once (FUN_003381d0, CRI's 0.1 dB) through FUN_00276518 [0x275f60], the BGM's
   conversion (`200 log10 x` cut toward zero, -999 at -100 dB or below, 0 above 1). The narrator's line FUN_00277318 [0x276d60]
@@ -1848,7 +1850,12 @@ flags, both sides' voices), 0x1000 the side's (FUN_0027cd98: groups side + 1 / 3
 is empty); all ported (`SoundSE.request`; the viewer stops its players, for 0x2000 the stage loops too [L]). Line 0x23 plays
 through FUN_002751d8 while DAT_00464e79 is set and a handle (param 5) keys on the side's tracked voice 0x53c648 + 0x24 side
 (not modelled). FUN_0027c3f0 plays
-a stage-bank entry directly (the water splash 0xc6..0xc9 by weight, FUN_002ed958). **FUN_0027c460** plays a stage-bank entry at a point
+a stage-bank entry directly (the water splash 0xc6..0xc9 by weight, FUN_002ed958). **FUN_0027c338 [0x27bd80] (id, class)**, behind the same
+gate, plays the stage bank's entry 19 class + id for the ids 0x10 .. 0x12 alone, centred at volume and pitch 1: 0x10 when a hit
+breaks pieces of a breakable group (FUN_00170b48 [B03], the class = the group's code & 0x1f), 0x11 a wall's crack (FUN_001c0b08
+[B03], and the K.O. replay's record 6 with its class byte), 0x12 a wall hit (the stage push); in many banks the entry is the
+silent dummy [C code, C data; ported 2026-12-24: `SoundSE.surface_request`, `BoutViewer._surface_sound`; before, the port dropped
+the stage push's two and never asked for the third]. **FUN_0027c460** plays a stage-bank entry at a point
 (the stage effects and gimmick objects: thunder, meteor, flip-book strips, fire arrows, bats, cannon splashes, animals, wall clips;
 `stage-geometry.md` 3.1 / 3.3) [C code; L for the camera roles]: with E = FUN_00135d60 of the camera (the blend of its views: the
 eye) and T = the camera's +0x20 (the look-at point), a = (heading(T - E) - heading(P - E)) x 360 degrees (heading = atan2(x, z) in

@@ -63,6 +63,7 @@ const BOUNCE_NONE := 0xe                  # ... and a hit on class 14 (or ring-o
 const NONE := -40.0
 const RING_KEEP := 15                     # a polygon's ring-edge level that keeps the fighter's last one (FUN_001bcbf0)
 const BREAK_NONE := 0                     # a polygon's word +0x2e: no breakable group (FUN_001c2ad0 / FUN_00170e38)
+const CODE_CLASS := 0x1f                 # a breakable group's code (break_code_at): the surface class of its sound (FUN_00170b48)
 const BREAK_ANY := 0xffff                 # ... the group of its surface class alone
 const SIN60 := 0.8660254                  # FUN_001c2980's probe offsets
 const TURN_THIRD := Basis(Vector3.UP, 0.33333331 * TAU)   # FUN_001beae0's turn between its three points
@@ -1197,7 +1198,7 @@ func _wall_hit(f: int, side: int, id: int, pi: int, poly: int, cls: int, at: Vec
 	if late:
 		_effect("wall_hit", f, [0x110a, 0xf064, 0x32, Vector3(m.f32(poly + 0x30), m.f32(poly + 0x34), m.f32(poly + 0x38)),
 				origin(f, 1)])                                            # FUN_002806c0: + the wall's normal, the root
-	_effect("sound", f, [0x12, cls])                                     # FUN_0027c338
+	_effect("sound", f, [SoundSE.SOUND_WALL, cls])                       # FUN_0027c338
 	if late:
 		m.w32(g(SLAM_POLY) + 4 * side, pi)
 		m.w32(g(SLAM_FRAME) + 4 * side, frame)
@@ -1214,7 +1215,7 @@ func _wall_hit(f: int, side: int, id: int, pi: int, poly: int, cls: int, at: Vec
 	elif (w >> 4) & 0xf == 1 and (w >> 8) & 0xf == 0:
 		_effect("wall_crack", f, [group])                                    # FUN_0016f3f0
 		_mark_group(group, 0x100)
-		_effect("sound", f, [0x11, cls])
+		_effect("sound", f, [SoundSE.SOUND_CRACK, cls])
 		if on_replay.is_valid():                                            # FUN_00284460 (while recording)
 			on_replay.call(KoReplay.crack_record(group, 1.0, cls))
 		m.w32(g(BREAK_FRAME) + 4 * side, frame)

@@ -40,7 +40,7 @@ extends RefCounted
 ## scales are 1/8192 steps) and the host's own pose (`host_frame` / `host_sink`, the viewer's skeletons); the host's records
 ## after the battle step (the viewer's voice lines) join the frame recorded last (`late_event`) [L: the game writes them
 ## inside the step].  Not ported: the commands whose effect start (FUN_00204450 / FUN_002044a8) refuses them (not
-## mirrored), FUN_001be3a8 (the ring levels' music volume, as in the world step).
+## mirrored), FUN_001be3a8 (the ring levels' volume of bus 24, on which nothing plays).
 
 const OFF := 0                            # DAT_00419748 (MotionVM.G_REPLAY): idle
 const RECORDING := 1

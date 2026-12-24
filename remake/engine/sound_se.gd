@@ -18,6 +18,9 @@ const DIR := "res://assets/sounds/"
 const TABLE_IDS := 0x10e
 const STAGE_SURFACE_SOUNDS := 0xbe       # FUN_0027e5d8: stage-bank indices below it depend on the surface
 const SURFACE_STRIDE := 0x13
+const SOUND_BREAK := 0x10                  # FUN_0027c338's sounds of a class: breakable pieces, ...
+const SOUND_CRACK := 0x11                  # ... a wall's crack, ...
+const SOUND_WALL := 0x12                   # ... a wall hit
 # FUN_0027b4b0's remap tables (A10 data; B03 - 0x600)
 const HIT_FIXED := {0x6d: 117, 0x6e: 120, 0x71: 5, 0x72: 2, 0x73: 8}              # DAT_004648d4 + 6 id
 const HIT_BY_SPAN := [[118, 117, 116], [121, 120, 119], [118, 117, 116], [121, 120, 119], [6, 5, 4], [3, 2, 1], [9, 8, 7]]   # DAT_00464b60
@@ -432,6 +435,12 @@ func narrator(n: int) -> Dictionary:
 func stage_request(index: int) -> Dictionary:
 	var s := sample(stage, 0, index)
 	return {stream = s, bank = BANK_STAGE, sub = 0, index = index, bus = bus_of(stage, 0, index)} if s != null else {}
+
+
+## FUN_0027c338 [0x27bd80] (id, class): the stage bank's sound `id` (SOUND_BREAK .. SOUND_WALL, others none) of the surface class
+## `surface`, entry class x 0x13 + id at volume and pitch 1; many are the silent dummy (a stage records the materials it has).
+func surface_request(id: int, surface: int) -> Dictionary:
+	return stage_request(surface * SURFACE_STRIDE + id) if id >= SOUND_BREAK and id <= SOUND_WALL else {}
 
 
 ## FUN_0027c460: entry `index` of the stage bank sounding at `point`, heard from the camera at `eye` (FUN_00135d60 of the
