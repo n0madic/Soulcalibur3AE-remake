@@ -912,6 +912,10 @@ func _battle_start_test() -> void:
 	check(m.s32(MotionVM.g(Bout.G_STAGE_WORD)) == 0x103 and r.vm.gs32(RoundFlow.G_STAGE) == 3, "the stage words (id | layout << 8)")
 	bout.battle_start()
 	check(r.phase() == 6, "a game's bout starts with the stage intro")
+	var stops := []                                          # regression: the phases' ends and starts let the sounds before them ring on
+	var step := [0]
+	r.on_system_sounds = func() -> void: stops.append([step[0], "system"])
+	r.on_side_sounds = func(f: int) -> void: stops.append([step[0], r.fighters.find(f)])
 	r.step()
 	check(not shown.call(p1) and not shown.call(p2) and m.s16(MotionVM.g(RoundFlow.G_HUD)) == 0, "frame 0 hides both and the HUD")
 	check(m.s32(p1 + RoundFlow.F_ENTER) == 1 and m.s32(p2 + RoundFlow.F_ENTER) == 1, "mode 1: both have to enter")
@@ -922,6 +926,7 @@ func _battle_start_test() -> void:
 	var prompt_at := -1
 	var n6 := 2
 	while r.phase() == 6 and n6 < 1000:
+		step[0] = n6
 		r.step()
 		if r.narrator >= 0:
 			lines.append([r.vm.gs32(RoundFlow.G_PHASE_TIME), r.narrator])
@@ -932,7 +937,11 @@ func _battle_start_test() -> void:
 			and lines[0][1] < 0x80, "one narrator line at frame 40 (%s)" % [lines])
 	check(prompt_at == RoundFlow.STAGE_INTRO_WAIT + 1, "the skip prompt from frame 21 (%d)" % prompt_at)
 	check(n6 == RoundFlow.STAGE_INTRO + 1 and r.phase() == 7, "360 frames of stage intro (%d)" % n6)
+	check(stops == [[n6 - 1, "system"]], "its last frame alone stops the system's sounds (%s)" % [stops])
+	stops.clear()
+	step[0] = 0
 	r.step()
+	check(stops == [[0, "system"]], "phase 7's frame 0 does too (%s)" % [stops])
 	check(shown.call(p1) and not shown.call(p2) and m.s16(MotionVM.ch(p1, 0) + 2) & 0xffff == 0x1000,
 			"phase 7: P1 enters alone with 0x1000")
 	r.step()
@@ -940,6 +949,7 @@ func _battle_start_test() -> void:
 	var p2_in := -1
 	var n7 := 2
 	while r.phase() == 7 and n7 < 1000:
+		step[0] = n7
 		r.step()
 		if r.entering == p2:
 			p2_in = r.vm.gs32(RoundFlow.G_PHASE_TIME)
@@ -948,7 +958,11 @@ func _battle_start_test() -> void:
 		n7 += 1
 	check(p2_in == RoundFlow.ENTRANCE + 1, "P2's entrance from frame 240 (%d)" % p2_in)
 	check(n7 == RoundFlow.ENTRANCES + 1 and r.phase() == 1, "480 frames of entrances (%d)" % n7)
+	check(stops.size() == 1, "nothing stops while they enter (%s)" % [stops])
+	stops.clear()
+	step[0] = 0
 	r.step()
+	check(stops == [[0, 0], [0, 1]], "phase 1's frame 0 stops both sides' sounds (%s)" % [stops])
 	check(shown.call(p1) and shown.call(p2) and m.s16(MotionVM.g(RoundFlow.G_HUD)) == 1,
 			"phase 1: both drawn, the HUD, round 1 set up")
 	check(_steps_in(r, 1) == RoundFlow.INTRO and r.phase() == 2, "then the round intro and the fight")

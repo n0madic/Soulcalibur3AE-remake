@@ -9,8 +9,8 @@ extends RefCounted
 ##   DAT_00464ae4) x (0.01 when a direction component disagrees in sign with the camera's look-at point, else 1)`
 ##   (DAT_00464ae4 = 0 and the directions are 0 throughout: B), 2 `B + A / |slot - look-at point|`, 4 A with pan 0x7f, other 0;
 ##   at most 1.  Skipped in game mode 0x2d.  The voices play on bus 11 (their entries' +0x10, live: group 31, bus 11), which
-##   FUN_00273a80 ramps from 0 to its word over 120 frames at the start, writing the word too (`start`: SoundBus.loops_start);
-##   the host multiplies in the bus's gain (SoundBus.gain: word x slider 4 squared, then the buses 30 and 0).
+##   FUN_00273a80 ramps from 0 to its word over 120 frames at the start, writing the word too (`start`: SoundBus.loops_start).
+##   `key_loops` keys them on in the host's VoiceRoom, `follow` moves them.
 ## * the slots: the voices' positions, which the meteor (slot 3 its flight x 0.018, slot 2 random segments), the bats (slot 3)
 ##   and the type-68 objects move (FUN_0027c898(stage, slot)).
 ## * type 68 `StgSnd` (FUN_0015eca8 / FUN_0015ed60, update FUN_0015f238), at most 8 entries a stage, `a` = mode, `b` = the
@@ -78,6 +78,7 @@ var slots: Array = []                   # Vector3 per slot (the table's position
 var objects: Array = []                 # StgSnd entries
 var model_mats: Array = []              # the model's world-matrix table (StageFx.model_mats)
 var sounds: Array = []                  # [[stage-bank entry, point]]: the objects' FUN_0027c460 requests of this step
+var playing: Array = []                 # [[voice, VoiceMix.Voice]]: the loops keyed on
 var buses: SoundBus                     # the sound engine's buses (Bgm.buses): the bus 11's word and its start ramp
 var meteor := {t = 0.0, rate = 0.0, a = Vector3.ZERO, b = Vector3.ZERO}   # FUN_0016b710 +0xd0 / +0xd4 / +0xe0 / +0xf0
 var rng: GameRng                        # the host's generators (`share`), the object's own until then
@@ -144,6 +145,28 @@ func start(ramp := true) -> Array:
 	for i in voices.size():
 		out.append({voice = i, index = int(voices[i].index)})
 	return out
+
+
+## FUN_0027c690: the group 31 stopped (FUN_0027c290 [B03]), then every loop of the stage keyed on in `room`, from its start.
+func key_loops(sound: SoundSE, room: VoiceRoom, ramp := true) -> void:
+	stop_loops(room)
+	for v in start(ramp):
+		var r := sound.stage_request(int(v.index))
+		if not r.is_empty():
+			r.moving = true
+			playing.append([int(v.voice), room.key_on(r)])
+
+
+func stop_loops(room: VoiceRoom) -> void:
+	room.mix().stop_groups([VoiceMix.LOOPS])
+	playing.clear()
+
+
+## FUN_00279958 each frame: the loops' volumes and pans (`mix`).
+func follow(eye: Vector3, target: Vector3, motion := Transform3D.IDENTITY) -> void:
+	for p in playing:
+		var m := mix(int(p[0]), eye, target, motion)
+		(p[1] as VoiceMix.Voice).move(float(m.volume), int(m.pan))
 
 
 ## FUN_00279958 for voice i: {volume, pan} heard from `eye` looking at `target`; `motion` = the instance motion M.

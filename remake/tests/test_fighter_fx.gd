@@ -420,10 +420,32 @@ func _trail_command() -> void:
 	var fz: WeaponTrail = frozen.trails[0]
 	check(fz.flags & WeaponTrail.FROZEN and absf(fz.time - 17.0) < 1e-6 and fz.fade == WeaponTrail.FADE_FROZEN,
 			"time 0xffff: frozen, to the attack's end + 1, fade -1/24: %f" % fz.time)
+	# a frozen ribbon keeps its curve in the world while the sampler writes its whole ring over, its sides turned to the camera of the
+	# frame [C state: c_beam_1, c_tear_stain_0, tools/test_draw_records.py]
+	fz.ribbon = true
+	fz.width = 0.08
+	var sm: WeaponTrail.Sampler = frozen.samplers[0]
+	for i in 17:
+		blade = Transform3D(Basis(Vector3.UP, 0.1 * i), Vector3(0, 1, 0))
+		frozen.step(_blade, _ground)
+	check(fz.time == 0.0 and fz.rim.size() > 0, "its time is over: %f, %d points" % [fz.time, fz.rim.size()])
+	var curve := fz.rim.duplicate()
+	var ring := sm.tips.duplicate()
+	for i in WeaponTrail.RING + 1:
+		blade = Transform3D(Basis.IDENTITY, Vector3(5, 1, 0.1 * i))
+		frozen.step(_blade, _ground)
+	check(fz.rim == curve and range(WeaponTrail.RING).all(func(i: int) -> bool: return sm.tips[i] != ring[i]),
+			"17 frames on, the ring written over: the same curve")
+	var seen: Array = [Transform3D(Basis.IDENTITY, Vector3(0, 1, 5)), Transform3D(Basis(Vector3.UP, 1.0), Vector3(4, 1, 3))].map(
+			func(cam: Transform3D) -> PackedVector3Array: return fz.strip(cam)[0])
+	var mid := 2 * (curve.size() / 2)
+	check(((seen[0][mid] + seen[0][mid + 1]) * 0.5).is_equal_approx(curve[mid / 2]) and
+			((seen[1][mid] + seen[1][mid + 1]) * 0.5).is_equal_approx(curve[mid / 2]) and seen[0][mid].distance_to(seen[1][mid]) > 1e-3,
+			"its sides turn with the camera about the curve")
 
 
-## The scheduler: the command's frame runs nothing, the next frame the sampler records last frame's matrix and this
-## frame's, the trail grows one point a frame and has geometry from 3 points.
+## The tasks run from the command's frame on [C capture: trail_attract4.json lists a sampler that has not run for a few milliseconds, not
+## for a frame]: the sampler records last frame's matrix and this frame's, the trail grows one point a frame and has geometry from 3 points.
 func _trail_frames() -> void:
 	var fx := _fx()
 	fx.resource_id = 1
@@ -431,15 +453,13 @@ func _trail_frames() -> void:
 	blade = Transform3D(Basis.IDENTITY, Vector3(0, 1, 0))
 	fx.step(_blade, _ground)
 	fx.command(PackedInt32Array([1000, 0]), Vector3(6.0, 32.0, -1.0))
-	blade = Transform3D(Basis(Vector3.UP, 0.1), Vector3(0, 1, 0))
-	fx.step(_blade, _ground)
 	var tr: WeaponTrail = fx.trails[0]
 	var sm: WeaponTrail.Sampler = fx.samplers[0]
-	check(sm.head == 0 and tr.n == 1 and tr.time == 26.0, "the command's frame: nothing runs")
+	check(sm.head == 0 and tr.n == 1 and tr.time == 26.0, "made by the command")
 	blade = Transform3D(Basis(Vector3.UP, 0.2), Vector3(0, 1, 0))
 	fx.step(_blade, _ground)
 	check(sm.head == 14, "first run: two records")
-	check(sm.tips[15].is_equal_approx(Vector3(0.1, 1, 0) + Basis(Vector3.UP, 0.1) * Vector3(0.95, 0, 0.072) - Vector3(0.1, 0, 0)),
+	check(sm.tips[15].is_equal_approx(Vector3(0, 1, 0) + Vector3(0.95, 0, 0.072)),
 			"the first record is last frame's matrix")
 	check(tr.n == 2 and tr.rim.is_empty() and tr.time == 25.0, "n 2: no geometry yet")
 	for k in 3:
@@ -473,9 +493,9 @@ func _trail_bones() -> void:
 	var at := func(s: int) -> Transform3D: return Transform3D(Basis.IDENTITY, Vector3(s, blade.origin.y, 0))
 	blade = Transform3D(Basis.IDENTITY, Vector3(0, 1, 0))
 	fx.step(at, _ground)
-	check(fx.command(PackedInt32Array([1000, 9]), Vector3(6.0, 32.0, -1.0)) and fx.samplers.has(9), "1000 slot 9 makes its sampler")
 	blade.origin.y = 2.0
 	fx.step(at, _ground)
+	check(fx.command(PackedInt32Array([1000, 9]), Vector3(6.0, 32.0, -1.0)) and fx.samplers.has(9), "1000 slot 9 makes its sampler")
 	blade.origin.y = 3.0
 	fx.step(at, _ground)
 	var sm: WeaponTrail.Sampler = fx.samplers[9]
@@ -531,7 +551,7 @@ func _trail_modes() -> void:
 	var sprites := {}
 	for i in 8:
 		sprites[17 + i] = ImageTexture.create_from_image(Image.create(2, 2, false, Image.FORMAT_RGBA8))
-	for k in 4:
+	for k in 3:
 		fx.step(_blade, _ground)
 	check(tr.texture(sprites, {}) == sprites[17 + tr.shown_frame] and tr.shown_frame == 2, "fire frame %d" % tr.shown_frame)
 	var pal := {14: [null, sprites[17]]}
@@ -752,15 +772,13 @@ func _sprite_command() -> void:
 
 
 ## A still blade: one particle a frame (it moved less than 0.2 m), between 10 and 50 % from the tip toward the base, pushed
-## 0.064 .. 0.08 m out; the group runs from the frame after the command.
+## 0.064 .. 0.08 m out; the group runs from the command's frame on.
 func _sprite_spawn() -> void:
 	var fx := _fx()
 	fx.resource_id = 1
 	blade = Transform3D(Basis.IDENTITY, Vector3(0, 1, 0))
 	fx.command(PackedInt32Array([1020, 0, 15360, 10, 3, 23]))
-	fx.step(_blade, _ground)
 	var g: FighterSprites.Group = fx.sprites.groups[0]
-	check(g.particles.is_empty(), "nothing on the command's frame")
 	fx.step(_blade, _ground)
 	check(g.particles.size() == 1, "one particle: the blade stands still")
 	var p: FighterSprites.Particle = g.particles[0]
@@ -791,7 +809,6 @@ func _sprite_life() -> void:
 	blade = Transform3D.IDENTITY
 	fx.command(PackedInt32Array([1020, 0, 15360, 10, 3, 23]))
 	fx.step(_blade, _ground)
-	fx.step(_blade, _ground)
 	var g: FighterSprites.Group = fx.sprites.groups[0]
 	var p: FighterSprites.Particle = g.particles[0]
 	var s := -1.0 / p.ch[1]
@@ -817,8 +834,8 @@ func _sprite_moving() -> void:
 	var fx := _fx()
 	fx.resource_id = 1
 	blade = Transform3D.IDENTITY
-	fx.command(PackedInt32Array([1020, 0, 15360, 60, 3, 23]))
 	fx.step(_blade, _ground)
+	fx.command(PackedInt32Array([1020, 0, 15360, 60, 3, 23]))
 	blade = Transform3D(Basis(Vector3.UP, 1.2), Vector3.ZERO)
 	fx.step(_blade, _ground)
 	var g: FighterSprites.Group = fx.sprites.groups[0]
@@ -838,8 +855,8 @@ func _sprite_slow() -> void:
 		var fx := _fx()
 		fx.resource_id = 1
 		blade = Transform3D.IDENTITY
-		fx.command(PackedInt32Array([1020, 0, 15360, 60, 3, 23]))
 		fx.step(_blade, _ground)
+		fx.command(PackedInt32Array([1020, 0, 15360, 60, 3, 23]))
 		blade = Transform3D(Basis.IDENTITY, Vector3(float(mv[0]), 0, 0))
 		fx.step(_blade, _ground)
 		var g: FighterSprites.Group = fx.sprites.groups[0]
@@ -856,7 +873,6 @@ func _sprite_floor() -> void:
 	var g: FighterSprites.Group = fx.sprites.groups[0]
 	check(g.cls == 43 and g.slots == [20] and g.time == 10.0 and g.limit == 36, "class 43 on slot 20, 48 x 0.75")
 	check(g.flags & FighterSprites.F_FLOOR and g.flags & FighterSprites.F_FLOOR_COLOUR, "flags 0x40000 | 0x4000000")
-	fx.step(_slot, _ground)
 	fx.step(_slot, _ground)
 	check(g.particles.size() == 1 and (g.particles[0] as FighterSprites.Particle).pos.y <= 0.5 + 0.0801, "on the floor")
 	foot = Transform3D.IDENTITY
@@ -914,8 +930,6 @@ func _streak_frames() -> void:
 	foot = Transform3D(Basis.IDENTITY, Vector3(0, 1, 0))
 	fx.command(PackedInt32Array([1006, 96, 10, 0, 0]))
 	var g: FighterSprites.Group = fx.sprites.groups[0]
-	fx.step(_slot, _ground)
-	check(g.particles.is_empty(), "nothing on the command's frame")
 	fx.step(_slot, _ground)
 	check(g.particles.size() == 1 and (g.particles[0] as FighterSprites.Particle).slot == 17 and g.emitting,
 			"the first bone's streak")
@@ -1007,9 +1021,7 @@ func _ribbon_follow() -> void:
 	fx.command(PackedInt32Array([1018]))
 	var g: FighterSprites.Group = fx.sprites.groups[1]
 	fx.step(_slot, _ground)
-	check(g.particles.is_empty() and fx.sprites.follow.point == Vector3(0, 1, 0), "the command's frame: the point only")
-	fx.step(_slot, _ground)
-	check(g.particles.size() == 3, "rate 3 x emission 1")
+	check(g.particles.size() == 3 and fx.sprites.follow.point == Vector3(0, 1, 0), "the command's frame: rate 3 x emission 1 at the point")
 	var p: FighterSprites.Particle = g.particles[0]
 	var r := p.pos.distance_to(Vector3(0, 1, 0))
 	check(r >= 2.5599 and r <= 5.1201, "2.56 .. 5.12 m from the point (%f)" % r)
@@ -1232,7 +1244,6 @@ func _bursts() -> void:
 	check(d.cls == 0x38 and not d.ringed and d.limit == 64 and d.source.slot == 14, "class 0x38 at slot 14")
 	check(b.colour.is_equal_approx(FighterSprites.colour_of(8, 1)), "colour 8")
 	foot = Transform3D(Basis.IDENTITY, Vector3(5, 1, 0))
-	fx.step(_slot, _ground)
 	fx.step(_slot, _ground)
 	check(b.particles.size() == 2 and d.particles.size() == 8, "rates 2 and 8")
 	var p: FighterSprites.Particle = b.particles[0]
@@ -1693,14 +1704,17 @@ func _sprite_capture() -> void:
 	check(fails.is_empty(), "the sprite system steps as in the capture (%d failures; SC3_SPRITE_VERBOSE lists them)" % fails.size())
 
 
-## SC3_AURA_CAPTURE = a tools/sprite_capture.py capture of a Soul Charge (P1's): FighterFx.aura_step, run on the levels of the
+## SC3_AURA_CAPTURE = tools/sprite_capture.py captures of P1's Soul Charge (`--charge`) and of the held levels 5 and 6
+## (`--aura 5,6`), comma-separated: FighterFx.aura_step, run on the levels of the
 ## frames' stun-aura words (`aura`, B03 0x528500: the level, the three groups' array handles, the frame count, the light's
 ## handle; docs/formats/motion-commands.md 5 "Stun aura"), must count the same frames, make and drop its groups on the same
 ## frames with the game's class, bone set, limit, time and endless / held / group-B bits, and make the same light (kind,
-## life, owner, hue, saturation, value).
+## life, owner, hue, saturation, value).  The groups run from the frame that makes them: when the capture first lists one, it has made as
+## many particles as the port's, or one less when read between its making and its run (few), or more where the moving bones make more.
 const AURA_G_FLAGS := 0x98                    # the group task's data (task + 0x50): flags, set iterator, time, limit, and
 const AURA_G_SET := 0x9c                      # words copied from its class table row (AURA_G_ROW: rate, sizes, life)
 const AURA_G_TIME := 0xf8
+const AURA_G_EMITTED := 0xfc
 const AURA_G_LIMIT := 0x100
 const AURA_G_ROW := [[0x50, 0x08], [0x60, 0x10], [0x6c, 0x1c], [0x70, 0x20], [0x90, 0x30], [0x94, 0x34]]   # [group data, class row]
 const AURA_ROW := 0x50                        # the class table's row (channel / force blocks at +0x38 / +0x3c, flags +0x48)
@@ -1759,11 +1773,14 @@ func _aura_group(table: PackedByteArray, parsed: Dictionary, tasks: Dictionary, 
 	var set_id := data.decode_u16(AURA_G_SET)
 	if FighterFx.set_slots(set_id, resource) != g.slots:
 		return "slots %s, the game's set %x" % [g.slots, set_id]
-	if data.decode_s32(AURA_G_LIMIT) != g.limit or data.decode_float(AURA_G_TIME) != g.time:
+	if data.decode_s32(AURA_G_LIMIT) != g.limit or g.emitting and data.decode_float(AURA_G_TIME) != g.time:
 		return "limit %d time %f, the game %d %f" % [g.limit, g.time, data.decode_s32(AURA_G_LIMIT), data.decode_float(AURA_G_TIME)]
 	if data.decode_u32(AURA_G_FLAGS) & AURA_FLAG_BITS != g.flags & AURA_FLAG_BITS:
 		return "flags %x, the game %x" % [g.flags, data.decode_u32(AURA_G_FLAGS)]
-	return ""
+	var ahead := data.decode_s32(AURA_G_EMITTED) - g.emitted
+	if ahead < -1:
+		return "%d particles made, the game %d" % [g.emitted, data.decode_s32(AURA_G_EMITTED)]
+	return "<" if ahead < 0 else ""
 
 
 ## A new aura light of the port against the game's light task at `at`: "" equal, "?" not in this frame yet.
@@ -1781,10 +1798,14 @@ func _aura_light(tasks: Dictionary, at: int, lt: EffectLights.Light, sl: StageLi
 
 
 func _aura_capture() -> void:
-	var path := OS.get_environment("SC3_AURA_CAPTURE")
-	if path == "":
+	if OS.get_environment("SC3_AURA_CAPTURE") == "":
 		print("aura capture check skipped (SC3_AURA_CAPTURE not set)")
-		return
+	else:
+		for path in OS.get_environment("SC3_AURA_CAPTURE").split(","):
+			_aura_run(path)
+
+
+func _aura_run(path: String) -> void:
 	var cap: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
 	var table := Marshalls.base64_to_raw(cap.classes)
 	blocks.clear()
@@ -1809,7 +1830,7 @@ func _aura_capture() -> void:
 	var kept := [null, null, null, null]         # ... and the port's object then
 	var pending := {}                             # slot -> [id, the port's object] not in the capture's tasks yet
 	var levels := {}
-	var made := {frames = 0, groups = 0, arrays = 0, lights = 0, never_listed = 0, early = 0}
+	var made := {frames = 0, groups = 0, before = 0, arrays = 0, lights = 0, never_listed = 0, early = 0}
 	var fails: Array = []
 	for fr: Dictionary in cap.frames:
 		var c := int(fr.counter)
@@ -1833,6 +1854,7 @@ func _aura_capture() -> void:
 			continue
 		for k in steps:                           # the steps before a level change are the old level's: the count starts at 0 with it
 			fx.aura_step(fx.aura_level if level != fx.aura_level and k < steps - int(w.decode_float(16)) else level)
+			fx.sprites.step(_blade, _blade, _ground, fx.sprite_vectors)
 		if not fr.clean:
 			continue
 		made.frames += 1
@@ -1862,20 +1884,23 @@ func _aura_capture() -> void:
 						else _aura_light(tasks, h - CAP_DATA, port, sl, int(cap.fighters[0]))
 				if bad != "?":
 					pending.erase(i)
-					if bad == "":
+					if bad == "" or bad == "<":
 						made["groups" if i < 3 else "lights"] += 1
+						made.before += int(bad == "<")
 					elif bad == ".":
 						made.arrays += 1
 					else:
 						fails.append("%d level %d slot %d: %s" % [c, level, i, bad])
 			seen[i] = id
 			kept[i] = port
-	print(("aura capture: %d clean frames, levels %s, %d groups, %d emitted arrays and %d lights equal, %d replaced before "
-			+ "the capture showed them, %d frames read before the step, %d differences") % [made.frames, levels.keys(), made.groups, made.arrays, made.lights,
+	print(("aura capture: %d clean frames, levels %s, %d groups (%d read before their run), %d emitted arrays and %d lights equal, %d replaced before "
+			+ "the capture showed them, %d frames read before the step, %d differences") % [made.frames, levels.keys(), made.groups, made.before, made.arrays, made.lights,
 			made.never_listed + pending.size(), made.early, fails.size()])
 	for f in fails.slice(0, 20):
 		print("  ", f)
-	check(levels.has(1) and levels.has(4) and made.groups > 0 and made.lights > 0, "the capture holds a Soul Charge")
+	check(made.groups > 0 and (levels.has(1) and levels.has(4) and made.lights > 0 or levels.has(5) and levels.has(6)),
+			"the capture holds a Soul Charge or the held levels 5 and 6, which make no light")
+	check(made.before * 4 <= made.groups, "the groups run in the frame that makes them (%d of %d had not when read)" % [made.before, made.groups])
 	check(fails.is_empty(), "the stun aura steps as in the capture")
 
 

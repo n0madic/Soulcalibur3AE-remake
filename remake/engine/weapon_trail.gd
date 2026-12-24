@@ -336,7 +336,6 @@ var head := 0                             # +0x70: the sampler's ring position t
 var colours: Array = []                   # head rim, head centre, tail rim, tail centre (alpha x scale x fade at draw time)
 var palette := 0
 var alpha_reg: int = ALPHA_REGS[0]       # the draw header's ALPHA_2 (ALPHA_REGS[a8])
-var started := false                      # the scheduler runs a new task from the next frame [L]
 var done := false
 var rim := PackedVector3Array()           # A
 var centre := PackedVector3Array()        # B
@@ -357,7 +356,6 @@ class Sampler:
 	var tips := PackedVector3Array()
 	var bases := PackedVector3Array()
 	var head := 0
-	var started := false
 
 	func _init(slot_: int, tip: Vector3, base: Vector3) -> void:
 		matrix_slot = slot_

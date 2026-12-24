@@ -10,9 +10,9 @@ extends RefCounted
 ## is silent.  Some ids are remapped first by the fighter's / the opponent's attack (request()).  A fighter's own bank (CHAR
 ## chunk 2, the engine's bank 0 sub-bank 6 + slot, `extras.sc3_sound.char`) is not in the table: code asks its entries (char_request).
 ## The sample plays at the entry's rate (pitch word x 48000 / 4096) and loops from the block flagged loop start when its last
-## block ends a loop; the entry's byte +0x04 (80 or 100, exported as `vol`) is not applied [L: the voice's priority when the
-## request names none, FUN_00355950 [B03 0x355390]].  Every request carries the bus of its entry (`bus`, +0x10: `bus_of`), whose
-## gain (SoundBus.gain: its volume word, slider and parent buses) the host multiplies in.
+## block ends a loop.  A request is a dictionary {stream, bank, sub, index, bus, entry_group, own, se, file, file_sub} of its entry (`_entry`:
+## `own` the entry's fields for VoiceMix: level, pan, cents, priority, partner ...), with the key-on's own `volume`, `pan` (0 the
+## entry's), `pitch`, `group` (-1 the entry's) and `delay` in frames (FUN_00274f08's +0x10 .. +0x1a, +0xc) where it names them.
 
 const DIR := "res://assets/sounds/"
 const TABLE_IDS := 0x10e
@@ -34,12 +34,30 @@ const GLOBAL := "se_global"
 const BANK_STAGE := 3
 const TRIPLE_PANS := [-64, 64]          # 0x7a's side layers (0xffc0 / 0x40) at 0.8 volume
 const TRIPLE_SIDE := 0.79999995
+const TRIPLE_DELAY := [0, 2]             # ... the second one 2 frames later (the request's +0xc)
 const TRIPLE_STRONG := 0x20
 const TRIPLE_MID := 0x1f
 const POS_VOLUME := 3.0                  # FUN_0027c460: volume 3 / sqrt(distance)
 const POS_PITCH := 0.099999994
 const POS_PAN_WRAP := 0x40
 const POS_NEAR := 1e-6                  # the port's guard against a zero distance
+const RELEASE := 170.0                  # ms a stopped voice fades (tools/se_export.py RELEASE, the entries without `release`)
+const GROUPS := [[[29, 3, 3, 1], [3, 5, 5, 0], [3, 5, 5, 0], [31, 1, 1, 0]],   # the voice group of a table line by side, bank
+		[[29, 4, 4, 2], [4, 6, 6, 0], [4, 6, 6, 0], [31, 2, 2, 0]]]          # and sub-bank (B03 0x464630)
+const STEP_GROUP := 1                    # + side: the steps and falls (FUN_0027aa88 [B03])
+const GEAR_GROUP := 3                    # + side: what the fighter wears (FUN_0027a178 [B03])
+const GEAR_VOLUME := 1.5999999
+const GEAR_HIT := 4                      # ... its entry for an own attack of the class GEAR_HIT_CLASS (SE 0x6c)
+const GEAR_HIT_CLASS := 5
+const GEAR_MORE := 2                     # ... the second entry of a step on the surfaces GEAR_SURFACES
+const GEAR_SURFACES := [0, 2, 7, 9]
+const SYSTEM_GROUP := 0x1e               # the voice group of the system bank and the fighters' own (their entries')
+const LATENCY := 4                       # frames a sample of bank 0's sub-banks 4 .. 7 takes into the SPU2 (FUN_00274660 [B03])
+const LATENCY_VOICE := 2                 # ... of a side's second voice bank (sc3_se_keyon_iop [B03]), which stops its last line
+const SCREEN_PAN := 25                   # fighter_pan's value off the screen
+const SCREEN_PAN_SCALE := 0.39999998
+const HEARD_SLOT := 5                    # FUN_0027d3c8 [B03]: the matrix slot and the point of it a fighter is heard at
+const HEARD_POINT := Vector3(0.118, 0.0, 0.038)
 
 var dir := DIR
 var table: Array = []                   # [[bank, sub, index, name]] by SE id
@@ -55,8 +73,8 @@ const SYSTEM_DUMMY_ID := 0x18            # FUN_0027ca38: id 0x18 keys on sub-ban
 const SYSTEM_DUMMY_ENTRY := 0x2c
 const SYSTEM_DUMMY_DELAY := 4
 const SUB0_ENTRIES := 0x39                 # FUN_0027c8c8 [B03 0x27c310]: entries 0 .. 0x38 of the global bank's sub-bank 0
-const SUB0_UNGATED := 0x1e                 # ... this one (and 0) keyed on past the gate FUN_00277b38, on bus SUB0_BUS
-const SUB0_BUS := 0                        # ... instead of the entry's own (the request's bus word 0, else 0xffff)
+const SUB0_UNGATED := 0x1e                 # ... this one (and 0) keyed on past the gate FUN_00277b38, in the voice group
+const SUB0_GROUP := 0                      # SUB0_GROUP instead of the entry's own (the request's +0x1a 0, else 0xffff)
 const VOICE_IDS := 0x100d
 const VOICE_SHIFTED := 0x1008           # FUN_0027bc90: the line whose variant the fighter's F_VOICE_SHIFT word moves (voice_variant)
 const F_VOICE_SHIFT := 0x25b6           # fighter: status value 0x21 (Tira's mood, MotionVM.V_MOOD), tested against 1 for VOICE_SHIFTED
@@ -78,8 +96,9 @@ const QUIET_SCENES := [6, 0xd, 10, 0x24]  # FUN_002780f0: the scenes (DAT_0041ad
 var audio_dir := "res://assets/audio/"  # convert.py --audio output (SC3_AUDIO_DIR overrides)
 const VOICE_FALLBACK := 13              # FUN_0027e138: a -1 entry plays line 13's (table +0x1a)
 var stage := ""                         # the stage bank
+var gear := [["", ""], ["", ""]]        # what side 0 / 1 wears (CHAR chunks 6 / 7: extras.sc3_sound.gear)
 var _banks := {}                        # bank name -> {pcm: PackedByteArray, banks: Array} (or {} when missing)
-var _streams := {}                      # "name:sub:index" -> AudioStreamWAV
+var _streams := {}                      # "name:sub:index" -> AudioStreamWAV; with ":left:right" its other phases
 var unported := {}                      # SE id -> count of requests the port does not resolve
 
 
@@ -142,27 +161,132 @@ func sample(name: String, sub: int, index: int) -> AudioStreamWAV:
 	return s
 
 
-## The bus the entry `index` of sub-bank `sub` of bank file `name` plays on (its PHDp entry's +0x10, tools/se_export.py `bus`;
-## SoundBus): -1 when absent (a bank converted before the field: no bus gain).
-func bus_of(name: String, sub: int, index: int) -> int:
-	var b := _bank(name)
-	if b.is_empty() or sub < 0 or sub >= (b.banks as Array).size() or index < 0 or index >= (b.banks[sub] as Array).size():
-		return -1
-	return int((b.banks[sub][index] as Dictionary).get("bus", -1))
+## Entry `index` of sub-bank `sub` of the bank file `name` as a request ({} without its sample); `bank` / `as_sub` its place in
+## the engine, `up` what a second side's bank moves its entries' group and bus on by (`side_up`).
+func _entry(name: String, sub: int, index: int, bank: int, as_sub: int, up := Vector2i.ZERO) -> Dictionary:
+	var st := sample(name, sub, index)
+	if st == null:
+		return {}
+	var e: Dictionary = _bank(name).banks[sub][index]
+	return {stream = st, bank = bank, sub = as_sub, index = index, bus = int(e.get("bus", -1 - up.y)) + up.y,
+			entry_group = int(e.get("group", -up.x)) + up.x, own = e, se = self, file = name, file_sub = sub, up = up}
+
+
+## FUN_00279de8 [B03]: the banks of side `side` are registered for the second side with every entry's group one on (3 -> 4, 5 -> 6)
+## and, but for the weapon's (`weapon`), its bus too (the voices 13 -> 14, the gear 6 -> 7 and 12 -> 13).
+static func side_up(side: int, weapon := false) -> Vector2i:
+	return Vector2i.ZERO if side & 1 == 0 else Vector2i(1, 0 if weapon else 1)
+
+
+## FUN_0035c4a0: the partner entry `index` of the request `req` in its bank, keyed on with its volume, pan and pitch in the
+## partner's own group.
+func partner(req: Dictionary, index: int) -> Dictionary:
+	var r := _entry(req.file, req.file_sub, index, req.bank, req.sub, req.up)
+	for k in ["volume", "pan", "pitch"]:
+		if not r.is_empty() and req.has(k):
+			r[k] = req[k]
+	return r
+
+
+## The sample `st` in two channels, each x `left` / `right` (1 or -1).
+static func two_channels(st: AudioStreamWAV, left: int, right: int) -> AudioStreamWAV:
+	var data := st.data
+	var n := data.size() >> 1
+	var out := PackedInt32Array()
+	out.resize(n)
+	for i in n:
+		var v := data.decode_s16(2 * i)
+		out[i] = (mini(v * left, 32767) & 0xffff) | (mini(v * right, 32767) << 16)
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.stereo = true
+	w.mix_rate = st.mix_rate
+	w.data = out.to_byte_array()
+	w.loop_mode = st.loop_mode
+	w.loop_begin = st.loop_begin
+	w.loop_end = st.loop_end
+	return w
+
+
+## The request's sample as a voice behind the listener has it: the left channel inverted.
+static func behind(req: Dictionary) -> AudioStream:
+	return _phase(req, -1, 1)
+
+
+## The request's sample for a voice whose pan moves: its four sign pairs in step, by 1 for the left channel inverted + 2 for the
+## right one.  VoiceRoom hears one of them at a time, so each voice has its own.
+static func moving(req: Dictionary) -> AudioStream:
+	var all := AudioStreamSynchronized.new()
+	all.stream_count = 4
+	for k in 4:
+		all.set_sync_stream(k, _phase(req, -1 if k & 1 else 1, -1 if k & 2 else 1))
+	return all
+
+
+## The request's sample with its channels x `left` / `right`, kept with the bank's samples.
+static func _phase(req: Dictionary, left: int, right: int) -> AudioStream:
+	var st := req.get("stream") as AudioStreamWAV
+	if st == null or (left == 1 and right == 1):
+		return st
+	if not req.has("se"):
+		return two_channels(st, left, right)
+	var kept: Dictionary = (req.se as SoundSE)._streams
+	var key := "%s:%d:%d:%d:%d" % [req.file, req.file_sub, req.index, left, right]
+	if not kept.has(key):
+		kept[key] = two_channels(st, left, right)
+	return kept[key]
+
+
+## FUN_002799a8 [B03]: the reverb's share of the stage's bank (its first entry's percent), -1 without the bank.
+func stage_reverb() -> float:
+	var b := _bank(stage)
+	return float(b.reverb) / 100.0 if b.has("reverb") else -1.0
+
+
+## FUN_0027d3c8 [B03]: the pan a fighter's voice lines, steps, falls and gear are keyed on with, from the x (0 .. 640) its
+## HEARD_POINT has on the game's 4:3 screen: 25.6 x its distance off the middle there, SCREEN_PAN to a side off the screen.
+static func fighter_pan(x: float) -> int:
+	if x < 0.0:
+		return -SCREEN_PAN
+	return SCREEN_PAN if x > 640.0 else int((x - 320.0) / 320.0 * SCREEN_PAN_SCALE * 64.0)
+
+
+## FUN_0027a178 [B03] (fighter, entry): entry `index` of each bank of what side `side` wears, at the pan `pan` (fighter_pan).
+func gear_requests(side: int, index: int, pan: int) -> Array:
+	var out := []
+	for k in 2:
+		var r := _entry(gear[side & 1][k], 0, index, (side & 1) + 1, 2 + k, side_up(side))
+		if not r.is_empty():
+			out.append(r.merged({volume = GEAR_VOLUME, pan = pan, group = GEAR_GROUP + (side & 1)}))
+	return out
+
+
+## FUN_0027aa88 [B03]: a step's or a fall's stage-bank entry `index` under side `side` and its gear's: entry `foot`, on some
+## surfaces also entry foot + 2; `index` -1: the gear alone.
+func step_requests(side: int, index: int, foot: int, surface: int, pan: int) -> Array:
+	var out := []
+	var r := stage_request(index) if index >= 0 else {}
+	if not r.is_empty():
+		out.append(r.merged({pan = pan, group = STEP_GROUP + (side & 1)}))
+	out += gear_requests(side, foot, pan)
+	if surface in GEAR_SURFACES:
+		out += gear_requests(side, foot + GEAR_MORE, pan)
+	return out
 
 
 ## FUN_0027b4b0: SE id -> the requests to play ([] when silent; ids the port does not resolve are counted in `unported`).
 ## `side` 0 / 1, `surface` the surface class under the fighter (DAT_00425d20), `st` the fighter's state for the remapped ids:
 ## {cls (+0x3b6c), sub (+0x3b68), span (its attack record +0x38 - +0x36, absent without a record), value10 (+0x2588), fid
-## (+0x2324), opp: the same of the opponent with its `side`}.  Remaps: class 0x3000 = a stage-bank entry (FUN_0027c3f0);
-## 0x62 .. 0x64 the stage's fall sounds 19 surface + 0x69 - id (FUN_0027b040; entry 19 surface + 1 with value 10 = 1); 0x6c the
-## own attack's hit by class and span (DAT_00464b60, 0x75 without a record); 0x6d / 0x6e / 0x71 .. 0x73 by DAT_004648d4; 0x7a /
+## (+0x2324), pan (`fighter_pan`), opp: the same of the opponent with its `side`}.  Remaps: class 0x3000 = a stage-bank entry (FUN_0027c3f0);
+## 0x62 .. 0x64 the stage's fall sounds 19 surface + 0x69 - id (FUN_0027b040; entry 19 surface + 1 with value 10 = 1) with the
+## gear's (`step_requests`); 0x6c the own attack's hit by class and span (DAT_00464b60, 0x75 without a record; the class 5 with the
+## gear's entry 4); 0x6d / 0x6e / 0x71 .. 0x73 by DAT_004648d4; 0x7a /
 ## 0x8f the opponent's attack by its class and sub-class (DAT_00464b08 / DAT_00464bb0, 0x8f first the layer DAT_00464b90),
 ## 0x85 .. 0x8e on the opponent's banks; 0xe7 first the global entry 0x30.  The class 0x2000 stops every sound (FUN_0027ccc0:
 ## the groups 1..6, 10, 0x1f, the stage's loop voices, both sides' voices: `{stop = -1}`), 0x1000 the side's (FUN_0027cd98:
 ## groups side + 1 / 3 / 5 and its voice: `{stop = side}`), 0x4000 nothing (FUN_0027b2b0 is empty).  0x7a with the requester's
 ## hit-strength class (+0x3a68, `hit_class`) above 1 plays three layers: the sound at 0.8 volume panned -64 and +64 (the second
-## with key-on mode 2) and line 0x20 (the opponent's class 5) or 0x1f in the middle (`volume`, `pan` in the results).
+## 2 frames later) and line 0x20 (the opponent's class 5) or 0x1f in the middle, all in the first line's voice group.
 func request(id: int, side: int, surface := 0, st := {}) -> Array:
 	var n := id & 0xfff
 	var cls := id & 0xf000
@@ -180,9 +304,11 @@ func request(id: int, side: int, surface := 0, st := {}) -> Array:
 	var who := side
 	var opp: Dictionary = st.get("opp", {})
 	if n >= 0x62 and n <= 0x64:
-		var r := stage_request(surface * SURFACE_STRIDE + (1 if int(st.get("value10", 0)) == 1 else 0x69 - n))
-		return [r] if not r.is_empty() else []
+		return step_requests(side, surface * SURFACE_STRIDE + (1 if int(st.get("value10", 0)) == 1 else 0x69 - n), 0, surface,
+				int(st.get("pan", 0)))
 	elif n == 0x6c:
+		if st.has("span") and int(st.get("cls", 0)) == GEAR_HIT_CLASS:
+			out += gear_requests(side, GEAR_HIT, int(st.get("pan", 0)))
 		n = 0x75 if not st.has("span") else HIT_BY_SPAN[posmod(int(st.get("cls", 0)), 7)][_span(int(st.span))]
 	elif HIT_FIXED.has(n):
 		n = HIT_FIXED[n]
@@ -190,12 +316,17 @@ func request(id: int, side: int, surface := 0, st := {}) -> Array:
 		n = _cell(HIT_BY_CLASS, int(opp.get("cls", 0)), int(opp.get("sub", 0)))
 		who = int(opp.get("side", 1 - side))
 		if int(st.get("hit_class", 0)) > 1 and n >= 0 and n < table.size():
-			for pan in TRIPLE_PANS:
+			for k in TRIPLE_PANS.size():
 				for r in _table(n, who, surface):
 					r.volume = TRIPLE_SIDE
-					r.pan = pan
+					r.pan = TRIPLE_PANS[k]
+					r.delay = TRIPLE_DELAY[k]
 					out.append(r)
-			return out + _table(TRIPLE_STRONG if int(opp.get("cls", 0)) == 5 else TRIPLE_MID, who, surface)
+			var row: Array = table[n]
+			for r in _table(TRIPLE_STRONG if int(opp.get("cls", 0)) == 5 else TRIPLE_MID, who, surface):
+				r.group = GROUPS[who & 1][int(row[0])][int(row[1])]
+				out.append(r)
+			return out
 	elif n == 0x8f:
 		var f := int(st.get("fid", 0))
 		var c := int(opp.get("cls", 0))
@@ -205,8 +336,8 @@ func request(id: int, side: int, surface := 0, st := {}) -> Array:
 		n = _cell(HIT_8F, c, int(opp.get("sub", 0)))
 		who = int(opp.get("side", 1 - side))
 	elif n == 0xe7:
-		var r := {stream = sample(GLOBAL, 1, 0x30), bank = 0, sub = 1, index = 0x30, bus = bus_of(GLOBAL, 1, 0x30)}
-		if r.stream != null:
+		var r := _entry(GLOBAL, 1, 0x30, 0, 1)
+		if not r.is_empty():
 			out.append(r)
 	elif n >= 0x85 and n <= 0x8e:
 		who = int(opp.get("side", 1 - side))
@@ -216,7 +347,7 @@ func request(id: int, side: int, surface := 0, st := {}) -> Array:
 	return out + _table(n, who, surface)
 
 
-## FUN_0027e5d8 + the key-on: SE table line `n` on side `side`.
+## FUN_0027e5d8 + the key-on: SE table line `n` on side `side`, in that side's voice group (GROUPS).
 func _table(n: int, side: int, surface: int) -> Array:
 	if n < 0 or n >= table.size():
 		return []
@@ -233,10 +364,12 @@ func _table(n: int, side: int, surface: int) -> Array:
 		name = stage
 		if index < STAGE_SURFACE_SOUNDS:
 			index += surface * SURFACE_STRIDE
-	var s := sample(name, sub, index)
-	if s == null:
+	var r := _entry(name, sub, index, bank, sub, side_up(side, true) if bank == 1 else Vector2i.ZERO)
+	if r.is_empty():
 		return []
-	return [{stream = s, bank = bank, sub = sub, index = index, name = String(row[3]), bus = bus_of(name, sub, index)}]
+	r.name = String(row[3])
+	r.group = GROUPS[side & 1][bank][sub]
+	return [r]
 
 
 static func _span(span: int) -> int:
@@ -253,9 +386,15 @@ static func _cell(t: Array, c: int, s: int) -> int:
 ## counter's frame 0x47 (BattleLoad), the K.O. replay's narrator task entry 1 once its line has ended, phase 5's result task
 ## entry 0 with DAT_00419d13 set (RoundFlow.own_sound); docs/05 5.3 "The fighter's own bank".
 func char_request(side: int, index: int) -> Dictionary:
-	var st := sample(char_bank[side & 1], 0, index)
-	return {stream = st, bank = 0, sub = CHAR_SUB + (side & 1), index = index, bus = bus_of(char_bank[side & 1], 0, index)} \
-			if st != null else {}
+	return _late(_entry(char_bank[side & 1], 0, index, 0, CHAR_SUB + (side & 1)))
+
+
+## A request into bank 0's sub-banks 4 .. 7, whose samples stay in the EE's memory: it sounds `delay` + LATENCY frames later (the
+## key-on task sleeps while the sample is copied, FUN_00274660 [B03]).
+static func _late(r: Dictionary, delay := 0) -> Dictionary:
+	if not r.is_empty():
+		r.delay = delay + LATENCY
+	return r
 
 
 ## FUN_0027ca38 (id, delay): the system sound `id` < 0x36, FUN_00275860 on bank 0's sub-bank 4 at the default volume, centred.
@@ -267,9 +406,8 @@ func system_request(id: int, delay := 0) -> Dictionary:
 	if id < 0 or id >= SYSTEM_IDS:
 		return {}
 	if id == SYSTEM_DUMMY_ID:
-		var st := sample(GLOBAL, 1, SYSTEM_DUMMY_ENTRY)
-		return {stream = st, bank = 0, sub = 1, index = SYSTEM_DUMMY_ENTRY, delay = delay + SYSTEM_DUMMY_DELAY,
-				bus = bus_of(GLOBAL, 1, SYSTEM_DUMMY_ENTRY)} if st != null else {}
+		var r := _entry(GLOBAL, 1, SYSTEM_DUMMY_ENTRY, 0, 1)
+		return r.merged({delay = delay + SYSTEM_DUMMY_DELAY}) if not r.is_empty() else {}
 	return entry_request(id, delay)
 
 
@@ -277,13 +415,12 @@ func system_request(id: int, delay := 0) -> Dictionary:
 ## sub-banks 0 .. 2), entry `entry`, centred at the default volume; {} past the bank's entries.  Legend's name entry keys its
 ## cursor, characters and backspace on through it (LegendNameEntry.SOUNDS, the table 0x4d59e0 [B03]).  [C code]
 func global_request(sub: int, entry: int) -> Dictionary:
-	var st := sample(GLOBAL, sub, entry) if entry >= 0 and sub >= 0 and sub < SYSTEM_BANK else null
-	return {stream = st, bank = 0, sub = sub, index = entry, bus = bus_of(GLOBAL, sub, entry)} if st != null else {}
+	return _entry(GLOBAL, sub, entry, 0, sub) if entry >= 0 and sub >= 0 and sub < SYSTEM_BANK else {}
 
 
 ## FUN_0027c8c8(pan 0, n) [B03 0x27c310]: entry `n` (< SUB0_ENTRIES) of the global bank's sub-bank 0 (a2/0001's bank 0) keyed on
-## through FUN_002754c0 [0x274f08] at volume 1.0, pitch 1.0, centred (every caller of B03 passes the pan 0.0), on the entry's own
-## bus (5; entry 0x24 12) or, for SUB0_UNGATED, on bus 0; {} past the entries or without the bank.  The callers' gate is the
+## through FUN_002754c0 [0x274f08] at volume 1.0, pitch 1.0, the entry's pan (every caller of B03 passes 0.0), in the entry's own
+## voice group (29) or, for SUB0_UNGATED, in group 0; {} past the entries or without the bank.  The callers' gate is the
 ## flow's (GameFlow._sub0_sound).  These are the curtain's, the challenger's, the menus', the name entries', the rankings' and
 ## Legend's interface sounds (docs/05 5.3 "The global bank's sub-bank 0"); regression: the port played voice.afs 24800 + n.  [C code]
 func sub0_request(n: int) -> Dictionary:
@@ -291,16 +428,14 @@ func sub0_request(n: int) -> Dictionary:
 		return {}
 	var r := global_request(0, n)
 	if not r.is_empty() and n == SUB0_UNGATED:
-		r.bus = SUB0_BUS
+		r.group = SUB0_GROUP
 	return r
 
 
 ## FUN_00275860(bank 0, sub-bank 4, entry, delay): the system bank's entry `entry` itself (FUN_0027cb20's numbers), centred at
-## the default volume, `delay` frames later; {} past the bank's entries.
+## the default volume, `delay` + LATENCY frames later (`_late`); {} past the bank's entries.
 func entry_request(entry: int, delay := 0) -> Dictionary:
-	var st := sample(GLOBAL, SYSTEM_BANK, entry) if entry >= 0 else null
-	return {stream = st, bank = 0, sub = SYSTEM_SUB, index = entry, delay = delay, bus = bus_of(GLOBAL, SYSTEM_BANK, entry)} \
-			if st != null else {}
+	return _late(_entry(GLOBAL, SYSTEM_BANK, entry, 0, SYSTEM_SUB), delay) if entry >= 0 else {}
 
 
 const ROUND_TENS_GAP := [0, 0, 0x17, 0x16, 0x17, 0x19, 0x1a, 0x1a, 0x15, 0x1a]   # DAT_00464da8 [B03 0x4647a8]: frames a tens word lasts
@@ -394,10 +529,14 @@ func voice_request(id: int, variant: int, side: int) -> Dictionary:
 	return voice_entry(side, s >> 12, (s & 0xfff) + v)
 
 
-## Entry `index` of sub-bank `sub` of side `side`'s voice bank: {stream, bank, sub, index, bus} or {} without its sample.
+## Entry `index` of sub-bank `sub` of side `side`'s voice bank ({} without its sample).  The second one's samples stay in the EE's
+## memory (the engine's sub-bank 4): its line stops the side's last one at once (`cut`) and sounds LATENCY_VOICE frames later.
 func voice_entry(side: int, sub: int, index: int) -> Dictionary:
-	var st := sample(voice[side & 1], sub, index)
-	return {stream = st, bank = side + 1, sub = sub, index = index, bus = bus_of(voice[side & 1], sub, index)} if st != null else {}
+	var r := _entry(voice[side & 1], sub, index, side + 1, sub, side_up(side))
+	if not r.is_empty() and sub == 1:
+		r.delay = LATENCY_VOICE
+		r.cut = true
+	return r
 
 
 ## FUN_002778a8 -> FUN_00277068 / FUN_00276200: the streamed lines (0x200e enter, 0x200f win: + 0x32, 0x2010 event: + 100) of
@@ -433,8 +572,7 @@ func narrator(n: int) -> Dictionary:
 
 ## FUN_0027c3f0: entry `index` of the stage bank (the water splash's 0xc6..0xc9 by weight).
 func stage_request(index: int) -> Dictionary:
-	var s := sample(stage, 0, index)
-	return {stream = s, bank = BANK_STAGE, sub = 0, index = index, bus = bus_of(stage, 0, index)} if s != null else {}
+	return _entry(stage, 0, index, BANK_STAGE, 0)
 
 
 ## FUN_0027c338 [0x27bd80] (id, class): the stage bank's sound `id` (SOUND_BREAK .. SOUND_WALL, others none) of the surface class

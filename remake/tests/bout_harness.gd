@@ -53,11 +53,17 @@ static func dispose_all() -> void:
 
 ## Every sound player under `node` stopped (the stage's loop voices, the BGM and any sound still on): a playback running at the
 ## quit leaked its AudioStreamPlaybackWAV and the stream.
+## The voices waiting for their delay go too (VoiceRoom.silence): one keyed on after the stop and leaked the same way.
 static func stop_sounds(node: Node) -> void:
-	for pl in node.find_children("*", "AudioStreamPlayer3D", true, false):
-		(pl as AudioStreamPlayer3D).stop()
-	for pl in node.find_children("*", "AudioStreamPlayer", true, false):
-		(pl as AudioStreamPlayer).stop()
+	for room: VoiceRoom in node.find_children("*", "VoiceRoom", true, false):
+		room.silence()
+	for pl in sound_players(node):
+		pl.stop()
+
+
+## The sound players under `node`: the voices' (VoiceRoom), the music's.
+static func sound_players(node: Node) -> Array[Node]:
+	return node.find_children("*", "AudioStreamPlayer2D", true, false) + node.find_children("*", "AudioStreamPlayer", true, false)
 
 
 ## The longest drain_sounds waits for the audio server (ms).
@@ -67,10 +73,14 @@ const DRAIN_MS := 2000
 ## stop_sounds, then the frames until the audio server has let every stopped playback go (true; false after DRAIN_MS): it
 ## drops one only after its mix thread's next step and the main loop's next update, so a quit in the same frame as the stop
 ## (or as the players' free) left an AudioStreamPlaybackWAV and its AudioStreamWAV alive at the exit now and then.  Two physics
-## frames first: an AudioStreamPlayer3D hands a play() to the server in its next physics step and, stopped before it, keeps
-## that playback (`setplayback`, Godot 4.7.2 audio_stream_player_3d.cpp: stop() does not drop it) until it plays again or is
+## frames first: an AudioStreamPlayer2D hands a play() to the server in its next physics step and, stopped before it, keeps
+## that playback (`setplayback`, Godot 4.7.2 audio_stream_player_2d.cpp: stop() does not drop it) until it plays again or is
 ## freed.
+## No node under `node` processes from here on (it is to be freed, or the test quits): an arcade or a viewer that ran on keyed
+## new sounds on after the stop, now and then.
 static func drain_sounds(tree: SceneTree, node: Node) -> bool:
+	for n in [node] + node.find_children("*", "", true, false):
+		n.set_process(false)
 	for k in 2:
 		await tree.physics_frame
 	var held := playbacks(node)
@@ -82,7 +92,7 @@ static func drain_sounds(tree: SceneTree, node: Node) -> bool:
 ## test stops or frees its players (a stopped player no longer hands its playback out), then waited on by released.
 static func playbacks(node: Node) -> Array[WeakRef]:
 	var held: Array[WeakRef] = []
-	for pl in node.find_children("*", "AudioStreamPlayer3D", true, false) + node.find_children("*", "AudioStreamPlayer", true, false):
+	for pl in sound_players(node):
 		if pl.has_stream_playback():
 			held.append(weakref(pl.get_stream_playback()))
 	return held

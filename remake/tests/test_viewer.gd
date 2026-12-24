@@ -446,9 +446,9 @@ func _flow_bout_checks() -> void:
 			pics[w.loading.loading_screen.slot] = true
 		if w.bout.round.own_sound.x >= 0:
 			asked.append([n, w.bout.round.own_sound])
-		if heard < 0 and own and w.audio.sound_players.any(func(pl: AudioStreamPlayer3D) -> bool: return pl.playing and pl.stream == own):
+		if heard < 0 and own and not w.audio.room.sounding(own).is_empty():
 			heard = n
-		if sys_heard < 0 and sys and w.audio.sound_players.any(func(pl: AudioStreamPlayer3D) -> bool: return pl.playing and pl.stream == sys):
+		if sys_heard < 0 and sys and not w.audio.room.sounding(sys).is_empty():
 			sys_heard = n
 		n += 1
 	check(n == 173 and w.bout.round.phase() == 6 and not w.loading.loading_screen.visible,
@@ -460,7 +460,7 @@ func _flow_bout_checks() -> void:
 	_light_point_checks(w)
 	_bgm_checks(w, jingle)
 	if own:
-		check(heard == BattleLoad.VOICE_AT + 1, "and played on the next tick (%d)" % heard)
+		check(heard == BattleLoad.VOICE_AT + SoundSE.LATENCY, "heard once its sample is in the SPU2 (%d)" % heard)
 	var want := BattleLoad.PICTURE if LoadScreen.pictures().has(BattleLoad.PICTURE) else -2
 	if want >= 0:
 		check(pics.keys() == [want] and not w.loading.loading_screen.text_on and LoadScreen.pictures()[want].get_size() == Vector2(640, 448),
@@ -468,7 +468,7 @@ func _flow_bout_checks() -> void:
 	else:
 		print("load picture check skipped (no screens.glb with slot 0x35: make assets, make import)")
 	if sys:                                               # regression: the system sound 0x1c had no bank (FUN_0027ca38)
-		check(sys_heard == BattleLoad.SOUND_AT + 1, "the system sound 0x1c played at frame 0x%x's tick (%d)" % [BattleLoad.SOUND_AT, sys_heard])
+		check(sys_heard == BattleLoad.SOUND_AT + SoundSE.LATENCY, "the system sound 0x1c played at frame 0x%x's tick (%d)" % [BattleLoad.SOUND_AT, sys_heard])
 	var faced := w.bout._face(MotionVM.P1) != null
 	check(lids == ([[BattleLoad.EYES_AT, MotionVM.P1, 0], [BattleLoad.EYES_AT, MotionVM.P2, 0]] if faced else
 			[[BattleLoad.EYES_AT, MotionVM.P1, -1], [BattleLoad.EYES_AT, MotionVM.P2, -1]]),
@@ -822,7 +822,7 @@ func _replay_checks() -> void:
 			voice.append([k, r.own_sound])
 	check(voice == [[BattleLoad.VOICE_AT, Vector2i(r.own_slot(1), BattleLoad.VOICE_ENTRY)]],
 			"versus: the load voices the incumbent's opponent (%s)" % [voice])
-	w.audio.play_sound({stop = 0}, Vector3.ZERO)               # its line ends here (no audio frames run; both sides share the sample)
+	w.audio.room.silence()                                   # its line ends here (both sides share the sample)
 	r.set_phase(1)
 	for k in RoundFlow.INTRO + 40:
 		w.p2_pad = FighterMotion.PAD_FORWARD if k % 40 < 20 else FighterMotion.PAD_BACK   # P2 moves: a pose to replay
@@ -850,9 +850,9 @@ func _replay_checks() -> void:
 	var orders := 0                                        # ticks whose still view has the bout camera's order of the fighters
 	n = 0
 	while r.phase() == 4 and n < 1000:
-		if n == 10 and w.audio.narrator_player and w.audio.narrator_player.playing:
+		if n == 10 and w.audio.narrator_busy():
 			talking = true
-			w.audio.narrator_player.stop()                       # its line ends here (this loop runs no audio frames)
+			w.audio.room.stop_stream(BoutSound.NARRATOR)                       # its line ends here (this loop runs no audio frames)
 		w._vm_tick()
 		if n % 20 == 0:
 			eyes.append(CameraBlend.transform(m, BoutCameras.DIRECTOR_AT).origin)
@@ -865,7 +865,7 @@ func _replay_checks() -> void:
 					"a replayed command reads its frame's own matrices (%s, %s)" % [star.at, w.rigs[1].slot_world(1).origin])
 		if r.own_sound.x >= 0:
 			voiced.append([m.s32(MotionVM.g(RoundFlow.G_PHASE_TIME)), r.own_sound.x, n, r.own_sound.y])
-		if heard < 0 and own and w.audio.sound_players.any(func(pl: AudioStreamPlayer3D) -> bool: return pl.playing and pl.stream == own):
+		if heard < 0 and own and not w.audio.room.sounding(own).is_empty():
 			heard = n
 		if n == 5:
 			check(w.cameras.replay_cam and w.cameras.throw_cam.d.view(ThrowCamera.REPLAY_VIEW) != 0, "views 5 and 1 drive the replay")
@@ -876,21 +876,21 @@ func _replay_checks() -> void:
 	check(orders > 50, "the still view keeps the bout camera's left and right fighter (%d)" % orders)
 	check(r.phase() == 5 and not w.cameras.replay_cam and w.cameras.throw_cam.d.view(ThrowCamera.REPLAY_VIEW) == 0, "phase 5: the bout's cameras back")
 	if own:                                                # regression: the check ran on the tick of the request, before the viewer
-		check(voiced.size() == 1 and voiced[0][1] == 0 and voiced[0][3] == RoundFlow.REPLAY_VOICE_ENTRY and heard == voiced[0][2] + 1
+		check(voiced.size() == 1 and voiced[0][1] == 0 and voiced[0][3] == RoundFlow.REPLAY_VOICE_ENTRY and heard == voiced[0][2] + SoundSE.LATENCY
 				and (not talking or voiced[0][2] >= 10),
-				"the replay's second sound: asked once for the winner's (P1) slot after the narrator's line, played on the next tick (%s, heard %d)" % [voiced, heard])
+				"the replay's second sound: asked once for the winner's (P1) slot after the narrator's line, heard once its sample is in the SPU2 (%s, heard %d)" % [voiced, heard])
 	var result: AudioStream = w.audio.sound.char_request(0, RoundFlow.RESULT_VOICE_ENTRY).get("stream") if w.audio.sound else null
 	if result:                                             # phase 5's result task in a versus bout (DAT_00419d13 set): the
 		var asked := []                                    # winner's entry 0 at its frame 0, after the replay's sound stop,
-		var played := -1                                   # played on the next tick
-		for k in 3:
+		var played := -1                                   # heard LATENCY frames on
+		for k in 3 + SoundSE.LATENCY:
 			w._vm_tick()
 			if r.own_sound.x >= 0:
 				asked.append([m.s32(MotionVM.g(RoundFlow.G_PHASE_TIME)), r.own_sound])
-			if played < 0 and w.audio.sound_players.any(func(pl: AudioStreamPlayer3D) -> bool: return pl.playing and pl.stream == result):
+			if played < 0 and not w.audio.room.sounding(result).is_empty():
 				played = k
-		check(asked == [[0, Vector2i(0, RoundFlow.RESULT_VOICE_ENTRY)]] and played == 1,
-				"phase 5: the winner's (P1) entry 0 asked at frame 0 and played on the next tick (%s, played %d)" % [asked, played])
+		check(asked == [[0, Vector2i(0, RoundFlow.RESULT_VOICE_ENTRY)]] and played == SoundSE.LATENCY,
+				"phase 5: the winner's (P1) entry 0 asked at frame 0 and heard once its sample is in the SPU2 (%s, played %d)" % [asked, played])
 	check(star != null, "the K.O. replay runs the stream's effect commands again")
 	check(texts > 0 and texts < n, "REPLAY blinks (%d of %d)" % [texts, n])
 	var spread := 0.0
@@ -985,7 +985,7 @@ func _present_checks() -> void:
 	w.queue_free()
 
 
-## The K.O. replay's end (RoundFlow.sounds_stop; regression: the viewer stopped only the SE pool and the narrator's channel): the
+## The K.O. replay's end (RoundFlow.stop_system, stop_sides; regression: the viewer stopped only the SE pool and the narrator's channel): the
 ## next tick also drops each side's running voice sequences and ends their lip-sync lines (FUN_0027cd98).
 func _replay_stop_checks(w: BoutViewer) -> void:
 	var sh := PackedByteArray()
@@ -1006,13 +1006,15 @@ func _replay_stop_checks(w: BoutViewer) -> void:
 	w.audio.voices[1] = seqs[1]
 	for vs in seqs:
 		vs.request(0, 0)
-	w.bout.round.sounds_stop = true
-	w.bout.round.key_system(RoundFlow.REPLAY_END_SOUND)
+	w.bout.round.stop_sides()
+	w.bout.round.stop_system()
 	w._vm_tick()
+	for k in SoundSE.LATENCY - 1:                          # its sample's way into the SPU2 (a dummy of 56 samples: one frame)
+		w._vm_tick()
 	var end: AudioStream = w.audio.sound.system_request(RoundFlow.REPLAY_END_SOUND).get("stream") if w.audio.sound else null
 	if end:                                               # regression: FUN_0027ce18's 0x35 was not keyed on
-		check(w.audio.sound_players.any(func(pl: AudioStreamPlayer3D) -> bool: return pl.playing and pl.stream == end),
-				"the replay's end keys the system sound 0x35 on after its stop")
+		check(not w.audio.room.sounding(end).is_empty(),
+				"FUN_0027c860 keys the system sound 0x35 on after its stop")
 	check(seqs.all(func(vs: VoiceSeq) -> bool: return vs.slots.all(func(sl) -> bool: return sl.count == -1)),
 			"the replay's end drops both sides' voice sequences")
 	check(not lips.is_empty() and lips.all(func(ls: LipSync) -> bool: return ls.state != 2),
@@ -1038,14 +1040,15 @@ func _narrator_channel_checks(w: BoutViewer) -> void:
 	line.data = PackedByteArray()
 	line.data.resize(2 * 48000)
 	var other := line.duplicate() as AudioStreamWAV
-	w.audio.play_centred({stream = line}, w.audio.narrator_voice())
-	for k in BoutSound.SOUND_VOICES + 1:
-		w.audio.play_sound({stream = other}, Vector3.ZERO)
-	w.audio.play_sound({stop = -1}, Vector3.ZERO)
-	check(w.audio.narrator_player.playing and w.audio.narrator_player.stream == line and not w.audio.sound_players.has(w.audio.narrator_player)
-			and bool(w.bout.round.narrator_busy.call()), "the narrator's line outlives a full SE pool and an SE stop")
-	w.audio.narrator_player.stop()
+	w.audio.play_stream(BoutSound.NARRATOR, {stream = line}, 0)
+	for k in VoiceMix.VOICES + 1:
+		w.audio.play_sound({stream = other})
+	w.audio.play_sound({stop = -1})
+	var p := w.audio.room.channel(BoutSound.NARRATOR)
+	check(p.playing and p.stream == line and bool(w.bout.round.narrator_busy.call()), "the narrator's line outlives a full SE pool and an SE stop")
+	p.stop()
 	check(not bool(w.bout.round.narrator_busy.call()), "its end frees the narrator's channel")
+	w.audio.room.mix().stop_groups([0])
 
 
 ## The voice.afs streams at the game's levels (FUN_00276d60 / FUN_00276b00 [B03], SoundBus.narrator_vol / line_vol).
@@ -1058,32 +1061,32 @@ func _stream_level_checks(w: BoutViewer) -> void:
 	line.data.resize(2 * 4800)
 	var b := w.audio.buses()
 	var p := w.audio.play_narrator({stream = line})
-	check(p == w.audio.narrator_player and is_equal_approx(p.volume_db, b.narrator_vol() / 10.0)
-			and p.attenuation_model == AudioStreamPlayer3D.ATTENUATION_DISABLED,
-			"the narrator's line at %.1f dB (%.1f), not by the distance" % [b.narrator_vol() / 10.0, p.volume_db])
+	var level := func(q: AudioStreamPlayer2D) -> float:     # dB, centred: VoiceRoom.STREAM_CENTRE of it on each side
+		var g := VoiceRoom.gains_of(q)
+		return linear_to_db(g.x / VoiceRoom.STREAM_CENTRE) if is_equal_approx(g.x, g.y) else INF
+	check(p == w.audio.room.channel(BoutSound.NARRATOR) and absf(level.call(p) - b.narrator_vol() / 10.0) < 1e-4,
+			"the narrator's line at %.1f dB (%.1f), centred" % [b.narrator_vol() / 10.0, level.call(p)])
 	var system := linear_to_db(b.gain(SoundBus.SYSTEM))
-	check(p.volume_db < system and p.volume_db > system - 1.5,
+	check(b.narrator_vol() / 10.0 < system and b.narrator_vol() / 10.0 > system - 1.5,
 			"... about the system sounds' %.1f dB less 0.9 (BATTLE n / FIGHT!!)" % system)
 	p.stop()
 	var fm := w.rigs[0].fm
 	var cid := fm.m.s16(fm.f + 0x2332) if fm.m.s16(fm.f + 0x2332) != 0 else fm.m.s16(fm.f + WeaponTable.F_LAYER_ID)
 	if w.audio.sound and not w.audio.sound.stream_line(0x200e, 0, cid, 1 if w.audio.english else 0).is_empty():
 		w.audio.voice_line(0x200e, 0, 0)                       # P1's entrance line 0 from voice.afs
-		var q: AudioStreamPlayer3D = w.audio.sound_players.back()
-		check(q.playing and is_equal_approx(q.volume_db, b.line_vol(0) / 10.0)
-				and q.attenuation_model == AudioStreamPlayer3D.ATTENUATION_DISABLED,
-				"P1's streamed line at %.1f dB (%.1f), not by the distance" % [b.line_vol(0) / 10.0, q.volume_db])
-		# FUN_002772f0 [B03] gives the ADX stream no pan: centred, before the camera (regression: at the fighter, panned)
-		check(q.global_position.distance_to(w.camera.global_position - w.camera.global_transform.basis.z * 0.1) < 0.001,
-				"P1's streamed line centred before the camera (%s)" % q.global_position)
-		w.audio.play_sound({stop = 0}, Vector3.ZERO)
+		var q := w.audio.room.channel(BoutSound._line(0))
+		# FUN_002772f0 [B03] gives the ADX stream no pan: centred (regression: at the fighter, panned)
+		check(q.playing and absf(level.call(q) - b.line_vol(0) / 10.0) < 1e-4,
+				"P1's streamed line at %.1f dB (%.1f), centred" % [b.line_vol(0) / 10.0, level.call(q)])
+		w.audio.play_sound({stop = 0})
+		check(not q.playing, "the side's stop ends it")
 	else:
 		print("streamed line level check skipped (no voice.afs lines: SC3_AUDIO_DIR)")
 
-## A fighter's table line in the bout (FUN_0027bc90 [B03 0x27b6d8]: the key-on's pan 0, volume 1.0) plays centred (just before the camera,
-## as every centred sound), not by the distance, at the voice's pitch; a rung-out fighter below the root y -2 in the fight says
-## nothing (SoundSE.battle_line).
-## Regression: the bout's lines played in 3D at the fighter (AudioStreamPlayer3D with the inverse-distance attenuation).
+## A fighter's table line in the bout (FUN_0027bc90 [B03 0x27b6d8]: volume 1.0, the pan FUN_0027d3c8 of its place on the screen)
+## plays by the fighter's x on the screen, not by the distance, at the voice's pitch; a rung-out fighter below the root y -2 in the
+## fight says nothing (SoundSE.battle_line).
+## Regression: the bout's lines played in 3D at the fighter, then centred.
 func _voice_centre_checks(w: BoutViewer) -> void:
 	var fm := w.rigs[0].fm
 	var line := -1
@@ -1100,21 +1103,25 @@ func _voice_centre_checks(w: BoutViewer) -> void:
 	fm.m.w32(MotionVM.g(MotionVM.G_PHASE), 2)
 	fm.m.w32(fm.f + SoundSE.F_RESULT, 0)
 	var want: AudioStream = w.audio.sound.fighter_line(fm.m, fm.f, line, 0, 0).stream
-	w.audio.play_sound({stop = 0}, Vector3.ZERO)
+	w.audio.play_sound({stop = 0})
 	w.audio.voice_line(line, 0, 0)
-	var q: AudioStreamPlayer3D = w.audio.sound_players.back()
-	check(q.playing and q.stream == want and q.attenuation_model == AudioStreamPlayer3D.ATTENUATION_DISABLED
-			and q.global_position.distance_to(w.camera.global_position - w.camera.global_transform.basis.z * 0.1) < 0.001
-			and is_equal_approx(q.pitch_scale, SoundSE.voice_pitch(fm.m, fm.f)),
-			"P1's line 0x%x centred before the camera, not by the distance (playing %s, model %d, at %s, camera %s, pitch %.3f)" % [line,
-			q.playing, q.attenuation_model, q.global_position, w.camera.global_position, q.pitch_scale])
+	for k in SoundSE.LATENCY_VOICE:                            # a line of the second bank waits for its sample
+		w.audio.room.mix().frame()
+	var on := w.audio.room.sounding(want)
+	check(on.size() == 1 and on[0].group == 5 and on[0].bus == 13 and absf(on[0].pitch / SoundSE.voice_pitch(fm.m, fm.f) - 1.0) < 1e-3
+			and int(on[0].req.pan) == w.audio.fighter_pan(0) and VoiceRoom.gains_of(on[0].player).distance_to(on[0].gains(w.audio.buses()).abs()) < 1e-4,
+			"P1's line 0x%x by its place on the screen (%d voices, pan %d)" % [line, on.size(), w.audio.fighter_pan(0)])
+	var sides := [w.audio.fighter_pan(0), w.audio.fighter_pan(1)]
+	var right := w.camera.global_transform.basis.x
+	var gap := (w.rigs[1].slot_world(SoundSE.HEARD_SLOT).origin - w.rigs[0].slot_world(SoundSE.HEARD_SLOT).origin).dot(right)
+	check(absf(gap) < 0.2 or signi(sides[1] - sides[0]) == signi(int(gap * 100.0)), "the fighter on the right is heard on the right (%s, %.2f m)" % [sides, gap])
 	_breath_checks(w, line)
-	w.audio.play_sound({stop = 0}, Vector3.ZERO)
+	w.audio.play_sound({stop = 0})
 	fm.m.w32(fm.f + SoundSE.F_RESULT, 3)
 	fm.m.wf(fm.f + SoundSE.F_ROOT_Y, -3.0)
 	var sb := _breath(w)
 	w.audio.voice_line(line, 0, 0)
-	check(not w.audio.sound_players.any(func(pl: AudioStreamPlayer3D) -> bool: return pl.playing) and sb.sides[0].time == 0.0,
+	check(w.audio.room.mix().waiting.is_empty() and w.audio.room.sounding(want).is_empty() and sb.sides[0].time == 0.0,
 			"a fighter rung out below y -2 in the fight says nothing, nor breathes")
 	_breath(w, true)
 	fm.m.w16(MotionVM.g(MotionVM.G_MODE), keep[0])
@@ -1176,37 +1183,65 @@ func _gate_checks(w: BoutViewer) -> void:
 	var byte := vm.m.u8(a)
 	var tone := AudioStreamWAV.new()
 	tone.format = AudioStreamWAV.FORMAT_16_BITS
-	tone.data = PackedByteArray()
-	tone.data.resize(4800)
+	var pcm := PackedByteArray()
+	pcm.resize(48000)
+	tone.data = pcm
 	vm.m.w8(MotionVM.g(RoundFlow.G_SPECIAL), 1)
 	vm.m.w8(a, 0)
-	check(not SoundSE.allowed(vm) and w.audio.play_sound({stream = tone}, Vector3.ZERO) == null
-			and w.audio.play_centred({stream = tone}, w.audio.narrator_voice()) == null,
+	check(not SoundSE.allowed(vm) and w.audio.play_sound({stream = tone}) == null and w.audio.play_narrator({stream = tone}) == null,
 			"an attract bout without SOUND IN ATTRACT MODE keys nothing on")
 	vm.m.w8(a, 1)
-	var p := w.audio.play_sound({stream = tone}, Vector3.ZERO)
-	check(SoundSE.allowed(vm) and p != null and p.playing, "... and with it, the sound plays")
+	var p := w.audio.play_sound({stream = tone})
+	check(SoundSE.allowed(vm) and p != null and p.player.playing, "... and with it, the sound plays")
 	vm.m.w8(a, 0)
 	vm.m.w8(MotionVM.g(RoundFlow.G_SPECIAL), 0)
-	check(w.audio.play_sound({stream = tone}, Vector3.ZERO) != null, "a player's battle keys on without the setting")
+	check(w.audio.play_sound({stream = tone}) != null, "a player's battle keys on without the setting")
 	vm.m.w8(MotionVM.g(RoundFlow.G_SPECIAL), special)
 	vm.m.w8(a, byte)
-	w.audio.play_sound({stop = 0}, Vector3.ZERO)
 	# regression: a system sound's delay was dropped (0x18 played at once); it waits that many frames now (FUN_00275860)
-	w.audio.delayed.append([3, {stream = tone}])
+	var mix := w.audio.room.mix()
+	mix.stop_groups([0])
+	w.audio.play_sound({stream = tone, delay = 3})
 	var at := []
 	for k in 4:
-		w.audio.delayed_tick()
-		at.append(w.audio.sound_players.any(func(pl: AudioStreamPlayer3D) -> bool: return pl.playing and pl.stream == tone))
-	check(at == [false, false, true, true] and w.audio.delayed.is_empty(), "a key-on 3 frames late plays at the third tick (%s)" % [at])
-	w.audio.play_sound({stop = 0}, Vector3.ZERO)
+		mix.frame()
+		at.append(not w.audio.room.sounding(tone).is_empty())
+	check(at == [false, false, true, true] and mix.waiting.is_empty(), "a key-on 3 frames late plays at the third tick (%s)" % [at])
+	mix.stop_groups([0])
 	if w.audio.sound and not w.audio.sound.system_request(0x18).is_empty():
 		w.bout.round.keyons.clear()
 		w.bout.round.key_system(0x18, 50)
 		w.audio.keyons()
-		check(w.audio.delayed.size() == 1 and int(w.audio.delayed[0][0]) == 54, "0x18 at delay 50 waits 54 frames (%s)" % [w.audio.delayed])
-		w.audio.delayed.clear()
+		check(mix.waiting.size() == 1 and mix.waiting[0].frames == 54, "0x18 at delay 50 waits 54 frames (%d requests)" % mix.waiting.size())
+		w.audio.play_sound({stop = 1})
+		check(mix.waiting.is_empty(), "a side's stop drops every key-on still waiting (FUN_00275668)")
 		w.bout.round.keyons.clear()
+	_side_sound_checks(w)
+
+
+## The script sounds of a side.  Regression: 2013 stopped every sound; FUN_002815a0 [B03] plays the SE table's 0x9c, the scabbard's,
+## at 1.5.  The fighters' sounds are silent while a result is out (RoundFlow.G_RESULT_LOCK), the round's go on.
+func _side_sound_checks(w: BoutViewer) -> void:
+	var saya: Array = w.audio.sound.request(BoutSound.SCABBARD_SE, 1) if w.audio.sound else []
+	if saya.is_empty():
+		print("scabbard sound check skipped (no bank)")
+		return
+	var m := w.bout.m
+	var lock := MotionVM.g(RoundFlow.G_RESULT_LOCK)
+	var keep := m.s32(lock)
+	var fm := FighterMotion.new()
+	fm.m = m
+	fm.f = MotionVM.P2
+	fm.effects = [[MotionVM.P2, 2013, PackedInt32Array([2013]), Vector3.ZERO]]
+	for shut in [1, 0]:
+		m.w32(lock, shut)
+		w.audio.play_sound({stop = -1})
+		w.audio._side_sounds(fm, 1, null)
+		var on := w.audio.room.sounding(saya[0].stream)
+		check(on.size() == 1 - shut and (shut == 1 or on[0].volume == BoutSound.SCABBARD_VOLUME and on[0].group == 4),
+				"2013: P2's scabbard sound at 1.5, none under a result (lock %d, %d voices, curtain %s)" % [shut, on.size(), w.bout.round.curtained()])
+	m.w32(lock, keep)
+	w.audio.play_sound({stop = -1})
 
 
 func _root_extras(path: String) -> Dictionary:
@@ -1286,13 +1321,15 @@ func _sound_state_checks() -> void:
 	fm.m = m
 	fm.f = MotionVM.P2
 	fm.effects = [[MotionVM.P2, 2023, PackedInt32Array([2023]), Vector3.ZERO]]
-	var mine := AudioStreamPlayer3D.new()
-	var other := AudioStreamPlayer3D.new()
-	v.audio.sound_loops = [mine, other]
-	v.audio._side_sounds(fm, 1, v, null)
-	check(v.audio.sound_loops[1] == null and v.audio.sound_loops[0] == mine, "2023 stops the requesting side's loop only")
-	mine.free()
-	other.free()
+	var tone := AudioStreamWAV.new()
+	tone.data = PackedByteArray()
+	tone.data.resize(4800)
+	var keys := [v.audio.room.key_on({stream = tone}), v.audio.room.key_on({stream = tone})]
+	v.audio.sound_loops.assign(keys)
+	v.audio._side_sounds(fm, 1, null)
+	check(v.audio.sound_loops[1] == null and v.audio.sound_loops[0] == keys[0] and keys[1].state == VoiceMix.OVER and keys[0].state == VoiceMix.LIVE,
+			"2023 stops the requesting side's sound only")
+	v.audio.room.mix().stop(keys[0])
 
 
 ## The matrices an effect command finds (BoutViewer._fx_source): each side's this frame's once its step and pose were done (Bout.posed).
@@ -1416,12 +1453,11 @@ func _surface_sound_checks() -> void:
 			["the replay's crack", SoundSE.SOUND_CRACK, func() -> void: v._replay_event(KoReplay.crack_record(0, 1.0, DECK))],
 			["broken pieces", SoundSE.SOUND_BREAK, func() -> void: v._break_hit(at, 1.0)]]:
 		var want: AudioStream = v.audio.sound.surface_request(int(c[1]), DECK).get("stream")
-		v.audio.play_sound({stop = 0}, Vector3.ZERO)
+		v.audio.play_sound({stop = -1})
 		(c[2] as Callable).call()
-		var on: Array = v.audio.sound_players.filter(func(pl: AudioStreamPlayer3D) -> bool: return pl.playing)
-		check(want != null and on.size() == 1 and on[0].stream == want
-				and on[0].attenuation_model == AudioStreamPlayer3D.ATTENUATION_DISABLED, "%s sounds: %d voices" % [c[0], on.size()])
-	v.audio.play_sound({stop = 0}, Vector3.ZERO)
+		var on: Array = v.audio.room.sounding()
+		check(want != null and on.size() == 1 and on[0].req.stream == want and int(on[0].req.get("pan", 0)) == 0, "%s sounds: %d voices" % [c[0], on.size()])
+	v.audio.play_sound({stop = -1})
 	v.stage_anim.reset_breakables()
 
 
@@ -1555,7 +1591,7 @@ func _side2_training_checks() -> void:
 	# a change of the CPU mode plays sub-bank 0's entry 7 once (FUN_0019f3a0(0); regression: the port changed it silently)
 	var cursor: AudioStream = w.audio.sound.sub0_request(Training.CURSOR_SOUND).get("stream") if w.audio.sound else null
 	var playing := func() -> int:
-		return w.audio.sound_players.filter(func(pl: AudioStreamPlayer3D) -> bool: return pl.playing and pl.stream == cursor).size()
+		return w.audio.room.sounding(cursor).size()
 	check(cursor != null or w.audio.sound == null, "sub-bank 0 holds the cursor sound")
 	if cursor:
 		w.audio.round_sounds()

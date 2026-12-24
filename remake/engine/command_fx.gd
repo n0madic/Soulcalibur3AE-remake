@@ -106,6 +106,12 @@ func floor_at(p: Vector3) -> float:
 	return (ground.call(p.x, p.z) as Vector2).x if ground.is_valid() else 0.0
 
 
+## FUN_0027fbf8: a burst of BodyImpact, none while HitBurst.MOST live.
+func burst(row: int, at: Vector3, size: float, strength: float, wall := Vector3.ZERO) -> void:
+	if groups[SHARED].filter(func(t: FxTask) -> bool: return t is HitBurst).size() < HitBurst.MOST:
+		add(HitBurst.new(rng, row, at, size, strength, wall))
+
+
 ## 5007's call (FUN_002f17f8): a new point keeps the active byte and the radius factor for the grass, its own whirl starts with 1.
 func start_twister(at: Vector3) -> void:
 	twister = {center = at, active = twister.get("active", true), radius = twister.get("radius", 1.0), changed = twister.get("changed", false)}

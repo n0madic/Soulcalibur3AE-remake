@@ -169,13 +169,10 @@ Typical patterns (fighter Mitsurugi):
 | 62 | `SHOW_SUBTITLE` | text id, frames, [y=0x163] | calls the empty FUN_00283d78 (subtitle text at x 0x140; nothing in the arcade build) [corrected 2026-10-19] | C | 17016 (27) |
 | 2000 | `PLAY_SE` | se id | FUN_0027b4b0: the SE table a2/0005 chunk 14 (bank 0 global, 1 the side's weapon bank, 3 the stage bank by surface) or a remapped id (`05-rendering-audio-ui.md` 5.3; ported: `SoundSE`) | C | 81980 (50) |
 | 2001 | `PLAY_VOICE_LINE` | voice id, [variant=0] | FUN_0027bc90: a voice line of the side (CHAR chunk 8's voice table -> voice bank entry + variant; ids & 0x4000 the face expression; 5.4; ported) | C | 55078 (53) |
-| 2007 | `PLAY_SE_3D` | [a, b] | positional sound (0x280d08) | H | 14 (1) |
-| 2013 | `STOP_SE` | - | stop the fighter's sounds (0x281b58) | H | 486 (27) |
+| 2013 | `PLAY_SCABBARD` | - | SE 0x9c (the scabbard) at volume 1.5 [corrected 2026-12-24: not a stop]; ported (engine/sound_se.gd) | C | 486 (27) |
 | 2015 | `PLAY_VOICE_SEQUENCE` | group, [variant + 1] | FUN_00278588: a vtb voice sequence of the group (no variant: the group's cursor, then + 1), its steps play voice lines after their delays (`05-rendering-audio-ui.md` 5.4; ported: `VoiceSeq`) [corrected 2026-10-19: not a sound at a bone] | C | 44523 (27) |
-| 2018 | `PLAY_SE_PARAM` | se, flags, a, b, [c] | sound with pan/pitch/volume parameters (0x284848); flag 0x1000 | H | 1120 (27) |
-| 2019 | `PLAY_SE_PARAM_B` | se, flags, a, b, [c] | same, flag 0x8000 | H | 90 (28) |
 | 2022 | `PLAY_SE_LOOP` | se id | FUN_0027b4b0 with the side's handle 0x53c648 + 0x24 side (2023 stops it; ported) | C | 138 (27) |
-| 2023 | `STOP_SE_LOOP` | - | 0x27bbe8 | H | 1110 (27) |
+| 2023 | `STOP_SE_LOOP` | - | stops the voice of the side's handle (2022's); ported | C | 1110 (27) |
 | 2025 | `SHOW_SUBTITLE_MS` | text id, ms, [y] | FUN_00283d80: the text, then the empty FUN_00283d78 for ms / 1000 / dt frames (nothing in the arcade build) [corrected 2026-10-19] | C | 1087 (27) |
 
 ### screen
@@ -213,6 +210,9 @@ Typical patterns (fighter Mitsurugi):
 | 1029 | `KO_BURSTS` | [a] | FUN_00213c80: 64 frames of sprite-system bursts at the slot origins of the command's frame, colour 8: class 0x37 (emitter FUN_00208650: 8 particles at slot 2, each 16 spikes of sprite 7 up to 0.64 .. 5.44 m long growing with channel 2) and class 0x38 (default emitter: 64 sparkles of sprite 27 at slot 14, rising 0.015 a frame); also FUN_00213b90 (the brightness word +0x410 of the render context eased to 0.2 over 60 frames after 160: the effects drawn after it darken) and DAT_0043f7e4 = 1 (FUN_0020ffc0); Mitsurugi's 0x102a issues it once with a = 64 [corrected: not "set life to 0 with fade"]; the bursts (engine/fighter_sprites.gd) and the ramp (FighterFx.brightness) ported | C | 27 (27) |
 | 1031 | `CLEAR_SIDE_FX` | - | FUN_00210690 [B03 FUN_002101a8] on the fighter: the 1010 point cleared (FUN_0020fcd0), the effect tasks of the side's groups 2 side + 4 / + 5 of the effect root 0x43f830 killed (the sprite system's groups, the inhale's master) and the stun aura's words 0x528b00 + 0x18 side (FUN_002109e0); also run by the round flow's clears (with side -1: the shared groups 2 / 3), the groups' effect lights included [corrected: not an overlay control]; ported (engine/fighter_fx.gd `clear_side`, engine/effect_lights.gd `kill_side`) | C | 54 (27) |
 | 1032 | `RESTART_STANDING_FX` | - | FUN_00211a70 [B03 FUN_00211588]: the standing effects' restart (the clears of 1031's 1010 point, 1014's effect light and the stun aura, then: the computer's Legend aura, class 0x32 streaks on set 0x67 held for good; the eyes' mode-3 ribbons of Yoshimitsu / Night Terror / Abyss; Abyss's inhale FUN_002e6d50); also run by every fighter reset FUN_001e3d88 and the round flow (motion-commands.md 5) [corrected: not an overlay control]; ported (engine/fighter_fx.gd `standing`, engine/inhale_fx.gd) but fighter 0x18 | C | 54 (27) |
+| 2007 | `BODY_DUST` | - | FUN_00280d08 [B03 0x280750]: floor dust at the slots 1, 5, 9, 13, 16, 17, 20, 21 on the surface under the root, as a sliding foot's (`06-combat-logic.md` 8.0.10); one pack, a5/0633 [corrected 2026-12-24: not a sound]; ported (engine/foot_steps.gd `script_dust`) | C | 14 (1) |
+| 2018 | `BODY_IMPACT` | bone-set, size/100, strength/100, [se id], [shake/1000] | FUN_002806c0 [B03 0x280108] with kind 1: a body's fall, slam or throw: dust bursts at the root, grass blades, a wind blast, the SE (0x62 also hits the breakable pieces), the shake (`06-combat-logic.md` 8.0.2 "The body's impact") [corrected 2026-12-24: not a sound with parameters]; ported (engine/body_impact.gd) | C | 1120 (27) |
+| 2019 | `BODY_IMPACT_FLASH` | bone-set, size/100, strength/100, [se id], [shake/1000] | as 2018 with kind 8: added flashes and larger smoke [corrected 2026-12-24]; ported (engine/body_impact.gd) | C | 90 (28) |
 | 5000 | `GLITTER` | bone-set, [frames=1, half size(half)=0.3, colour] | glitter from the set's first bone: a spark every 3rd frame, white and coloured, sized and turned anew each frame (B03 FUN_002dfdb0; section 5 "The effect commands 5000 .. 6015"; ported) | C | 1007 (27) |
 | 5001 | `LIGHT_DOME` | bone-set, life(half), size(half), [ring height(half)=1, colour, ALPHA index] | a dome of light on the floor under each bone, white-hot to blue, with a dark disc and eleven rings (B03 FUN_002e5d28; section 5 "The effect commands 5000 .. 6015"; ported) | C | 14 (2) |
 | 5007 | `TWISTER` | x, y, z (half) | the Twister (DAT_00540f70) at the point (FUN_002f1db0) and a whirl of arcs over it (`motion-commands.md` 5); it pulls the grass blades of effect type 65 (`stage-geometry.md` 3.3); event scripts only | C | - |
@@ -638,7 +638,7 @@ Typical patterns (fighter Mitsurugi):
     flags, colours; its point count n goes on). A frame: n moves one toward the points while time > 0, else drops by 2; with
     n >= 3 the geometry is rebuilt; time -= tick (not with flags 0x10); once time <= 0 the slot is free and alpha += fade until n < 1
     or alpha <= 0 ends the task; a frozen trail keeps its geometry. 1004 (FUN_002164f0 / FUN_00216498 for all) frees the slot, time
-    0, fade -1/14. New tasks run from the frame after the command (sc3_task_run's state 1) [L].
+    0, fade -1/14. New tasks run in the command's frame [C capture, 2026-12-24: `trail_attract4.json` lists a sampler that has not run (task state 2) for 4.5 ms in the median, polled every 4 ms, then with its two first records; corrected: "from the frame after the command", L].
   * Geometry: rim A = the uniform cubic B-spline (weights FUN_00215c00 at 0x528c00, 9 points a segment, 10 on the last) of the
     tips `[h, h, h+1 .. h+n-1, h+n-1]` plus the last control point (FUN_00219020 / FUN_00215cc0); centre B = the same of
     `lerp(tip, base, 1 - (k / (n + 1))^3)` (FUN_002190e0), so the band covers the blade at the head and narrows onto the tip path at
@@ -906,8 +906,10 @@ Typical patterns (fighter Mitsurugi):
     limit), the point source without a point (0, 100, 0), the fixed / table colours but entry 0, the floor
     colour, kind 17's +0x232e alpha and the
     sorted sprites' order across groups (the port orders each group's, `sort_order`; the order shows only on the mixing
-    sprites 0x24 / 0x25, the others add); the bursts' 16 directions are drawn per particle (the game: per pool slot at the init) and the axis
-    order of FUN_00101638 is [L]; the start on the next frame is [L]. The quarter turn of the ribbons / quads / bursts is `(x, y) -> (-y, x)` in the engine's camera frame (x
+    sprites 0x24 / 0x25, the others add); the bursts' 16 directions are drawn per particle (the game: per pool slot at the init). The axis
+    order of FUN_00101638 is Rz Ry Rx [C, `model.md` 5.1]. A new group runs **in the frame that makes it**: array, group, sprites in this order [C capture, 2026-12-24;
+    corrected: "the start on the next frame", L]: a group is read without a particle only between its making and its run (17 of the 95 aura groups; of 498 new arrays 80), a
+    group that makes all its particles at once is gone at the first read, and a newborn particle's channels stand at their start. The quarter turn of the ribbons / quads / bursts is `(x, y) -> (-y, x)` in the engine's camera frame (x
     left, y up, z forward: the captured view matrices of `light_attract6.json` are rotations, det +1, with the fighters at +z
     and world up at +y) = `(x, y) -> (y, -x)` in Godot's [C capture + code; corrected: was L]. 1011..1015 (FUN_00204be8)
     keep one effect light per player (0x528a38, "Hit effects" below).
@@ -1049,8 +1051,8 @@ velocity); the point is the group's source (none: the 1010 follow point).  [C co
 * **FUN_0020c5d0** (class 0xb, 0x1003005; update FUN_0020c888): per particle a disc of 16 triangles (rim k, centre,
   rim k + 1): the 16 points of the list 0x528448 [0x528a48] (made once at the boot by FUN_0020c5a8 [0x20ca90]: (0, 1, 0)
   turned about z by k / 16 turn, FUN_00214338, x `0.3 + 0.7 r`) scaled by half size x channel 2, turned about z by
-  channel 4 and then by the velocity read as three angles (FUN_0020ba88 [0x20bf70] with FUN_00101638; [L] the product's
-  order), scaled per axis by 0x43f000 (= 1), around the ring head; centre UV the cell's centre, rim UV on the cell's
+  channel 4 and then by the velocity read as three angles (FUN_0020ba88 [0x20bf70] with FUN_00101638: Rz Ry Rx),
+  scaled per axis by 0x43f000 (= 1), around the ring head; centre UV the cell's centre, rim UV on the cell's
   circle at the angle of the list's next entry (`+0x1c`; the last entry's is the word after the list, a heap word [H: the
   port takes 1]); alpha channel 6 x the colour's alpha; ALPHA 0x48.
 * **FUN_00207358** (class 0x25, 0x1001005; update FUN_002075d8): per particle an annulus of 32 segments: (0, 0, 1)
@@ -1098,8 +1100,8 @@ sprite 0x2a (NORMAL) / 0x30 (MILD).  Its init FUN_002acd20 makes six pieces (`SH
   The thin path puts 3 = 4 at (r, r k') and 6 = 7 at (r, -r k') with UVs (0, k); no hit takes it.
 * [C code, 2026-11-26; ported in `remake/engine/effect_objects.gd`, `test_effect_objects.gd`; the moved point in
   `hit_sparks.gd`, `test_hit_sparks.gd`; the pieces' update C on `effect_attract1/2.json` ("Checked against the game"
-  below).  Timing [L]: created when the viewer takes the frame's request, its
-  first update in that frame's step, then drawn.]
+  below).  Timing: the first update in the frame that makes the piece, then drawn [C code: the task runner's rule; C capture, 2026-12-24: no piece of
+  `effect_attract3.json` is first seen at its full clock 10; corrected: L].]
 
 **The spark mesh** FUN_002a5740 (task `SHEfSpMe`, class 0x4b5df8; from code 3, FUN_00212ed0): at the point, base
 velocity = direction x -0.0005, written **into the caller's direction** [quirk]: the code's bursts 0x34 / 0x35 that
@@ -1548,7 +1550,10 @@ their ten vertices and alphas on 18, the spark mesh's pieces (clock, position, v
   so the check joins a draw's chunks by their two repeated vertices (`_draws`) and places the live particles' strips among
   the dead ones in their order (`_placements`).  **A frozen trail** (flags 8) whose time had run out when the step
   began keeps its band while its sampler goes on (0102 / 759: the sampler 5 slots on), so its records are not the rings'
-  band; the rebuild check leaves it out (`trail_kept`), the rewind takes the band as it is.  **A held trail** (flags 0x10, the eye
+  band; the rebuild check leaves it out (`trail_kept`), the rewind takes the band as it is.  A frozen **ribbon** (modes 2 / 3) keeps its
+  curve alone: its sides are turned to the camera anew every frame, also 42 and 24 frames after its freeze, when the sampler's 16 points have
+  all been written over (`trail_overwritten`, `trail_curve`: `c_beam_1`, `c_tear_stain_0` of `states_commands`, records and packets equal)
+  [C state, 2026-12-24].  **A held trail** (flags 0x10, the eye
   ribbons: 14 points, no time taken off) and **a natural one** (flags 1) rewind as the others do [C state, 2026-12-22; corrected: both were
   left out]: the 41 eye ribbons of the 58 states a frame back, at their full count, are the picture's packets.  **A sprite started anew after
   the frame's draws** (a stage's drops, a hit's sparks) has a record of no packet: the draw writes each record's w into its offset's w
@@ -1611,8 +1616,16 @@ their ten vertices and alphas on 18, the spark mesh's pieces (clock, position, v
   PSMCT32, 640 wide, alpha written; PCSX2x6's hardware renderer keeps the frame buffers on the GPU, so its local memory holds
   them black.  The older render at a fixed 60 fps (`docs/samples/remake/viewer_0008_stage0102_strong_light_game_vs_port.png`)
   shows the same, by eye.
-Not checked: the follow lights' positions (the 1010 point is not in the capture), kind 5's hue drift (taus88), the spark
-mesh after its bounces (libc rand), the timing of a new wave inside its frame [L] and the pool's exhaustion.
+**The rest of the check** [C capture, 2026-12-24; corrected: these four stood as "not checked"].  A light that follows the 1010 point stands
+on the point of its own frame: 103 of 118 light-frames equal the point read with the pool, the other 15 were read a step apart, and
+the captures taken since read the point with the effects (`point`).  The spark mesh's 26 bounces (`effect_mesh1.json`: `capture --pads
+tools/pad_scenarios.json:auto_break`, and `aura_held1.json`) keep to `r x 0.875 + 0.25` with r a whole number of 1 / 32768, x 0.8 on the turn and
+the floor of the stage's table under each (`SC3_EFFECT_STAGE`, 0400).  A new wave: "Timing" above.  Kind 5's lights, with their hue drift, are never made in
+the arcade: the direct calls of FUN_00204860 pass the kinds 0, 1, 2 and 4, and the scripts' 1011 only 0 (1156 calls) and 1 (24) [C code, C data].
+Left: the task pool's exhaustion, which no capture shows.
+
+**A texture's own alpha** [C data, 2026-12-24]: every sprite of the effect sets a2/0000 and a2/0006 has GS alpha of at most 0x80 (TCC 1, MODULATE), so
+none scales As above the vertex alpha; 0x21, 0x2a and 0x30 hold 0x80 on every texel, their As is the vertex alpha [corrected: 0x2a's scale L / H].
 
 **Trail colours** (FUN_00216280 [0x216768], flags bit 1, command 45's value `+0x3b80`, read again when it changes): -1
 -> index 0 else bit 0x4000 cleared; with bit 0x4000 and value 19 (`+0x259a`) = 4 the "charged" look (index 10, colour
@@ -1654,7 +1667,9 @@ streaks that had emitted all their particles against their array and the particl
 kind, life, owner, hue, saturation and value.  Taken again on 2026-12-23 (`sprite_capture.py capture --charge`, 869 clean frames,
 50 groups, 20 emitted streaks, 12 lights): the same; a frame can be read before its aura's step, so the test counts the game's
 steps by the other side's count, which no level change resets.  The first capture also replays in the sprite system's particle steps (11615)
-and in the effect lights and the shock wave (`SC3_SPRITE_CAPTURE`, `SC3_EFFECT_CAPTURE`).  The levels 5 / 6, fighter 0x19
+and in the effect lights and the shock wave (`SC3_SPRITE_CAPTURE`, `SC3_EFFECT_CAPTURE`).  The levels 5 / 6 [C capture, 2026-12-24]: `aura_held1.json`
+(`capture --aura 5,6`: value 19 held through PINE), 955 clean frames, 45 groups, no light, 0 differences.  In both captures a group has made as many
+particles at its first listing as the port's (17 of 95 were read before their first run).  Fighter 0x19
 and the other resources' sets follow the code [C code] (`_stun_aura`) [corrected: "value 1 .. 18, value 2 colour 0x48"
 only; "no capture reaches a level"].
 
@@ -1888,10 +1903,11 @@ fighter, and its three motions 0x10e4 .. 0x10e6 are played only by script 0x1047
   streaks (FUN_00207da0: 1006), its ribbons (FUN_00208c50: 1018 on the 1010 point, 1020 kinds 14..16), 1018's mirrored flash
   (FUN_0020c140, class 23, draw type 22), its quads (FUN_0020f648, classes 0x18 / 0x1d) and bursts (FUN_00208650: 1029); the
   array update FUN_0020dd90 is decoded and not reached, the depth of the sprites (+0x38) and streaks (+0x1f / +0x28) is ported (`GsDepth`, `stage-geometry.md` 3.3),
-  and the emulator captures check the particles' motion (section 5, Capture) but not their drawing (the packets, strips,
-  billboards) nor 1018 / 1029 (absent from the attract bouts) nor class 5's floor bounce. The descriptors 0x43e100 (sprite 26 through the 4 x 4 table) and 0x43e160
-  (sprite 27, a 2 x 2 sheet, through the 4 x 4 table) cut cells that do not match their sheets [H: a sprite id or table to
-  re-check]. The trails' hit colours (flags 2) are unreachable (section 5 "Trail colours") [corrected: "open"].
+  and the emulator captures check the particles' motion (section 5, Capture), class 5's floor bounces among it (79 in `sprite_attract3.json`), and the save
+  states' packets their drawing ("The strong hit's light") [corrected 2026-12-24: "not their drawing", "nor class 5's floor bounce"]; 1018 / 1029 are in no
+  capture. The descriptors 0x43e100 (sprite 26 through the 4 x 4 table) and 0x43e160
+  (sprite 27, a 2 x 2 sheet, through the 4 x 4 table) cut cells that do not match their sheets: so the image's rows have it, which the port's equal
+  (`SC3_B03_IMAGE`) [C data; corrected: H]. The trails' hit colours (flags 2) are unreachable (section 5 "Trail colours") [corrected: "open"].
 * ~~The camera shakes' own open ends: command 17 and the slams' scripts not captured, the eye the spark mesh leaves shaken~~ closed 2026-12-23
   (`05-rendering-audio-ui.md` 3.2 "The shake", `09-hit-resolution-and-stun.md` 9.3).
 * The flag array (86 entries) and value array (45 entries) need a naming pass; their usage frequencies per script are in `../data/mscript_flags.csv`.

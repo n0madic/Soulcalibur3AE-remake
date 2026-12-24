@@ -1,36 +1,79 @@
 class_name HitBurst
-extends RefCounted
-## The particle bursts of the hit-effect spawner FUN_002806c0 (A10; init FUN_002801b0, frame FUN_0027fb40, end FUN_0027fe80;
-## docs/06-combat-logic.md 8.0.2 "wall hit"): one task a burst with `count` particles of the effect set's sprite (a2/0000,
-## fx_0000.glb) drawn as world billboards (`(Cs - Cd) As + Cd`), its parameters copied from the 0xc0-byte row of DAT_00465050.
-## Ported: row 1 in the wall-hit placement (mode 0xf: the burst's frame turns +Y onto the wall's normal, the shortest arc
-## FUN_00100618 from the side's slam normal), as FUN_001c0b30 starts it for a fighter thrown into a wall (FUN_002806c0(f, 0x110a,
-## 0xf064, 0x32, sound 0, no shake): 7 particles, size factor 1.0, ring factor 0.5).
-## Init: each particle starts within 0.05 m of the point (a random direction), counter +0xb4 (15), half size 0.1 x the size
-## factor, scale 0.3; its velocity is a random vector in the cube -0.5 .. 0.5 plus the ring vector (sin, 0, cos of
-## i / n + r - 1/2 turns) x ring speed (10 x the ring factor, x 1.5 in mode 0xf), normalised, x r x 0.03 x the size factor, turned
-## into the burst's frame; the colour 0xf0888888 (count 7), a random flip.  The draws are MT19937's (GameRng): per particle the
-## flip (int & 3) first, then the offset's x, y, z, the ring's r, the cube's x, y, z and the speed's r (row 1's size factor
-## +0x80 is 1.0, so no size draw) [C: A10 FUN_002801b0, the row read from the A10 image].  Frame: the alpha byte (254) falls by 5; every
-## particle: counter += 0.6, position += velocity, velocity += (0, 0.0005, 0) in the burst's frame, scale += 0.09, its cell
-## = min(counter, 31) of the 8 x 4 flip book; the burst ends when every counter reached 32.
-## Not ported: the other rows / modes (FUN_0029e558's sprite-system sparks for mode 0, the counts of DAT_004650c8), the wind gust
-## FUN_001ef180, the water splash FUN_002813a8, the camera shake (the wall hit asks for none; CameraShake runs the commands') and the sound.
+extends FxTask
+## A particle burst of the hit-effect spawner FUN_00280108 [B03; A10 FUN_002806c0] (made by FUN_0027fbf8, frame FUN_0027f588, end
+## FUN_0027f8c8; docs/06-combat-logic.md 8.0.2 "The body's impact"): a task of the shared group with 8 particles (7 against a wall), sprites
+## of draw type 3 on a flip book of the effect set, its numbers copied from the 0xc0-byte row 0x464a50 + 0xc0 row.
+## The making: each particle starts `spread` from the point in a random direction; its velocity is a random vector in the cube
+## -0.5 .. 0.5 plus the ring vector (cos, 0, sin of i / n + r - 1/2 turns) x the ring's speed (x 1.5 against a wall), normalised, x r x
+## the speed, turned into the burst's frame (against a wall the shortest arc FUN_00100618 that takes +Y onto the slam's normal).  The draws
+## are MT19937's (GameRng), nine a particle: the flip (int & 3) first, then the offset's x, y, z, the ring's r, the cube's x, y, z and the
+## speed's r.  The script's size scales the speed and the half size, its strength the ring.
+## The frame: alpha -= `fade`; every particle: the cell of the counter as it was, at most the last; counter += `rate`, scale += `grow`,
+## position += velocity, velocity += the rise in the burst's frame.  It ends in the frame that finds every counter at the end.
+## The colour of rows 0 and 1 is the word of the surface class in the table 0x465718, which nothing writes: 0, so the ground's dust darkens
+## what it covers (against a wall the row's own grey) [C capture: commands_impact1.json, tests/test_command_capture.gd].
 
-const WALL := {count = 7, sprite = 36, half = 0.1, scale = 0.3, grow = 0.09, speed = 0.03, spread = 0.05, ring = 10.0,
-		rise = 0.00049999997, cell0 = 15.0, cells = 31, end = 32.0, rate = 0.59999996, alpha = 254.0, fade = 5.0,
-		colour = Color(0x88 / 128.0, 0x88 / 128.0, 0x88 / 128.0, 1.0), grid = Vector2i(8, 4)}
-const MODE_WALL_RING := 1.5             # mode 0xf: the ring speed x 1.5
+const DUST := 1                          # the kind 1 of command 2018, and against a wall (kind 0xf)
+const FLASH := 8                         # the kind 8 of command 2019 ...
+const FLASH_SMOKE := 9                   # ... and the row of its larger bursts
+const DRAWS := 9                         # MT19937's a particle, the flip's among them
+const GROUND_COUNT := 8                  # particles: the placement mode, 8 on the ground, 7 against a wall
+const WALL_COUNT := 7
+const WALL_RING := 1.5
+const WALL_COLOUR := Vector3i(0x88, 0x88, 0x88)
+const MOST := 0x80                       # DAT_00465710: with so many alive none is made
+const RISE := 0.00049999997
+const ROWS := {
+	DUST: {sheet = 0x24, blend = FxDraw.MIX, grid = FxDraw.CELLS_8X4, colour = Vector3i.ZERO, z = 1.05, speed = 0.029999999, half = 0.099999994,
+			scale = 0.29999998, grow = 0.089999996, spread = 0.049999997, ring = 10.0, first = 15.0, last = 31, end = 32, rate = 0.59999996,
+			alpha = 254.0, fade = 5.0, times = 1},
+	FLASH: {sheet = 0x1a, blend = FxDraw.ADD, grid = Vector2i(4, 4), colour = Vector3i(0xf0, 0x88, 0x22), z = 1.1999999,
+			speed = 0.024999999, half = 0.079999998, scale = 0.59999996, grow = 0.19999999, spread = 0.049999997, ring = 9.0, first = 8.0,
+			last = 15, end = 16, rate = 0.39999998, alpha = 240.0, fade = 2.0, times = 2},
+	FLASH_SMOKE: {sheet = 0x24, blend = FxDraw.MIX, grid = FxDraw.CELLS_8X4, colour = Vector3i(0xa0, 0xa0, 0xa0),
+			z = 1.1999999, speed = 0.02, half = 0.11, scale = 0.099999994, grow = 0.024999999, spread = 0.049999997, ring = 9.5, first = 15.0,
+			last = 31, end = 30, rate = 0.42999998, alpha = 228.0, fade = 2.0, times = 1}}
 
-var bursts: Array = []                  # [{row, basis, alpha, rise: Vector3, parts: [{pos, vel, counter, scale, flip}]}]
-var rng: GameRng
-var tex: Texture2D
-var mesh: MeshInstance3D
+var row: Dictionary
+var colour := Vector3i.ZERO              # bytes 0 .. 255, as the alpha: the packets hold half of them (GsDepth.of_bytes)
+var alpha := 0.0                         # +0xe0
+var ring := 0.0                          # +0xbc: of the making
+var half := 0.0                          # the particles' +0x30, equal in all
+var scale := 0.0                         # their +0x40
+var rise := Vector3.ZERO                 # +0x90
+var at := PackedVector3Array()
+var v := PackedVector3Array()
+var counters := PackedFloat32Array()
+var cells := PackedInt32Array()
+var flips := PackedInt32Array()
 
 
-func _init(generator: GameRng, texture: Texture2D = null) -> void:
-	rng = generator
-	tex = texture
+## FUN_0027fbf8 at `point` with the script's `size` and `strength`; `wall` its slam's normal, zero on the ground.
+func _init(rng: GameRng, which: int, point: Vector3, size: float, strength: float, wall := Vector3.ZERO) -> void:
+	row = ROWS[which]
+	var against := wall != Vector3.ZERO
+	var frame := frame_to(wall) if against else Basis.IDENTITY
+	var n := WALL_COUNT if against else GROUND_COUNT
+	ring = float(row.ring) * strength * (WALL_RING if against else 1.0)
+	colour = WALL_COLOUR if against else row.colour
+	alpha = row.alpha
+	half = float(row.half) * size
+	scale = row.scale
+	rise = frame * Vector3(0.0, RISE, 0.0)
+	for i in n:
+		flips.append(rng.mt_int() & 3)
+		at.append(point + _cube(rng).normalized() * float(row.spread))
+		var t := (float(i) / n + rng.mt_float() - 0.5) * TAU
+		var way := (_cube(rng) + Vector3(cos(t), 0.0, sin(t)) * ring).normalized()
+		v.append(frame * (way * (rng.mt_float() * float(row.speed) * size)))
+		counters.append(row.first)
+		cells.append(int(row.first))
+
+
+static func _cube(rng: GameRng) -> Vector3:
+	var x := rng.mt_float() - 0.5
+	var y := rng.mt_float() - 0.5
+	return Vector3(x, y, rng.mt_float() - 0.5)
 
 
 ## The shortest-arc frame that turns +Y onto `normal` (FUN_00100618 then FUN_00101dd0).
@@ -44,75 +87,21 @@ static func frame_to(normal: Vector3) -> Basis:
 	return Basis(axis.normalized(), Vector3.UP.angle_to(n))
 
 
-## FUN_002806c0's wall hit at `point` (the root slot's origin) against a wall of normal `normal`.
-func wall_hit(point: Vector3, normal: Vector3, size := 1.0, ring := 0.5) -> void:
-	var row := WALL
-	var b := frame_to(normal)
-	var parts := []
-	var n: int = row.count
-	for i in n:
-		var flip := rng.mt_int() & 3
-		var d := Vector3(rng.mt_float() - 0.5, rng.mt_float() - 0.5, rng.mt_float() - 0.5).normalized()
-		var p := point + d * float(row.spread)
-		var t := (float(i) / n + rng.mt_float() - 0.5) * TAU
-		var rv := Vector3(sin(t), 0.0, cos(t)) * (float(row.ring) * ring * MODE_WALL_RING)
-		var v := (Vector3(rng.mt_float() - 0.5, rng.mt_float() - 0.5, rng.mt_float() - 0.5) + rv).normalized()
-		v = b * (v * (rng.mt_float() * float(row.speed) * size))
-		parts.append({pos = p, vel = v, counter = float(row.cell0), scale = float(row.scale), half = float(row.half) * size,
-				flip = flip})
-	bursts.append({row = row, alpha = float(row.alpha), rise = b * Vector3(0.0, float(row.rise), 0.0), parts = parts})
+func step(_host: CommandFx, _dt: float) -> void:
+	alpha -= float(row.fade)
+	scale += float(row.grow)
+	dead = true
+	for i in at.size():
+		var was := int(counters[i])
+		if was < int(row.end):
+			dead = false
+		counters[i] += float(row.rate)
+		at[i] += v[i]
+		v[i] += rise
+		cells[i] = mini(was, int(row.last))
 
 
-## FUN_0027fb40: one frame of every burst.
-func step() -> void:
-	var live := []
-	for bu in bursts:
-		var row: Dictionary = bu.row
-		bu.alpha -= float(row.fade)
-		var going := false
-		for p in bu.parts:
-			if p.counter < float(row.end):
-				going = true
-			p.counter += float(row.rate)
-			p.pos += p.vel
-			p.vel += bu.rise
-			p.scale += float(row.grow)
-		if going:
-			live.append(bu)
-	bursts = live
-
-
-## The billboards (the record's mix blend; alpha byte / 128, the texture's alpha).
-func draw(camera: Transform3D) -> void:
-	if mesh == null:
-		return
-	var right := camera.basis.x
-	var up := camera.basis.y
-	var v := PackedVector3Array()
-	var uv := PackedVector2Array()
-	var col := PackedColorArray()
-	for bu in bursts:
-		var row: Dictionary = bu.row
-		var grid: Vector2i = row.grid
-		var c: Color = row.colour
-		c = GsDepth.stored(Color(c, clampf(bu.alpha / 128.0, 0.0, 1.0)))
-		for p in bu.parts:
-			var cell := mini(int(p.counter), int(row.cells))
-			var u0 := float(cell % grid.x) / grid.x
-			var v0 := float(cell / grid.x) / grid.y
-			var du := 1.0 / grid.x
-			var dv := 1.0 / grid.y
-			var us := [u0, u0 + du]
-			var vs := [v0, v0 + dv]
-			if int(p.flip) & 1:
-				us.reverse()
-			if int(p.flip) & 2:
-				vs.reverse()
-			var h: float = p.half * p.scale
-			var q := [p.pos - (right - up) * h, p.pos + (right + up) * h, p.pos - (right + up) * h, p.pos + (right - up) * h]
-			var t := [Vector2(us[0], vs[0]), Vector2(us[1], vs[0]), Vector2(us[0], vs[1]), Vector2(us[1], vs[1])]
-			for k in [0, 1, 2, 2, 1, 3]:
-				v.append(q[k])
-				uv.append(t[k])
-				col.append(c)
-	StageSplash._fill(mesh, v, uv, col)
+func draw(out: FxDraw) -> void:
+	var c := GsDepth.of_bytes(colour, int(alpha) & 0xff)
+	for i in at.size():
+		out.sprite(int(row.sheet), int(row.blend), at[i], Vector2.ONE * (half * scale), c, float(row.z), 0.0, row.grid, cells[i], flips[i], false)

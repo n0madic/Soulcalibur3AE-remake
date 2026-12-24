@@ -522,8 +522,8 @@ decays `+0xb0`, fresh `+0xc0`, the steps `+0xc4`, the step last written into the
   decay alone) and 6022 / 6025 (fifth argument / 1000, up), of either fighter's scripts, the K.O. replay's
   included; the round set-up FUN_001b1128 [0x1b1168] starts one of amplitude 0, which ends any.  A later call in a frame wins if it is not
   weaker on its own axis.  **Not reached**: the wall contact of the world step (FUN_001dccb0 [0x1dcc90], 0.2 / decay 0.9) under battle rule 6, the
-  earthquake of ARENAMAN (both console-only) and the sound commands 2008 .. 2012 / 2020 / 2021 through FUN_002806c0.  The wall
-  hit's own FUN_002806c0 passes the shake 0 and starts none: every start of `shake_wall1.json`, a bout with a slam, is a script's command
+  earthquake of ARENAMAN (both console-only) and the commands 2008 / 2020 / 2021 of no pack.  The commands 2018 / 2019 shake it up by their
+  sixth word / 1000 through FUN_002806c0 (`06` 8.0.2 "The body's impact"; ported 2026-12-24).  The wall hit's own FUN_002806c0 passes the shake 0 and starts none: every start of `shake_wall1.json`, a bout with a slam, is a script's command
   [C capture] (motion 0x246a with 16 at 30, 0x2476 with 6022's 40 and 16 at 10).  A slam shakes the picture through the reaction's scripts: the
   slam's motions 0x2006 (back to the wall: 6022 with 98, then 15 at 100), 0x200e (chest to it: 15 at 50) and 0x200f (16 at 40), and a guard
   driven along a wall calls 17 (0x21c2 / 0x21c1 at 120, 0x21b1 at 90, 0x21c0 at 60 and then 16 at 20 and 30) [C data; C capture, 2026-12-23:
@@ -887,7 +887,7 @@ Inferno's flames the port was 6 / 10 / 7 levels too bright in floats (R / G / B 
 integers the median difference is a level at most wherever the flames shine, on three states (`tools/test_flame_capture.py` `SC3_FLAME_STATES`; `tests/render_fx_layers.gd` with a display). Left in floats: the
 mix 0x44, whose shift also takes the frame's colour, and the stages' and fighters' own additive layers, one or two deep [L]. Nor does the
 float frame clamp each draw to 0 .. 255 as the GS does; in the select's smoke, drawn both ways from the game's records, that only darkens the
-thin wisps a little.
+thin wisps a little. The mixed layers never ask for it: in 145 save states no packet under ALPHA 0x44 has a vertex alpha above 0x80 [C state].
 
 ## 4. Text and fonts
 
@@ -1640,7 +1640,20 @@ Diagram there is the same class at the scale 1 at (496 + the slide, 212).
 * **nuSound configuration text** embedded at `0x4d5860` (`Nus_Prog.xls version 1.73`, output 2005/08/17): 32 buses (`Bus0 = None,127,64,None` ... volume 127, pan 64, routing to a parent bus and FX), **32 voice groups** with polyphony limits (GROUP0 = 48 voices, 1-4 = 5/5/7/7, 29 = 4, 31 = 16 ...), six reverb/FX presets `FX1..FX6 = depth, 32767, 32767` and 3D-sound ranges (`3D_DISTANCE_RANGE`, `3D_ATTENUATION_RANGE`, `3D_DOPPLER_RANGE/LIMIT = 1.0`, `3D_PRIORITY_RATE = 8.0`).
 * **Sound classes (task names)**: `volfade` (volume fader, `0x273a80`), `KeyOnIop` (`0x274898`: key-on of an SPU2 voice whose sample data is in IOP-RAM banks), `KeyOnEE` (`0x274c18`), `KeyOnSt` (`0x2751d8`, streamed), `KeyOn2` (`0x2754c0/0x275860`), `adxwait` / `adxsmls` (ADX stream wait/start), `loadbgm` (`0x276d70`: loads a BGM from `bgm.afs`) + `onmembgm` (`0x276f38`: BGM from memory), `reqlip` (`0x2778a8`: lip-sync requests from `lpb`), `voiceseq` (`0x2784f0` per-fighter voice sequencer, state blocks 0x130 bytes at `0x53c698`), `cbnkvoic` (character bank voice), `chkdone`, `voltable` / `setable`, `loadnarr` / `playnarr` (narration), `J_PlayChrVoice`, jingles (`JINGLE`, the ADX clip in a2 slot 5 chunk 11).
 * **Tables**: `voltable` = a2 slot 5 chunk 13 (the 256-byte monotone volume curve) and `setable` = a2 slot 5 chunk 14 (the ASCII CSV `bank,flag,index,SE_NAME`, 270 lines) are fetched with `FUN_001a5c20(DAT_0041b024, 0xd/0xe, ...)` from the system bundle that scene 2 loads into `DAT_0041b024`, and parsed by `FUN_00353830` / `FUN_0027e330`. [C] This confirms the guess in `formats/root-a2.md` 4.2: **SE names map to entries of the SPU2 `mmp` banks (a2 slot 1 global bank, per-fighter banks in a5 chunks 2/6/7, stage banks in a4 chunk 10)**.
-* **Key-on request struct** (`FUN_00274898(engine, req, handle)`): `req = {u32 kind (1/2 = EE/IOP bank class, 0 = ...), u32 bank, u32 entry, ... pan/volume/pitch fields, priority}`; free voice allocation `FUN_00275be0`, entry lookup `FUN_00273fd0/00274120`, each entry record is 0x50 bytes (`+0x34` flags, `+0x38` length). [L]
+* **Key-on request struct** (`FUN_00274898` [B03 0x274f08](engine, req, handle)): `req = {u32 bank, u32 sub-bank, u32 entry, u32 delay in frames, f32 volume, f32 pitch, s16 pan (+0x18), u16 voice group (+0x1a; 0xffff the entry's), ptr mouth (+0x1c)}`; entry lookup `FUN_00273fd0/00274120`, each entry record is 0x50 bytes (`formats/mmp.md` 2.1) [C code, 2026-12-24; corrected: "u32 kind ... priority", L]. "The voices" below.
+* **The voices** [C code, 2026-12-24; B03 addresses]. The EE does the whole mix (the bus volumes, the pan, the pitch, which voice plays); `nuSound.irx` gets the final left / right levels.
+  * *The request.* Its delay keeps it as a task asleep (list DAT_00528e28; FUN_00275668 drops them all: both stops below call it). The pitch becomes `int(log10(pitch) x 3986.314)` whole cents on top of the entry's. The mouth `+0x1c` starts with the key-on. A fighter's voice line breathes (FUN_0015c928(0.4, side)) only when the key-on went out.
+  * *The key-on* FUN_00359420 / FUN_00355390: an entry's `delay` waits in the ms queue FUN_0035c130, 16 ms a frame; it sounds in `prob` percent of the cases (`rand % 100` below it) and inside its window of request volumes; `link` keys the partner on by `mode` (FUN_0035c4a0). The random parts come from the engine's own 15-bit shift register FUN_00358480, 1 at the start.
+  * *The voice group* is the request's `+0x1a`, 0xffff the entry's `+3`; **the bus is always the entry's `+0x10`** [corrected: the field was read as a bus]. The fighters' groups are the table 0x464630 [side][bank][sub-bank] (`SoundSE.GROUPS`): weapon and voice sounds of their own a side, steps and falls 1 / 2, the gear 3 / 4. P2's banks are registered one group and, but for the weapon bank, one bus up (FUN_00279de8).
+  * *Polyphony* (the nuSound text 0x4d5293): group 0 48 voices, 1 / 2 5, 3 / 4 7, 5 / 6 / 10 / 30 1, 29 4, 31 16, any other none (silent), 48 in all. A full group gives up its voice of the lowest priority, the oldest of equal ones, when that is not above the new one's, else the new one is silent (FUN_00354d08).
+  * *The level* is (`level` + random) / 127 x the request's volume x the bus and its parents. *The pan* is a word: the entry's less 64, plus the request's, wrapped by FUN_00358b80 into the front half circle and the one behind, a sine table for both channels, behind with the left one inverted; a moving voice that crosses the side turns the inversion over (FUN_003581d8).
+  * *Who pans.* The SE table's sounds of the fighters (weapons, hits) are **centred** [corrected: the port placed them in 3D]; its line 0 (SE 0x7a) has +-64. Voice lines, steps, falls and the gear take FUN_0027d3c8 (`SoundSE.fighter_pan`): the fighter's point (0.118, 0, 0.038) x its scale on matrix slot 5, by its place 0 .. 640 across the 4:3 picture.
+  * *The resident banks* (kept in IOP RAM) are copied to the SPU2 first: the global bank's sub-banks 4 .. 7 sound 4 frames late, the weapon hits of the banks 1 / 2 2 frames, and these stop the voice before them (groups 5 / 6) at once (`SoundSE.LATENCY`). A request asked for in frame F with the delay d keys on in frame F + d [L].
+  * *The stops.* FUN_0027c708(0) (SE class 0x2000): the groups 1 .. 6, 10 and 31, both sides' streams and voice sequences, the sleeping key-ons. FUN_0027c7e0(side) (SE class 0x1000, command 2024): the groups side + 1, + 3 and + 5, the side's stream, voice sequence and mouth, the sleeping key-ons. FUN_0027c860 [A10 FUN_0027ce18]: the group 0x1e and the narrator's stream, then the system sound 0x35, 56 silent samples; the narrator's lines FUN_00276d60 / FUN_00276e48 begin with it. By phase: 6's end, 7's frame 0, 3's and 4's end FUN_0027c860; 1's frame 0, 3's, 4's and 0x1c's end both sides' FUN_0027c7e0; 0x1d's frame 0 plays the system sound 0xe. A released voice fades by its entry's rate, 170 ms, at once in the voice banks and the global bank's sub-bank 3.
+  * *Silent* while the result lock is set, the sound gate closed or a curtain up: FUN_0027aef8 and FUN_0027aa88 (the fighters' SE and floor sounds); the gear FUN_0027a178 asks the gate alone.
+  * *The reverb* is the SPU2's Hall preset on bus 1, fed by the entries' `fx`; its level is 0.1, or the loaded stage's (`+0x48` of its bank's first entry, FUN_002799a8 at the battle load's end), and 0.1 again (FUN_00279a80) at the scenes' sound resets, the load levels 2 .. 4, the select's set-up and the mode select.
+  * *Streams.* A one-channel ADX stream at the centre gives each channel 180 / 255 = -3.0 dB (`cri_adxi.irx`'s pan table) [C code].
+  * Ported: `engine/voice_mix.gd` (`VoiceMix`: requests, groups, allocation, links, stops), `engine/voice_room.gd` (`VoiceRoom`: the players, any pair of signed channel gains, the streams, the reverb) on the fields `tools/se_export.py` writes; `tests/test_voice_mix.gd`. The reverb is Godot's own fitted to the preset (decay and spectrum; its first echo comes after 25 ms, the preset's after 41).
 * **Sources**: `bgm.afs` (622 MB, ADX stereo), `voice.afs` (212 MB), `se.afs` (4.8 MB) via CRI AFS; fighter/stage-local banks come from `root.olk`. The EE keeps a global volume table (`0x464a84`, 32 channel masters, slider faders `0x53c608`, `FUN_002738b0(vol, ch)`, `FUN_00273940(ch, 0x40)` = centre pan) refreshed each iteration in `sc3_sound_frame`.
 * **The buses and sliders** [C code, 2026-11-23 / 24; checked live on `work/captures/sound_state1.json` (the attract, the join,
   the mode select, the select and a Standard bout, 8 465 frames; taken again 2026-12-23 with `tools/sound_capture.py` from the
@@ -1652,9 +1665,9 @@ Diagram there is the same class at the scale 1 at (496 + the slide, 212).
   bus's slider (FUN_00278c20 [0x278668]: the buses 6 / 7 / 8 slider 2, 9 / 10 slider 3, 11 slider 4, 13 / 14 slider 1, the
   others 1.0). The nuSound text (B03 0x4d5293) routes them: 3, 4 and 17 .. 31 into bus 0, 5 into 31, 6 .. 12 and 16 into 30,
   13 .. 15 into 29; its GROUP lines give the voice groups' polyphony (0: 48, 1 / 2: 5, 3 / 4: 7, 5 / 6 / 10 / 30: 1, 29: 4,
-  31: 16). A voice plays on the bus its PHDp entry names (byte +0x10; +3 is the voice group, +4 the default priority [L]; a
-  key-on request's bus byte 0xff takes the entry's, FUN_00355950 [0x355390]; the voice records 0x552578 [B03] stride 0x6c keep
-  the group at +3 and the bus at +5): the stage's loop voices bus 11, the fighters' voices 13 + side, their sounds 6 / 7 / 8 / 12
+  31: 16). A voice plays on the bus its PHDp entry names (byte +0x10; +3 is the voice group, +4 the priority; a request may
+  name another **group**, never a bus [corrected: "a key-on request's bus byte 0xff takes the entry's"]; the voice records
+  0x552578 [B03] stride 0x6c keep the group at +3 and the bus at +5): the stage's loop voices bus 11, the fighters' voices 13 + side, their sounds 6 / 7 / 8 / 12
   / 31, the stage's sounds 9 / 10, the system sounds 15 / 5. At the start (sc3_sound_tables_init FUN_00279660 [0x2790a8]) every
   bus is its word x 1.0, then FUN_0027dee8 [0x27d910] sets the buses 30 / 31 to word 30 x the operator's SE level / 12 and 29 to
   word 29 x the voice level / 12; a fighter's load sets its voice word 13 + side (FUN_00278230 [0x277c78]: the voice table's
@@ -1688,8 +1701,7 @@ Diagram there is the same class at the scale 1 at (496 + the slide, 212).
   select, 4 to 1.27) has no way in the port; the event controller's 0.9 / 0.8 (sc3_eventctrl_task_update, FUN_0028df78) and MODE
   DATA's FUN_001d4660 are dead in the arcade [L]. Ported 2026-11-24 (`engine/sound_bus.gd` SoundBus on `Bgm.buses`, the phases'
   levels `RoundFlow.SLIDER_*`, `GameFlow.menu_sliders` / `_sound_reset`, `tests/test_sound_bus.gd` with `SC3_SOUND_CAPTURE`);
-  the viewer and the arcade's sounds play x their bus's gain, the bus's volume times its parents' [L: the IOP's mix]. Not
-  modelled: the bus 1's FX send and reverb.  The ring levels' ramps of FUN_001be368 [0x1be3a8] on bus 24 (the table 0x425548
+  the viewer and the arcade's sounds play x their bus's gain, the bus's volume times its parents' [C code: the EE's mix, "The voices"]. The ring levels' ramps of FUN_001be368 [0x1be3a8] on bus 24 (the table 0x425548
   [B03] over 0x46 frames) are not heard in the game either: a voice plays on its entry's bus, and no entry of any bank names
   bus 24 [C code, C data, 2026-12-24].
 * **The streams' levels** [C code, 2026-12-11, read on B03; A10 names, B03 in brackets]. The voice.afs streams play on no bus:
@@ -1711,10 +1723,8 @@ Diagram there is the same class at the scale 1 at (496 + the slide, 212).
   24800 .. 25066 (`NARRATOR_LINES` 0 .. 0x10a) [corrected 2026-12-11: it exported 0x10 .. 0x7f only, so the K.O. texts' 5 / 6,
   GAME OVER's 2 and the music lines 0x100 .. 0x102 were silent]. Corrected
   2026-12-11: the port played both at 0 dB, about 9 dB above the game, so BATTLE n / FIGHT!! sounded quieter than the lines
-  around it. The port plays a stream without distance attenuation [L: one output volume a start]. Open [H]: the pan law at the
-  centre. Godot's centred AudioStreamPlayer3D (the viewer's system sounds, own-bank entries and narrator) mixes at -3 dB a
-  channel, while a plain AudioStreamPlayer (the BGM, `ArcadeSound`) mixes at 0 dB (measured 2026-12-11). nuSound's pan law
-  (IOP side, not read) decides which one the game is.
+  around it. A one-channel stream at the centre is -3.0 dB a channel ("The voices"): the arcade's narrator, on a plain
+  AudioStreamPlayer at 0 dB a channel, was 3 dB too loud until 2026-12-24 (`VoiceRoom.stream`).
 * **The battle's BGM** [C code, 2026-11-23, read on B03; A10 names, B03 in brackets]. One stream plays the music: the sound
   engine's first ADX handle DAT_0045f9c0 [0x45f3c0] (channel 0; the voice and narrator streams use the handles after it). Its
   words: the level DAT_00464e40 (0 .. 2), the fade's goal e44, the level before the last fade e48, the step a frame e4c, the
@@ -1872,14 +1882,22 @@ entries], which the select's and the mode select's set-up silence (slider 4 at 0
 the mode select those sounds key on unheard, in the title and the ranking (sliders reset to 1.0) they sound with SOUND IN
 ATTRACT MODE on [C code + data, 2026-11-28]. Ported in the views without fighters by `remake/engine/stage_run.gd` (`StageRun`:
 the requests through `Bgm.allowed` at `SoundBus.gain`, the select's loop voices with the bus 11's ramp; corrected 2026-11-28:
-earlier "the port drops those scenes' requests"). Ported: `SoundSE.positional` / `stage_mix`; the
-viewer plays it on an AudioStreamPlayer3D without distance attenuation at the game's volume (clamped to 1 [H]) and pitch, Godot
-panning by the direction [L]. The stage's loop voices (FUN_0027c690 / FUN_00279958, the table 0x45f9f0) and the type-68 sound
+earlier "the port drops those scenes' requests"). Ported: `SoundSE.positional` / `stage_mix`; the viewer plays it at the game's volume, pitch and pan word
+through `VoiceRoom` (5.1 "The voices") [corrected 2026-12-24: on an AudioStreamPlayer3D, which panned by the direction]. The stage's loop voices (FUN_0027c690 / FUN_00279958, the table 0x45f9f0) and the type-68 sound
 objects: `stage-geometry.md` 3.3 "Stage sounds". An entry's pitch word gives the rate
-(`x 48000 / 4096`), its last ADPCM block's flags 3 a loop from the block flagged 4; its byte +0x04 (80 / 100) is [H].
+(`x 48000 / 4096`), its last ADPCM block's flags 3 a loop from the block flagged 4; its other fields: `formats/mmp.md` 2.1.
 Ported: `tools/se_export.py` (banks -> PCM + index, the SE table; `make assets`: `sounds/`, named in the fighter / stage glb
-`extras.sc3_sound`), `remake/engine/sound_se.gd` (`SoundSE`: the table path, the stage bank), the viewer's AudioStreamPlayer3D pool
+`extras.sc3_sound`), `remake/engine/sound_se.gd` (`SoundSE`: the table path, the stage bank), the viewer's `BoutSound` on `VoiceRoom`
 (`--sound=off`; the remapped ids are counted in `SoundSE.unported`).
+
+**The fighter's gear** FUN_0027a178 [B03] (chunks 6 / 7 of the CHAR file, the engine's sub-banks 2 / 3 of bank side + 1; 171 / 42 of the
+379 files have one): what clothes and armour sound like at steps, falls and heavy hits, in the voice groups 3 / 4, panned like the steps, behind the
+sound gate alone (neither the result lock nor a curtain) [C code; ported 2026-12-24, `SoundSE`, `tools/se_export.gear_banks`].
+
+**The scripts' other sound commands** [C code, 2026-12-24]: 2013 keys on SE 0x9c (the scabbard) at volume 1.5 (486 calls, 27 packs)
+[corrected: "stop the fighter's sounds"]; 2022 keys on with the side's handle and 2023 stops that handle; 2024 is FUN_0027c7e0(side); 2002 FUN_0027c310(0, n),
+2003 FUN_0027c480(n), 2014 nothing, 2016 the voice sequences' cursors to 0 (the last four in no pack); 2018 / 2019 the body's impact (`06` 8.0.2) and 2007 a landing's dust
+(`06` 8.0.10).
 
 **The system sounds** [C code, 2026-11-23; ported]: `FUN_0027ca38(id, delay)`, behind the stage sounds' gate FUN_002780f0 (with
 DAT_00419d28 = 8 and stream 0 playing it first stops the streams 0 and 1), keys on entry `id` < 0x36 of bank 0's sub-bank 4 =
@@ -1906,13 +1924,14 @@ caller found.  Ported: `SoundSE.global_request`, the flow's `BattleText.SOUND_GL
 **The global bank's sub-bank 0** [C code, 2026-12-11, B03 0x27c310 / 0x274f08; ported]: `FUN_0027c8c8(pan, n)` [B03
 0x27c310] takes n below 0x39 (sub-bank 0's 57 entries), passes the gate FUN_002780f0 unless n is 0 or 0x1e, and keys on
 through `FUN_002754c0` [0x274f08] the request {bank 0, sub-bank 0, entry n, volume 1.0, pitch 1.0, pan (short)(pan x -256)
-(+ 0x100 below -0x7f), bus 0xffff (the entry's own) or, for n = 0x1e, bus 0}. These are a2/0001's bank 0 entries: 57 samples of
+(+ 0x100 below -0x7f), voice group 0xffff (the entry's own) or, for n = 0x1e, group 0} (on the entry's bus 5 either way) [corrected
+2026-12-24: read as the bus]. These are a2/0001's bank 0 entries: 57 samples of
 0.06 .. 1.4 s at 14 .. 32 kHz, bus 5 (0x24: bus 12), voice group 29. All 94 call sites of B03 pass the pan 0.0 (`mtc1 zero`,
 or at 0x1f10d0 / 0x2c3c68 a register the decompiler shows 0), so every one is centred [C code]. By their callers they are interface sounds:
 entry 1 is the mode select's and the windows' cursor (`03` 2.4), 7 .. 0xc the name entries' keys, 0xd the curtain's close,
 0x1a the challenger's, 0x29 .. 0x2b the result rows' slide, landing and count, 0x2c .. 0x2f Legend's points and grades. They
 are not voice.afs lines. The port and the docs called them "the narrator's line n (voice.afs 24800 + n)" [corrected
-2026-12-11]. Ported 2026-12-11: `SoundSE.sub0_request` (the bus 0 of 0x1e, nothing from 0x39), `GameFlow._sub0_sound` (the
+2026-12-11]. Ported 2026-12-11: `SoundSE.sub0_request` (the group 0 of 0x1e, nothing from 0x39), `GameFlow._sub0_sound` (the
 gate; the curtain's, the challenger's, the menus', the name entries' and the rankings' entries, and through it Legend's
 screens), `BattleText.SOUND_SUB0`, played by `ArcadeSound` at the default volume x the bus's gain (`test_sound_se.gd` `_sub0`,
 `test_arcade_sound.gd`, `test_game_flow.gd`). The K.O. texts' 0x8000 sounds and the letters' GAME OVER line are not among

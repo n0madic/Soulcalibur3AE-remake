@@ -103,7 +103,7 @@ var buses: SoundBus = null                # the sound engine's buses (the flow's
 var allowed := Callable()                 # the sound engine's gate (the flow's Bgm.allowed); invalid: SoundSE.allowed on the bout
 var music: Bgm = null                     # the sound engine the previewed stage's sounds follow; null: the flow's in its scene 0xb
 var sound: SoundSE                        # the previews' voice banks (sides 0 / 1: voice / voice_index); null without the banks
-var voice_players: Array[AudioStreamPlayer] = []   # per side: its voice lines, centred (the key-on's pan 0)
+var room := VoiceRoom.new()               # the previews' voice lines
 
 
 ## The view on the background of a2 slot `bg` (background_of: 38 / 39 / 40 in the arcade's modes).
@@ -117,6 +117,7 @@ func _init(bg := BG_STANDARD) -> void:
 	viewport.mesh_lod_threshold = 0.0               # every model whole, as the root viewport (project.godot)
 	viewport.add_to_group(ScreenFit.VIEWS_3D)       # DEVICE OPTIONS' 3D SCALE as the root's
 	add_child(viewport)
+	add_child(room)
 	for p in [SELECT_MOTIONS, SELECT_UI, _bg_path(bg)]:
 		if not ResourceLoader.exists(p):
 			push_warning("select: no %s (make import); the 3D select is off" % p)
@@ -136,10 +137,6 @@ func _init(bg := BG_STANDARD) -> void:
 	sound = SoundSE.new()
 	if not sound.ready():
 		sound = null
-	for s in 2:
-		var vp := AudioStreamPlayer.new()
-		add_child(vp)
-		voice_players.append(vp)
 	for d in sides:
 		_placeholder(d, {})
 	curtain_rect = ColorRect.new()
@@ -901,7 +898,8 @@ func _step_empty(d: Dictionary, inputs: Array) -> void:
 ## The voice lines of side `d`'s commands this frame (the select's confirmed motion 4k + 5 asks for one: command 2001 with the
 ## voice 0x1007 / 0x1008 or 1, docs/04 2.2.2 "The sounds"): FUN_0027bc90 [B03 0x27b6d8] past the gate FUN_00277b38 keys on the
 ## voice table's entry (SoundSE.voice_request, the variant first by SoundSE.voice_variant) of the side's bank at the volume 1.0, the
-## pan 0 and the pitch min(1 + +0x2614 / 8, 1.05), on the entry's own bus, and the face's lip sync takes it.  The face ids
+## pan of the preview's place on the screen (FUN_0027d3c8, SoundSE.fighter_pan) and the pitch min(1 + +0x2614 / 8, 1.05), on the
+## entry's own bus, and the face's lip sync takes it.  The face ids
 ## (0x4000 ..) and the streamed ones (0x200e ..) do not come from the select's scripts and are left out.  [C code]
 func _voice_lines(d: Dictionary) -> void:
 	var fm: FighterMotion = d.fm
@@ -916,15 +914,14 @@ func _voice_lines(d: Dictionary) -> void:
 		var req := sound.fighter_line(fm.m, fm.f, id, a[2] if a.size() > 2 else 0, side)
 		if req.is_empty() or req.get("stream") == null:
 			continue
-		var pitch := SoundSE.voice_pitch(fm.m, fm.f)
-		var vp := voice_players[side]
-		vp.stream = req.stream
-		vp.pitch_scale = pitch
-		vp.volume_db = linear_to_db(maxf(buses.gain(int(req.get("bus", -1))), 1e-5)) if buses else 0.0
-		vp.play()
+		req.pitch = SoundSE.voice_pitch(fm.m, fm.f)
+		var scale := fm.m.f32(fm.f + BoutSound.F_SCALE) if fm.m.has(fm.f + BoutSound.F_SCALE, 4) else 1.0
+		req.pan = BoutSound.pan_of(camera, (d.rig as FighterRig).slot_world(SoundSE.HEARD_SLOT) * (SoundSE.HEARD_POINT * scale))
 		var fc: FaceCtl = fm.task_2nd.face if fm.task_2nd else null
-		if fc and fc.lips:                              # FUN_00273c78 -> FUN_00284318: the line's mouth
-			fc.lips.start(int(req.sub), int(req.index), pitch)
+		if fc and fc.lips:                              # FUN_00273c78 -> FUN_00284318: the line's mouth, with its key-on
+			req.then = fc.lips.start.bind(int(req.sub), int(req.index), float(req.pitch))
+		room.buses = buses
+		room.key_on(req)
 
 
 ## A preview's sc3_fighter_task_2nd_hitreact (A10 0x1dacc0), which runs in the select: its clip players set DAT_00523a20[side]

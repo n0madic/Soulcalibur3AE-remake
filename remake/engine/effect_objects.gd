@@ -39,8 +39,8 @@ extends RefCounted
 ## * FUN_00212490's own spark mesh for the defender's fighter id 0x31 (the same class with an owner: a bone of the set
 ##   0x43f2c0[contact], life 60, size 0.07, speed 0.051, ALPHA 0x44) has no arcade fighter (`docs/04` 2.2.1): logged in
 ##   `unreached`, not drawn.
-## Timing [L]: a request of the frame's dispatch is created when the viewer takes it; inits run at once and the first update
-## in the same frame's step, after which the frame draws.
+## Timing [C code; C capture]: a request of the frame's dispatch is created when the viewer takes it; inits run at once and the first
+## update in the same frame's step, after which the frame draws.
 
 const TICK := 1.0
 # the shock wave (FUN_002ab300)

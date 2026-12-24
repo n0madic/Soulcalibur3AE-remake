@@ -14,7 +14,7 @@ view space), +0x1e shown), its records and what they point at:
   near plane or outside the guard band (its ftoi4 GS x or y not in 0 .. 4095) sets ADC on itself and the next two (a fan about one
   outside the band goes on about its 16 low bits' point; one behind the near plane gets no point of its own); the
   header's +0x20 / +0x24 are added to every vertex's s / t [C code].
-* type 5 sprites (0x50 bytes): position + offset (+0x10), the colour (+0x4a & 6: 0 u8 RGBA with 128 = 1, 2 a pointer, else
+* type 5 sprites (0x50 bytes): position + offset (+0x10), the colour (+0x4a & 6: 0 u8 RGBA with 255 = 1 (byte_colour), 2 a pointer, else
   floats), half sizes +0x30 / +0x34 x scales +0x40 / +0x44 in pixels per unit at depth w x the context's +0x380 / w, turned by
   +0x3c (turns, counter-clockwise on the screen), UV entry +0x48 of the table (4 corners of (u, v, q, -): top left, top right,
   bottom left, bottom right), shown +0x4c, mirrored by +0x4d (bit 0 u, bit 1 v: FUN_00110d30 takes the UV corners 0123 / 1032 / 2301 / 3210 for 0 .. 3 [C code]); the
@@ -1038,6 +1038,12 @@ def channel_back(v: float, r: float, b0: float, b1: float, wrap: bool, bounce: b
     return x
 
 
+def byte_colour(rgba: bytes) -> np.ndarray:
+    """The GS colour (1 = 128) of a sprite record's four colour bytes: (c + 1) x 128 >> 8, PADDUH 1 / PMULTH in FUN_00110d30 and
+    FUN_00112028, the 128 the context's +0x390 (FUN_0012a2c8: the brightness word, at most 128) [C code + state]."""
+    return ((np.frombuffer(rgba, np.uint8).astype(np.int64) + 1) * int(COLOUR_ONE) >> 8) / COLOUR_ONE
+
+
 def sprite_quads(rec: dict, header: bytes, vp: np.ndarray, proj: np.ndarray,
                  focal: tuple[float, float, float]) -> list[tuple[int, list, list | None, np.ndarray, float]]:
     """FUN_00110d30's quads of a type-5 task's shown records (type 3's FUN_00112028: the same without the near fade): (record,
@@ -1056,7 +1062,7 @@ def sprite_quads(rec: dict, header: bytes, vp: np.ndarray, proj: np.ndarray,
             continue
         bits = rs[o + S_FLAGS] & S_FLOAT_BITS
         if bits == 0:
-            col = np.frombuffer(rs, np.uint8, 4, o + S_COLOUR).astype(np.float64) / COLOUR_ONE
+            col = byte_colour(rs[o + S_COLOUR:o + S_COLOUR + 4])
         elif bits == S_COLOUR_PTR:
             col = np.array(struct.unpack('<4f', base64.b64decode(rec['colours'][str(k)])), np.float64)
         else:
@@ -1549,15 +1555,19 @@ def trail_band(tr: dict[str, Any], head: int, n: int) -> tuple[np.ndarray, np.nd
             np.array(bspline32(tips, n - 1, tr['weights']), np.float64))
 
 
-def trail_ribbon(tr: dict[str, Any], head: int, n: int, view: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def trail_ribbon(tr: dict[str, Any], head: int, n: int, view: np.ndarray,
+                 curve: Sequence[Any] | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """FUN_00216970's curve + FUN_00217548 (WeaponTrail.build / ribbon_sides, modes 2 / 3) in single precision truncated:
     (side B, side A, the curve) in the camera frame of `view`'s rows: the tips' B-spline as trail_band's rim, each point
     into the camera frame, the half width ramping from 0 by w / k over the k leading points whose arc length is below
     RIBBON_LEAD, then down by w / (c - k - 1); each step turned a quarter turn about z ((x, y) -> (-y, x)), normalised unless
-    shorter than NORM_MIN, times the width; an inner point the average of its two steps' sides; B = p + e, A = p - e."""
-    tips = [tr['tips'][(head + min(max(k - 1, 0), n - 1)) & (RING - 1)] for k in range(n + 2)]
+    shorter than NORM_MIN, times the width; an inner point the average of its two steps' sides; B = p + e, A = p - e.
+    `curve`: the world points in place of the tips' B-spline (trail_curve)."""
+    if curve is None:
+        tips = [tr['tips'][(head + min(max(k - 1, 0), n - 1)) & (RING - 1)] for k in range(n + 2)]
+        curve = bspline32(tips, n - 1, tr['weights'])
     p = []
-    for q in bspline32(tips, n - 1, tr['weights']):
+    for q in curve:
         acc = [_trunc(float(q[0]) * float(view[0][a])) for a in range(3)]
         for i in (1, 2):
             acc = _madd(acc, q[i], view[i])
@@ -1600,8 +1610,21 @@ def trail_kept(tr: dict[str, Any], dt: float) -> bool:
     return bool(tr['flags'] & TRAIL_FROZEN) and trail_start(tr, dt) <= 0
 
 
+def trail_overwritten(tr: dict[str, Any], dt: float) -> bool:
+    """A frozen trail whose sampler has gone on for so long that its ring no longer holds all of the trail's points."""
+    return trail_kept(tr, dt) and round(-tr['time'] / dt) > RING - tr['n']
+
+
+def trail_curve(rec: dict[str, Any], view: np.ndarray) -> np.ndarray:
+    """The curve of a ribbon's record in the world: half way between the sides, out of the camera frame of `view`'s rows
+    (the record's own, the newest's)."""
+    vs = base64.b64decode(rec['records'])
+    p = np.array([struct.unpack_from('<3f', vs, o + V_POS) for o in range(0, len(vs), VERTEX)], np.float64).reshape(-1, 2, 3).mean(1)
+    return (p - view[3, :3]) @ np.linalg.inv(view[:3, :3])
+
+
 def rewind_trail(rec: dict[str, Any], dt: float, view: np.ndarray | None = None,
-                 n_then: int | None = None) -> dict[str, Any] | None:
+                 n_then: int | None = None, now: np.ndarray | None = None) -> dict[str, Any] | None:
     """A weapon trail's draw a frame earlier (FUN_00216e58 undone): the master's head a ring slot up (the sampler's ring of 16
     still holds every point the frame before drew), its point count before this frame's step (one toward the points while
     the time was above 0, else 2 more) and the alpha it drew with (the fade taken off again when the time had run out), the
@@ -1611,7 +1634,8 @@ def rewind_trail(rec: dict[str, Any], dt: float, view: np.ndarray | None = None,
     picture's), its frozen curve too.  None when the frame before cannot be had: a natural-spline ribbon (flags 1, no state), a
     point count already at the points while the time ran (one less, the same or one more: the master counts no updates
     and n carries over a restart) unless `n_then` picks one (trail_candidates), none left, a running trail whose
-    sampler's head is not the master's, or a ribbon without `view`."""
+    sampler's head is not the master's, or a ribbon without `view`.  A frozen ribbon whose ring is written over
+    (trail_overwritten) takes its curve from the record, made in the camera of `now`'s rows (None without them)."""
     tr = rec['trail']
     n: int = tr['n']
     flags, head = tr['flags'], tr['head']
@@ -1645,7 +1669,10 @@ def rewind_trail(rec: dict[str, Any], dt: float, view: np.ndarray | None = None,
     if tr.get('ribbon'):
         if view is None:
             return None
-        centre, rim, curve = trail_ribbon(tr, head_then, n_then, view)
+        gone = trail_overwritten(tr, dt)
+        if gone and now is None:
+            return None
+        centre, rim, curve = trail_ribbon(tr, head_then, n_then, view, trail_curve(rec, now) if gone and now is not None else None)
     else:
         centre, rim = trail_band(tr, head_then, n_then)
         curve = rim
@@ -1672,7 +1699,8 @@ def rewind_trail(rec: dict[str, Any], dt: float, view: np.ndarray | None = None,
     return dict(rec, records=b64(bytes(out)))
 
 
-def trail_candidates(rec: dict[str, Any], dt: float, view: np.ndarray | None = None) -> list[dict[str, Any]] | None:
+def trail_candidates(rec: dict[str, Any], dt: float, view: np.ndarray | None = None,
+                     now: np.ndarray | None = None) -> list[dict[str, Any]] | None:
     """Every frame before of a weapon trail's draw that the state allows (rewind_trail): one, or for a trail at its full count
     while its time ran the bands of one point less, as many and one more (up to TRAIL_POINTS_MAX); None when none can be
     had."""
@@ -1682,7 +1710,7 @@ def trail_candidates(rec: dict[str, Any], dt: float, view: np.ndarray | None = N
         ns = [k for k in (tr['points'] - 1, tr['points'], tr['points'] + 1) if 0 <= k <= TRAIL_POINTS_MAX]
         out = [rewind_trail(rec, dt, view, k) for k in ns]
     else:
-        out = [rewind_trail(rec, dt, view)]
+        out = [rewind_trail(rec, dt, view, now=now)]
     got = [o for o in out if o is not None]
     return got if len(got) == len(out) else None
 

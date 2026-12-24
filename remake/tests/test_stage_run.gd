@@ -108,12 +108,11 @@ func _requests() -> void:
 	var want := run.sound.positional(SOUND, AT, cam.global_position, TARGET)
 	check(run.played == 1 and run.dropped == 0 and not want.is_empty(), "the cry keyed on (played %d, dropped %d)" % [run.played, run.dropped])
 	if run.played == 1 and not want.is_empty():
-		var pl: AudioStreamPlayer3D = run.players[-1]
-		var g := minf(float(want.volume), 1.0) * bgm.buses.gain(int(want.bus))
+		var on := run.room.sounding(want.stream)
 		check(int(want.bus) == SoundBus.LOOPS, "the stage bank plays on bus 11 (%d)" % int(want.bus))
-		check(absf(pl.volume_db - linear_to_db(g)) < 1e-4 and pl.pitch_scale == float(want.pitch) and pl.global_position == AT
-				and pl.attenuation_model == AudioStreamPlayer3D.ATTENUATION_DISABLED,
-				"at the game's volume x the bus's gain and its pitch (%f dB, want %f)" % [pl.volume_db, linear_to_db(g)])
+		check(on.size() == 1 and on[0].volume == float(want.volume) and is_equal_approx(on[0].player.pitch_scale, on[0].pitch)
+				and VoiceRoom.gains_of(on[0].player).is_equal_approx(on[0].gains(bgm.buses).abs()),
+				"at the game's volume x the bus's gain, its pan and its pitch (%d voices)" % on.size())
 	check(run.spawned == 1 and run.smoke.smoke.size() == 1, "the dust goes to FighterFx (%d)" % run.spawned)
 	var puff: Dictionary = run.smoke.smoke[0]
 	check(puff.life == StageAnim.FLOCK_DUST_LIFE and puff.p == p, "the animals' dust moves from the next frame on: %s" % puff)
@@ -122,8 +121,9 @@ func _requests() -> void:
 	anim.sounds.append([SOUND, AT])
 	run.frame(anim, cam, TARGET)
 	check(puff.life == StageAnim.FLOCK_DUST_LIFE - 1.0 and puff.p.x < p.x, "then by one frame: %s" % puff)
-	check(run.played == 2 and (run.players[-1] as AudioStreamPlayer3D).volume_db == StageRun.SILENT_DB,
-			"slider 4 at 0: keyed on, silent (%f dB)" % (run.players[-1] as AudioStreamPlayer3D).volume_db)
+	var last: VoiceMix.Voice = run.room.sounding().back()
+	check(run.played == 2 and last.player.playing and last.player.volume_db == VoiceRoom.SILENT_DB,
+			"slider 4 at 0: keyed on, silent (%f dB)" % last.player.volume_db)
 	_free(v)
 
 
@@ -148,35 +148,34 @@ func _gate() -> void:
 
 
 ## FUN_0027c690 in scene 0xb: the stage's loop voices keyed on with the bus 11's ramp from 0, each heard at its mix x the gain;
-## behind a closed gate none; release stops and frees them.
+## behind a closed gate none; release stops them.
 func _loops() -> void:
 	var v := _view()
 	var st := _stage(v, ARENA, ARENA_ID)
 	var run: StageRun = st.run
 	run.start_loops()
-	check(run.loops.is_empty(), "no flow: no loop voice")
+	check(run.room.sounding().is_empty(), "no flow: no loop voice")
 	var bgm := _bgm(GameFlow.LOAD)
 	run.listen(bgm)
 	run.start_loops()
 	var want: int = StageSound.LOOPS[ARENA_ID].size()
-	check(run.loops.size() == want and bgm.buses.ramps.has(SoundBus.LOOPS),
-			"the loop voices keyed on (%d of %d) and the bus 11's ramp started" % [run.loops.size(), want])
+	var loops := run.room.sounding()
+	check(run.stage_sound.playing.size() == want and loops.size() >= want and bgm.buses.ramps.has(SoundBus.LOOPS),
+			"the loop voices keyed on (%d of %d) and the bus 11's ramp started" % [run.stage_sound.playing.size(), want])
 	bgm.buses.tasks()
 	bgm.buses.frame()
 	run.frame(st.anim, v.cam, TARGET)
 	var cam: Camera3D = v.cam
-	for lp in run.loops:
+	for lp in run.stage_sound.playing:
 		var m := run.stage_sound.mix(int(lp[0]), cam.global_position, TARGET, (st.anim as StageAnim).scene_motion())
-		var g := float(m.volume) * bgm.buses.gain(int(lp[2]))
-		var pl: AudioStreamPlayer3D = lp[1]
-		check(pl.playing and (pl.volume_db == StageRun.SILENT_DB if g <= 0.0 else absf(pl.volume_db - linear_to_db(g)) < 1e-4),
-				"loop voice %d at its mix x the gain (%f dB)" % [int(lp[0]), pl.volume_db])
-	var players: Array = run.loops.map(func(lp): return lp[1])
+		var on: VoiceMix.Voice = lp[1]
+		check(on.player.playing and on.volume == float(m.volume) and on.group == VoiceMix.LOOPS
+				and VoiceRoom.gains_of(on.player).distance_to(on.gains(bgm.buses).abs()) < 1e-4,
+				"loop voice %d at its mix x the gain (%f dB)" % [int(lp[0]), on.player.volume_db])
 	run.release()
-	var gone := 0
-	for pl in players:
-		gone += int(not (pl as AudioStreamPlayer3D).playing and (pl as Node).is_queued_for_deletion())
-	check(run.loops.is_empty() and gone == players.size(), "release stops and frees the voices (%d of %d)" % [gone, players.size()])
+	check(run.room.sounding().is_empty() and run.stage_sound.playing.is_empty()
+			and loops.all(func(on: VoiceMix.Voice) -> bool: return on.state == VoiceMix.OVER and not on.player.playing),
+			"release stops the voices")
 	_free(v)
 
 

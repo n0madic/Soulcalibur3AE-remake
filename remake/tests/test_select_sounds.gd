@@ -283,22 +283,26 @@ func _preview_voice() -> void:
 		var want := view.sound.voice_request(VOICE_ID, VOICE_VARIANT, 0)
 		check(not want.is_empty() and want.stream != null, "Zasalamel's bank holds line 0x1008 variant 1")
 		var at := -1
+		var line: VoiceMix.Voice = null
+		var most := 0
 		var asked := 0                                 # the frames whose commands hold a 2001
 		for i in VOICE_FRAMES:
 			view.tick()
 			await process_frame
 			if (d.fm as FighterMotion).effects.any(func(e: Array) -> bool: return int(e[1]) == SelectView3D.VOICE_LINE):
 				asked += 1
-			if at < 0 and view.voice_players[0].stream != null:
+			most = maxi(most, view.room.sounding().size())
+			if at < 0 and not view.room.sounding().is_empty():
 				at = i
+				line = view.room.sounding()[0]
 		check(asked == 1, "the confirm clip asks for its line once (%d frames)" % asked)
-		var vp: AudioStreamPlayer = view.voice_players[0]
 		if gate:
-			check(at > 0 and vp.stream == want.get("stream"), "the confirm clip keys on line 0x1008 variant 1 (frame %d)" % at)
-			check(is_equal_approx(vp.pitch_scale, 1.0) and vp.volume_db == 0.0, "the line at pitch 1, the default volume")
-			check(view.voice_players[1].stream == null, "the other side says nothing")
+			check(at > 0 and line.req.stream == want.get("stream"), "the confirm clip keys on line 0x1008 variant 1 (frame %d)" % at)
+			check(line.volume == 1.0 and is_equal_approx(float(line.req.pitch), 1.0) and int(line.req.pan) < 0 and int(line.req.pan) >= -SoundSE.SCREEN_PAN,
+					"the line at pitch 1, the volume 1 and the pan of P1's side of the screen (%s)" % [line.req.pan])
+			check(most == 1, "the other side says nothing (%d voices)" % most)
 		else:
-			check(vp.stream == null, "a closed gate keys no line")
+			check(at < 0, "a closed gate keys no line")
 		var held := BoutHarness.playbacks(view)
 		view.close()
 		root.remove_child(view)

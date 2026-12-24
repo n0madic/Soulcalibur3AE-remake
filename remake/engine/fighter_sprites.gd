@@ -513,7 +513,6 @@ class Group:
 	var limit := 0                          # +0x100: the pool's size
 	var colour := Color(1, 1, 1, 1)         # the emitter's colour block (+0x80)
 	var particles: Array = []               # newest first
-	var started := false                    # the scheduler runs a new task from the next frame [L]
 	var emitting := true
 	var streak := false                     # emitter FUN_00207da0
 	var streak_scale := 1.0                 # its +0xfc (x 1.4 with its flags bit 0)
@@ -834,18 +833,16 @@ func step_points(now: Callable, last: Callable) -> void:
 			follow_step(g.source, now, last)
 
 
-## One frame of every group: its array moves the particles (FUN_0020d8d8), the group spawns (FUN_0020e7d8), the emitter
-## sets the new ones' sprites up (FUN_0020f1e8; streaks FUN_002080f8 also place the older ones) [L for the order of the three
-## tasks].  `now(slot)` / `last(slot)` = this and last frame's world matrix of a matrix-array slot, `ground(x, z) ->
-## Vector2(height (< 0: none), class)`, `vectors(slot) -> [matrix slot, v0, v1, half width]` the bone's vector pair.
+## One frame of every group, the ones made since the last step too: a new task runs in the pass that makes it (the captures show a
+## group that has not run only when read in the middle of a frame [C capture]).  Its array moves the particles (FUN_0020d8d8), the
+## group spawns (FUN_0020e7d8), the emitter sets the new ones' sprites up (FUN_0020f1e8; streaks FUN_002080f8 also place the older
+## ones), in this order: a newborn particle's channels stand at their start [C capture].  `now(slot)` / `last(slot)` = this and
+## last frame's world matrix of a matrix-array slot, `ground(x, z) -> Vector2(height (< 0: none), class)`, `vectors(slot) ->
+## [matrix slot, v0, v1, half width]` the bone's vector pair.
 func step(now: Callable, last: Callable, ground: Callable, vectors: Callable) -> void:
 	step_points(now, last)
 	var keep: Array = []
 	for g: Group in groups:
-		if not g.started:
-			g.started = true
-			keep.append(g)
-			continue
 		_move(g, now, vectors)
 		if g.emitting:
 			_emit(g, now, last, ground, vectors)
@@ -1431,7 +1428,7 @@ func _draw_bursts(g: Group, parent: Node, tex: Texture2D, grid: Vector2) -> void
 
 ## FUN_0020cd70 (B03 FUN_0020c888) for one particle: the 16 points of the disc list (`points`) x (half size x channel 2),
 ## turned about z by channel 4 (FUN_001013e8) and then by the velocity read as three angles (FUN_0020bf70 with FUN_00101638;
-## the axis scale 0x43f600 is 1; [L] the product's order), around `head`.  Returns the 16 world points.
+## the axis scale 0x43f600 is 1), around `head`.  Returns the 16 world points.
 static func disc_rim(points: PackedVector3Array, p: Particle, head: Vector3) -> PackedVector3Array:
 	var b := StageAnim.euler(p.vel.x, p.vel.y, p.vel.z) * Basis(Vector3.BACK, p.ch[2 * CH_TURN] * TAU)
 	var s := p.half * p.ch[2 * CH_FOLLOW]

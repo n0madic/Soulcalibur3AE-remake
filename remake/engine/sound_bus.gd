@@ -5,9 +5,12 @@ extends RefCounted
 ## * 32 buses: a volume word each, DAT_00464a84 + 4 bus [0x464484] (`words`, static WORDS), and the volume the engine mixes with,
 ##   0x550f0c + 0x20 bus [0x55090c] (`vol`, written by FUN_002738b0 [0x2732f8] = value x the bus's slider).  The nuSound text
 ##   (B03 0x4d5293) routes them (PARENT): 3, 4 and 17 .. 31 into bus 0, 5 into 31, 6 .. 12 and 16 into 30, 13 .. 15 into 29.
-##   A voice plays on the bus its PHDp entry names (+0x10, tools/se_export.py `bus`; a key-on request's bus byte 0xff takes it,
-##   FUN_00355950 [0x355390]): the stage's loop voices 11, the fighters' voices 13, their sounds 6 / 7 / 8 / 12 / 31, the stage's
-##   sounds 9 / 10, the system sounds 15 / 5.  `gain` multiplies a bus's volume by its parents' [L: the IOP's mix].
+##   A voice plays on the bus its PHDp entry names (+0x10, tools/se_export.py `bus`), whatever the request (its +0x1a is the voice
+##   group, VoiceMix): the stage's loop voices 11, the fighters' voices 13 (14 the second side's, whose banks move on by one when
+##   they are registered, SoundSE.side_up), their sounds 6 / 7 / 8 / 12 / 31, the stage's sounds 9 / 10, the system sounds 15 / 5.
+##   `gain` multiplies a bus's volume by its parents' [C code: FUN_00355758 on the EE].
+## * the voices themselves (`mix`, VoiceMix) and their reverb: bus 1 is the SPU2's effect, its volume `vol[REVERB]` 0.1, or the
+##   stage's own share once its bank is in (FUN_002799a8 [B03], `set_reverb`; VoiceRoom plays it).
 ## * five sliders 0x53c608 [0x53c008] (current, step, target): FUN_00278b90 [0x2785d8] `set_slider` (target, step = (target -
 ##   current) / frames; frames 0 a division by zero, the EE's +-max: the next frame sets the target), FUN_00278b50 [0x278598]
 ##   `reset` (all 1.0), FUN_001a8eb0 [0x1a8ef0] `set123` (sliders 1 .. 3 in one frame), FUN_001a8f18 [0x1a8f58] `fight_levels`
@@ -28,7 +31,7 @@ extends RefCounted
 ##   in CRI's 0.1 dB (`adx_vol`, FUN_00276518 [0x275f60]) [C code]: the system sounds' chain 15 -> 29 and the voices' 13 -> 29
 ##   once more, x 0.9; Legend's music line (FUN_00276e48 [B03], `music_vol`) at the fixed 0.81 [C code].
 ## The products round toward zero as the EE's FPU does (StageAnim.chop), the sums as its add.s (StageAnim.fpu_add: the slider
-## 1.0 - 0.2 / 30 steps differ from chop_add), the quotients to the nearest [C: the capture's volumes and steps bit for bit].  Not modelled: the bus 1's FX send (FUN_00279f60 [0x2799a8] and co.: the port has no reverb) and the bus 24's ramps of
+## 1.0 - 0.2 / 30 steps differ from chop_add), the quotients to the nearest [C: the capture's volumes and steps bit for bit].  Not modelled: the bus 24's ramps of
 ## FUN_001be368 [0x1be3a8] (no voice of the port plays on bus 24).
 
 const BUSES := 32
@@ -42,6 +45,7 @@ const PARENT := [-1, -1, -1, 0, 0, 31, 30, 30, 30, 30, 30, 30, 30, 29, 29, 29, 3
 		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 const SLIDER_OF := {6: 2, 7: 2, 8: 2, 9: 3, 10: 3, 11: 4, 13: 1, 14: 1}   # FUN_00278c20: a bus's slider, others 1.0
 const SLIDER_BUSES := [[], [13, 14], [6, 7, 8, 12], [9, 10], [11]]       # sc3_sound_frame's writes
+const REVERB := 1                         # the SPU2's effect
 const LOOPS := 11                         # the stage's loop voices
 const LOOP_FRAMES := 0x78                 # FUN_0027c690's ramp of their word
 const VOICES := 13                        # + side: the fighters' voices (CHAR chunk 8's bank)
@@ -69,6 +73,7 @@ var current := PackedFloat32Array()
 var step := PackedFloat32Array()
 var target := PackedFloat32Array()
 var ramps := {}                           # bus -> {value, goal, step, frames, count, word}
+var mix := VoiceMix.new()                 # the voices on these buses
 var voice_level := OperatorSettings.VOLUME   # DAT_00437f60 [0x437960] (OperatorSettings.G_VOLUMES[2]) as `masters` took it
 
 
@@ -108,6 +113,11 @@ func slider(bus: int) -> float:
 func _write(bus: int, value: float) -> void:
 	if bus >= 0 and bus < BUSES:
 		vol[bus] = mul(value, slider(bus))
+
+
+## FUN_002799a8 [B03]: the reverb's level, `share` of 1 (SoundSE.stage_reverb) or the bus's word when below 0.
+func set_reverb(share := -1.0) -> void:
+	_write(REVERB, f(share) if share >= 0.0 else words[REVERB])
 
 
 ## FUN_0027dee8: the buses 30 / 31 from the operator's SE level, 29 from its voice level (kept for the streams, `voice_level`).
@@ -244,7 +254,8 @@ func tasks() -> void:
 			ramps.erase(bus)
 
 
-## sc3_sound_frame's sliders: each moves by its step until the target is within a step, then its buses take word x slider.
+## sc3_sound_frame's sliders: each moves by its step until the target is within a step, then its buses take word x slider; and
+## the voices' queue (VoiceMix.frame).
 func frame() -> void:
 	for k in SLIDERS:
 		if absf(step[k]) < absf(add(target[k], -current[k])):
@@ -253,6 +264,7 @@ func frame() -> void:
 			current[k] = target[k]
 		for bus in SLIDER_BUSES[k]:
 			_write(bus, mul(words[bus], current[k]))
+	mix.frame()
 
 
 ## The volume a voice on bus `bus` is heard at: its bus's volume times its parents' [L]; 1.0 for a bus out of range.

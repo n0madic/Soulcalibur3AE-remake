@@ -38,7 +38,7 @@ func start(g: int, l: int, speed: float, frames_per_tick := 1.0) -> void:
 
 
 ## FUN_00283fd0, the side's sound stop's part on the channel (FUN_0027cd98 -> FUN_00284458 on both of the side's channels: the
-## K.O. replay's end, RoundFlow.sounds_stop): a loaded channel (state not 0) to state 1 at time 0, as at a line's last frame,
+## the phases' ends, RoundFlow.stop_sides): a loaded channel (state not 0) to state 1 at time 0, as at a line's last frame,
 ## so the mouth closes with the stopped voice.  [C code]
 func stop() -> void:
 	if state != 0:

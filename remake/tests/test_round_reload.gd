@@ -117,7 +117,8 @@ func _no_host() -> void:
 	check(b.round.phase() == 1 and _time(b) == 0 and b.round.own_curtain == null, "without a host's files: phase 1's frame 0 at once")
 	b = _reloading(5, 1)
 	b.round.step()
-	check(b.round.phase() == 1 and _time(b) == 0 and calls.is_empty() and b.round.own_curtain == null, "no random fighter: the same")
+	check(b.round.phase() == 1 and _time(b) == 0 and calls == [["sounds", P1], ["sounds", P2]] and b.round.own_curtain == null,
+			"no random fighter: the same, phase 1's frame 0 stopping both sides' sounds (%s)" % [calls])
 
 
 func _timeline() -> void:
@@ -151,7 +152,7 @@ func _timeline() -> void:
 		n += 1
 	check(n == RoundFlow.RELOAD_IN - RoundFlow.RELOAD_AT + 1 and r.phase() == 1 and _time(b) == 0, "phase 1's frame 0 the frame after the files (%d)" % n)
 	check(c.word == 1 and c.state() == Curtain.State.CLOSED and r.world_runs() and r.xfade.tasks.is_empty(), "the curtain told to open, no cross-fade under it")
-	check(calls.slice(1) == [["shadows"]], "the files asked for once, the shadows built again on them (%s)" % [calls])
+	check(calls.slice(1) == [["shadows"], ["sounds", P1], ["sounds", P2]], "the files asked for once, the shadows built again on them (%s)" % [calls])
 	for k in CURTAIN_END:
 		r.step()
 	check(not c.alive and c.word == Curtain.OPEN_WORD, "the curtain gone in phase 1")
@@ -208,7 +209,7 @@ func _covered() -> void:
 	for k in RoundFlow.RELOAD_IN - RoundFlow.RELOAD_AT + 1:
 		r.step()
 	check(r.phase() == 1 and s.curtain.word == 0, "phase 1, the curtain's word untouched")
-	check(calls == [["shadows"], ["shadows"]], "the shadows built again with each side's files (%s)" % [calls])
+	check(calls == [["shadows"], ["shadows"], ["sounds", P1], ["sounds", P2]], "the shadows built again with each side's files (%s)" % [calls])
 	s.step()
 	check(s.level < 1.0, "the colour fades (%f)" % s.level)
 	r.screen = null
@@ -341,6 +342,7 @@ func _viewer() -> void:
 	root.add_child(w)
 	w.set_process(false)
 	await process_frame                                  # its _ready (the test starts before the tree does)
+	w.set_process(false)                    # again: _ready turns it on
 	for k in 5:
 		w._process(BoutViewer.FRAME)
 	var m := w.bout.m

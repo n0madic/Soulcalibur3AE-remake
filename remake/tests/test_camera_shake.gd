@@ -44,6 +44,7 @@ func _run() -> void:
 	_start_rules()
 	_one_shake()
 	_commands()
+	_impact()
 	_blend()
 	_round_stop()
 	for path in OS.get_environment("SC3_SHAKE_CAPTURE").split(",", false):
@@ -189,6 +190,21 @@ func _commands() -> void:
 	check(odd.u32(v + CameraShake.ON) == 0, "6022 skips the fighter id 0x2a")
 	CameraShake.command(odd, F, 6025, PackedInt32Array([6025, 5, 0, 0, 0, 40]))
 	check(odd.u32(v + CameraShake.ON) == 1, "6025 does not")
+
+
+## A body's impact (2018 / 2019 with all six arguments) shakes the view up, unless its fighter has fallen out or holds the value 9 = 0x11.
+func _impact() -> void:
+	var v := CameraShake.at()
+	const F := 0x200000
+	for c: Array in [[[2018, 14, 100, 100, 98, 60], 0, 0, 0.045], [[2019, 266, 200, 200, 74, 50], 0, 0, 0.0375], [[2018, 14, 100, 100, 98], 0, 0, 0.0],
+			[[2018, 14, 100, 100, 98, 60], 1, 0, 0.0], [[2018, 14, 100, 100, 98, 60], 0, BodyImpact.VALUE_NONE, 0.0]]:
+		var m := _memory()
+		m.alloc(F, MotionVM.FIGHTER_SIZE)
+		m.w8(F + BodyImpact.F_FLAG_OUT, c[1])
+		m.w16(F + BodyImpact.F_VALUE_9, c[2])
+		CameraShake.command(m, F, c[0][0], PackedInt32Array(c[0]))
+		check(is_equal_approx(m.f32(v + CameraShake.PENDING + 4 * CameraShake.UP), c[3]) and (m.u32(v + CameraShake.ON) == 1) == (c[3] > 0.0),
+				"%s, flag 0x33 %d, value 9 %x: up by %f" % c)
 
 
 ## The drawn eye under each axis, seen by a camera looking along its own yaw.
@@ -436,11 +452,6 @@ func _viewer() -> void:
 			w._update_camera()
 			ys.append(w.camera.global_position.y)
 			eyes[shaken].append(w.game_eye())
-			if shaken and k == 0:                                # the listener moves with the picture
-				var p := w.audio.play_centred({stream = AudioStreamWAV.new()})
-				var ahead := w.camera.global_position - w.camera.global_transform.basis.z * 0.1     # as BoutSound.play_sound puts it
-				check(p != null and p.global_position.distance_to(ahead) < 0.001,
-						"a centred sound plays before the shaken camera, where the listener is (%s, %s)" % [p.global_position if p else null, ahead])
 		lifts[shaken] = ys
 		_mesh_frame(w, shaken)
 		BoutHarness.stop_sounds(w)                            # a playback at the quit leaks

@@ -732,26 +732,4 @@ func _grass() -> void:
 	check(gone.size() == 25 and gone.all(func(i: int) -> bool: return back.blades[i].a == 0.0), "put back unseen (%d)" % gone.size())
 	back.step(cam, half, func(_x, _z): return 0.0)
 	check(gone.any(func(i: int) -> bool: return back.blades[i].a > 0.0), "and seen from the next frame on")
-	# FUN_002806c0's wall-hit burst: 7 particles near the root, their speeds in the wall's plane mostly, alive 28 frames
-	var hb := HitBurst.new(GameRng.seeded(3))
-	check(HitBurst.frame_to(Vector3(0, 0, 1)) * Vector3.UP == Vector3(0, 0, 1).normalized() or
-		(HitBurst.frame_to(Vector3(0, 0, 1)) * Vector3.UP).is_equal_approx(Vector3(0, 0, 1)), "the burst frame turns +Y onto the normal")
-	var want := hb.rng.copy()
-	hb.wall_hit(Vector3(0, 1, 0), Vector3(0, 0, 1))
-	var parts: Array = hb.bursts[0].parts
-	var flip0 := want.mt_int() & 3                  # FUN_002801b0: the flip first, then the offset's x, y, z (MT19937)
-	var d0 := Vector3(want.mt_float() - 0.5, want.mt_float() - 0.5, want.mt_float() - 0.5).normalized()
-	for k in 5:                                     # the ring's r, the cube's x, y, z, the speed's r
-		want.mt_float()
-	for i in range(1, 7):
-		for k in 9:
-			want.mt_float()
-	check(parts[0].flip == flip0 and (parts[0].pos as Vector3).is_equal_approx(Vector3(0, 1, 0) + d0 * 0.05) and want.same_state(hb.rng),
-			"regression: the burst's draws are MT19937's, the flip first, nine more a particle")
-	check(parts.size() == 7 and (parts[0].pos as Vector3).distance_to(Vector3(0, 1, 0)) <= 0.0501, "7 particles within 5 cm")
-	var frames := 0
-	while not hb.bursts.is_empty() and frames < 100:
-		hb.step()
-		frames += 1
-	check(frames == 30, "the burst ends on the frame its counters start at 32 or more (15 + 0.6 a frame): %d frames" % frames)
 

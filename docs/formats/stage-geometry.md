@@ -1272,7 +1272,7 @@ so a quarter sheet shows whole; the sprite system's descriptor flags 0x4000, `mo
 8 0x1116b8, 10 0x113a20, 11 0x114a78, 12 0x114f40, 13 0x115528, 14 FUN_00115b08 (the stage), 15 FUN_00115d70 (the fighters), 16
 0x116050, 17 0x1fb430 (B03 0x1faf48), 18 0x1fb0a8 (B03 0x1fabc0), 20 0x113f40, 21 0x1163b8 [C table];
 FUN_0010fc48 picks the view-projection +0x448 or, for screen sprites, +0x460). A sprite entry: `+0x00 vec4 position (world, or
-640 x 448 pixels), +0x10 vec4 offset, +0x20 u8 RGBA (128 = 1) or, with flag bits 6 (0x4a & 6), float RGBA (+0x2c = alpha),
+640 x 448 pixels), +0x10 vec4 offset, +0x20 u8 RGBA (255 = 1: the packet gets (c + 1) x 128 >> 8) or, with flag bits 6 (0x4a & 6), float RGBA (+0x2c = alpha),
 +0x30 / +0x34 half width / height, +0x38 depth scale (the Z scale below), +0x3c turn, +0x40 / +0x44 scale, +0x48 u16 UV entry, +0x4a flags (bits 4..5
 anchor: 0 centred), +0x4b blend, +0x4c visible`.
 
@@ -2087,7 +2087,7 @@ then ntri  x 64 B  polygons     { 3 x { f32 x, y, z; u32 attr },  f32 nx, ny, nz
   with n = 0x00, 0x01, 0x05, 0x28, 0x39, 0x61, 0x69, 0x71, ...), word 1 = 1 for floors/0 for walls (0x10/0x11 seen), word 2 = `0xffff0000 | polygon index`
   [L for the meaning]. Normals are unit length; floors have `n = (0, 1, 0)`, ring-out/outer walls are axis-aligned boxes at the `minX..maxX` boundary.
 * **Breakable group code** [C code; C on the data]: the high word of a polygon's third attribute (`+0x2e`) is 0xffff, 0 or a group
-  word 1..13. A hit on the polygon (FUN_001c2ad0 -> FUN_00170e38: the commands 6022 / 6025, and FUN_002806c0 with power 1 for the sound argument 0x62, which only the unused motion commands 2008..2012 / 2020 / 2021 pass [C code]) posts code `surface`
+  word 1..13. A hit on the polygon (FUN_001c2ad0 -> FUN_00170e38: the commands 6022 / 6025, and FUN_002806c0 with power 1 for the SE id 0x62 of the motion commands 2018 / 2019 [C code; corrected 2026-12-24: read as unused]) posts code `surface`
   (word 0xffff) or `surface + 32 x word` (none for word 0), which FUN_00170760 matches against the byte 5 group of the breakable
   pieces (type 8): every one of the 27 stages with breakables carries their groups among its codes (0130: stone floor 0, soil 3;
   0102: the wooden deck 2). So the pieces are the debris of a floor material. The stage glb carries the codes as

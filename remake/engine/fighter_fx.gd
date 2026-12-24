@@ -38,7 +38,7 @@ extends RefCounted
 ## the weapon (the row's vector 0x440100, x - 2 x length) and adds it before the slot's translation overwrites it, so the point is
 ## the slot's origin [C code].
 ## * 1000 / 1024 the weapon trails and 1004 their stop (WeaponTrail, engine/weapon_trail.gd): a trail per slot (fighter
-##   +0x3c28), its sampler per slot (+0x3c24); both start running the frame after the command (the scheduler) [L].
+##   +0x3c28), its sampler per slot (+0x3c24); both run from the command's frame on [C capture].
 ## * 1020 / 1025 and the trails' mode >= 8: the sprite system FUN_0020c588 through FUN_002139e8 (FighterSprites,
 ##   engine/fighter_sprites.gd) for the classes of the default emitter.  1020 (case 0x3fc, 6 / 7 arguments): kind a1, count
 ##   scale a2 (half), time a3, a5 the bone set, a6 the colour (0xc1 = the kind's); 1025 (0x401): kind a1, scale a2, a4 the
@@ -105,7 +105,7 @@ const SET_TABLE := {
 }
 const SET_MIDPOINT := 0x8000
 const TRACKED := [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29,
-	30, 31, 78]                           # placement, root, body, weapon bones 21..29; 78: the body's centre (CommandFx)
+	30, 31, 64, 72, 78]                   # placement, root, body, weapon bones 21..29; the eyes (their trails); 78: the body's centre (CommandFx)
 const WEAPON_FIRST := 23                  # matrix-array slots of the weapon bones 21..29
 const WEAPON_LAST := 31
 ## Table 0x43fd38 (per resource id, FUN_0020d368): the slot each weapon bone 23..31 of a 0x8000 set reads, where it is not itself.
@@ -241,7 +241,7 @@ var fighter_id := 0                       # fighter +0x2320 (the trails' hue and
 var trails: Array = []                    # live WeaponTrail
 var trail_slots := {}                     # trail slot -> its WeaponTrail (fighter +0x3c28 + 12 slot)
 var samplers := {}                        # trail slot -> WeaponTrail.Sampler (+0x3c24 + 12 slot)
-var sampler_age := {}                     # trail slot -> runs so far (0: created this frame)
+var new_samplers := []                    # the trail slots whose sampler has not run yet
 var fx_sprites := {}                      # sprite id -> Texture2D of the effect set (fx_0000.glb, WeaponTrail.load_pack)
 var fx_palettes := {}                     # sprite id -> [Texture2D per palette]
 var sprites: FighterSprites               # the sprite system's groups (1020 / 1025, trail modes >= 8)
@@ -464,7 +464,7 @@ func _trail(args: PackedInt32Array, times: Vector3, flags: int) -> bool:
 			if sm == null:
 				return false
 			samplers[slot] = sm
-			sampler_age[slot] = 0
+			new_samplers.append(slot)
 		tr = WeaponTrail.new()
 		tr.slot = slot
 		tr.head = sm.head
@@ -757,24 +757,17 @@ func trail_hit(slot: int) -> bool:
 func _trails_step(cur: Dictionary, slot_world: Callable) -> void:
 	for slot in samplers:
 		var sm: WeaponTrail.Sampler = samplers[slot]
-		var age: int = sampler_age[slot]
-		sampler_age[slot] = age + 1
 		var b := sm.base_matrix_slot()
-		for s in [sm.matrix_slot, b]:               # kept for the next frame: the first run takes last frame's matrices
+		for s in [sm.matrix_slot, b]:
 			if not cur.has(s):
 				cur[s] = slot_world.call(s)
-		if age == 0:
-			continue
 		var now: Transform3D = cur[sm.matrix_slot]
-		if age == 1:
+		if new_samplers.has(slot):
 			sm.record(_prev.get(sm.matrix_slot, now), _prev.get(b, cur[b]))
 		sm.record(now, cur[b])
+	new_samplers.clear()
 	var keep: Array = []
 	for tr: WeaponTrail in trails:
-		if not tr.started:
-			tr.started = true
-			keep.append(tr)
-			continue
 		var alive := tr.update(samplers[tr.slot], TICK)
 		if tr.time <= 0.0 and trail_slots.get(tr.slot) == tr:
 			trail_slots.erase(tr.slot)
@@ -815,6 +808,9 @@ func step(slot_world: Callable, ground: Callable, wind: StageWind = null) -> voi
 	var keep: Array = []
 	for slot in TRACKED:                          # every frame: a new task's first frame needs last frame's matrix
 		cur[slot] = slot_world.call(slot)
+	for slot: int in trail_springs:
+		if slot >= 0:
+			cur[slot] = slot_world.call(slot)
 	for tk in tasks:
 		for slot: int in [tk.slot, tk.to]:
 			if slot >= 0 and not cur.has(slot):

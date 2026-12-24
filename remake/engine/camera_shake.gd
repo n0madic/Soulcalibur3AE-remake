@@ -1,6 +1,6 @@
 class_name CameraShake
 extends RefCounted
-## The camera shake the motion scripts start (commands 15 / 16 / 17, the sixth argument of 6022 / 6025), ported from the B03 code
+## The camera shake the motion scripts start (commands 15 / 16 / 17, the sixth argument of 6022 / 6025 and of 2018 / 2019), ported from the B03 code
 ## op by op and equal to the game's captures bit for bit (docs/05-rendering-audio-ui.md 3.2 "The shake").  One shake for the whole
 ## bout: its state lies in the camera views object (CameraDirector.VIEWS) and each update writes the root's +0x300 / +0x304 / +0x308
 ## (across, up, along), which move the drawn view (CameraBlend.transform) whatever sub-camera holds it, not the eye the logic reads.
@@ -94,7 +94,8 @@ static func stop(m: EeMem) -> void:
 
 
 ## A script command of fighter `f` (0: a scene's script), args[0] = its id (MotionVM.on_effect): 15 / 16 / 17 (amplitude / 1000
-## in metres, -1 = the decay alone; [the decay in percent, a half float]), 6022 / 6025 with all six arguments.
+## in metres, -1 = the decay alone; [the decay in percent, a half float]), 6022 / 6025 and a body's impact 2018 / 2019 (BodyImpact) with
+## all six arguments.
 static func command(m: EeMem, f: int, id: int, args: PackedInt32Array) -> void:
 	if IDS.has(id):
 		var axis: int = IDS[id]
@@ -113,6 +114,8 @@ static func command(m: EeMem, f: int, id: int, args: PackedInt32Array) -> void:
 		var a := EeMem.s16v(args[5])
 		if a > 0:
 			start(m, UP, EeMem.div(float(a), 1000.0), DECAYS[UP])
+	elif BodyImpact.shake(args) > 0 and (f == 0 or not BodyImpact.silent(m, f)):
+		start(m, UP, EeMem.f(BodyImpact.shake(args) * EeMem.f(0.0009999999)), DECAYS[UP])
 
 
 ## FUN_002276e8: one frame's update, `count` the frame counter DAT_00399590 of the frame drawn; into the camera root (+0x10).  Its

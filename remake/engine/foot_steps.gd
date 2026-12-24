@@ -39,13 +39,16 @@ const DUST_FULL := 0x13                  # 0x13 < DAT_00469638 ends it
 var vm: MotionVM
 var m: EeMem
 var push: StagePush
-var frame := 0                            # DAT_00399590
+var frame := 0                            # DAT_00399590: once a game frame (`tick`)
 var last_step := [-100, -100]             # DAT_00464e18: the frame of the side's last step
-var events: Array = []                    # each {fighter, kind ...}: [{kind: "sound", index} | {kind: "slide_sound"} | {kind: "dust", smokes: [...]}]
-var prev_pos := {}                        # slot -> its origin a frame ago (the previous matrix array +0xb98 of FUN_0029e558)
+var events: Array = []                    # each {fighter, kind ...}: [{kind: "sound", index, foot, surface} | {kind: "slide_sound"} | {kind: "dust", smokes: [...]}]
+var prev_pos := {}                        # fighter -> {slot: its origin a frame ago} (the previous matrix array +0xb98 of FUN_0029e558)
 var on_replay := Callable()               # (record): FUN_00284370's record of the K.O. replay's stream (KoReplay.event)
 var smokes: FighterFx                     # the host's smoke pool (FUN_0029f158, its count DAT_00469638): the dust goes there
                                           # as it is drawn; null: the events carry the smokes
+var older_pos := {}                       # the same a frame earlier: what a script's dust sees before its frame's pose
+const SCRIPT_DUST := 2007                 # the motion command, and its slots DAT_004d5a78 [B03]
+const SCRIPT_SLOTS := [1, 5, 9, 13, 16, 17, 20, 21]
 const TRACKED := [1, 4, 5, 7, 8, 9, 11, 12, 13, 16, 17, 20, 21]   # the slots the dust reads
 
 
@@ -190,7 +193,7 @@ func contacts(f: int) -> void:
 		for k in 2:
 			var surface := m.s32(_mgr() + 0x120 + side * 8 + 4 * k)
 			if foot_state(f, k) == 2:
-				events.append({fighter = f, kind = "sound", index = step_index(f, k, surface)})
+				events.append({fighter = f, kind = "sound", index = step_index(f, k, surface), foot = k, surface = surface})
 				var p: Vector3 = push.xf(f, FEET[k]).origin
 				if p.y - float(floors[k]) < DOWN:              # the ankle near the floor: the dust (and on grass the blades)
 					if surface == SURF_GRASS and frame & 1:          # FUN_002813a8(point, 1): one blade of the pool "Grass"
@@ -217,13 +220,13 @@ func contacts(f: int) -> void:
 ## 0.75 x smaller and fainter (FUN_0029f158: size 0.1 s, life 60; one smoke 0.6 alpha, two 0.8).  The draws are libc rand's:
 ## with more than 9 smokes alive a draw of 0.5 or more skips the dust, every smoke after the first turns its velocity by
 ## (r - 0.5) / 8 turn, then the smoke is made (its constructor draws); more than 19 alive end it [C: A10 0x29e5d8 / 0x29ed50].
-func dust(f: int, slot: int, surface: int) -> Array:
+func dust(f: int, slot: int, surface: int, before := prev_pos) -> Array:
 	if on_replay.is_valid():                              # FUN_00284370 (while recording)
 		on_replay.call([KoReplay.EV_DUST, m.u8(f + 0x22c0) & 1, slot & 1, surface & 0xff])
 	if smokes and smokes.smoke.size() > DUST_BUSY and vm.rng.libc_float() >= 0.5:
 		return []
 	var cur := push.xf(f, slot).origin
-	var prev: Vector3 = prev_pos.get(slot, cur)
+	var prev: Vector3 = (before.get(f, {}) as Dictionary).get(slot, cur)
 	var floor_y := float(_floor(cur.x, cur.z)[0])
 	var base := Vector3(cur.x, floor_y, cur.z)
 	var v := Vector3(m.f32(f + 0x4520) - (cur.x - prev.x), m.f32(f + 0x4524) - (cur.y - prev.y), m.f32(f + 0x4528) - (cur.z - prev.z))
@@ -255,14 +258,29 @@ func dust(f: int, slot: int, surface: int) -> Array:
 	return out
 
 
+## FUN_00280750 [B03] (command 2007 of fighter `f`): dust at eight slots on the surface under the root (DAT_00425720 [side]).  A script
+## runs before its frame's pose, so the current array is the last frame's and the previous one that before (`posed`: it ran after it).
+func script_dust(f: int, posed: bool) -> void:
+	var surface := StagePush.surface_under(m, m.s8(f + 0x22c0) & 1)
+	var out := []
+	for slot: int in SCRIPT_SLOTS:
+		out += dust(f, slot, surface, prev_pos if posed else older_pos)
+	events.append({fighter = f, kind = "dust", smokes = out})
+
+
 ## FUN_002843f0: the K.O. replay's dust record on fighter `f`, slot `bit` (0 / 1), surface `surface`.
 func replay(f: int, bit: int, surface: int) -> void:
 	events.append({fighter = f, kind = "dust", smokes = dust(f, bit, surface)})
 
 
-## One game frame (DAT_00399590): the tracked slots' origins become last frame's.
-func tick(f := 0) -> void:
+## One game frame (DAT_00399590) of the fighters `fs`: their tracked slots' origins become last frame's.  Regression: called once
+## per fighter it counted two frames a frame in a bout, so the 8 frames between two quick steps were 4 and only one side's steps
+## fell on the odd ones, which throw up grass, and both fighters shared one set of origins.
+func tick(fs: Array = []) -> void:
 	frame += 1
-	if f != 0:
+	for f in fs:
+		var at := {}
 		for sl in TRACKED:
-			prev_pos[sl] = push.xf(f, sl).origin
+			at[sl] = push.xf(f, sl).origin
+		older_pos[f] = prev_pos.get(f, at)
+		prev_pos[f] = at

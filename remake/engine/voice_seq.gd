@@ -52,7 +52,7 @@ func request(group: int, variant: int, frames_per_tick := 1.0) -> void:
 				break
 
 
-## FUN_00278ae0, the side's sound stop's part on the sequences (FUN_0027cd98: the K.O. replay's end, RoundFlow.sounds_stop):
+## FUN_00278ae0, the side's sound stop's part on the sequences (FUN_0027cd98: RoundFlow.stop_sides):
 ## with the side's vtb loaded (+0x12c, the port's object), all 24 slots to {countdown -1, voice id 0, variant 0, fighter 0}, so
 ## none of their lines comes due.  [C code]
 func stop() -> void:

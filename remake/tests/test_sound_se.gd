@@ -209,17 +209,17 @@ func _system() -> void:
 	_write(dir, "se_global", [[], b1, [], b3], 64)
 	var se := SoundSE.new(dir)
 	var r := se.system_request(0x1c)
-	check(not r.is_empty() and r.bank == 0 and r.sub == 4 and r.index == 0x1c and r.delay == 0
+	check(not r.is_empty() and r.bank == 0 and r.sub == 4 and r.index == 0x1c and r.delay == SoundSE.LATENCY
 			and (r.stream as AudioStreamWAV).mix_rate == 19992 and (r.stream as AudioStreamWAV).data.decode_s16(0) == 0x1c,
 			"0x1c: bank 3's entry 0x1c (engine sub-bank 4)")
-	check(se.system_request(0x35, 2).index == 0x35 and se.system_request(0x35, 2).delay == 2, "0x35: the last id, its delay kept")
+	check(se.system_request(0x35, 2).index == 0x35 and se.system_request(0x35, 2).delay == 2 + SoundSE.LATENCY, "0x35: the last id, its delay kept")
 	var d := se.system_request(0x18, 1)
 	check(not d.is_empty() and d.sub == 1 and d.index == 0x2c and d.delay == 5 and (d.stream as AudioStreamWAV).mix_rate == 7992,
 			"0x18: sub-bank 1's dummy 0x2c, 4 frames later")
 	check(se.system_request(0x36).is_empty() and se.system_request(-1).is_empty(), "nothing from 0x36")
 	check(SoundSE.new("user://se_test_none/").system_request(0x1c).is_empty(), "nothing without the bank")
 	var e := se.entry_request(0x2d, 7)
-	check(not e.is_empty() and e.sub == 4 and e.index == 0x2d and e.delay == 7 and se.entry_request(SoundSE.SYSTEM_IDS).is_empty(),
+	check(not e.is_empty() and e.sub == 4 and e.index == 0x2d and e.delay == 7 + SoundSE.LATENCY and se.entry_request(SoundSE.SYSTEM_IDS).is_empty(),
 			"FUN_00275860(0, 4, entry, delay): the system bank's entry itself, nothing past it")
 	var g := se.global_request(1, 0x2c)                 # FUN_0027d318 (Legend's name entry): sub-banks 0 .. 2 of a2/0001
 	check(not g.is_empty() and g.bank == 0 and g.sub == 1 and g.index == 0x2c and (g.stream as AudioStreamWAV).mix_rate == 7992
@@ -246,11 +246,12 @@ func _sub0() -> void:
 	_write(dir, "se_global", [b0], 64)
 	var se := SoundSE.new(dir)
 	var r := se.sub0_request(0x1a)                      # the challenger's
-	check(not r.is_empty() and r.bank == 0 and r.sub == 0 and r.index == 0x1a and r.bus == 5 and not r.has("delay")
+	check(not r.is_empty() and r.bank == 0 and r.sub == 0 and r.index == 0x1a and r.bus == 5 and not r.has("delay") and not r.has("group")
 			and (r.stream as AudioStreamWAV).mix_rate == 22050 and (r.stream as AudioStreamWAV).data.decode_s16(0) == 0x1a,
 			"0x1a: sub-bank 0's entry 0x1a on its own bus 5 (%s)" % [r])
 	check(se.sub0_request(0x24).bus == 12, "0x24: its own bus 12")
-	check(se.sub0_request(SoundSE.SUB0_UNGATED).bus == SoundSE.SUB0_BUS, "0x1e: bus 0 in place of the entry's")
+	var u := se.sub0_request(SoundSE.SUB0_UNGATED)
+	check(u.bus == 5 and u.group == SoundSE.SUB0_GROUP, "0x1e: the voice group 0 in place of the entry's, its own bus (%s)" % [u])
 	check(se.sub0_request(0).index == 0 and se.sub0_request(0x38).index == 0x38, "0 .. 0x38 key on")
 	check(se.sub0_request(SoundSE.SUB0_ENTRIES).is_empty() and se.sub0_request(-1).is_empty(), "nothing from 0x39 (nor below 0)")
 	check(SoundSE.new("user://se_test_none/").sub0_request(0x1a).is_empty(), "nothing without the bank")
@@ -385,7 +386,7 @@ func _real() -> void:
 			and se.system_request(0x35).stream.data.size() == 2 * 56, "the system bank: 0x1c plays, 0x35 is the 56-sample dummy")
 	var s0 := se.sub0_request(0x1a)                    # a2/0001 bank 0: 57 entries on bus 5, 0x24 on bus 12 (FUN_0027c8c8)
 	check(not s0.is_empty() and s0.bus == 5 and se.sub0_request(0x24).bus == 12 and se.sub0_request(0x38).index == 0x38
-			and se.sub0_request(SoundSE.SUB0_UNGATED).bus == SoundSE.SUB0_BUS, "sub-bank 0: 0x1a on bus 5, 0x24 on 12, 0x38 the last")
+			and se.sub0_request(SoundSE.SUB0_UNGATED).group == SoundSE.SUB0_GROUP, "sub-bank 0: 0x1a on bus 5, 0x24 on 12, 0x38 the last")
 	check(int(sys.get("bus", -1)) in [5, 15] and int(r[0].get("bus", -1)) >= 0,
 			"the requests carry their PHDp bus (system %d, SE_SWING_KICK_L %d; docs/05 5.1 \"The buses and sliders\")" % [sys.get("bus", -1),
 			r[0].get("bus", -1)])

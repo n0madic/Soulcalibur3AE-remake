@@ -1058,9 +1058,9 @@ turns).
   `atan2(Z.x, Z.z)` of the root slot matrix (5 of 5 sampled frames of the P1 capture).
 * **WindLBom** blast (type 4; FUN_001ef180 / 0x1ef218 / 0x1ef368 / 0x1ef4b0) [C], created by the effect spawner FUN_002806c0
   at the fighter's root slot when the effect's kind (`(arg2 >> 12) & 0xf`) is 1, 5, 7, 8 or 0xf, at most once per 60 frames per
-  side; its callers are the motion commands 2008..2012 / 2020 / 2021 (never used by the shipped scripts, `data/mscript_usage.csv`)
-  and the stage event FUN_001c0b30 (effect 0x110a, kind 0xf: a fighter with status flag 0x27 facing one of the stage's event
-  points (table 0x425e00) within 60 deg, 0.5..3 m above the floor), so in the shipped game only that stage event blows it:
+  side; its callers are the motion commands 2018 / 2019 (every pack's falls, slams and throws, `06-combat-logic.md` 8.0.2 "The body's
+  impact" [corrected 2026-12-24: read as unused]) and the stage event FUN_001c0b30 (effect 0x110a, kind 0xf: a fighter with status flag 0x27 facing one of the stage's event
+  points (table 0x425e00) within 60 deg, 0.5..3 m above the floor):
   strength 8, life 30 ticks, radius speed 10 m/s by default; muted if another blast within 0.5 m has more than half its life
   left; the radius grows by `speed / 60` per frame (x 0.94 each frame); a bias direction `(cos az cos el, sin el, sin az cos el)`
   with `el = 0.1 u`, `az = v` (u, v wander by `r / 4` modulo 1); force inside the radius `n strength life_left / life / 60

@@ -50,8 +50,8 @@ Per-fighter composition, all verified by chunk hashes:
 | 3 | 128 B .. 46 KB | ASCII list `001\r\n` (+ numbered lines): sound-name / bank index list [H] |
 | 4 | 6..12 KB | nested container N=2: sub 0 = **pose pack** (22 single-frame clips, `animation.md` 7), sub 1 = 128 B (`00 01 02 80 80 80 ..`: byte table, 23 entries) |
 | 5 | 128 B .. 21 KB | ASCII `001\n` + line list |
-| 6 | 2..10 KB | `mmp` (171 of 322 files) - second sound bank |
-| 7 | 1.4..5.5 KB | `mmp` (42 files) |
+| 6 | 2..10 KB | `mmp` (171 of the 379 chunk lists) - the sounds of the fighter's clothes and armour at steps, falls and heavy hits (`05-rendering-audio-ui.md` 5.3 "The fighter's gear") [C code] |
+| 7 | 1.4..5.5 KB | `mmp` (42 files) - the same, the engine's next sub-bank |
 | 8 | 0.4..0.7 MB | nested N=6 **voice package** (decoded 2026-10-19 except parts 3 / 4: `05-rendering-audio-ui.md` 5.4): `lpb` lip-sync file (39 KB: `lpb\0`, build 2006-01-27, version 0x102, multi-line variant of `lpb.md`), `vtb` file (15 KB, `vtb\0`, build 2005-12-27: voice table), 128 B index table, 21 KB table (`u32 n, u32 off[n+1]`: 7 blocks of ~3 KB; per-line lip/face data [H]), ASCII id list (`001\n0\n2\n4\n6\n...-1\n`: voice sample numbers), **`mmp` voice bank (0.09 .. 0.5 MB)** |
 | 9 | 83 KB .. 2.8 MB | nested N=6 = a **complete WEAP package** (section 3) |
 

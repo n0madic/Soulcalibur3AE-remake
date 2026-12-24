@@ -200,6 +200,13 @@ static func stored(c: Color) -> Color:
 	return Color(_byte(c.r), _byte(c.g), _byte(c.b), _byte(c.a))
 
 
+## The GS colour (1 = 0x80) of a sprite record's colour bytes 0 .. 255 (a record without the float bits of +0x4a): the renderers
+## FUN_00110d30 / FUN_00112028 send (c + 1) x 128 >> 8, the 128 the context's +0x390, FUN_0012a2c8's brightness word [C code; state:
+## the packets of `work/captures/states_impact`, alpha 199 -> 100].
+static func of_bytes(rgb: Vector3i, alpha: int) -> Color:
+	return Color((rgb.x + 1) >> 1, (rgb.y + 1) >> 1, (rgb.z + 1) >> 1, (alpha + 1) >> 1) / 128.0
+
+
 static func _byte(v: float) -> float:
 	return (clampf(floorf(v * 128.0 + 0.01), 0.0, 255.0) + 0.25) / 255.0
 

@@ -210,7 +210,6 @@ var look_off := false               # --look=off: no upper-body / head look (Fig
 const BREATH_COMMAND := 49           # motion-script command 49: breath vapour (formats/stage-geometry.md 3.3)
 var eyes_off := false               # --eyes=off: the face bones keep the clip pose (no FacePose)
 var grass_pool: GrassPool           # the particle pool "Grass" (FUN_002813a8: the steps on grass)
-var hit_burst: HitBurst             # FUN_002806c0's bursts (StagePush's wall hit)
 var sparks: HitSparks               # the hit sparks (FUN_001dc878 from the defender's 2ND task) on the shared effect group
 var effect_objects: EffectObjects   # their shock waves and spark meshes (the same group)
 var command_fx: CommandFx           # the motion scripts' effect commands 5000 .. 6015 and 6027 (the same group)
@@ -308,13 +307,9 @@ func _ready() -> void:
 			push_warning("%s has no sc3_fx_pack: the weapon trails and sprites are not drawn" % FX_PACK)
 	else:
 		push_warning("no %s: the weapon trails and sprites are not drawn" % FX_PACK)
-	hit_burst = HitBurst.new(GameRng.seeded(0))          # FUN_002806c0's bursts (the wall hit), sprite 36 of a2/0000
-	hit_burst.tex = fx.fx_sprites.get(HitBurst.WALL.sprite)
 	grass_pool = GrassPool.new(GameRng.seeded(0), fx.fx_sprites.get(GrassPool.SPRITE))   # the "Grass" pool, sprite 37
 	if grass_pool.tex:
 		grass_pool.mesh = stage_fx._quad_mesh(self, grass_pool.tex, true)
-	if hit_burst.tex:
-		hit_burst.mesh = stage_fx._quad_mesh(self, hit_burst.tex, true)
 	background = StageBackground.new(Marshalls.base64_to_raw(stage_extras.get("sc3_lights", {}).get("table", "")))
 	background.bind(world_env.environment)
 	stage_glow = null if filter_off else StageGlow.from_filters(stage_extras.get("sc3_stage_filter", []))
@@ -341,8 +336,6 @@ func _ready() -> void:
 			stage_fx.model_mats)
 	stage_fx.stage_sound = stage_sound
 	stage_anim.sound_slots = stage_sound.slots
-	if audio.sound and flow_scene == "":                  # a flow's bout keys them at its battle load's end (RoundFlow.on_loops)
-		audio.start_loops()
 	collision_table = Marshalls.base64_to_raw(stage_extras.get("sc3_collision_table", ""))
 	floors = FightStart.table_floors(collision_table)
 	if wind_off:                                          # DAT_00419e10, a global switch: a flow's root keeps what it had
@@ -612,8 +605,6 @@ func share_rng(shared: GameRng) -> void:
 	for o in [stage_anim, stage_fx, stage_sound, stage_haze, wind, fxs[0], fxs[1]]:
 		if o:
 			o.share(shared)
-	if hit_burst:
-		hit_burst.rng = shared
 	if grass_pool:
 		grass_pool.rng = shared
 	if bout and bout.world and bout.world.feet and fxs[0] and not fx_off:
@@ -669,8 +660,8 @@ func _setup_vm() -> void:
 		_xfade_view(bout.round.xfade)
 	if stage_sound:                                       # the loop voices' word and gain: the bout's buses (the game's in a game)
 		stage_sound.buses = bout.round.bgm.buses
-		if flow_scene == "":                              # a bare bout has no battle load, whose end starts the bus 11's ramp
-			stage_sound.buses.loops_start()
+		if audio.sound and flow_scene == "":              # a bare bout has no battle load, whose end keys the loops on
+			audio.start_loops()
 		elif audio.sound:
 			bout.round.on_loops = audio.start_loops
 	bout.round.on_stage_setup = func() -> void:          # FUN_0016f538: the broken walls back; the ring-edge level 0 (FUN_001bcb90)
@@ -698,6 +689,7 @@ func _setup_vm() -> void:
 			vs.stop()
 	bout.round.on_reload = _reload
 	bout.round.on_shadows = func() -> void: shadow_built = [[], []]   # (`_shadow_frame` builds both sides again)
+	bout.round.on_system_sounds = audio.stop_system
 	bout.round.on_side_sounds = func(fi: int) -> void: audio.stop_side(_side_of(fi))
 	bout.round.on_standing = func(fi: int) -> void:      # FUN_00211a70: the side's standing effects
 		if effect_lights:
@@ -1080,10 +1072,6 @@ func _vm_tick() -> void:
 	if pad_log:
 		pad_log.add(pads)
 	pad_tick += 1
-	audio.delayed_tick()                                  # the key-on tasks asleep since an earlier frame (FUN_00275860's delay)
-	if bout.round.sounds_stop:                            # last frame's K.O. replay end, before this frame's sounds
-		audio.stop_sounds()
-		audio.keyons()                                    # FUN_0027ce18 keys its system sound 0x35 on after the stops
 	if wind:                                              # the WindRoot's task, before the fighters' (their points and levels
 		var blown := _wind_root()                         # of the frame before)
 		if swing_on:
@@ -1224,11 +1212,8 @@ func _spark_step() -> void:
 		elif r.kind == "dim" and effect_lights and int(r.side) >= 0 and int(r.side) < EffectLights.SIDES:
 			var fl: Array = r.flash
 			EffectLights.flash(effect_lights.dims[int(r.side)], fl[0], fl[1], fl[2], fl[3], fl[4])
-		elif r.kind == "sound" and audio.sound and not fx_off:
-			var f: int = r.fighter
-			var sd := bout.m.s8(f + MotionVM.F_SLOT)
-			for q in audio.sound.request(int(r.id), sd, BoutSound.surface(bout.m, sd), BoutSound.sound_state(bout.m, f, sd)):
-				audio.play_sound(q, r.point)
+		elif r.kind == "sound" and not fx_off:
+			audio.se(int(r.id), _side_of(int(r.fighter)))
 		elif r.kind == "wave" and effect_objects and not fx_off:
 			effect_objects.wave(r.point, r.basis, r.mild)
 		elif r.kind == "mesh" and effect_objects and not fx_off:
@@ -1250,8 +1235,43 @@ func _spark_step() -> void:
 			command_fx.draw(self, fxs[0].fx_sprites, fxs[0].fx_palettes)
 
 
-## FUN_002806c0's blast (kinds 1 / 5 / 7 / 8 and the wall hit's 0xf): a WindLBom at the root slot with the default strength,
-## life and speed, at most once per 60 frames per side (DAT_0053e7f0[side] against the frame counter DAT_00399590).
+## What a body's impact of side `s` reaches (BodyImpact): the floor, the weapon tips `tip`, the grass pool, the stage wind.
+func _impact_reach(s: int, tip := Callable()) -> BodyImpact.Reach:
+	var reach := BodyImpact.Reach.new()
+	reach.ground = _ground
+	reach.tip = tip
+	reach.blast = _wall_blast.bind(s)
+	if grass_pool:
+		reach.blades = grass_pool.spawn
+	return reach
+
+
+## Commands 2018 / 2019 of side `s`, the matrices as `who` saw them: the breakable pieces under the root and their floor's sound, then the
+## bursts.  Its SE is BoutSound's, its shake CameraShake's.
+func _body_impact(s: int, args: PackedInt32Array, who: CommandFx.Source) -> void:
+	var fm := rigs[s].fm
+	if BodyImpact.silent(fm.m, fm.f):
+		return
+	var root := who.seen(BodyImpact.ROOT).origin
+	if BodyImpact.breaks(args):
+		_break_hit(Vector3(root.x, 0.0, root.z), 1.0)
+		_surface_sound(SoundSE.SOUND_BREAK, StagePush.surface_under(fm.m, s))
+	var tip := func(hand: int) -> Vector3:
+		var at := bout.floors.tip_of(fm.f, hand)
+		return who.seen(at[0]) * (at[1] as Vector3)
+	if command_fx and bout.floors:
+		BodyImpact.command(command_fx, args, root, fm.m.s16(fm.f + MotionVM.F_RES_ID), _impact_reach(s, tip))
+
+
+## The impact of side `s` against a wall of normal `normal`, its root at `root`.
+func _wall_impact(s: int, root: Vector3, normal: Vector3) -> void:
+	var fm := rigs[s].fm
+	if command_fx and not BodyImpact.silent(fm.m, fm.f, true):
+		BodyImpact.wall(command_fx, root, fm.m.s16(fm.f + MotionVM.F_RES_ID), _impact_reach(s), normal)
+
+
+## FUN_00280108's blast: a WindLBom at the impact's point with the default strength, life and speed, at most once per 60 frames per side
+## (DAT_0053e1f0[side] against the frame counter DAT_00398f90).
 func _wall_blast(at: Vector3, s := 0) -> void:
 	if wind and vm_frames - int(last_blast[s]) > BLAST_GAP:
 		wind.add_blast(at)
@@ -1274,12 +1294,11 @@ func _stage_event(kind: String, f: int, args: Array) -> void:
 		if audio.sound and bout:                                   # FUN_0027c3f0: 0xc6 .. 0xc9 by the fighter's weight
 			var m := bout.m
 			var kg := m.s16(m.u32(f + 0x234c) + 4) if m.has(m.u32(f + 0x234c) + 4, 2) else 65
-			audio.play_sound(audio.sound.stage_request(0xc6 if kg < 0x32 else (199 if kg <= 0x4a else (200 if kg <= 99 else 0xc9))), at)
+			audio.play_sound(audio.sound.stage_request(0xc6 if kg < 0x32 else (199 if kg <= 0x4a else (200 if kg <= 99 else 0xc9))))
 		return
-	if kind == "wall_hit" and args.size() >= 5:     # FUN_002806c0: the dust burst along the wall and the WindLBom blast
-		if hit_burst:
-			hit_burst.wall_hit(args[4], args[3])
-		_wall_blast(args[4], s)
+	if kind == "wall_hit" and args.size() >= 5:     # FUN_00280108: the bursts along the wall and the WindLBom blast
+		if not fx_off:
+			_wall_impact(s, args[4], args[3])
 		return
 	if kind == "sound":
 		_surface_sound(int(args[0]), int(args[1]))
@@ -1303,7 +1322,7 @@ func _break_hit(at: Vector3, power: float) -> void:
 ## FUN_0027bd80 [B03] (id, class): the stage bank's sound of a surface class (SoundSE.surface_request), centred.
 func _surface_sound(id: int, surface: int) -> void:
 	if audio.sound:
-		audio.play_centred(audio.sound.surface_request(id, surface))
+		audio.play_sound(audio.sound.surface_request(id, surface))
 
 
 ## The gimmick objects' smokes of this step (the animals' dust, FUN_00169918): the floor's surface class under each (FUN_001bf6f8
@@ -1317,25 +1336,18 @@ func _stage_smokes() -> void:
 	stage_anim.smokes.clear()
 
 
-## FootSteps' events of this frame: the steps' stage-bank sounds, the slide's SE 0x67 (0.6 volume), the floor dust (FighterFx).
+## FootSteps' events of this frame: the steps' sounds (BoutSound.step), the slide's SE 0x67 (0.6 volume), the floor dust (FighterFx).
 func _foot_events() -> void:
 	var feet: FootSteps = bout.world.feet if bout and bout.world else null
 	if feet == null:
 		return
-	for e in feet.events:                                 # both fighters' steps, each at its own position
+	for e in feet.events:                                 # both fighters' steps
 		var s := _side_of(int(e.fighter))
-		var at := rigs[s].node.global_position + Vector3(0, 0.1, 0)
 		match String(e.kind):
 			"sound":
-				if audio.sound:
-					audio.play_sound(audio.sound.stage_request(int(e.index)), at)
+				audio.step(s, e)
 			"slide_sound":
-				if audio.sound:
-					for r in audio.sound.request(int(e.id), s, BoutSound.surface(bout.m, s),
-							BoutSound.sound_state(bout.m, int(e.fighter), s)):
-						var p := audio.play_sound(r, at)
-						if p:
-							audio.set_base_db(p, linear_to_db(float(e.volume)))
+				audio.se(int(e.id), s, float(e.volume))
 			"grass":
 				if grass_pool and not fx_off:
 					grass_pool.spawn(e.at, 1)
@@ -1385,7 +1397,9 @@ func _forward_effects() -> void:
 		if fxs[s] and not fx_off:
 			for e in rigs[s].fm.effects:
 				var who := _fx_source(s, e[4])
-				if not fxs[s].command(e[2], e[3], who.posed) and command_fx:
+				if BodyImpact.COMMANDS.has(int(e[1])):
+					_body_impact(s, e[2], who)
+				elif not fxs[s].command(e[2], e[3], who.posed) and command_fx:
 					command_fx.command(e[2], who)
 	if effect_lights:
 		for s in rigs.size():
@@ -1459,8 +1473,8 @@ func _curtain_frame() -> void:
 	curtain_view.curtain = c
 	curtain_view.show_frame()
 	for l in c.take_lines():
-		if audio.sound and camera and SoundSE.allowed(bout.vm):
-			audio.play_centred(audio.sound.sub0_request(l))
+		if audio.sound:
+			audio.play_sound(audio.sound.sub0_request(l))
 
 
 ## One frame of the battle load's stage clocks and screen: the stage load's case 3 (_stage_in) when the load reaches it, the wind
@@ -2195,17 +2209,10 @@ func _stage_frame(dt: float, present := true) -> void:
 	audio.stage_sounds()
 	_stage_smokes()
 	audio.loop_mix(tasks)
-	audio.bus_mix()
-	if hit_burst:                                        # the wall-hit dust (frame steps)
-		if wall_hit_at:
-			var back := -rig.node.global_transform.basis.z
-			hit_burst.wall_hit(rig.slot_world(1).origin, back)  # the root slot's origin, as FUN_002806c0 takes it
-			_wall_blast(rig.slot_world(1).origin, side)
-			wall_hit_at = false
-		if dt > 0.0:
-			hit_burst.step()
-		if present:
-			hit_burst.draw(camera.global_transform)
+	audio.room.follow()
+	if wall_hit_at:                                      # --wall-hit
+		_wall_impact(side, rig.slot_world(1).origin, -rig.node.global_transform.basis.z)
+		wall_hit_at = false
 	if grass_pool:                                       # the grass blades (frame steps, blown by the stage wind)
 		if dt > 0.0:
 			grass_pool.step(func(p): return wind.sample(p) if wind else Vector3.ZERO)

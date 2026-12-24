@@ -23,6 +23,7 @@ func _initialize() -> void:
 	_lerp()
 	_mirror()
 	_stream()
+	_lines()
 	_playback()
 	_phases()
 	_replay_frame0()
@@ -227,18 +228,19 @@ func _replay_end_stop() -> void:
 	var b := _to_replay(1)
 	var r := b.round
 	var stops := []
-	var n := 0
-	while r.phase() == 4 and n < 2000:
+	var n := [0]
+	r.on_system_sounds = func() -> void: stops.append([n[0], "system"])
+	r.on_side_sounds = func(f: int) -> void: stops.append([n[0], r.fighters.find(f)])
+	while r.phase() == 4 and n[0] < 2000:
 		b.step(PackedInt32Array([0, 0]), [])
 		b.world_step()
-		if r.sounds_stop:
-			stops.append([n, r.phase(), r.system_ids()])
-		n += 1
-	check(r.phase() == 5 and stops == [[n - 1, 5, [RoundFlow.REPLAY_END_SOUND]]],
-			"the replay's last frame (%d) asks the stop and the system sound 0x35, then phase 5 (%s)" % [n - 1, stops])
+		n[0] += 1
+	var last: int = n[0] - 1
+	check(r.phase() == 5 and stops == [[last, "system"], [last, 0], [last, 1]] and r.keyons.is_empty(),
+			"the replay's last frame (%d) stops the system's and both sides' sounds, its own dummy 0x35 with them, then phase 5 (%s)" % [last, stops])
 	b.step(PackedInt32Array([0, 0]), [])
 	b.world_step()
-	check(not r.sounds_stop and not r.system_ids().has(RoundFlow.REPLAY_END_SOUND),
+	check(stops.size() == 3 and not r.system_ids().has(RoundFlow.REPLAY_END_SOUND),
 			"the next frame does not (phase 5's frame 0: the result task's own sound only, %s)" % [r.system_ids()])
 	b.m.w32(MotionVM.g(RoundFlow.G_RESULT_LOCK), 1)     # FUN_0027ca38's own gate: the result lock DAT_00419d4c
 	r.keyons.clear()
@@ -384,6 +386,9 @@ func _ring_return() -> void:
 	var r := b.round
 	var m := b.m
 	var placed := []
+	var stops := []
+	r.on_system_sounds = func() -> void: stops.append("system")
+	r.on_side_sounds = func(f: int) -> void: stops.append(r.fighters.find(f))
 	r.place = func(n: int, mid: Vector2) -> void: placed.append([n, mid])
 	m.wf(MotionVM.g(WorldStep.G_MID), 0.5)               # the world step's midpoint of the ring-out
 	m.wf(MotionVM.g(WorldStep.G_MID) + 8, 0.25)
@@ -421,15 +426,18 @@ func _ring_return() -> void:
 			"every frame: back on his ray 6 m out at y 0, the opponent 5 m opposite, facing each other (%s, %s)" % [p2, p1])
 	for k in 4:
 		r.step()
-	check(r.phase() == RoundFlow.RING_RETURN, "waits for his value 0x28")
+	check(r.phase() == RoundFlow.RING_RETURN and stops.is_empty(), "waits for his value 0x28 (%s)" % [stops])
 	m.w16(P2 + RoundFlow.RETURN_DONE, 1)
 	r.step()
+	check(stops == [0, 1], "its last frame stops both sides' sounds (%s)" % [stops])
 	check(r.phase() == RoundFlow.RING_RESTART and m.u16(P2 + RoundFlow.RETURN_DONE) == 0
 			and m.s16(MotionVM.g(RoundFlow.G_HUD)) == 1 and placed == [[1, Vector2(0.5, 0.25)]],
 			"value 0x28 = 1: placed for round 1, the value cleared, the HUD on, phase 0x1d")
 	for show in [RoundFlow.F_SHOWN, RoundFlow.F_WEAPON_SHOWN]:
 		m.w32(P1 + show, 0)
+	r.keyons.clear()
 	r.step()
+	check(r.system_ids() == [RoundFlow.RESTART_SOUND], "phase 0x1d's frame 0 asks the system sound 0xe (%s)" % [r.system_ids()])
 	check(m.s32(P1 + RoundFlow.F_SHOWN) == 1 and placed.size() == 2 and placed[1] == [RoundFlow.RESTART_ROUND, Vector2(0.5, 0.25)],
 			"phase 0x1d's frame 0: shown, placed as round 2 around the midpoint phase 0x1c kept")
 	var n := 0
@@ -614,7 +622,8 @@ func _stream() -> void:
 	var m := b.m
 	r.start()
 	r.late_event([KoReplay.EV_DUST, 0, 0, 0])
-	check(r.pending.is_empty() and r.ring[0] == null, "no late record before a frame")
+	check(r.pending.size() == 1 and r.ring[0] == null, "a late record before a frame waits for it")
+	r.pending.clear()
 	for f in [P1, P2]:
 		m.w16(f + MotionVM.F_VALUES + 2 * 4, 2 if f == P1 else 0)
 	for n in 10:
@@ -691,6 +700,42 @@ func _stream() -> void:
 	c.dispose()
 
 
+## Two voice lines of one side in a frame (regression: both played the last one's pick, and a line under a stopped clock joined the frame
+## before): each pick is recorded before its own command, as sc3_cmd_exec's case comes before its mirror, and played back with it.
+func _lines() -> void:
+	var b := _pair(0xd)
+	var r := b.round.replay
+	var said := []
+	r.start()
+	for n in 6:
+		_pose(b, n)
+		if n == 3:
+			for f in [P1, P2, P1]:
+				MotionCmd.exec(b.vm, f, 3, PackedInt32Array([2001, 5, 0]))
+		r.record()
+		if n == 3:
+			r.voice(0, 2, 7, 1.0, 0)
+			r.voice(0, 2, 9, 1.05, 1)
+			r.voice(1, 3, 4, 1.0, 0)
+			var ev: Array = r.ring[3].events
+			check(ev.map(func(e: Array) -> int: return e[0]) == [3, 0, 3, 0, 3, 0] and ev[0][3] == 7 and ev[2][1] == 1 and ev[4][3] == 9,
+					"each pick before its command (%s)" % [ev])
+	b.m.w16(MotionVM.g(RoundFlow.G_PAUSED), 1)
+	check(not r.record(), "no frame while the clock stands")
+	r.voice(1, 3, 6, 1.0)
+	check(r.pending.size() == 1 and r.pending[0][3] == 6 and r.ring[5].events.is_empty(), "a line then waits for the next frame's stream")
+	b.m.w16(MotionVM.g(RoundFlow.G_PAUSED), 0)
+	r.stop()
+	r.find()
+	var on := true
+	while on:
+		on = r.play_step(false, Vector3(100, 0, 100))
+		if not (r.said[0] as Array).is_empty():
+			said.append(r.said.duplicate(true))
+	check(said.size() == 1 and said[0] == [[[2, 7, 1.0], [2, 9, 1.05]], [[3, 4, 1.0]]], "played back one by one (%s)" % [said])
+	b.dispose()
+
+
 func _playback() -> void:
 	var b := _pair(0xd)
 	var r := b.round.replay
@@ -757,14 +802,20 @@ func _phases() -> void:
 		b.world_step()
 	m.w32(P2 + RoundFlow.RESULT, 1)                     # P2 knocked out
 	m.wf(P2 + RoundFlow.LIFE, 0.0)
+	var stops := []
+	var at_frame := [0]
+	r.on_system_sounds = func() -> void: stops.append([at_frame[0], "system"])
+	r.on_side_sounds = func(f: int) -> void: stops.append([at_frame[0], r.fighters.find(f)])
 	n = 0
 	while r.phase() != 4 and n < 400:
+		at_frame[0] = n
 		b.step(PackedInt32Array([0, 0]), [])
 		b.world_step()
 		n += 1
 		if r.phase() == 3 and b.vm.gs32(RoundFlow.G_PHASE_TIME) == 0x5a:
 			check(r.replay.state() == KoReplay.STOPPED, "stopped at phase 3's frame 90")
 	check(r.phase() == 4 and r.replay.state() == KoReplay.PLAYING, "a K.O. with frames: phase 4 (%d)" % r.phase())
+	check(stops == [[n - 1, "system"], [n - 1, 0], [n - 1, 1]], "phase 3's last frame stops the system's and both sides' sounds (%s of %d)" % [stops, n])
 	b.step(PackedInt32Array([0, 0]), [])
 	b.world_step()
 	check(r.frozen() and m.s16(MotionVM.g(RoundFlow.G_HUD)) == 0 and r.replay_target == 0, "the freeze, the HUD off, P1's side")

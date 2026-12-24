@@ -154,6 +154,8 @@ func _callables() -> void:
 				on_attack.call(fi, args[0])
 			if id == -3 and s.task_2nd != null:
 				s.task_2nd.window_damage(fi, args[0])
+			if id == FootSteps.SCRIPT_DUST and world != null and world.feet != null:
+				world.feet.script_dust(fi, posed >> (m.u8(fi + 0x22c0) & 1) & 1 != 0)
 			s.effects.append([fi, id, args, s.times(fi), posed])
 		elif fi == 0 and on_event.is_valid():
 			on_event.call(id, args)                   # an a3 scene's script (EndingScene) runs on fighter 0
@@ -775,10 +777,10 @@ func world_step() -> void:
 		feet = runs and (solo or round.world_feet())
 		if feet and world.feet != null:                 # FUN_001bcef0 in the feet task after the world task
 			var human := vm.gs32(MotionVM.G_HUMAN)
-			for s in sides:
-				if not solo or s.f == human:
-					world.feet.contacts(s.f)
-					world.feet.tick(s.f)
+			var walkers := sides.filter(func(s: FighterMotion) -> bool: return not solo or s.f == human)
+			for s in walkers:
+				world.feet.contacts(s.f)
+			world.feet.tick(walkers.map(func(s: FighterMotion) -> int: return s.f))
 	seen.clear()
 	if sides.size() == 2:
 		if world_ran:

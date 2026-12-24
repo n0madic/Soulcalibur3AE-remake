@@ -288,7 +288,7 @@ func _flow_load() -> void:
 					clip = m.u16(MotionVM.P1 + MotionVM.F_PLAYERS + 2)
 			if m.u32(P1 + MotionVM.F_KH11) != BattleLoad.COMMON_KH11_AT and not early.has("own table"):
 				early.append("own table")
-			if not w.audio.loop_players.is_empty() and not early.has("loops"):
+			if not w.stage_sound.playing.is_empty() and not early.has("loops"):
 				early.append("loops")
 			if w.rigs[0].node.visible and not early.has("drawn"):
 				early.append("drawn")
@@ -303,7 +303,7 @@ func _flow_load() -> void:
 				"%s: the kata from phase 0x14 on its own table" % name)
 		check(m.s32(P2 + RoundFlow.F_SHOWN) == 1 and not w.rigs[1].node.visible and w.rigs[0].node.visible,
 				"%s: side 1 shown by the load's end yet not drawn (no model), P1 drawn" % name)
-		check(w.audio.sound == null or not w.audio.loop_players.is_empty() or w.stage_sound.voices.is_empty(),
+		check(w.audio.sound == null or not w.stage_sound.playing.is_empty() or w.stage_sound.voices.is_empty(),
 				"%s: the loop voices keyed at the load's end" % name)
 		check(await BoutHarness.drain_sounds(self, w), "%s's load's sounds let go" % name)
 		w.queue_free()
@@ -335,13 +335,13 @@ func _quick_load() -> void:
 			seen.append("NOW LOADING")
 		if w.rigs[0].node.visible and not seen.has("drawn"):
 			seen.append("drawn")
-		if not w.audio.loop_players.is_empty() and not seen.has("loops"):
+		if not w.stage_sound.playing.is_empty() and not seen.has("loops"):
 			seen.append("loops")
 	check(ld.quick and n <= QUICK_FRAMES and seen.is_empty(), "the quick load: %d frames (at most %d), nothing shown (%s)" % [n, QUICK_FRAMES, seen])
 	w._vm_tick()
 	check(r.phase() == EnbuDemo.PHASE and m.u16(MotionVM.ch(P1, 0) + 2) == 0 and m.u32(P1 + MotionVM.F_KH11) != BattleLoad.COMMON_KH11_AT
 			and w.rigs[0].node.visible, "the quick load: the kata from phase 0x14 on its own table, drawn")
-	check(w.audio.sound == null or not w.audio.loop_players.is_empty() or w.stage_sound.voices.is_empty(), "the quick load: the loops keyed at its end")
+	check(w.audio.sound == null or not w.stage_sound.playing.is_empty() or w.stage_sound.voices.is_empty(), "the quick load: the loops keyed at its end")
 	check(await BoutHarness.drain_sounds(self, w), "the quick load's sounds let go")
 	w.queue_free()
 

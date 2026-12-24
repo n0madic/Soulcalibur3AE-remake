@@ -5,10 +5,11 @@ extends RefCounted
 ## (FUN_001bcef0: one blade every other frame while an ankle is within 0.3 m of a grass floor, at the ankle lowered by the lift
 ## threshold) and by FUN_002806c0's hits on grass (four).  Its config is the 0xc0-byte row 0x465350: 16 particles, the effect
 ## set's sprite 0x25 (a2/0000 sprite 37, the texture list PTR_DAT_0043f830 + 0x34: FUN_00206118 marks it) through the UV table
-## 0x53df30 (an 8 x 4 grid's bottom row; a particle takes cell 2 or 3 at random), alpha 196, mix blend (0x44).
+## 0x53df30 (an 8 x 4 grid's bottom row; a particle takes cell 2 or 3 at random), white at alpha 196 in bytes (`GsDepth.of_bytes`: the
+## packets' 128 and 98), mix blend (0x44).
 ## Spawn: the oldest particle when none is free; position = the point, velocity = normalize((r - 0.5) x 3 + (0, 0.2, 0)) x
 ## 0.01 r, counter 0, its phase 0 at the rate 0.0278.  Frame (not while paused): counter += 1 (the particle ends at 120),
-## position += velocity, velocity += (0, -0.0001, 0); the stage wind at the blade x 1.8 moves it, its spin +0x3c grows by
+## position += velocity, velocity += (0, -0.00015, 0); the stage wind at the blade x 1.8 moves it, its spin +0x3c grows by
 ## cos(2 |w|) turns, the phase by 2 |w| a frame and the blade's height is 0.1 cos(phase).
 ## The draws (GameRng): the init takes each particle's flip from MT19937 (int & 3), then its cell from libc rand (& 1); a spawn
 ## draws MT19937's z, y, x and the speed's r [C: A10 FUN_0027ebf0, FUN_002813a8].
@@ -16,12 +17,13 @@ extends RefCounted
 const COUNT := 16
 const SPRITE := 37
 const LIFE := 120
-const ALPHA := 196.0
+const ALPHA := 196
+const WHITE := Vector3i(255, 255, 255)
 const LIFT := Vector3(0.0, 0.2, 0.0)           # config +0x30
-const GRAVITY := Vector3(0.0, -0.0001, 0.0)    # config +0x40
+const GRAVITY := Vector3(0.0, -0.00015, 0.0)   # config +0x40
 const SPEED := 0.01                            # config +0x50
-const SCALE := 0.5                             # config +0x54: the quad's scale (+0x30 / +0x34 of a particle) [L]
-const HALF := 0.1                              # config +0x58: half width / height (+0x40 / +0x44) [L]
+const SCALE := 0.5                             # config +0x54: the records' half width / height (+0x30 / +0x34)
+const HALF := 0.1                              # config +0x58: their scale (+0x40 / +0x44)
 const WIND := 1.8                              # config +0xa8
 const RATE := 0.0278                           # config +0xac: the first phase rate
 const GRID := Vector2i(8, 4)
@@ -97,7 +99,7 @@ func live() -> int:
 	return parts.filter(func(p): return p.on).size()
 
 
-## The blades as camera-facing quads (the mix blend, alpha / 128, the texture's alpha), cell 2 / 3 of the bottom row.
+## The blades as camera-facing quads (the mix blend, the texture's alpha), cell 2 / 3 of the bottom row.
 func draw(camera: Transform3D) -> void:
 	if mesh == null:
 		return
@@ -109,7 +111,7 @@ func draw(camera: Transform3D) -> void:
 	for p in parts:
 		if not p.on:
 			continue
-		var c := GsDepth.stored(Color(1, 1, 1, clampf(float(p.alpha) / 128.0, 0.0, 1.0)))
+		var c := GsDepth.stored(GsDepth.of_bytes(WHITE, int(p.alpha)))
 		var u0 := float(p.cell) / GRID.x
 		var us := [u0, u0 + 1.0 / GRID.x]
 		var vs := [float(ROW) / GRID.y, 1.0]

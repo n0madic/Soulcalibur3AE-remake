@@ -50,6 +50,10 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #   tools/sprite_capture.py capture --build B03 --frames 3000 --out work/captures/effect_attract3.json --shots work/captures/effect_shots
 #                                                     (the same plus the hit effects' tasks, dimming and factors, window shots of
 #                                                     new waves / lights; replay: SC3_EFFECT_CAPTURE on tests/test_effect_capture.gd)
+#   tools/sprite_capture.py capture --pads tools/pad_scenarios.json:auto_break --frames 560 --out work/captures/effect_mesh1.json
+#                                                     (a scripted bout: guards broken by one-hit guard gauges, whose spark mesh
+#                                                     bounces on stage 0400; both paths in SC3_EFFECT_CAPTURE, comma-separated, with
+#                                                     SC3_EFFECT_STAGE=<remake/assets/stage_0400.glb>; restart the emulator after it)
 #   tools/sprite_capture.py commands --force work/dvd/ex/a5 --frames 900 --timeout 400 --out work/captures/commands_forced3.json
 #                                                     (the tasks of the motion commands 5000 .. 6027, their data and both fighters'
 #                                                     matrices.  The attract's bouts call almost none of them: --force has
@@ -59,9 +63,13 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     makes dust and smokes); restart the emulator after it;
 #                                                     replay: SC3_COMMAND_CAPTURE on tests/test_command_capture.gd; a save state
 #                                                     taken meanwhile, state_capture.py extract: SC3_COMMAND_STATES on the same)
+#   tools/sprite_capture.py commands --force work/dvd/ex/a5 --kinds impact --out work/captures/commands_impact1.json
+#                                                     (the body impacts' bursts of 2018 / 2019 with the MT19937 state: 06 8.0.2)
 #   tools/sprite_capture.py capture --charge --frames 900 --out work/captures/aura_training1.json   (joins a training bout and holds
 #                                                     P1's A + B + K: the frames also keep the stun aura's words; replay:
 #                                                     SC3_AURA_CAPTURE on tests/test_fighter_fx.gd)
+#   tools/sprite_capture.py capture --aura 5,6 --frames 1000 --out work/captures/aura_held1.json   (value 19 of P1 held at each
+#                                                     level through PINE: the levels no charge reaches; the same replay)
 #   tools/sound_capture.py capture --out work/captures/sound_state1.json   (the sound buses and sliders, 05 5.1: the attract, then
 #                                                     a Standard bout; replay: SC3_SOUND_CAPTURE on tests/test_sound_bus.gd)
 #   tools/legend_rules_capture.py capture --out work/captures/legend_rules1.json   (a Legend bout's masks, battle rules, ability

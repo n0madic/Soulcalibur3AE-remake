@@ -632,6 +632,14 @@ static func gs_screen(cam: Camera3D, p: Vector3, view: Vector2) -> Vector2:
 	return s - GS_PIXEL_SHIFT if cam.projection == Camera3D.PROJECTION_FRUSTUM else s
 
 
+## The x of the world point `p` on the game's 640 pixels through a port camera, whatever the window's shape: the game's 4:3 frame is the
+## middle of a wider one.
+static func game_x(cam: Camera3D, p: Vector3) -> float:
+	var view := cam.get_viewport().get_visible_rect().size
+	var x := 320.0 + (cam.unproject_position(p).x - view.x * 0.5) * 480.0 / view.y
+	return x - GS_PIXEL_SHIFT.x if cam.projection == Camera3D.PROJECTION_FRUSTUM else x
+
+
 ## The view-space point at depth `d` in the middle of the displayed frame (the 2D layers' centre, (320, 224) of their pixel
 ## edges): the frustum's centre line (`set_gs_fov`), the view axis for a camera without the shift.
 static func screen_centre(cam: Camera3D, d: float) -> Vector3:

@@ -178,9 +178,14 @@ under the root's surface and words +0x2c / +0x2e into 0x425d20 / 28 / 30 and the
 on entering frame i, the stream records of frame i + 1 in their order, then FUN_001b2518 per fighter (the weapon object
 `+0x22d4`'s word +0x6a = 0x10 while value 4 is 2, else 0). The remake: `KoReplay.mirror` / `event` / `late_event` /
 `play_event`, `on_restored` = `Bout._replay_restored` (`HitTest.run`, `StagePush.ground_words`), `on_event` = the viewer's
-sparks (`HitSparks.replay`), dust (`FootSteps.replay`) and walls (`StageWalls.crack` / `break_at`). The viewer's voice
-lines are picked after the battle step, so their type-3 and type-0 (2001) records join the frame recorded last [L: the game
-writes them inside the step]; two lines of one side in one frame keep the last pick [L].
+sparks (`HitSparks.replay`), dust (`FootSteps.replay`) and walls (`StageWalls.crack` / `break_at`). The voice
+records [C code, 2026-12-24; corrected: "join the frame recorded last", "keep the last pick", L]: FUN_0027b6d8's pick writes the
+arrays 0x464860 / 868 / 870 and FUN_00284158 the type-3 record, and only then sc3_cmd_exec mirrors the 2001 command, so each line's
+record stands right before its own command, two lines of a side in one frame included; at the playback each 2001 takes the pick
+the record before it left. The arrays are 0, 0, 0.0 in the image and nothing resets them: a line without a record before it would
+play the last recorded one, at pitch 0 nothing before the first. The viewer picks its lines after the battle step, so
+`KoReplay.voice(side, sub-bank, entry, pitch, nth)` puts the record before the side's nth 2001 of the frame; records made while the
+recording stands still go into the next frame's (`_late`), and `BoutSound.voice_line` takes the nth pick (`test_ko_replay.gd` `_lines`).
 
 **Phase 4's presentation** [C code, 2026-11-23, A10 FUN_001ac340; ported in `RoundFlow.ko_replay`]: every
 frame FUN_001a1fd0 draws the letterbox, two black bands 640 x 30 at y 0 and y 418 (layer 2, depth -0.4; the skip prompt sits in
@@ -209,10 +214,11 @@ permission. Its end (FUN_001b1d60, then) stops the sounds [C code, 2026-11-23]: 
 (FUN_00273be8), the voice stream (FUN_002775f8: the stream DAT_005294c0 when above 0, the narrator's line too, never the
 BGM's stream 0; corrected 2026-11-23: earlier "every stream") and keys on the system sound 0x35 (FUN_0027ca38: bank 0
 sub-bank 4); FUN_0027cd98(side, 2, 0) for both sides stops the side's groups side + 1 / 3 / 5, its stream (FUN_002775a0), its
-voice sequence (FUN_00278ae0) and its lip sync (FUN_00284458). Ported as the host's stop (`RoundFlow.sounds_stop`: before the
-next frame's sounds the viewer stops its SE pool and the narrator's channel, drops both sides' voice sequences, `VoiceSeq.stop`,
-and ends their lip-sync lines, `LipSync.stop`; corrected 2026-11-23: the viewer stopped only the pool and the narrator's
-channel). The two states [C code, 2026-11-23]: FUN_00278ae0 (with the side's vtb loaded, +0x12c) sets all 24 slots of the
+voice sequence (FUN_00278ae0) and its lip sync (FUN_00284458). Ported as the host's stops (`RoundFlow.stop_system`, `stop_sides` ->
+`BoutSound`; the groups each one stops: `05` 5.1 "The voices"), and in every phase that calls them [C code, 2026-12-24; corrected: only
+phase 4's end]: FUN_0027c860 [B03; A10 FUN_0027ce18] at phase 6's end, in phase 7's frame 0 and at the ends of phases 3 and 4; FUN_0027c7e0 [A10
+FUN_0027cd98] for both sides in phase 1's frame 0 and at the ends of phases 3, 4 and 0x1c; phase 0x1d's frame 0 keys on the system sound
+0xe. The two states [C code, 2026-11-23]: FUN_00278ae0 (with the side's vtb loaded, +0x12c) sets all 24 slots of the
 side's sequence block 0x53c698 + 0x130 side to {countdown -1, voice id 0, variant 0, fighter 0}; FUN_00284458 runs FUN_00283fd0
 on both of the side's lip-sync channels (0x465d60 / 0x465e90 + 0x4c side), which puts a loaded channel (state +0x3c not 0) to
 state 1 at time +0x34 = 0, as at a line's last frame; the system sound 0x35 is keyed on after the stops (`RoundFlow.key_system`,
@@ -661,18 +667,36 @@ runs' floors and the three not clean anchor steps of `motion_world4.json` are as
 FUN_0016f3f0 / kind 2 break FUN_0016f460) are consumed by the wall manager of the gimmick types 1..4 (`formats/stage-geometry.md` 3.1
 "Breakable walls", `remake/engine/stage_walls.gd`; the viewer hands them over, `docs/samples/remake/viewer_0008_stage0130_wall_crack_0_0.1_0.25_0.6s.png`);
 the water splash goes to the splash effect (FUN_002ed958, `formats/stage-geometry.md` 3.3 "Water splash", `remake/engine/stage_splash.gd`); the
-wall-hit effect FUN_002806c0(f, 0x110a, 0xf064, 0x32, sound 0, no shake) [C code] starts a particle burst (FUN_002801b0, frame
-FUN_0027fb40) of row 1 of DAT_00465050 in placement mode 0xf: 7 puffs of the effect set's 8 x 4 smoke flip book (a2/0000 sprite 36)
-from the root slot's origin, their frame turning +Y onto the slam normal (FUN_00100618), so the ring of velocities (10 x 0.5 x 1.5
-along sin / cos of i / 7 + r - 1/2 turns, plus a random cube vector, normalised, x r x 0.03) lies along the wall and the drift
-(0.0005 a frame) leaves it; cells 15 -> 31 at 0.6 a frame, half size 0.1 x scale 0.3 + 0.09 a frame, alpha 254 / 128 - 5 / 128 a
-frame, colour 0x88 grey, mix blend; done after 30 frames (`remake/engine/hit_burst.gd`, the viewer's `--wall-hit`,
-`docs/samples/remake/viewer_0008_stage0130_wall_hit_dust.png`). Its WindLBom blast (FUN_001f0168(root, 4) -> FUN_001ef180 with
-the defaults at the root slot, inside the row loop, at most once per 60 frames per side: DAT_0053e7f0[side] against DAT_00399590)
-runs too since 2026-10-19 (`viewer._wall_blast`, the wind root's `add_blast`); the wall hit's sound argument is 0 (none) and its
-size argument 0x32. Not ported: the other rows and modes of FUN_002806c0 (also used by sound commands of the 2000 range; kind 0
-the floor dust FUN_0029e558, on grass the blades FUN_002813a8 except in mode 7).  Its last argument is a camera shake (FUN_00227ae0), 0 for
-the wall hit [C code + capture]; the scripts of some slam reactions call the shake commands (`05-rendering-audio-ui.md` 3.2 "The shake") [C data + capture].
+wall-hit effect is the body's impact below.
+
+**The body's impact** FUN_002806c0 [B03 FUN_00280108] (f, set, kind << 12 | size, strength, SE id, shake, wall) [C code; C capture, 2026-12-24;
+corrected: "only the wall hit reaches it in the shipped game"]: the falls, slams and throws of the scripts and the fighter that flies into
+a wall.
+* **Callers.** The commands 2018 (kind 1, the dust) and 2019 (kind 8, the flash) of all 27 packs, in the reactions 0x22xx / 0x23xx / 0x102x: the
+  arguments are set, size, strength, [SE id, [shake]]; with 4 words (the command's own among them) there is no SE, with 5 no shake, and any other count does nothing. The wall hit
+  calls it as (0x110a, 0xf064, 0x32, 0, 0, 1). The commands 2008, 2020 (kind 5) and 2021 (kind 7) are in no pack [C data], and their rows are not ported.
+* **Silent** while flag 0x33 is set, and for a command while value 9 is 0x11. The K.O. replay's type-4 record of the two is written by the
+  commands' cases, not by the wall's call.
+* **Size and strength**: x / 100 below 100, else 1.25 + (x / 100 - 1) / 2. The size scales the particles' speed and half size, the strength the ring.
+* **The point** is the root slot's, on the floor below it unless the set has the bit 0x1000. The low bits name bones (0x100 .. 0x10b), and every bone
+  makes a burst **at that same point**; only the weapon tips 0x103 / 0x104 move it. So the wall hit's set 0x10a makes five bursts in one place [corrected: one].
+  The resource id `+0x2322` 0x12 takes the tip 0x103 for the kinds 5 / 8, 0x17 makes one burst of a row.
+* **With a burst**: on grass (surface 5, not at a wall) four blades, a WindLBom at most once per 60 frames per side, the SE by the table (the wall's 0 is
+  the empty line), the shake up the picture by argument / 1000. The SE id 0x62 also hits the breakable pieces under the root with power 1 and plays the
+  stage's sound 0x10 of the surface.
+* **A burst** (rows of 0xc0 bytes at 0x465050 [B03 0x464a50], made by FUN_002801b0 [0x27fbf8], frame FUN_0027fb40 [0x27f588]): 8 particles, 7 at a wall, a flip
+  book of the effect set a2/0000. Each starts `spread` off the point in a random direction and flies along (random cube + ring x (cos, 0, sin) of i / n + r - 1/2 turns),
+  normalised, x r x speed; at a wall the ring is x 1.5 and the frame turns +Y onto the slam's normal (FUN_00100618). Nine numbers of the MT19937 a particle: the flip,
+  three of the offset, the ring's r, three of the cube, the speed's r. The cell is the counter's **before** the step. The kind 8 makes two bursts of its row (4 x 4 cells,
+  added) and the row 9 at x 2 and x 1.7 (smoke, blended).
+* **The colour** of the rows 0 / 1 on the ground is the surface's word of the table 0x465d18 [B03 0x465718], which nothing writes: 0, so the dust **darkens** what it covers;
+  at a wall it is the row's grey 0x88. Colour and alpha are bytes 0 .. 255 (the records' format 0) and the packets hold `(c + 1) x 128 >> 8`: alpha 199 goes out as
+  100, the flash's (240, 136, 34) as (120, 68, 17) (`GsDepth.of_bytes`) [C code: FUN_00112028; C state: all 595 sprite packets of the six states `states_impact`].
+
+Ported: `engine/body_impact.gd` (`BodyImpact`), `engine/hit_burst.gd` (`HitBurst`), the viewer's `_body_impact` / `_wall_impact` (`--wall-hit`), the SE in
+`BoutSound`, the shake in `CameraShake`. Against the game: `commands_impact1.json` (`tools/sprite_capture.py commands --kinds impact`), all steps and draws of
+2067 pairs of frames equal, and 19 bursts (152 particles) made again from the captured MT19937 state (`test_command_capture.gd`, `test_body_impact.gd`). The ground's dust is
+black in the game's packets too: RGB (0, 0, 0) at the alpha of its frame, 125 at the most [C state: `states_impact`].
 **The slam's motions** [C data; C capture, 2026-12-23, `shake_slams1.json`]: motion 0x2000 goes on by value 0x11 into 0x2006 / 0x2007 (2, the back:
 set 0, flag 0x27 at fight frame 246, 0x2000 at 250, 0x2006 at 251, 0x2007 at 254) or 0x200e / 0x200f (3, the chest: set 1, 0x2000 at 72, 0x200e
 at 73, 0x200f at 77, 0x2013 at 78).
@@ -984,7 +1008,7 @@ The music manager 0x425be0 also follows the feet (A10):
   surface 5, also the particle pool "Grass" FUN_002813a8 every other frame: 16 blades of the pool kind 4 (task FUN_0027ebf0 /
   FUN_0027eda8, config DAT_00465350: life 120 frames, speed up to 0.01 m a frame along `normalize(random + (0, 0.2, 0))`, gravity
   -0.00015, the stage wind x 1.8, alpha 196, UV entries 2 / 3 of the sprite byte +0x68 = 0x25 of the list +0x34; the same pool
-  for the hits on grass, FUN_002806c0); flag 0x12 is kept at `+0x170 + side x 4`. On stage 15 from
+  for the hits on grass, FUN_002806c0, 8.0.2); flag 0x12 is kept at `+0x170 + side x 4`. On stage 15 from
   layout 8 the slots of DAT_00425b98[(frame / 2) % 5] (hands, elbows, knees, head) under 0.18 m over surface 10 and feet on it kick
   dust too. FUN_002811b8 (the grass under a rising foot) is empty, FUN_00284928 a link-cabinet message.
 * **FUN_001bdbc8** (the follow FUN_001e60b0 after the push): `DAT_00425bc0[side]` sums the pushed distance `+0x438c`; past 0.4 m
@@ -993,6 +1017,10 @@ The music manager 0x425be0 also follows the feet (A10):
 * **FUN_0029e558** (the dust at a slot): floor point under the slot; velocity `+0x4520 - the slot's move since last frame`, `s =
   0.625 + weight / 400` (kg, at most 400), `n = int(|v| s / 0.035) + 1` smokes of FUN_0029f158 (size `0.1 s` x 0.75 each, life 60,
   velocity `v s` x 0.625 each, turned by up to +-1/16 turn after the first; alpha 0.6 for one, 0.8 for two, x 0.75 each).
+  "Last frame" is the previous matrix array (`+0xb98`), whatever ran in between [C code, 2026-12-24].
+* **Command 2007** FUN_00280750 [B03] [C code, C data, 2026-12-24; corrected: unnamed]: the same dust at the eight slots 1, 5, 9, 13, 16, 17, 20, 21
+  (0x4d5a78 [B03]) on the surface under the root. One pack uses it, a5/0633 (motions 0x141, 0x148, 0x170, 0x171, 0x179, 0x181, 0x203, 0x214, 0x26c .. 0x271). A script
+  runs before its frame's pose, so its "last frame" is one further back (`FootSteps.script_dust`).
 Ported: `remake/engine/foot_steps.gd` (`FootSteps`, run by `WorldStep` from `Bout.world_step`; the viewer plays the steps
 on the stage bank and spawns the dust with `FighterFx.spawn`) and the grass blades: the pool "Grass" (FUN_0027f408(4), init
 FUN_0027ebf0 copying the row 0x465350, frame FUN_0027eda8, end FUN_0027efe0) draws through the effect manager's texture list
@@ -1001,11 +1029,11 @@ PTR_DAT_0043f830 + 0x34 (FUN_00206118 marks sprite 0x25 of it), the effect set a
 from a save state of 0522) holds per cell four corners of an 8 x 4 grid's bottom row (cell k: u k / 8 .. (k + 1) / 8, v 0.75 .. 1),
 and a blade takes cell 2 or 3 [C]. A landing on grass (FUN_001bcef0, in the landing branch: the ankle within 0.3 m of the floor)
 spawns one blade on odd frames (DAT_00399590 & 1) at the ankle lowered by the lift threshold DAT_00425a98[resource id] mm;
-FUN_002806c0's hits on grass four. Per blade: velocity `normalize((r - 0.5) x 3 + (0, 0.2, 0)) x 0.01 r`, gravity -0.0001 a
-frame, life 120 frames, alpha 196, the stage wind x 1.8 at the blade added to its position, its height `0.1 cos(phase)` with the
+FUN_002806c0's hits on grass four. Per blade: velocity `normalize((r - 0.5) x 3 + (0, 0.2, 0)) x 0.01 r`, gravity -0.00015 a
+frame, life 120 frames, white at alpha 196 in bytes (128 and 98 of the packets' 128, as the bursts' of 8.0.2), the stage wind x 1.8 at the blade added to its position, its height `0.1 cos(phase)` with the
 phase advancing by `2 |wind|` (the flutter) and its spin by `cos(2 |wind|)` turns; 16 particles, the oldest spawn reused.
-Ported (2026-10-19): `remake/engine/grass_pool.gd` (`GrassPool`), FootSteps' `grass` events, the viewer's quads [L: the quad
-size half 0.1 x scale 0.5 and the spin's sense].
+Ported (2026-10-19): `remake/engine/grass_pool.gd` (`GrassPool`), FootSteps' `grass` events, the viewer's quads (draw type 5: half
+0.5 x scale 0.1, turned counter-clockwise by the spin) [C code].
 
 ### 8.1 Visual side effect: attack wind **[C]**
 Every attack blows a wind gust once, on the frame its status flag 0x21 (inside the active window `rec+0x36..0x38`) turns on

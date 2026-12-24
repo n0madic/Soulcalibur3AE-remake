@@ -842,6 +842,7 @@ func _viewer() -> void:
 		root.add_child(v)
 		v.set_process(false)
 		await process_frame                                     # its _ready
+		v.set_process(false)                    # again: _ready turns it on
 		var fx: CommandFx = v.command_fx
 		var seen := {}
 		for i in int(k[1]):
@@ -876,6 +877,7 @@ func _dust_scripts() -> void:
 	root.add_child(v)
 	v.set_process(false)
 	await process_frame                                     # its _ready
+	v.set_process(false)                    # again: _ready turns it on
 	var fm: FighterMotion = v.rigs[0].fm
 	for k: Array in [[0xe7, 12, FighterFx.BONE_FX_AIR], [0x154, 45, FighterFx.LINE_FX], [0x174, 40, FighterFx.IMPACT_FX_B]]:
 		v.fxs[0].smoke.clear()

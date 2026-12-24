@@ -184,6 +184,7 @@ const RETURN_DONE := 0x25c4               # fighter: value 0x28 (+0x2574 + 2 x 0
 const RETURN_NEAR := 6.0                  # he lands 6 m from the centre on his own side, the opponent 5 m on the other
 const RETURN_FAR := -5.0
 const RESTART_HOLD := 0x32                # phase 0x1d: the fight again at its frame 50
+const RESTART_SOUND := 0xe                # ... its system sound at frame 0
 const NEXT_ROUND := 10                    # phase 0xa (FUN_001a93d0 [B03 0x1a9410]): one tick between two rounds, then phase 1 at once,
                                           # or the reload of a random fighter behind the curtain (`reload`):
 const RELOAD_CLOSED := 0x270e             # ... its time as the curtain has closed: 9998, and the frame after ...
@@ -282,7 +283,6 @@ var load_vs: VsTexts                      # the VS texts of this frame's load st
 var own_kh11 := {}                        # fighter -> its own KH11 table while the battle load's VS set-up runs the common one
                                           # (BattleLoad._vs_setup; FUN_001e1ed8 brings it back: `restart_fighter`)
 var on_eyelids := Callable()              # (fighter) -> void: FUN_001d4168(f, 0), the eyelids shut (FaceCtl.blink_mode(f, 0))
-var sounds_stop := false                  # the K.O. replay's end (FUN_0027ce18, FUN_0027cd98 x 2): the host stops its sounds
 var music_title := 0                      # phase 6: the text id of the music title drawn this frame, 0 none
 var skip_prompt := false                  # phase 6 / 7: PRESS START BUTTON TO SKIP drawn this frame
 var entering := 0                         # phase 7: the fighter whose entrance camera starts this frame (director mode 2), 0 none
@@ -316,6 +316,7 @@ var on_reload := Callable()               # (sides: Array of bool) -> void: phas
                                           # fighter for each marked side and puts his pack and weapon on the side's fighter;
                                           # without it (a bare Bout, a captured memory) the round goes on at once
 var on_shadows := Callable()              # () -> void: ShadowRS (sc3_shadowrs_task_create): both sides' shadow volumes built anew
+var on_system_sounds := Callable()        # () -> void: FUN_0027c860's stops, the voice group 0x1e and the narrator's stream
 var on_side_sounds := Callable()          # (fighter) -> void: FUN_0027c7e0(side, 2, 0), the side's sounds, voices and lips stopped
 var reloading := [false, false]           # the sides whose files phase 0xa loads (its state word DAT_00422d6c is 0 while one does)
 var own_curtain: Curtain = null           # phase 0xa's curtain outside the arcade (`curtain`)
@@ -358,7 +359,7 @@ func set_phase(p: int) -> void:
 		m.w32(MotionVM.g(MotionVM.G_FREEZE), 0)
 	match p:
 		1:
-			if _the_curtain() == null or _the_curtain().state() == Curtain.State.NONE:
+			if not curtained():
 				xfade.start()
 		2:
 			if m.has(MotionVM.g(G_SPECIAL), 1) and vm.gs8(G_SPECIAL) != 0:
@@ -446,13 +447,31 @@ func timer_reset() -> void:
 
 ## FUN_0027ca38(id, delay)'s own gate: nothing for an id from SoundSE.SYSTEM_IDS or while the result lock DAT_00419d4c is set;
 ## else the key-on (KEY_SYSTEM, id, delay) joins `keyons`, which the host plays from the system bank (SoundSE.system_request)
-## after this frame's `sounds_stop`, `delay` frames later (FUN_00275860: a key-on task asleep for `delay` frames, +0x25 = 5;
+## after the frame, `delay` frames later (FUN_00275860: a key-on task asleep for `delay` frames, +0x25 = 5;
 ## the frame it wakes in: L).  The sound engine's gate FUN_002780f0 is the host's (SoundSE.allowed, on every key-on).  Not
 ## ported: in phase 8 (the continue) a system sound with the BGM's stream busy stops the streams 0 and 1 first (FUN_00277250,
 ## FUN_002775a0); the port's continue runs outside the bout (GameFlow).  [C code]
 func key_system(id: int, delay := 0) -> void:
 	if id >= 0 and id < SoundSE.SYSTEM_IDS and vm.gs32(G_RESULT_LOCK) == 0:
 		keyons.append(Vector3i(KEY_SYSTEM, id, delay))
+
+
+## FUN_0027ce18 [B03 0x27c860] at a phase's end or start: the voice group 0x1e (the system bank, the fighters' own) and the voice
+## stream stopped (FUN_002775f8: the stream DAT_005294c0 [B03 0x528ec0] when above 0, never the BGM's stream 0) and the system
+## sound 0x35 (REPLAY_END_SOUND, a dummy of 56 samples) keyed on behind them.
+func stop_system() -> void:
+	if on_system_sounds.is_valid():
+		on_system_sounds.call()
+	key_system(REPLAY_END_SOUND)
+
+
+## FUN_0027cd98(k, 2, 0) [B03 0x27c7e0] for both sides: each one's voice groups, stream, voice sequence and lip sync (the host's), and
+## every key-on still asleep, this frame's system sounds with them.
+func stop_sides() -> void:
+	for f in fighters:
+		if on_side_sounds.is_valid():
+			on_side_sounds.call(f)
+	keyons.clear()
 
 
 ## The system sounds this frame keys on (KEY_SYSTEM ids of `keyons`), in order.
@@ -471,7 +490,6 @@ func step() -> void:
 	narrator = -1
 	own_sound = NO_OWN_SOUND
 	keyons.clear()
-	sounds_stop = false
 	music_title = 0
 	skip_prompt = false
 	entering = 0
@@ -538,6 +556,11 @@ func _the_curtain() -> Curtain:
 	return screen.curtain if screen != null and screen.curtain != null else own_curtain
 
 
+## FUN_001f1068 [B03]: a curtain covers the picture or moves over it.
+func curtained() -> bool:
+	return _the_curtain() != null and _the_curtain().state() != Curtain.State.NONE
+
+
 ## Whether side `k` gets new files before the next round (FUN_001e88c0 [B03]): the random-fighter id 0x25 (its other cases, the
 ## id 0x18 and the console's modes 6, 0xf, 0x12 and 0x14, have no file or no way in here), with a host that can load them.
 func needs_reload(k: int) -> bool:
@@ -581,9 +604,7 @@ func reload() -> bool:
 			for c in 2:
 				vm.reset_channel(MotionVM.ch(f, c))
 		_clear_effects()
-		for f in fighters:
-			if on_side_sounds.is_valid():
-				on_side_sounds.call(f)
+		stop_sides()
 		for f in fighters:                                # FUN_001d68f0 (the frame counters fighter_reset also zeroes: phase 1 does)
 			fighter_reset(f)
 		m.w32(MotionVM.g(G_PHASE_TIME), RELOAD_CLOSED)
@@ -642,6 +663,7 @@ func release() -> void:
 	on_reload = Callable()
 	on_shadows = Callable()
 	on_side_sounds = Callable()
+	on_system_sounds = Callable()
 	on_eyelids = Callable()
 	step_fighters = Callable()
 	load = null
@@ -762,7 +784,7 @@ func special_motion(f: int, id: int, variant := 0) -> void:
 ## sc3_phase6_handler: the stage intro.  Frame 0 runs the match reset (`match_reset`), hides both fighters (FUN_001e1c20(f, 0))
 ## and the HUD and starts the director's mode 1 (the a4 camera track, the host's); frame 1 turns the first flag still at 1 to -1; frame 3 the intro flag; frame 40 the
 ## narrator; every frame the stage's music title.  Past frame 20, with both fighters ready and no stop, a human side's Start skips
-## to twice the length; at the length (360) phase 7.  Not ported [L]: the sound levels, the shadow and fade globals, the camera
+## to twice the length; at the length (360) phase 7 and `stop_system`.  Not ported [L]: the shadow and fade globals, the camera
 ## views' set-up FUN_00223ca0, the effect resets FUN_002101a8 and the per-fighter set-up FUN_001aa788 of frame 4 (FUN_00236bf0).
 func stage_intro() -> void:
 	var t := vm.gs32(G_PHASE_TIME)
@@ -810,6 +832,7 @@ func stage_intro() -> void:
 		_skip(k, hold * 2)
 	if vm.gs32(G_PHASE_TIME) >= hold:
 		set_phase(7)
+		stop_system()
 
 
 ## Phase 6's narrator line at frame 40 (B03 0x1a99e0): the computer fighter's (DAT_00419dcc) own pair 0x1c + 2 id + rand(2) when
@@ -847,6 +870,7 @@ func entrances() -> void:
 	if t == 0:
 		bgm.fade(-1.0, BGM_ENTRANCES, BGM_FADE, false)
 		_sliders(SLIDER_ENTRANCES)
+		stop_system()
 		_round_setup(true)                                   # FUN_001aef60(1): the world runs from here
 		m.w32(MotionVM.g(G_ENTER_STATE), 0)
 		m.w32(MotionVM.g(G_ENTER_NEXT), 1 if m.s32(fighters[0] + F_ENTER) == 0 else 0)
@@ -1031,6 +1055,7 @@ func intro() -> void:
 	if t == 0:
 		if ai != null:
 			ai.load_missing()                             # FUN_001aa7c8: the command file of a side phase 0xa reloaded
+		stop_sides()
 		m.w16(MotionVM.g(G_ROUND_SHOWN), vm.gs32(G_ROUND))   # FUN_001aef60(1)
 		_round_setup(true)
 		for f in fighters:                                # FUN_001e1c20(f, 1): both drawn again
@@ -1398,6 +1423,8 @@ func round_end() -> void:
 		hold = HOLD_WINNER
 	if vm.gs32(G_PHASE_TIME) <= hold or m.u8(fighters[0] + 0x238c) != 0 or m.u8(fighters[1] + 0x238c) != 0:
 		return
+	stop_system()
+	stop_sides()
 	var res := vm.gs16(G_RESULT)
 	if vm.gs16(HitReact.G_MODE_ID) == MODE_TRAINING:
 		if res == DRAW:
@@ -1423,9 +1450,7 @@ func round_end() -> void:
 ## human side's Start skips it (FUN_001b0b00); at the length or the replay's end the replay is idle, both fighters shown, the
 ## flags off, phase 5.  The cameras' own part (view 5's AttentionCamera on the winner's pad, view 1's GameCamera on the winner) is
 ## the host's (`replay_target`, `replay_weight`).  Frame 0 also resets both fighters' stage push probes (FUN_001be8a0,
-## StagePush.reset_side); the end stops the sounds (`sounds_stop`: FUN_0027ce18 stops the voice group 0x1e and the voice stream
-## (FUN_002775f8: the stream DAT_005294c0 [B03 0x528ec0] when above 0, never the BGM's stream 0) and keys on the system sound
-## 0x35, FUN_0027cd98 each side's groups, stream, voice sequence and lip sync).  Frame 0 fades the BGM to BGM_REPLAY
+## StagePush.reset_side); the end stops the sounds (`stop_system`, `stop_sides`).  Frame 0 fades the BGM to BGM_REPLAY
 ## (FUN_0027dba0(-1, 0.385, 30), `bgm`) and sets the sliders SLIDER_REPLAY, both without the result lock.  DAT_00399557 [B03
 ## 0x398f57] is the main loop's frame-skip permission (0 from frame 0, 1 from frame 8), which the port's fixed step has no use for.
 ## The narrator task goes on in `_replay_task`.
@@ -1473,8 +1498,8 @@ func ko_replay() -> void:
 	if vm.gs32(G_PHASE_TIME) < hold and more:
 		return
 	replay.finish()
-	sounds_stop = true
-	key_system(REPLAY_END_SOUND)
+	stop_system()
+	stop_sides()
 	for f in fighters:
 		show(f, true)
 	_round_flags_off()
@@ -1924,6 +1949,7 @@ func ring_return() -> void:
 	clear_results()
 	for f in fighters:
 		fighter_reset(f)
+	stop_sides()
 	_clear_effects()
 	_place(vm.gs32(G_ROUND))
 	for f in fighters:
@@ -1938,7 +1964,7 @@ func ring_return() -> void:
 ## Phase 0x1d (FUN_001ac028 [B03 0x1ac068]): frame 0 shows both, resets them to their stance, clears the results and the round
 ## flags 0x31 .. 0x34 and places them as a later round (round 2 around the midpoint phase 0x1c's frame 0 kept); the HUD back (the host's cameras: director
 ## mode 4, the bout's views again), clears the effect groups and restarts both fighters' standing effects (FUN_00210690 x 3,
-## FUN_00211a70 x 2); frame 50 the fight.  Not ported [L]: the sound FUN_0027ca38(0xe).
+## FUN_00211a70 x 2) and keys the system sound RESTART_SOUND on; frame 50 the fight.
 func ring_restart() -> void:
 	var t := vm.gs32(G_PHASE_TIME)
 	if t == 0:
@@ -1949,6 +1975,7 @@ func ring_restart() -> void:
 		clear_results()
 		_round_flags_off()
 		_place(RESTART_ROUND)
+		key_system(RESTART_SOUND)                         # FUN_0027c480(0xe, 0) [B03], not under the result lock
 		if vm.gs32(G_RESULT_LOCK) == 0:
 			m.w16(MotionVM.g(G_HUD), 1)
 		_clear_effects()                                # FUN_00210690 x 3, then FUN_00211a70 on both

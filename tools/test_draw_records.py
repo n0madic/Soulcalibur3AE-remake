@@ -131,7 +131,7 @@ def sprite(w: float, scale: float = 1.0, sort: int = 0) -> dict:
     struct.pack_into('<2f', rec, D.S_HALF, 0.1, 0.05)
     struct.pack_into('<2f', rec, D.S_SCALE, 1, 1)
     struct.pack_into('<f', rec, D.S_BIAS, scale)
-    rec[D.S_COLOUR:D.S_COLOUR + 4] = bytes((128, 128, 128, 64))   # u8 RGBA, 128 = 1
+    rec[D.S_COLOUR:D.S_COLOUR + 4] = bytes((255, 255, 255, 127))   # u8 RGBA, 255 = 1
     rec[D.S_SHOWN] = 1
     table = b''.join(struct.pack('<4f', u, v, 1, 0) for u, v in ((0, 0), (1, 0), (0, 1), (1, 1)))
     h = header(D.SET_TEXTURE, SET, 1)
@@ -185,6 +185,11 @@ class Extract(unittest.TestCase):
         struct.pack_into('<4f', raw, D.S_COLOUR, 3, 1, 1, -0.05)
         (_, _, _, col, _), = D.sprite_quads(dict(rec, records=b64(bytes(raw)), type=3), header_, one @ proj, proj, (100.0, 1.0, 1.0))
         np.testing.assert_allclose(col, [255 / 128, 1, 1, 0])
+
+    def test_a_records_colour_bytes_go_out_halved(self):
+        # the packets of the body impact's bursts (states_impact); regression: read as 128 = 1, twice the colour and the alpha
+        self.assertEqual([int(v) for v in D.byte_colour(bytes((0xf0, 0x88, 0x22, 199))) * D.COLOUR_ONE], [120, 68, 17, 100])
+        self.assertEqual([int(v) for v in D.byte_colour(bytes((255, 0, 1, 196))) * D.COLOUR_ONE], [128, 0, 1, 98])
 
     def test_a_sprite_off_the_gs_coordinates_is_not_drawn(self):
         # 0291's and 0298's fireflies beside the eye: a corner past 4095 (or below 0) and the game sends no packet
@@ -619,6 +624,25 @@ class RewindTrail(unittest.TestCase):
         self.assertIsNone(D.rewind_trail(rec, 1.0))
         self.assertIsNone(D.trail_candidates(rec, 1.0))
 
+    def test_a_frozen_ribbon_past_its_ring_keeps_its_own_curve(self):
+        # regression: the states c_beam_1 / c_tear_stain_0, ribbons 42 and 24 frames after their freeze, were rebuilt from the
+        # 16 points the sampler had written since
+        rec = self.trail(6, 3.0)
+        tr = rec['trail']
+        tr.update(ribbon=True, width=0.04, flags=D.TRAIL_FROZEN)
+        now, then = np.eye(4), np.eye(4)
+        now[3, :3], then[3, :3] = (0.5, -0.25, 1.0), (0.25, 0.0, 1.5)
+        b, a, _ = D.trail_ribbon(tr, 3, 6, now)
+        rec['records'] = base64.b64encode(strip_records(b, a, (1, 1, 1, 0.5))).decode()
+        want, _, _ = D.trail_ribbon(tr, 3, 6, then)
+        tr.update(time=-11.0, tips=[[9.0, 9.0, 9.0]] * 16)
+        self.assertEqual([D.trail_overwritten(dict(tr, time=t), 1.0) for t in (3.0, -10.0, -11.0)], [False, False, True])
+        self.assertIsNone(D.rewind_trail(rec, 1.0, then))
+        got = base64.b64decode(some(D.rewind_trail(rec, 1.0, then, now=now))['records'])
+        self.assertEqual(len(got) // D.VERTEX, 2 * len(want))
+        for k in range(len(want)):
+            self.assertTrue(np.allclose(struct.unpack_from('<3f', got, 2 * k * D.VERTEX + D.V_POS), want[k], atol=1e-5))
+
     def test_a_running_trail_off_its_sampler_cannot_be_had(self):
         rec = self.trail(6, 3.0)
         rec['trail']['sampler_head'] = 0
@@ -679,7 +703,8 @@ class StateStrips(unittest.TestCase):
                     tr = rec['trail']
                     if not tr['ribbon'] and D.trail_kept(tr, data.get('dt', 1.0)):
                         continue                    # its band the frame it froze in (0102 / 759: the sampler 5 slots on)
-                    b, a = (D.trail_ribbon(tr, tr['head'], tr['n'], view)[:2] if tr['ribbon'] else
+                    curve = D.trail_curve(rec, view) if D.trail_overwritten(tr, data.get('dt', 1.0)) else None
+                    b, a = (D.trail_ribbon(tr, tr['head'], tr['n'], view, curve)[:2] if tr['ribbon'] else
                             D.trail_band(tr, tr['head'], tr['n']))
                     want = [p for pair in zip(b, a) for p in pair]
                 else:
@@ -745,7 +770,7 @@ class StateStrips(unittest.TestCase):
                 elif 'ribbon' in rec:
                     kind, cands = 'ribbon', D.ribbon_candidates(rec, view, dt)
                 elif 'trail' in rec:
-                    kind, cands = 'trail', D.trail_candidates(rec, dt, view)
+                    kind, cands = 'trail', D.trail_candidates(rec, dt, view, D._rows(data['fx_camera']['view']))
                 elif 'piece' in rec:
                     then = D.rewind_piece(rec, dt)
                     kind, cands = 'piece', None if then is None else [then]

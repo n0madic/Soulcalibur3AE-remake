@@ -9,7 +9,9 @@ extends SceneTree
 ##   frame itself for what the task's init or update reads, and for a script that ran after the pose (a hit reaction's);
 ## * the smokes a dust task made in its frame start at the task's bones, with the port's speed for their size;
 ## * 5007 / 5009 (`--calls`, commands_twister1.json): a whirl's new arcs from the state of libc rand in their frame, and type 65's grass
-##   (StageGrass): each blade's way under the pull, the count, the blades gone and put back.
+##   (StageGrass): each blade's way under the pull, the count, the blades gone and put back;
+## * 2018 / 2019 (`--calls`, commands_impact1.json), a body's impact (BodyImpact, HitBurst): the bursts' steps and draws, the frame's
+##   bursts made again from MT19937's state in the frame before, their order and rows a call, their point at the root.
 ##
 ##   SC3_COMMAND_CAPTURE=/abs/path/commands_forced3.json godot --headless --path remake --script res://tests/test_command_capture.gd
 
@@ -58,8 +60,10 @@ const S_Z := 0x38
 const S_SCALE := 0x40
 const S_CELL := 0x48
 const S_FORMAT := 0x4a                  # 4: a float colour
+const BYTE_COLOUR := 0x100              # ... and four bytes
 const S_FLIP := 0x4d
 const UV_ENTRY := 0x40
+const GRIDS := {0x53d330: Vector2i(8, 4), 0x53db30: Vector2i(4, 4)}   # tables the game makes at its start, plain grids [C: save states]
 const V_KILL := 0xc                     # no triangle ends at the vertex
 const V_POS := 0x10
 const V_COLOUR := 0x20
@@ -77,6 +81,7 @@ var verbose := 0
 var discs_drawn := 0                    # of the state's tears
 var split := false                       # the frame's pair of reads caught the smokes' pass half done
 var insides := {}                       # kind -> pairs a record read inside its update takes out
+var first_impacts := {}                  # the serials of the bursts seen
 var leftovers := {6: {}, 7: {}}           # the texture coordinates the states' shells hold in the records nothing writes them in
 var image := PackedByteArray()          # SC3_B03_IMAGE: the sprites' UV tables; without it their UVs are not compared
 var ground := NO_FLOOR                    # the floor of the step: a bounce of the game gives it (the stage is not in the capture)
@@ -209,11 +214,21 @@ func _capture(cap: Dictionary) -> void:
 				_pair(r, next, reads[i + 1])
 		if i > 0 and int(frames[i]["counter"]) == int(frames[i - 1]["counter"]) + 1 and frames[i]["clean"] and frames[i - 1]["clean"]:
 			_births(frames[i], reads[i], reads[i - 1])
+		if i > 0 and frames[i].has("mt"):
+			_impacts(cap["calls"], frames, i, reads[i].values().filter(_new_impact))
+			for r: Read in reads[i].values():
+				if r.kind == "impact":
+					first_impacts[r.u(SERIAL)] = true
 	if cap.has("calls"):
 		_fields(cap["calls"], frames, reads)
 	for kind: String in insides:
 		check(insides[kind] <= INSIDE_MAX, "%s: few reads inside an update" % kind, str(insides[kind]))
 	insides.clear()
+	first_impacts.clear()
+
+
+func _new_impact(r: Read) -> bool:
+	return r.kind == "impact" and not first_impacts.has(r.u(SERIAL))
 
 
 ## The emulator runs on while PINE reads: a record whose words are of two updates (its clock moved and its point not, say).
@@ -306,6 +321,8 @@ func _pair(a: Read, b: Read, all_b: Dictionary) -> void:
 			_tear(a, b, at)
 		"stain":
 			_stain(a, b, at)
+		"impact":
+			_impact(a, b, at)
 		_:
 			if a.kind.begins_with("smoke_"):
 				if split:
@@ -337,17 +354,24 @@ func _game_sprite(b: Read, rs: PackedByteArray, o: int, type: int, it: FxDraw.It
 	var half := Vector2(rs.decode_float(o + R_HALF) * rs.decode_float(o + S_SCALE), rs.decode_float(o + R_HALF + 4) * rs.decode_float(o + S_SCALE + 4))
 	var sc := Vector2.from_angle(rs.decode_float(o + R_TURN) * TAU)
 	var entry := b.u(H_TABLE) - IMAGE_BASE + rs.decode_u16(o + S_CELL) * UV_ENTRY
-	check(rs.decode_u16(o + S_FORMAT) == 4, "%s colour format" % b.kind)
+	var bytes := rs.decode_u16(o + S_FORMAT) == BYTE_COLOUR
+	check(bytes or rs.decode_u16(o + S_FORMAT) == 4, "%s colour format" % b.kind)
+	var sent := GsDepth.of_bytes(Vector3i(rs[o + R_COLOUR], rs[o + R_COLOUR + 1], rs[o + R_COLOUR + 2]), rs[o + R_COLOUR + 3])
 	for c: int in CORNERS:
 		var q := Vector2(half.x if c & 1 else -half.x, -half.y if c & 2 else half.y)
 		it.verts.append(place)
 		if b.u(H_TABLE) == 0:                                  # FUN_0010fd20: the whole sheet
 			it.uvs.append(Vector2(c & 1, c >> 1))
+		elif GRIDS.has(b.u(H_TABLE)):
+			var grid: Vector2i = GRIDS[b.u(H_TABLE)]
+			var k := c ^ (rs[o + S_FLIP] & 3)
+			var cell := rs.decode_u16(o + S_CELL)
+			it.uvs.append(Vector2(cell % grid.x + (k & 1), cell / grid.x + (k >> 1)) / Vector2(grid))
 		elif not image.is_empty():
 			var e := entry + 16 * (c ^ (rs[o + S_FLIP] & 3))
 			it.uvs.append(Vector2(image.decode_float(e), image.decode_float(e + 4)))
 		for i in 4:
-			it.colours.append(rs.decode_float(o + R_COLOUR + 4 * i))
+			it.colours.append(sent[i] if bytes else rs.decode_float(o + R_COLOUR + 4 * i))
 		it.extra.append_array([q.x * sc.x - q.y * sc.y, q.x * sc.y + q.y * sc.x, rs.decode_float(o + S_Z), 1.0 if type == 5 else 0.0])
 
 
@@ -1348,6 +1372,150 @@ func _births(frame: Dictionary, now: Dictionary, old: Dictionary) -> void:
 
 
 const BORN_EPS := 2e-3
+
+
+## A burst of a body's impact (FUN_0027f588): the row by the record's +0xde, its data the eight records and the eight speeds, w the counter.
+const BURST_ROWS := {0: HitBurst.DUST, 8: HitBurst.FLASH, 9: HitBurst.FLASH_SMOKE}
+const BURST_WORDS := HitBurst.DRAWS * HitBurst.GROUND_COUNT
+const MT_SEARCH := 12000                                   # words looked through: the game's wait for the next frame draws them too
+const MT_BACK := 6                                         # frames looked back
+
+
+func _burst_of(r: Read) -> HitBurst:
+	var t := HitBurst.new(GameRng.seeded(1), BURST_ROWS[r.b.decode_s16(0xde)], Vector3.ZERO, 1.0, 1.0)
+	t.alpha = r.f(0xe0)
+	t.half = r.data[0].decode_float(R_HALF)
+	t.scale = r.data[0].decode_float(S_SCALE)
+	for i in HitBurst.GROUND_COUNT:
+		var o := RECORD_SIZE * i
+		t.at[i] = vec(r.data[0], o)
+		t.v[i] = vec(r.data[1], 16 * i)
+		t.counters[i] = r.data[1].decode_float(16 * i + 12)
+		t.cells[i] = r.data[0].decode_u16(o + S_CELL)
+		t.flips[i] = r.data[0][o + S_FLIP]
+	return t
+
+
+func _impact(a: Read, b: Read, at: String) -> void:
+	var t := _burst_of(a)
+	var n := roundi((a.f(0xe0) - b.f(0xe0)) / float(t.row.fade))
+	var w := roundi((b.data[1].decode_float(12) - a.data[1].decode_float(12)) / float(t.row.rate))
+	if n != w or n > MAX_STEPS:
+		_inside(a.kind)
+		return
+	if n == 0:
+		_count("impact: no update between the reads")
+	_run(t, n)
+	var like := _burst_of(b)
+	near("impact alpha", t.alpha, like.alpha, at)
+	near("impact size", t.half * t.scale, like.half * like.scale, at)
+	for i in t.at.size():
+		near3("impact place", t.at[i], like.at[i], at)
+		near3("impact speed", t.v[i], like.v[i], at)
+		near("impact counter", t.counters[i], like.counters[i], at)
+		check(t.cells[i] == like.cells[i], "impact cell", "%s: %d, the game %d" % [at, t.cells[i], like.cells[i]])
+	_drawn(t, b, at, range(HitBurst.GROUND_COUNT))
+
+
+## The bursts `made` first read in the frame `i`: each is the port's from some word of MT19937 after the state read in a frame before (a
+## state read while the generator renewed its words finds none), all of a call's in the port's order, one behind the other; their point is
+## the root's on the matrices the script saw, or the weapon tip's.
+func _impacts(calls: Array, frames: Array, i: int, made: Array) -> void:
+	if made.is_empty():
+		return
+	var left := made.duplicate()
+	for k in range(1, mini(i, MT_BACK) + 1):
+		var g := GameRng.seeded(1)
+		var words := Marshalls.base64_to_raw(frames[i - k]["mt"][0])
+		for w in GameRng.MT_N:
+			g.mt[w] = words.decode_u32(4 * w)
+		g.mti = int(frames[i - k]["mt"][1])
+		var raw := PackedInt64Array()
+		var h := g.copy()
+		for w in MT_SEARCH:
+			raw.append(h.mt_int())
+		var found := []                                      # [word, row, half]
+		for r: Read in left.duplicate():
+			var o := _burst_word(raw, _burst_of(r))
+			if o >= 0:
+				left.erase(r)
+				h = g.copy()
+				for w in o:
+					h.mt_int()
+				found.append(_impact_born(h, r, frames[i], int(frames[i]["counter"]) - int(frames[i - 1]["counter"])) + [o])
+		if found.size() == made.size():
+			_impact_order(calls, found, frames[i])
+		if left.is_empty():
+			return
+	for r: Read in left:
+		_count("impact: not from the words after the frames before")
+
+
+## The port's burst from the generator `h` is the read `r`, `apart` frames after the one before.  [row, half size].
+func _impact_born(h: GameRng, r: Read, now: Dictionary, apart: int) -> Array:
+	var like := _burst_of(r)
+	var row: int = BURST_ROWS[r.b.decode_s16(0xde)]
+	var t := HitBurst.new(h, row, Vector3.ZERO, like.half / float(HitBurst.ROWS[row].half), r.f(0xbc) / float(HitBurst.ROWS[row].ring))
+	var age := roundi((t.alpha - like.alpha) / float(t.row.fade))
+	_run(t, age)
+	var at := "frame %d row %d" % [r.frame, row]
+	var point := like.at[0] - t.at[0]
+	for i in t.at.size():
+		near3("impact born with the speed", t.v[i], like.v[i], at)
+		near3("impact born about its point", t.at[i] + point, like.at[i], at)
+	if now["clean"] and apart == 1 and age <= 1:
+		var spots: Array = []
+		for array: String in ["now", "before"]:
+			for s in 2:
+				var m := Marshalls.base64_to_raw(now["mats"][array][s])
+				spots.append(vec(m, BodyImpact.ROOT * SLOT_SIZE + 0x30))
+				spots.append(_tip(m, int(now["ids"][s][1])))
+		check(spots.any(func(p: Vector3) -> bool: return Vector2(p.x - point.x, p.z - point.z).length() < PLACE_EPS), "impact at a root or a tip",
+				"%s: %s, %s" % [at, point, spots])
+	return [row, like.half]
+
+
+## The tip 0x103 (StagePush.tip_of) of the weapon of layer id `id` on a matrix array.
+static func _tip(m: PackedByteArray, id: int) -> Vector3:
+	for e: Array in StagePush.TIPS_SET:
+		if e[0] == 0 and e[1] == mini(id, 0x30):
+			var o := 23 * SLOT_SIZE
+			return vec(m, o + 0x30) + vec(m, o) * float(e[2]) + vec(m, o + 0x10) * float(e[3]) + vec(m, o + 0x20) * float(e[4])
+	return vec(m, 23 * SLOT_SIZE + 0x30)
+
+
+## The first of `raw`'s words from which `like`'s eight flips come and its first particle flies its way, -1.
+func _burst_word(raw: PackedInt64Array, like: HitBurst) -> int:
+	for o in raw.size() - BURST_WORDS:
+		if raw[o] & 3 == like.flips[0] and raw[o + 9] & 3 == like.flips[1] and raw[o + 18] & 3 == like.flips[2]:
+			if range(3, HitBurst.GROUND_COUNT).all(func(i: int) -> bool: return raw[o + 9 * i] & 3 == like.flips[i]):
+				var speeds := range(HitBurst.GROUND_COUNT).all(func(i: int) -> bool:
+					var u := float(raw[o + 9 * i + 8] & 0x7fffff) * GameRng.F23 * float(like.row.speed) * like.half / float(like.row.half)
+					var v := like.v[i] - like.rise * roundi((float(like.row.alpha) - like.alpha) / float(like.row.fade))
+					return absf(v.length() - u) < 1e-5)
+				if speeds:
+					return o
+	return -1
+
+
+## The frame's bursts in the order of their words split into the port's bursts for the forced calls.
+func _impact_order(calls: Array, found: Array, now: Dictionary) -> void:
+	found.sort_custom(func(a: Array, b: Array) -> bool: return a[2] < b[2])
+	var game := found.map(func(e: Array) -> String: return "%d %.4f" % [e[0], e[1]])
+	var kinds := {}
+	for call: Array in calls:
+		for side in 2:
+			var h := _host()
+			BodyImpact.command(h, PackedInt32Array(call), Vector3.ZERO, int(now["ids"][side][1]), BodyImpact.Reach.new())
+			kinds[h.groups[CommandFx.SHARED].map(func(t: HitBurst) -> String: return "%d %.4f" % [HitBurst.ROWS.find_key(t.row), t.half])] = call
+	check(_splits(game, kinds.keys()), "impact rows and sizes a call", "frame %d: %s of %s" % [now["counter"], game, kinds.keys()])
+	for i in range(1, found.size()):
+		check(found[i][2] == found[i - 1][2] + BURST_WORDS, "impact bursts one behind the other", "frame %d: %s" % [now["counter"], found])
+
+
+func _splits(what: Array, parts: Array) -> bool:
+	return what.is_empty() or parts.any(func(p: Array) -> bool:
+		return not p.is_empty() and what.slice(0, p.size()) == p and _splits(what.slice(p.size()), parts))
 
 
 ## How far the smoke `r` is from the speed of one that the dust task `m` makes on these matrices of a fighter, its share; INF when it starts elsewhere.

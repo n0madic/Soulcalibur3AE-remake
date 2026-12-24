@@ -179,8 +179,8 @@ var vs := VsTexts.new()                    # the VS screen's texts (FUN_0019fd40
 
 ## FUN_001a8b10(2): the profile 2 with its counter at -1, the world stopped, phase 0, the HUD off, both fighters hidden and the
 ## loading task of the battle's kind, the BGM's level 0 (FUN_0027daa8(0)), slider 4 to 0 (FUN_00278b90(0, 4, 1): the stage's
-## loops silent until phase 6's slider 4).  Not ported: the effect and sound resets (FUN_00210690,
-## FUN_0027c848, FUN_0027a038), the mission / battle copies DAT_00419d22 / 0x419e48 / 0x419d20, the computer's sides of the modes
+## loops silent until phase 6's slider 4), the reverb's (FUN_0027a038).  Not ported: the effect and sound resets (FUN_00210690,
+## FUN_0027c848), the mission / battle copies DAT_00419d22 / 0x419e48 / 0x419d20, the computer's sides of the modes
 ## 10 / 0x10.
 func _init(r: RoundFlow) -> void:
 	round = r
@@ -188,6 +188,7 @@ func _init(r: RoundFlow) -> void:
 	m = r.m
 	round.bgm.set_volume(0.0)
 	round.bgm.buses.set_slider(0.0, 4, 1, round.bgm.locked())
+	round.bgm.buses.set_reverb()
 	if not m.has(MotionVM.g(G_STAGE_LOAD), 4):
 		m.alloc(MotionVM.g(G_STAGE_LOAD), 4)
 	m.w32(MotionVM.g(G_STAGE_LOAD), STAGE_WAITING)     # the port's stage files are in before the bout

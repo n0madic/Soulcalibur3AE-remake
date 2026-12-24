@@ -4,21 +4,25 @@ extends SceneTree
 ## effect task (address and serial +0x34) loads the port's state from the first frame's task bytes, steps it as many updates
 ## as the task's own clock moved and compares it with the second frame:
 ## * the effect lights (FUN_00204c48, EffectLights._update): the light object's intensity, shadow weight, colour (kind 5's hue,
-##   drawn from taus88, apart), position (follow lights apart: their 1010 point is not in the capture), enable bit and the
+##   drawn from taus88, apart: no script or code of the arcade makes one), position (a follow light's is the 1010 point of the same
+##   frame, read with the lights), enable bit and the
 ##   task's level / frames left / flicker count; a task gone in the second frame ends in the port or was killed between the
 ##   reads (the commands are not captured: counted apart);
 ## * the light dimming (FUN_00204568, EffectLights.dim_step) on frames one counter apart outside the hold, and in every frame
 ##   the channel factors FUN_0020fff8 wrote (channel 0 = the least ready entry, the fighters' = its quarter-turn sine);
 ## * the shock wave's pieces (FUN_002ae2c8, EffectObjects.piece_step): frames left, translation, radius and the ten vertices'
 ##   positions and alphas;
-## * the spark mesh's pieces (FUN_002a5f50, EffectObjects.spark_step): frames left, position, velocity and turn, the frames
-##   that bounce (their factor is drawn from libc rand, their floor from the stage) apart.
+## * the spark mesh's pieces (FUN_002a5f50, EffectObjects.spark_step): frames left, position, velocity and turn; a bounce's factor is
+##   r x 0.875 + 0.25 of a libc `rand` float (a whole number of 1 / 32768), and with SC3_EFFECT_STAGE=<the glb of the stage under
+##   the bounces, stage_0400.glb for effect_mesh1.json> it stands on that stage's floor.
 ##
-##   SC3_EFFECT_CAPTURE=/abs/path/effect_attract1.json godot --headless --path remake --script res://tests/test_effect_capture.gd
+##   SC3_EFFECT_CAPTURE=/abs/path/effect_attract3.json,/abs/path/effect_mesh1.json godot --headless --path remake --script res://tests/test_effect_capture.gd
 
 const SERIAL := 0x34
 const UPDATE := 0x14
 const LIGHT_UPDATE := 0x204c48         # FUN_00204c48 (B03): its vtable is the tasks' shared base, so the update tells a light
+const TASK_DATA := 0x50                  # a function task's data; a 1010 point's place in it
+const POINT := 0x50
 const TASK_FREE := 0x7fffffff            # the serial of a task given back
 const MESSAGE := 0x28
 const LEFT := 0x2c
@@ -60,18 +64,45 @@ const POS_EPS := 2e-5
 
 var failures := 0
 var counts := {}
+var floors: StagePush = null              # SC3_EFFECT_STAGE's
 
 
 func _initialize() -> void:
-	var path := OS.get_environment("SC3_EFFECT_CAPTURE")
-	if path == "":
+	var paths := OS.get_environment("SC3_EFFECT_CAPTURE")
+	if paths == "":
 		print("SKIP: SC3_EFFECT_CAPTURE not set")
 		quit(0)
 		return
-	if not FileAccess.file_exists(path):
-		printerr("FAIL: no capture at %s" % path)
-		quit(1)
-		return
+	var stage := OS.get_environment("SC3_EFFECT_STAGE")
+	if stage != "":
+		floors = FightStart.table_floors(Marshalls.base64_to_raw(_stage_table(stage)))
+	for path in paths.split(","):
+		if not FileAccess.file_exists(path):
+			printerr("FAIL: no capture at %s" % path)
+			quit(1)
+			return
+		_run(path)
+	var keys := counts.keys()
+	keys.sort()
+	for k in keys:
+		print("  %s: %d" % [k, counts[k]])
+	check(int(counts.get("light follow: the point a step older", 0)) * 4 <= int(counts.get("light follow ok", 0)),
+			"light follows: most on the point read with them")
+	print("FAILED (%d)" % failures if failures else "OK")
+	quit(1 if failures else 0)
+
+
+## extras.sc3_collision_table of a stage glb ("" none).
+static func _stage_table(path: String) -> String:
+	var b := FileAccess.get_file_as_bytes(path)
+	var j: Dictionary = JSON.parse_string(b.slice(20, 20 + b.decode_u32(12)).get_string_from_utf8())
+	for n: Dictionary in j.nodes:
+		if (n.get("extras", {}) as Dictionary).has("sc3_collision_table"):
+			return n.extras.sc3_collision_table
+	return ""
+
+
+func _run(path: String) -> void:
 	var cap: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
 	var frames: Array = cap["frames"]
 	var fx: Array = []                    # per frame: {key: [kind, bytes, data]}
@@ -102,12 +133,6 @@ func _initialize() -> void:
 				"mesh_piece":
 					if b:
 						_spark(a, b, _most(frames[i], frames[i + 1]))
-	var keys := counts.keys()
-	keys.sort()
-	for k in keys:
-		print("  %s: %d" % [k, counts[k]])
-	print("FAILED (%d)" % failures if failures else "OK")
-	quit(1 if failures else 0)
 
 
 func check(ok: bool, what: String) -> void:
@@ -295,10 +320,28 @@ func _light(ta: PackedByteArray, tb: PackedByteArray, fa: Dictionary, fb: Dictio
 	for c in ([1, 2] if kind == EffectLights.KIND_AMBIENT else [0, 1, 2]):
 		check(l.decode_float(0xa0 + 4 * c) == tb.decode_float(OBJECT + 0xa0 + 4 * c), "light colour: %s channel %d %f, the game %f"
 				% [at, c, l.decode_float(0xa0 + 4 * c), tb.decode_float(OBJECT + 0xa0 + 4 * c)])
-	if ta.decode_u32(L_FOLLOW) == 0:
+	if ta.decode_u32(L_FOLLOW) != 0:
+		if tb.decode_u32(L_FOLLOW) != 0:
+			var here := tb.slice(OBJECT + 0x90, OBJECT + 0x9c)
+			var point := str(fb.get("point", "")).hex_decode() if tb.decode_u32(L_FOLLOW) == int(fb["follow"]) else PackedByteArray()
+			if point.size() == 12:
+				check(here == point, "light follow: %s at the frame's 1010 point" % at)
+			elif here == _point_of(fb, tb.decode_u32(L_FOLLOW)):
+				_count("light follow ok")
+			else:                               # the pool, and the point in it, read before the frame's step, the light after
+				_count("light follow: the point a step older")
+	else:
 		check(l.slice(0x90, 0xa0) == tb.slice(OBJECT + 0x90, OBJECT + 0xa0), "light position: %s" % at)
 	check((l[0xe] & EffectLights.ENABLE) == (tb[OBJECT + 0xe] & EffectLights.ENABLE), "light enable: %s %d, the game %d (drawn %s)"
 			% [at, l[0xe] & EffectLights.ENABLE, tb[OBJECT + 0xe] & EffectLights.ENABLE, fb["drawn"]])
+
+
+## The 1010 point whose data is at `at` in a frame's tasks, as read with the pool.
+static func _point_of(fr: Dictionary, at: int) -> PackedByteArray:
+	for t: Dictionary in fr["tasks"]:
+		if int(t.addr) + TASK_DATA == at:
+			return Marshalls.base64_to_raw(t.bytes).slice(TASK_DATA + POINT, TASK_DATA + POINT + 12)
+	return PackedByteArray()
 
 
 ## [the port's Light, its light object] after `steps` updates from the task bytes `ta`; the update reads channel 0's
@@ -434,7 +477,15 @@ func _spark(a: Array, b: Array, most: int) -> void:
 		return
 	var vel := Vector3(tb.decode_float(S_VEL), tb.decode_float(S_VEL + 4), tb.decode_float(S_VEL + 8))
 	if absf(vel.y - s.vel.y) > EPS and vel.y > 0.0:
-		_count("spark: bounced (floor and factor apart)")
+		var fell := f32(ta.decode_float(S_VEL + 4) - EffectObjects.MESH_GRAVITY)
+		if n == 1 and int(a[3]) == 0 and int(b[3]) == 0:
+			var r := (-vel.y / fell - 0.25) / 0.875 * 32768.0
+			check(r > -0.1 and r < 32767.1 and absf(r - roundf(r)) < 0.05, "spark bounce factor: %s libc float x 32768 = %f" % [at, r])
+			if floors:
+				var h := floors.ground_at(rb.decode_float(0), rb.decode_float(8)).x
+				check(absf(rb.decode_float(4) - s.size - h) <= POS_EPS, "spark bounce floor: %s %f, the stage's %f" % [at, rb.decode_float(4) - s.size, h])
+		else:
+			_count("spark: a bounce among several updates")
 		check(is_equal_approx(tb.decode_float(S_RATE), f32(s.rate * EffectObjects.MESH_DAMP)),
 				"spark bounce rate: %s %f, the game %f" % [at, s.rate * EffectObjects.MESH_DAMP, tb.decode_float(S_RATE)])
 		return

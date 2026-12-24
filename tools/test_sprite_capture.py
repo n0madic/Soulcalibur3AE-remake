@@ -146,12 +146,15 @@ class PoolTests(unittest.TestCase):
         self.assertEqual([((a - BASE) // C.TASK_SIZE, k) for a, k, _ in t], [(2, 'light'), (7, 'wave_down')])
 
     def test_command_effects(self):
-        self.assertEqual(set(C.DATA_KINDS) - set(C.COMMAND_EFFECTS.values()), set())
+        self.assertEqual(set(C.DATA_KINDS) - {*C.COMMAND_EFFECTS.values(), *C.COMMAND_UPDATES.values()}, set())
         self.assertEqual(len(set(C.COMMAND_EFFECTS.values())), len(C.COMMAND_EFFECTS))          # a name a class
 
     def test_the_kinds_a_capture_keeps(self):
-        self.assertEqual(set(C.command_kinds('').values()), set(C.COMMAND_EFFECTS.values()))
-        self.assertEqual(C.command_kinds('tear, stain'), {0x4b5fb8: 'tear', 0x4b6438: 'stain'})             # B03's vtables
+        vtables, updates = C.command_kinds('')
+        self.assertEqual(set(vtables.values()), set(C.COMMAND_EFFECTS.values()))
+        self.assertEqual(updates, C.COMMAND_UPDATES)
+        self.assertEqual(C.command_kinds('tear, stain'), ({0x4b5fb8: 'tear', 0x4b6438: 'stain'}, {}))       # B03's vtables
+        self.assertEqual(C.command_kinds('impact'), ({}, {0x27f588: 'impact'}))
         self.assertRaises(ValueError, C.command_kinds, 'tear,tears')
 
     def test_calls_of_no_pack(self):
@@ -203,6 +206,21 @@ class PoolTests(unittest.TestCase):
         held = C.HeldPad(f, f, 0x320)
         self.assertEqual([held.call(b'a'), held.call(b'b')], [b'reply', b'reply'])
         self.assertEqual(log, [('pad', 0x320), ('call', b'a'), ('pad', 0x320), ('call', b'b')])
+
+    def test_the_held_aura_level_is_written_before_every_batch(self):
+        log = []
+
+        class Fake:
+            def call(self, payload):
+                log.append(payload)
+                return b'reply'
+
+        held = C.HeldAura(Fake(), 0x1000, [5, 6])
+        self.assertEqual(held.call(b'a'), b'reply')
+        held.t0 -= C.AURA_HOLD
+        held.call(b'b')
+        write = [bytes([5]) + (0x1000 + 0x259a).to_bytes(4, 'little') + v.to_bytes(2, 'little') for v in (5, 6)]   # PINE's 16-bit write
+        self.assertEqual(log, [write[0], b'a', write[1], b'b'])
 
 
 if __name__ == '__main__':

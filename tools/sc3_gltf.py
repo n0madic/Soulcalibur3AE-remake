@@ -836,6 +836,9 @@ def fighter_gltf(char_bytes, name='fighter', voice_alt=None):
     cb = se_export.char_bank(ch)                  # the fighter's own bank (CHAR chunk 2: engine bank 0 sub-bank 6 + side, FUN_0027d1b0)
     if cb:
         snd['char'] = se_export.bank_name(cb)
+    gear = se_export.gear_banks(ch)               # its clothes' and armour's sounds (CHAR chunks 6 / 7: engine bank side + 1, sub-banks 2 / 3)
+    if any(gear):
+        snd['gear'] = [se_export.bank_name(b) if b else '' for b in gear]
     vp = se_export.voice_package(ch)              # the voices: bank, voice id table, the vtb sequences (FUN_0027e138 / FUN_00278588)
     if vp:
         snd.update(voice=se_export.bank_name(vp['bank']), voice_index=vp['index'], voice_groups=vp['groups'], voice_seqs=vp['seqs'])

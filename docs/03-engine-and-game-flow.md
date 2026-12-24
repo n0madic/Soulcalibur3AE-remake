@@ -1277,10 +1277,11 @@ every one from `GameRng`, the bout's one state (`BoutViewer.share_rng`) or the f
 |---|---|
 | stage objects | `stage-geometry.md` 3.1 "Random numbers" |
 | wind root and emitters | TT800, taus88, Park-Miller, MRG, MT19937 (`formats/model.md` 5.6) |
-| the fighters' smokes (FUN_0029f158's classes, their init FUN_002a2b38), bone trails (FUN_002a30d8), rings (FUN_002a3a18), step dust (FUN_0029e558) | libc `rand`: a class constructor draws the spin's odd bit and r, the init (the scheduler's next pass) the texture (`rand % n`), the turn and the mirror (`rand & 3`); the dust skips itself on r >= 0.5 with more than 9 smokes alive, turns every smoke after the first by (r - 0.5) / 8 turn and stops past 19; a ring draws its start angle before its count's test |
+| the fighters' smokes (FUN_0029f158's classes, their init FUN_002a2b38), bone trails (FUN_002a30d8), rings (FUN_002a3a18), step dust (FUN_0029e558) | libc `rand`: a class constructor draws the spin's odd bit and r, the init (the task's first run, in the same frame) the texture (`rand % n`), the turn and the mirror (`rand & 3`); the dust skips itself on r >= 0.5 with more than 9 smokes alive, turns every smoke after the first by (r - 0.5) / 8 turn and stops past 19; a ring draws its start angle before its count's test |
 | sprite system (0x205130 .. 0x214bd0), the sparks' random directions (FUN_00214280, FUN_00212808) | taus88 |
-| wall-hit burst (FUN_002801b0), the grass pool (FUN_0027ebf0 / FUN_002813a8) | MT19937, the flip first; the grass cell libc `rand & 1` |
+| the body impact's bursts (FUN_002801b0, nine a particle, `06` 8.0.2), the grass pool (FUN_0027ebf0 / FUN_002813a8) | MT19937, the flip first; the grass cell libc `rand & 1` |
 | inhale (FUN_002f9b20) | libc (r, a, b) |
+| the voices' random pitch, level, pan and share of sounding (`05` 5.1 "The voices") | the sound engine's own 15-bit shift register FUN_00358480 [B03] |
 | voice sequences (FUN_00278588), the BGM's random track (FUN_0027cec8) | MT19937 int % n |
 | narrators (FUN_001a9748, FUN_001b29c0), the HUD chips' bursts and smokes (FUN_002db8a0 / FUN_002dc6c0), the effect objects | libc |
 | effect light kind 5's hue, battle texts | taus88; battle texts Park-Miller floats and taus88 ints |

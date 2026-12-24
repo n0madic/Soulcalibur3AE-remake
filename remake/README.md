@@ -487,8 +487,10 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   drawn, `WeaponGlare.switch_on`, docs/formats/model.md 5.10; `--glare=off`), the chained weapons' joints (Ivy's whip sword, Maxi's nunchaku: spring objects mixing gravity physics into
   the clip pose by FUN_001e6838's mode and weight, `engine/swing.gd`; `--value=I,V` holds a status value, e.g. `--value=4,1` Ivy's
   whip mode), the sounds (`engine/sound_se.gd`: the SE table's requests of commands 2000 / 2022 on the global, weapon and stage
-  banks of `assets/sounds` (`make import` copies them; `tools/se_export.py`), the water splash's sound; the voice lines of 2001
-  (centred, with the battle's picks `SoundSE.battle_line`: a fallen fighter's 0x100c, the speaking mouth's line 6; Tira's mood
+  banks of `assets/sounds` (`make import` copies them; `tools/se_export.py`), the water splash's sound; all mixed as the game's sound engine does, `engine/voice_mix.gd` (voice groups and
+  their polyphony, random pitch and level, partner entries, delays, stops) on the players of `engine/voice_room.gd` (the pan of both channels, the reverb:
+  Godot's own, fitted to the console's hall), docs/05 5.1 "The voices"; the clothes and armour of steps and falls (CHAR chunks 6 / 7); the voice lines of 2001
+  (panned by the fighter's place on the screen, with the battle's picks `SoundSE.battle_line`: a fallen fighter's 0x100c, the speaking mouth's line 6; Tira's mood
   `MotionVM.tira_mood`), the vtb sequences of 2015 (`engine/voice_seq.gd`) with the mouth by the voice's lip sync (`engine/lip_sync.gd`), the streamed
   entrance / victory lines from `convert.py --audio` (`SC3_AUDIO_DIR`), the steps' sounds and floor dust and the push slide
   (`engine/foot_steps.gd`), the stage's loop voices and sound objects (`engine/stage_sound.gd`), the stage effects' one-shots
@@ -685,9 +687,9 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
 * Motion-script VM: of the effect commands the ones of 5000 .. 6015 that the packs call and 6027's tear (`engine/command_fx.gd`; the tasks equal forced captures of the game step by step, 5007 / 5009 of the scenes too, `tests/test_command_capture.gd` with `SC3_COMMAND_CAPTURE`; what they draw equals the captures' draw records, and on save states the frame's packets for 5000, 5001, 5017, 6002 and 6027 (`SC3_COMMAND_STATES`) and 5015's lens and rings; the arguments of 5019 past the size, which no script passes, are not), the floor dust, the weapon trails and the sprite system's default emitter, streaks (1006), ribbons (1018 on the 1010 point, 1020 kinds 14..16), 1018's flash and 1029's bursts are drawn, with the trails' mode-2 / 3 ribbons and the standing effects of 1032 and the fighter resets
   (the computer's Legend aura, the eye ribbons of Yoshimitsu / Night Terror / Abyss, Abyss's inhale `engine/inhale_fx.gd`; 1031 clears a side, its effect lights too), Inferno's flames with their particles, floor glows
   and four lights (`engine/inferno_flames.gd`, `engine/inferno_lights.gd`, `extras.sc3_flames` of his glb; equal to a captured bout, `SC3_FLAME_CAPTURE`) and the stun aura of the
-  charge levels 1 .. 6 (`FighterFx.aura_step`, levels 1 .. 4 equal to a captured training charge, `SC3_AURA_CAPTURE`; the charge's levels and timing equal the game, `tests/test_soul_charge.gd`) (FighterFx: no
-  kind 18, no depth scale in the sprites' sort key (their GS depth runs, `GsDepth`), flashes (the trails' hit colours are unreachable in the game),
-  sounds, screen effects or weapon-point bone sets). The camera shakes of 15 .. 17 and 6022 / 6025 run (`engine/camera_shake.gd`: the drawn view alone
+  charge levels 1 .. 6 (`FighterFx.aura_step`, levels 1 .. 4 equal to a captured training charge, 5 / 6 to held levels, `SC3_AURA_CAPTURE`; the charge's levels and timing equal the game, `tests/test_soul_charge.gd`) (kind 18 of 1020 / 1025 is not
+  ported: no pack calls it; the trails' hit colours are unreachable in the game). The falls, slams and throws of 2018 / 2019 and the wall hit raise
+  their dust, grass blades, wind blast, sound and shake (`engine/body_impact.gd`, docs/06 8.0.2). The camera shakes of 15 .. 17 and 6022 / 6025 run (`engine/camera_shake.gd`: the drawn view alone
   moves, the eye the game's logic reads stays, `BoutCameras.eye`, but for the rest of a frame that breaks a guard, whose spark mesh leaves the moved one in the root, `BoutCameras.shake_blend`; the pad rumble that goes with them is empty in the arcade). The hit sparks run (`engine/hit_sparks.gd`: the contact
   codes' bursts with their disc / annulus emitters, the floor bounce on the stage table, HIT COLOR, the strike sounds, the attacker's trail
   stop) and light the fighters through the effect lights (`engine/effect_lights.gd` on the stage light list: the sparks' lights, 1011 ..

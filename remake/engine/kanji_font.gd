@@ -547,7 +547,7 @@ func centred(text: String, centre: Vector2, scale := Vector2.ONE, prop := true) 
 
 ## The GS's modulate factor of a vertex colour: (c + 1) / 2 a channel, over 0x80 (FUN_001389f0's PADDUH / PSRLH).
 static func gs_modulate(c: Color) -> Color:
-	return Color(((c.r8 + 1) >> 1) / 128.0, ((c.g8 + 1) >> 1) / 128.0, ((c.b8 + 1) >> 1) / 128.0, ((c.a8 + 1) >> 1) / 128.0)
+	return GsDepth.of_bytes(Vector3i(c.r8, c.g8, c.b8), c.a8)
 
 
 ## Draws laid-out glyphs: the four black copies, then the glyphs.

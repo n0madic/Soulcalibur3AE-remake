@@ -49,6 +49,7 @@ const LAST_FACING := 0x425b88             # + side * 4 (FUN_001bc238)
 const EXTENT_PROBES := 0x425b60           # the probes FUN_001bc238 measures the body with (-1 ends)
 const PROBE_TABLE := 0x424a90             # ids 0x20 .. 0x2c: {offset vec4, slot, scale index} 0x20 bytes
 const EXTENTS := 0x424cb0                 # ids 0x2d .. 0x30: 3 vec4 each (side 0, side 1, the default); id 0x31 reads TIPS
+const SURFACES := 0x425d20                # s32 [side]: the surface class under each fighter's root
 const TIPS := 0x424d70                    # {hand, fighter id}: 2 x 0x31 vec4, the weapon tip in its slot's frame (FUN_00281c98)
 const PAIR_SCALES := 0x4c2f08             # the push of pair k is scaled by these
 const MUSIC_LEVELS := 0x425be0            # FUN_001bcbf0's struct (the ring-edge levels, `stage-geometry.md` 6)
@@ -355,9 +356,21 @@ func point(f: int, id: int) -> Vector3:
 ## FUN_00281c98 (B03 FUN_002816e0), the points 0x103 / 0x104: the tip of the fighter's weapon in hand `k` - TIPS[k][fighter id
 ## +0x2324, at most 0x30] in the frame of the weapon slot 23 + k (fighter 0xb: 23 + 8 k).
 func weapon_tip(f: int, k: int) -> Vector3:
+	var tip := tip_of(f, k)
+	return xf(f, tip[0]) * (tip[1] as Vector3)
+
+
+## The weapon slot of that tip and its point in the slot's frame.
+func tip_of(f: int, k: int) -> Array:
 	var hand := k & 1
 	var id := m.s16(f + WeaponTable.F_LAYER_ID)
-	return xf(f, 23 + (hand << 3 if id == 0xb else hand)) * m.v3(g(TIPS) + (hand * 0x31 + mini(id, 0x30)) * 0x10)
+	return [23 + (hand << 3 if id == 0xb else hand), m.v3(g(TIPS) + (hand * 0x31 + mini(id, 0x30)) * 0x10)]
+
+
+## The surface class under the root of side `s`'s fighter (SURFACES); without a stage push the game's zeroed word, 0.
+static func surface_under(mem: EeMem, s: int) -> int:
+	var at := MotionVM.g(SURFACES) + 4 * s
+	return maxi(0, mem.s32(at)) if mem.has(at, 4) else 0
 
 
 ## FUN_00283540 (B03 FUN_00282f88): whether the fighter's point `id` (the probe points, FEET, 0x103 / 0x104 the weapon tips) is
@@ -907,7 +920,7 @@ func root_floor(f: int, id: int) -> float:
 		if id == 0x11:
 			m.w32(g(0x425d00) + ((side & 1) * 2 + 1) * 4, s)
 		elif id == 1:
-			m.w32(g(0x425d20) + (side & 1) * 4, s)
+			m.w32(g(SURFACES) + (side & 1) * 4, s)
 			m.w32(g(0x425d28) + side * 4, m.u16(q[1] + 0x2c))
 			m.w32(g(0x425d30) + (side & 1) * 4, m.u16(q[1] + 0x2e))
 		elif id == 0x15:
@@ -1284,7 +1297,7 @@ func _ground_words(f: int, poly: int, root: Vector3) -> void:
 		return
 	var side := m.s8(f + 0x22c0)
 	var s := (m.u32(poly + 0xc) >> 3) & 0xf
-	m.w32(g(0x425d20) + (side & 1) * 4, s)
+	m.w32(g(SURFACES) + (side & 1) * 4, s)
 	m.w32(g(0x425d28) + side * 4, m.u16(poly + 0x2c))
 	m.w32(g(0x425d30) + (side & 1) * 4, m.u16(poly + 0x2e))
 	if s != OUT:

@@ -37,9 +37,10 @@ extends RefCounted
 ## The ring holds min(region / 0x1320, 480) frames (FUN_001b1cf8) [L: the region's size was not read: 480]; the game's command
 ## stream is a byte ring after the frames, whose overwritten frames `find` leaves out [L: never reached here, the port's events
 ## have no byte limit].  The port records the 31 slots it keeps of the 87 (WorldStep.SLOTS) as floats (the game's s16 rows and
-## scales are 1/8192 steps) and the host's own pose (`host_frame` / `host_sink`, the viewer's skeletons); the host's records
-## after the battle step (the viewer's voice lines) join the frame recorded last (`late_event`) [L: the game writes them
-## inside the step].  Not ported: the commands whose effect start (FUN_00204450 / FUN_002044a8) refuses them (not
+## scales are 1/8192 steps) and the host's own pose (`host_frame` / `host_sink`, the viewer's skeletons).  The host says the scripts'
+## voice lines after the battle step, the game inside it: their records go before the commands that asked for them (`voice`), into the
+## frame just recorded or, with the clock stopped, the next one's stream (`late_event`), and the playback hands the host each line's
+## own pick (`said`).  Not ported: the commands whose effect start (FUN_00204450 / FUN_002044a8) refuses them (not
 ## mirrored), FUN_001be3a8 (the ring levels' volume of bus 24, on which nothing plays).
 
 const OFF := 0                            # DAT_00419748 (MotionVM.G_REPLAY): idle
@@ -83,6 +84,7 @@ const EV_DUST := 5                        # [5, side, slot & 1, surface]
 const EV_CRACK := 6                       # [6, group, value x 1000, the sound's byte]
 const EV_BREAK := 7                       # [7, group, Vector3i: the point x 1023]
 const SOUND_STATE_IDS := [2000]           # sc3_cmd_exec's case 2000 writes type 2 [C disasm 0x18cb5c]
+const VOICE_COMMAND := 2001
 const FLAG_IDS := [2008, 2018, 2019, 2020, 2021]   # its FUN_00280108 cases write type 4 [C disasm 0x1781a8]
 const CRACK_SCALE := 0.0009999999         # FUN_002844b0: s16 x 0.001
 const POINT_SCALE := 0.0009775171         # FUN_00284598: s16 / 1023
@@ -103,12 +105,15 @@ var speed := SPEED                        # DAT_0041a10c
 var last := -1                            # DAT_0041a110: the frame whose commands ran last
 var fresh := false                        # a frame was recorded since the host's last `host_frame`
 var _last_slot := -1                      # the ring slot `record` filled last
+var _taken := false                       # the last `record` made a frame: the host's late records belong to it
 var host_sink := Callable()               # (side, a, b, t): the host's pose between two recorded ones
 var on_reset := Callable()                # (fighter) -> void: FUN_001e3d88 [B03 0x1e38a0], RoundFlow.fighter_reset
 var on_restored := Callable()             # () -> void: FUN_001b8d58 and FUN_001bec48 on the restored matrices (the bout)
 var on_event := Callable()                # (record) -> void: the stream's types 1, 5, 6, 7 played back (the host)
-var voices: Array = [[-1, -1, 1.0], [-1, -1, 1.0]]   # 0x464860 / 868 / 870 a side: the last voice line's sub-bank, entry,
-                                          # pitch (written while recording and by type 3) [L: the game's zeroed words at boot]
+static var voices: Array = [[-1, -1, 1.0], [-1, -1, 1.0]]   # 0x464860 / 868 / 870 a side: the last voice line's sub-bank, entry,
+                                          # pitch, written while recording and by type 3, never reset; before the first line the
+                                          # game's hold 0, 0, 0.0 (the image's), an entry at pitch 0: nothing to hear, so -1 here
+var said: Array = [[], []]                # a side: the picks of this playback step's voice commands, as `voices` was at each
 
 
 func _init(machine: MotionVM) -> void:
@@ -163,6 +168,7 @@ func start() -> bool:
 	count = 0
 	pending.clear()
 	_last_slot = -1
+	_taken = false
 	fresh = false
 	return true
 
@@ -186,10 +192,15 @@ func event(rec: Array) -> void:
 		pending.append(rec)
 
 
-## A record the host makes after the battle step of its frame: into the frame recorded last.
+## A record the host makes after the battle step of its frame: into the frame that step recorded, else (the clock stopped) into the stream
+## of the next one.
 func late_event(rec: Array) -> void:
-	if state() == RECORDING and _last_slot >= 0:
-		(ring[_last_slot].events as Array).append(rec)
+	if state() == RECORDING:
+		_late().append(rec)
+
+
+func _late() -> Array:
+	return ring[_last_slot].events if _taken else pending
 
 
 ## FUN_00283fd8 (sc3_cmd_exec's 2000 while recording): fighter `f`'s hit class and its opponent's flag 0x1c, +0x3b6c, +0x3b68.
@@ -205,12 +216,26 @@ func flags_state(f: int) -> void:
 			m.u16(f + MotionVM.F_VALUES + 2 * 9) & 0x3f])
 
 
-## FUN_0027b6d8's pick while recording (the arrays 0x464860 .., then FUN_00284158): side `side`'s voice line.
-func voice(side: int, sub: int, entry: int, pitch: float) -> void:
+## FUN_0027b6d8's pick while recording (the arrays 0x464860 .., then FUN_00284158): side `side`'s voice line, before the side's command
+## 2001 number `nth` of the frame that asked for it (sc3_cmd_exec mirrors a command after its case), -1 for a line of no command.
+func voice(side: int, sub: int, entry: int, pitch: float, nth := -1) -> void:
 	if state() != RECORDING:
 		return
 	voices[side & 1] = [sub, entry, pitch]
-	late_event([EV_VOICE, side & 1, sub & 0xf, entry & 0xff, _s16(int(pitch * 1000.0))])
+	var rec := [EV_VOICE, side & 1, sub & 0xf, entry & 0xff, _s16(int(pitch * 1000.0))]
+	var to := _late()
+	var seen := -1
+	for i in to.size():
+		if _is_voice_command(to[i]) and int(to[i][1]) == side & 1:
+			seen += 1
+			if seen == nth:
+				to.insert(i, rec)
+				return
+	to.append(rec)
+
+
+static func _is_voice_command(e: Array) -> bool:
+	return int(e[0]) == EV_COMMAND and EeMem.s16v((e[2] as PackedInt32Array)[0]) == VOICE_COMMAND
 
 
 ## FUN_00284460's record (the stage push's crack): the group, the value x 1000 and the sound's byte.
@@ -230,7 +255,8 @@ static func _s16(v: int) -> int:
 
 ## FUN_001b1ef8: this frame into the ring while recording and the clock runs.
 func record() -> bool:
-	if state() != RECORDING or vm.gs16(RoundFlow.G_PAUSED) != 0:
+	_taken = state() == RECORDING and vm.gs16(RoundFlow.G_PAUSED) == 0
+	if not _taken:
 		return false
 	var fr := {words = [], events = pending, poses = [], host = []}
 	pending = []
@@ -310,6 +336,7 @@ func play_step(slow: bool, eye: Vector3) -> bool:
 			host_sink.call(k, a.host[k], b.host[k], t)
 	if on_restored.is_valid():                                     # FUN_001b8d58, FUN_001bec48 x 2
 		on_restored.call()
+	said = [[], []]
 	if i != last:                                                  # FUN_00218ea8: frame i + 1's stream again
 		for e: Array in b.events:
 			play_event(e)
@@ -338,6 +365,8 @@ func play_event(e: Array) -> void:
 	match int(e[0]):
 		EV_COMMAND:
 			var args: PackedInt32Array = e[2]
+			if _is_voice_command(e):
+				(said[int(e[1])] as Array).append(voices[int(e[1])])
 			MotionCmd.exec(vm, fighters[int(e[1])], args.size(), args)
 		EV_SOUND_STATE:                                            # FUN_002840a0
 			var f := fighters[int(e[1]) & 1]

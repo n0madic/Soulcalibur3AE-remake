@@ -118,6 +118,17 @@ func _pool() -> void:
 		top = maxf(top, h.parts[0].pos.y)
 		n += 1
 	check(n == 121 and top > 0.0 and h.parts[0].pos.y < top, "a blade lives 121 frames, rising then falling (%d)" % n)
+	# regression: the row's gravity is 0.00015 a frame (0.0001 was taken), and its bytes go out halved: white at alpha 196 as 128 and 98
+	h.spawn(Vector3.ZERO)
+	var fall: float = h.parts[0].vel.y
+	h.step()
+	check(is_equal_approx(fall - h.parts[0].vel.y, 0.00015), "a blade falls by 0.00015 a frame: %f" % (fall - h.parts[0].vel.y))
+	h.mesh = MeshInstance3D.new()
+	h.mesh.mesh = ArrayMesh.new()
+	h.draw(Transform3D.IDENTITY)
+	var c: Color = h.mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR][0]
+	check(c.r8 == 128 and c.a8 == 98, "a blade's colour in the mesh, the GS's bytes: %d, %d" % [c.r8, c.a8])
+	h.mesh.free()
 	var w := GrassPool.new(GameRng.seeded(0))
 	w.spawn(Vector3.ZERO)
 	var x0: float = w.parts[0].pos.x
@@ -207,10 +218,31 @@ func _steps() -> void:
 		feet.events.clear()
 	check(slides == 1, "one slide sound per slide (%d)" % slides)
 	_pool()
-	feet.tick(f)                                               # last frame's origins = these: the foot has not moved
+	feet.tick([f])                                             # last frame's origins = these: the foot has not moved
 	var d := feet.dust(f, 21, 3)
 	check(d.size() == 1 and is_equal_approx(d[0].colour.a, 0.59999996) and is_equal_approx(d[0].s, (65.0 * 0.0025 + 0.625) * 0.1),
 		"a still foot's dust: one smoke, alpha 0.6, size 0.1 x (0.625 + 65 / 400)")
+	# command 2007 (regression: left out): dust at eight slots on the surface under the root; a script before its frame's pose sees the
+	# last frame's array as the current one, so the frame before's origins are the older ones
+	m.w32(MotionVM.g(StagePush.SURFACES), 3)
+	feet.events.clear()
+	feet.tick([f])
+	for sl in FootSteps.TRACKED:
+		feet.older_pos[f][sl] += Vector3(0.0, 0.0, 0.07)
+	feet.script_dust(f, true)
+	feet.script_dust(f, false)
+	check(feet.events.size() == 2 and feet.events.all(func(e): return e.kind == "dust" and e.fighter == f), "2007: a dust event a call")
+	check(feet.events[0].smokes.size() == FootSteps.SCRIPT_SLOTS.size() and feet.events[0].smokes.all(func(q): return q.surface == 3),
+			"a still body: one smoke at each of the eight slots, surface 3: %s" % [feet.events[0].smokes.size()])
+	check(feet.events[1].smokes.size() > feet.events[0].smokes.size(), "before the pose the older origins tell the move")
+	feet.events.clear()
+	# regression: the bout ticked once per fighter, so a frame was two, and both fighters shared the origins of the frame before
+	for sl in FootSteps.TRACKED:
+		_set_slot(m, MotionVM.P2, sl, Vector3(3.0, 0.13, 0.0))
+	var frame := feet.frame
+	feet.tick([f, MotionVM.P2])
+	var still: Array = feet.dust(f, 21, 3)
+	check(feet.frame == frame + 1 and still.size() == 1, "with a second fighter 3 m off: one frame on, still one smoke (%d, %d)" % [feet.frame - frame, still.size()])
 	var recs: Array = []                                       # FUN_00284370's record; FUN_002843f0 kicks slot 0 / 1 by its bit
 	feet.on_replay = func(e: Array) -> void: recs.append(e)
 	m.w8(f + 0x22c0, 1)

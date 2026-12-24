@@ -41,7 +41,8 @@ Outputs (glTF 2.0 binary, tools/sc3_gltf.py):
                              extras.sc3_shadow_volumes, docs/05 3 "Shadows")
   motions/hands_0002.glb     the hand clips of a5/0002 and docs/data/hand_shapes.csv (extras.sc3_hands, animation.md 2.5)
   sounds/se_global.pcm/json  the global SE banks a2/0001; sounds/se_table.json the SE table (a2/0005 chunk 14); sounds/se_HASH.pcm/json
-                             every distinct weapon (WEAP chunk 5), voice (CHAR chunk 8) and stage (a4 chunk 10) bank (tools/se_export.py),
+                             every distinct weapon (WEAP chunk 5), fighter (CHAR chunks 2, 6, 7), voice (CHAR chunk 8) and stage (a4
+                             chunk 10) bank (tools/se_export.py),
                              named in the fighter / stage glb (extras.sc3_sound)
   audio/bgm_NNN.wav          with --audio: the ADX streams of bgm.afs (large; off by default)
   audio/voice_NNNNN.wav/json with --audio: the streamed voice lines of voice.afs (enter / win / event) and their lip sync
@@ -174,6 +175,8 @@ def plan(ex, only=KINDS):
         if fam == 'CHAR':
             sound(p, se_export.weapon_bank(ch), ('weapon', 5))
             sound(p, se_export.char_bank(ch), ('chunk', 2))
+            for k, b in zip(se_export.GEAR, se_export.gear_banks(ch)):
+                sound(p, b, ('chunk', k))
             vp = se_export.voice_package(ch)
             sound(p, vp['bank'] if vp else None, ('voice', 8))
             key = hashlib.sha256(ch[0]).hexdigest()         # the model: colours are chunk 0 alone; the weapon (chunk 9) is its own file

@@ -49,7 +49,7 @@ import time
 from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pine_dump import Pine  # noqa: E402
+from pine_dump import WRITE16, Pine  # noqa: E402
 from swing_capture import BUILDS as FIGHTERS, F_COUNTER, F_MATRICES, Batch, read  # noqa: E402
 
 A10 = dict(manager=0x398a0c, ctx_ptr=0x398a08, follow=0x43f7f4, classes=0x43e270, dims=0x4380c0, light_list=0x39bb70,
@@ -74,6 +74,10 @@ COMMAND_EFFECTS = {0x4bbde8: 'star', 0x4bbff8: 'dome', 0x4bbe48: 'dome_rings', 0
 # A10 update functions (task +0x14) of the effect tasks whose vtable is the tasks' shared base (A10 0x4b1790, B03 0x4b1190):
 # the effect light FUN_00205130 (B03 FUN_00204c48)
 EFFECT_UPDATES = {0x205130: 'light'}
+# B03 update functions of the commands' tasks on that shared base: the bursts of a body's or a wall's hit (commands 2018 / 2019,
+# FUN_0027fbf8; docs/06-combat-logic.md 8.0.2)
+COMMAND_UPDATES = {0x27f588: 'impact'}
+MT_STATE, MT_INDEX = (0x522018, 624 * 4), (0x3db070, 4)    # MT19937, which they draw (B03): the words, the next one's index
 T_VTABLE = 0x4c
 PIECE_DATA, VERTS, SPRITE_RECORD = 0x5c, 0x280, 0x40
 DIMS = 2 * 0x2c
@@ -110,6 +114,8 @@ SERIAL_NONE = 0x7fffffff                 # a task that ends
 LIBC_SEED = 0x4b0590                     # B03: newlib's rand state (tools/glow_capture.py)
 FRAME_CLOCK, WHIRL_TURN = 0x398f90, 0x4803b4   # B03: the frame counter; the turns of the Twister's two spirals (FUN_002f1a10)
 BOOT_POLL = 0.5                          # seconds between the looks at a booting game's task manager
+F_STUN = 0x259a                          # value 19, the stun aura's level
+AURA_HOLD = 1.5                          # seconds a held level stands
 FORCE_EVERY = 1.0                        # seconds between the forcer's looks at the packs
 BONES = 0x58                             # the matrix array's slots
 # kind -> [(a record's pointer, the bytes read there)]: the vertices of a cone, pillar or beam, the sprite records (0x50 each; a
@@ -119,6 +125,7 @@ DATA_KINDS = {k: [(PIECE_DATA, VERTS)] for k in ('cone_up', 'cone_down', 'flame_
     'pillar': [(PIECE_DATA, 0x680)], 'pillar_polar': [(PIECE_DATA, 0x680)],
     'blast_burst': [(PIECE_DATA, 12 * 0x50), (0x11c, 12 * 0x20)], 'mist_puff': [(PIECE_DATA, 12 * 0x50), (0x114, 12 * 0x20)],
     'inhale_specks': [(PIECE_DATA, 20 * 0x50), (0x148, 20 * 0x20)],
+    'impact': [(PIECE_DATA, 8 * 0x50), (0xf0, 8 * 0x10)],
     'whirl_arc': [(PIECE_DATA, 14 * 0x40)], 'grass': [(PIECE_DATA, 400 * 0x40)], 'stain': [(PIECE_DATA, 4 * 0x40)]}
 IDS = (0, 4, 8, 12)                      # [P1 id, P1 resource, P2 id, P2 resource] in the 16 bytes read from +0x2320 of each
 
@@ -301,6 +308,8 @@ def capture(pine, build, frames, timeout, shots_dir=None, max_shots=0, shot_kind
         e.add('mats1', u32(blk['m1'], 0), SLOTS * SLOT_SIZE)
         e.add('mats2', u32(blk['m2'], 0), SLOTS * SLOT_SIZE)
         e.add('dt', FIGHTERS[build]['c1'], 4)
+        if u32(blk['follow'], 0):
+            e.add('point', u32(blk['follow'], 0) + POINT, 12)       # with the effects: the pool's copy can be a frame older
         for addr, k, rec in effects:            # the task again around its data: both copies equal -> one state
             ptr = u32(rec, PIECE_DATA)
             e.add(('etask', addr), addr, TASK_SIZE)
@@ -359,7 +368,7 @@ def capture(pine, build, frames, timeout, shots_dir=None, max_shots=0, shot_kind
                         dims=base64.b64encode(end['dims']).decode(), factors=list(struct.unpack('<3f', end['factors'])),
                         hold=[s32(end['hold'], 0), end['hold_a'][0], end['hold_b'][0]],
                         brightness=struct.unpack('<f', end['bright'])[0], aura=base64.b64encode(end['aura']).decode(),
-                        hitstop=[blk['f1'][1], blk['f2'][1]],
+                        hitstop=[blk['f1'][1], blk['f2'][1]], point=end.get('point', b'').hex(),
                         drawn=[end[('model', s)][0] if ('model', s) in end else -1 for s in (0, 1)]))
     return dict(build=build, addrs=A, manager=manager, pool=base, ctx=ctx, fighters=[p1, p2],
                 ids=[struct.unpack_from('<h', ids, o)[0] for o in IDS], classes=base64.b64encode(table).decode(),
@@ -377,21 +386,25 @@ def parse_calls(text: str) -> list[tuple[int, ...]]:
     return [tuple(int(x, 0) for x in c.split(',')) for c in text.split(';') if c]
 
 
-def command_kinds(names: str) -> dict[int, str]:
-    """{B03 vtable: kind} of COMMAND_EFFECTS, of the comma-separated kinds `names` alone when it is not empty."""
+def command_kinds(names: str) -> tuple[dict[int, str], dict[int, str]]:
+    """({B03 vtable: kind} of COMMAND_EFFECTS, {B03 update: kind} of COMMAND_UPDATES), of the comma-separated kinds `names` alone when it
+    is not empty."""
     want = {n.strip() for n in names.split(',') if n.strip()}
-    if want - set(COMMAND_EFFECTS.values()):
-        raise ValueError('no such kinds: %s' % ', '.join(sorted(want - set(COMMAND_EFFECTS.values()))))
-    return {a + DATA_SHIFT['B03']: k for a, k in COMMAND_EFFECTS.items() if not want or k in want}
+    known = {*COMMAND_EFFECTS.values(), *COMMAND_UPDATES.values()}
+    if want - known:
+        raise ValueError('no such kinds: %s' % ', '.join(sorted(want - known)))
+    return ({a + DATA_SHIFT['B03']: k for a, k in COMMAND_EFFECTS.items() if not want or k in want},
+            {a: k for a, k in COMMAND_UPDATES.items() if not want or k in want})
 
 
 def capture_commands(pine, frames, timeout, forcer=None, kind_names='') -> dict[str, Any]:
     """B03: every live task of COMMAND_EFFECTS, frame by frame while there is one (and the frame before the first): its record
     around its data (DATA_KINDS), the libc rand state before and after, both fighters' ids, motions and their current and previous
-    matrix arrays (+0xb94, +0xb98); `kind_names`: those kinds alone (`command_kinds`; every step of a bout makes dust and smokes).
+    matrix arrays (+0xb94, +0xb98), MT19937's state (`mt`: its words, the next one's index; read before the tasks) when the kinds hold one
+    that draws it; `kind_names`: those kinds alone (`command_kinds`; every step of a bout makes dust and smokes).
     With `forcer` (force_commands.Forcer) the fighters' scripts call the commands all the time."""
     A = addrs('B03')
-    kind_of = command_kinds(kind_names)
+    kinds = command_kinds(kind_names)
     fighters = FIGHTERS['B03']['fighters']
     base = pool_base(wait_manager(pine, A['manager'], timeout))
     out, last, live, seen, t0, forced = [], None, False, set(), time.time(), 0.0
@@ -402,6 +415,9 @@ def capture_commands(pine, frames, timeout, forcer=None, kind_names='') -> dict[
         b.add('clock', FRAME_CLOCK, 4)
         b.add('turn', WHIRL_TURN, 8)
         b.add('pool', base, TASKS * TASK_SIZE)
+        if kinds[1]:
+            b.add('mt', *MT_STATE)
+            b.add('mti', *MT_INDEX)
         for s, f in enumerate(fighters):
             b.add(('id', s), f + F_ID, 8)
             b.add(('motion', s), f + F_MOTION, 2)
@@ -414,7 +430,7 @@ def capture_commands(pine, frames, timeout, forcer=None, kind_names='') -> dict[
         if forcer and time.time() - forced > FORCE_EVERY:
             forcer.step(pine)
             forced = time.time()
-        tasks = [t for t in live_effects(blk['pool'], base, (kind_of, {})) if u32(t[2], T_SERIAL) != SERIAL_NONE]
+        tasks = [t for t in live_effects(blk['pool'], base, kinds) if u32(t[2], T_SERIAL) != SERIAL_NONE]
         e = Batch()
         for addr, k, rec in tasks:
             e.add(('task', addr), addr, TASK_SIZE)
@@ -438,6 +454,8 @@ def capture_commands(pine, frames, timeout, forcer=None, kind_names='') -> dict[
                                 torn=not one_state(rec, end[('task', a)], end[('task2', a)], [p for p, _ in DATA_KINDS.get(k, ())]),
                                 data=[base64.b64encode(end.get(('data', a, ptr), b'')).decode() for ptr, _ in DATA_KINDS.get(k, ())])
                            for a, k, rec in tasks])
+        if 'mt' in blk:
+            fr['mt'] = [base64.b64encode(blk['mt']).decode(), u32(blk['mti'], 0)]
         if tasks:
             if not live and last:
                 out.append(last)
@@ -510,6 +528,19 @@ class HeldPad:
         return self.pine.call(payload)
 
 
+class HeldAura:
+    """A PINE connection that writes P1's stun value (value 19) before every batch, `AURA_HOLD` seconds a level of `levels` in turn:
+    the stun aura's levels no pad reaches (5, 6: a charge's hold ends before them)."""
+
+    def __init__(self, pine, fighter: int, levels: list[int]):
+        self.pine, self.at, self.levels, self.t0 = pine, fighter + F_STUN, levels, time.time()
+
+    def call(self, payload: bytes) -> bytes:
+        level = self.levels[int((time.time() - self.t0) / AURA_HOLD) % len(self.levels)]
+        self.pine.call(struct.pack('<BIH', WRITE16, self.at, level))
+        return self.pine.call(payload)
+
+
 def charge_pine(pine) -> HeldPad:
     """A training bout whose player 1 holds A + B + K, the Soul Charge (the stun aura's levels, SC3_AURA_CAPTURE)."""
     import legend_capture as L
@@ -519,6 +550,23 @@ def charge_pine(pine) -> HeldPad:
     while L.decode_g(d.read(L.G, L.G_SIZE))[4] != 2:       # until the fight phase
         d.free()
     return HeldPad(pine, d, L.PAD_A | L.PAD_B | L.PAD_K)
+
+
+def capture_scripted(pine, a) -> dict[str, Any]:
+    """`capture` on a scenario's scripted bout, its poke written at its fight frame."""
+    import motion_capture as M
+    import pad_script as P
+    scenario, = P.load_scenarios(a.pads)
+
+    class Poked:
+        def call(self, payload: bytes) -> bytes:
+            P.poke(pine, scenario, *struct.unpack('<ii', read(pine, P.B03['phase'], 8)))
+            return pine.call(payload)
+    try:                                             # a load cut short by PINE must not leave its script armed
+        M.start_scripted(pine, a.build, scenario, a.timeout)
+        return capture(Poked(), a.build, a.frames, a.timeout, a.shots, a.max_shots, tuple(a.shot_kinds.split(',')))
+    finally:
+        P.clear(pine)
 
 
 def main(argv):
@@ -533,6 +581,9 @@ def main(argv):
     c.add_argument('--max-shots', type=int, default=12)
     c.add_argument('--shot-kinds', default=','.join(SHOT_KINDS), help='the effect kinds a shot waits for (wave, light)')
     c.add_argument('--charge', action='store_true', help='start a training bout and hold player 1\'s Soul Charge (B03)')
+    c.add_argument('--aura', default='', help="hold P1's stun value at these levels in turn (the stun aura's 5 and 6, which no pad reaches)")
+    c.add_argument('--pads', metavar='FILE:NAME', help="capture that scenario's scripted bout (tools/pad_script.py, B03; first installed "
+                   'before the first bout), to its end')
     k = sub.add_parser('commands', help="the motion commands' effect tasks (B03), the frames with one alone")
     k.add_argument('--frames', type=int, default=1200)
     k.add_argument('--timeout', type=float, default=600.0)
@@ -566,8 +617,13 @@ def main(argv):
             cap = capture_commands(pine, a.frames, a.timeout, forcer, a.kinds)
             if forcer:
                 cap['calls'] = forcer.calls
+        elif a.pads:
+            cap = capture_scripted(pine, a)
         else:
-            cap = capture(charge_pine(pine) if a.charge else pine, a.build, a.frames, a.timeout, a.shots, a.max_shots, tuple(a.shot_kinds.split(',')))
+            held = charge_pine(pine) if a.charge else pine
+            if a.aura:
+                held = HeldAura(pine, FIGHTERS[a.build]['fighters'][0], [int(x) for x in a.aura.split(',')])
+            cap = capture(held, a.build, a.frames, a.timeout, a.shots, a.max_shots, tuple(a.shot_kinds.split(',')))
     finally:
         pine.close()
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)

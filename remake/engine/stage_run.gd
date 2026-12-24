@@ -15,17 +15,15 @@ extends RefCounted
 ## * the screen filters: StageGlow and StageHaze in the camera's compositor before GammaFrame;
 ## * the FUN_0027c460 requests of the effects, the gimmick objects and the sound objects (StageFx / StageAnim / StageSound
 ##   `sounds`), each keyed on through the sound engine's gate FUN_002780f0 (`bgm`, Bgm.allowed: the title and the ranking are
-##   silent unless SOUND IN ATTRACT MODE) and heard at its bus's gain (Bgm.buses, SoundBus.gain): the stage bank plays on bus 11
+##   silent unless SOUND IN ATTRACT MODE) in `room` (VoiceRoom) on the game's buses (Bgm.buses): the stage bank plays on bus 11
 ##   [C data: the entries 0xbe .. 0xd0 of every stage bank], which the menus' slider 4 at 0 silences in the mode select and the
 ##   select (GameFlow.menu_sliders);
 ## * the gimmick objects' smokes (StageAnim `smokes`: the animals' dust) on FighterFx, with the floor class under each.
-## Without the arcade's flow (the standalone select, `listen` not called) nothing sounds.  The effects and the players live
+## Without the arcade's flow (the standalone select, `listen` not called) nothing sounds.  The effects and the room live
 ## under `parent` (the stage's node), so they go with it.  [C code; the effects under the select's brightness word, GsDepth.brightness; L: the
 ## floor table under the smokes]
 
 const TICK := 1.0 / 59.94
-const VOICES := 16                        # the one-shot players (BoutSound.SOUND_VOICES)
-const SILENT_DB := -100.0                 # linear_to_db's floor for a gain of 0
 
 var id := -1                              # the game's stage id (DAT_00419c8c; -1: the select's background)
 var parent: Node
@@ -39,11 +37,9 @@ var stage_sound: StageSound
 var floors: StagePush
 var sound: SoundSE                        # the stage's bank, null without one or without the converted banks
 var bgm: Bgm                              # the arcade's sound engine state: the gate FUN_002780f0 and the buses; null: silent
-var buses: SoundBus                       # its buses (Bgm.buses)
-var players: Array = []                   # the one-shot voices, the least recently started first
-var loops: Array = []                     # [[voice, AudioStreamPlayer3D, bus]]: the keyed-on loop voices
+var room: VoiceRoom                       # its voices, null without the bank
 var played := 0                           # the requests keyed on
-var dropped := 0                          # the requests the gate (or a missing bank entry) dropped
+var dropped := 0                          # the requests the gate, a missing bank entry or the voices' allocation dropped
 var spawned := 0                          # the smokes handed to FighterFx
 var _camera: Camera3D
 
@@ -91,6 +87,8 @@ func _init(ex: Dictionary, stage_id: int, node: Node, anim: StageAnim, lights: S
 	if bank != "":
 		sound = SoundSE.new()
 		sound.stage = bank
+		room = VoiceRoom.new()
+		parent.add_child(room)
 
 
 ## The arcade's wind root (GameFlow.wind_root) for a view's stage, null outside the arcade's flow (the stage's own root).
@@ -115,8 +113,9 @@ func view(camera: Camera3D) -> void:
 ## The arcade's sound engine (`state`: GameFlow.bgm, its gate and buses); null leaves the stage silent.
 func listen(state: Bgm) -> void:
 	bgm = state
-	buses = state.buses if state else null
-	stage_sound.buses = buses
+	stage_sound.buses = state.buses if state else null
+	if room:
+		room.buses = stage_sound.buses
 
 
 ## The sound engine's gate is open (FUN_002780f0).
@@ -124,32 +123,22 @@ func audible() -> bool:
 	return bgm != null and bgm.allowed()
 
 
-## FUN_0027c690 (the stage load in scene 0xb): the bus 11's ramp from 0 (StageSound.start: SoundBus.loops_start) and the stage's
-## loop voices keyed on, each heard by `frame` at its mix x its bus's gain.  Nothing behind a closed gate.
+## FUN_0027c690 and FUN_00279f60 [B03 0x27c0d8, 0x2799a8] (the stage load in scene 0xb): the bus 11's ramp from 0 (StageSound.start:
+## SoundBus.loops_start) and the stage's loop voices keyed on, moved by `frame`, and its share of the reverb.  No loop behind a
+## closed gate.
 func start_loops() -> void:
-	if sound == null or not audible():
+	if sound == null or bgm == null:
 		return
-	for v in stage_sound.start():
-		var r := sound.stage_request(int(v.index))
-		if r.is_empty():
-			continue
-		var pl := _player()
-		pl.stream = r.stream
-		pl.volume_db = SILENT_DB
-		pl.play()
-		loops.append([int(v.voice), pl, int(r.get("bus", -1))])
+	if audible():
+		stage_sound.key_loops(sound, room)
+	bgm.buses.set_reverb(sound.stage_reverb())
 
 
-## The stage goes: its voices stopped and freed (FUN_0027c848 at the next stage's request), its filters off the view.
+## The stage goes: its voices cut (FUN_0027c848 at the next stage's request), its filters off the view.
 func release() -> void:
-	for pl in players:
-		(pl as AudioStreamPlayer3D).stop()
-		(pl as Node).queue_free()
-	for lp in loops:
-		(lp[1] as AudioStreamPlayer3D).stop()
-		(lp[1] as Node).queue_free()
-	players.clear()
-	loops.clear()
+	if room:
+		room.silence()
+	stage_sound.playing.clear()
 	for f in [glow, haze]:
 		if f and _camera:
 			GammaFrame.remove(_camera, f)
@@ -193,50 +182,18 @@ func frame(anim: StageAnim, camera: Camera3D, target: Vector3, drawn := true) ->
 		if smoke.spawn(float(sm.s), float(sm.life), p, sm.v, sm.colour, int(_ground(p.x, p.z).y)):
 			spawned += 1
 	anim.smokes.clear()
-	for lp in loops:                                    # FUN_00279958: each loop voice's volume and place
-		var m := stage_sound.mix(int(lp[0]), cam.origin, target, motion)
-		var pl: AudioStreamPlayer3D = lp[1]
-		pl.global_position = motion * (stage_sound.slots[int(lp[0])] as Vector3)
-		pl.volume_db = _db(float(m.volume), int(lp[2]))
+	stage_sound.follow(cam.origin, target, motion)
+	if room:
+		room.follow()
 
 
 ## FUN_0027c460: stage-bank entry `index` at `at`, heard from `eye` looking at `target`, behind the gate.
 func _play(index: int, at: Vector3, eye: Vector3, target: Vector3) -> void:
 	var r := sound.positional(index, at, eye, target) if sound and audible() else {}
-	if r.is_empty() or r.get("stream") == null:
+	if not r.is_empty() and room.key_on(r).accepted():
+		played += 1
+	else:
 		dropped += 1
-		return
-	var pick: AudioStreamPlayer3D = null
-	for pl in players:
-		if not (pl as AudioStreamPlayer3D).playing:
-			pick = pl
-			break
-	if pick == null:
-		if players.size() < VOICES:
-			pick = _player()
-		else:
-			pick = players[0]
-	players.erase(pick)
-	players.append(pick)                                # the least recently started first
-	pick.stream = r.stream
-	pick.pitch_scale = float(r.pitch)
-	pick.global_position = at                           # Godot pans by the direction (the game's pan word [L])
-	pick.volume_db = _db(minf(float(r.volume), 1.0), int(r.get("bus", -1)))   # [H: the key-on clamps]
-	pick.play()
-	played += 1
-
-
-## A level x its bus's gain in dB.
-func _db(level: float, bus: int) -> float:
-	var g := level * (buses.gain(bus) if buses else 0.0)
-	return linear_to_db(g) if g > 0.0 else SILENT_DB
-
-
-func _player() -> AudioStreamPlayer3D:
-	var pl := AudioStreamPlayer3D.new()
-	pl.attenuation_model = AudioStreamPlayer3D.ATTENUATION_DISABLED   # the game's own distance volume (SoundSE.stage_mix)
-	parent.add_child(pl)
-	return pl
 
 
 func _ground(x: float, z: float) -> Vector2:

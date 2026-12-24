@@ -1,7 +1,7 @@
 # `mmp` - SPU2 sound-bank container
 
 Status: container + table layout **CONFIRMED**; sample payload = Sony **VAG / SPU-ADPCM** (**CONFIRMED**, see the
-cross-check below); several per-entry parameter words **unresolved** (marked [H]).
+cross-check below); the per-entry playback fields read by the sound engine are **decoded** from its code (2.1).
 
 `mmp` is *not* a model/motion/texture format: it holds PS2 SPU2 audio samples (sound effects and character voices) together with
 the per-sample playback parameter table (`PHDp`). It appears as 64 top-level files in `root.olk` sub-archive #2
@@ -51,30 +51,38 @@ Example (a2/0001, 1 050 176 bytes, 4 banks of 57 / 63 / 43 / 54 samples):
 +0x10 count x 0x50-byte entries
 ```
 
-### 2.1 Entry (0x50 bytes, u32 words w0..w19)
+### 2.1 Entry (0x50 bytes)
+
+Read by the engine's key-on on the EE (B03 FUN_00274f08, FUN_00359420, FUN_00355390, FUN_003589a8, FUN_00358ad0, FUN_00358560,
+FUN_0035b7d8, FUN_0035c4a0; what they do with the fields: `../05-rendering-audio-ui.md` 5.1 "The voices") [C code, 2026-12-24;
+corrected: most were H].
 
 | off | field | notes |
 |---|---|---|
 | +0x00 | u16 `index` | consecutive 0..count-1 [C] |
-| +0x02 | u8 `b2` | 0x0c in 2005 banks, 8 in the 2003-dated voice banks, 4 in a2/0001 entries 0.. (varies); meaning unknown [H] |
-| +0x03 | u8 `b3` | 0x1d/0x1e/0x00/0x03: sample class? the dummy sample of a bank has 0x1e [H] |
-| +0x04 | u8, u8 | 0x64,0x64 or 0x50,0x64 (80/100): default volume pair? [H] |
-| +0x08 | u32 `link` | low16 = index of the partner entry or 0xffff; high16 = 1 when linked. In voice banks entries 0/1 and 2/3 are linked pairs of identical byte length (stereo / L-R pair) [L] |
-| +0x10 | u32 flags | 0x105, 0x10f, 0x10c, 0x7f010c...; low byte probably key/priority [H] |
-| +0x14 | u32 | 0 (50/100/200/300 in 7 entries of a2/0001) [H] |
-| +0x18 | u32 `pitch` | SPU2 pitch units, **0x1000 = 48 kHz** (rate = pitch*48000/4096): 0x6aa = 20 kHz, 0x2aa = 8 kHz, 0x800 = 24 kHz, 0xeb3 = 44.1 kHz (olk-a3, numerically exact on 508 entries; a2 histogram of the low 16 bits: 0xaaa x173 (32 kHz), 0x2aa x93 (8 kHz), 0x6aa x83 (20 kHz), 0x759 x51 (22.05 kHz), 0x555 x20 (16 kHz), 0x800 x15 (24 kHz), 0x600 x8 (18 kHz), 0x400 x6 (12 kHz); 2 entries of a2/0001 have extra bits in the upper half-word, e.g. 0x00c80555) [C] |
-| +0x1c | u32 | byte2 in 0x14..0x76 (0x41, 0x46, 0x50, 0x32, 0x73, 0x76); a level/key value [H] |
-| +0x20 | u32 | 0x4000 / 0x4040 / 0x407f / 0x40c0 ...; in linked pairs the first has `..00`, the second `..7f`: pan or L/R volume [H] |
-| +0x2c | f32 | 1.0 [C] |
-| +0x30 | u32 | `ff 00 cc 5f` / `ff 00 c0 5f` constant bytes (ADSR-like words?) [H] |
+| +0x02 | u8 | 0x0c in 2005 banks, 8 in the 2003-dated voice banks, 4 in a2/0001; not read by the key-on |
+| +0x03 | u8 `group` | the voice group, whose polyphony the nuSound text gives; a request may name another |
+| +0x04 | u8 `prio` | the voice's priority in its group (80 by default) [corrected: "volume pair", H] |
+| +0x05 | u8 `prob` | percent of the key-ons that sound (100) |
+| +0x06 | u8 `flags` | 1: the random cents take either sign, 2: the random level does |
+| +0x08 | s16 `link` | the partner entry keyed on after this one, 0xff none; the high half is 1 when linked |
+| +0x0c | s16 `mode` | the partner sounds 0 always, 2 only when this one sounded, 3 only when it did not |
+| +0x10 | u8 `bus` | the bus the voice plays on, whatever the request |
+| +0x11, +0x12 | u8, u8 `fx` | the bus of the effect (1: the reverb) and the send into it / 127 |
+| +0x14 | u32 `delay` | ms before the key-on (0; 50 .. 300 in a few entries) |
+| +0x18 | u16 `pitch` | SPU2 pitch units, **0x1000 = 48 kHz** (rate = pitch x 48000 / 4096): 0x6aa = 20 kHz, 0x2aa = 8 kHz, 0x800 = 24 kHz, 0xeb3 = 44.1 kHz (olk-a3, numerically exact on 508 entries) [C] |
+| +0x1a | s16 `cents` | the pitch offset in cents (the "extra bits in the upper half-word" of a few entries) |
+| +0x1c | u16 `rcents` | random cents: rand % n |
+| +0x1e, +0x1f | u8 `level`, u8 `rlevel` | the volume / 127 and its random part |
+| +0x20 | s8 `pan` | 64 the centre, 0 / 127 the sides, below 0 behind the listener (one channel inverted) |
+| +0x22 | u8 `rpan` | the pan's random part |
+| +0x28, +0x2c | f32 `vmin`, `vmax` | the window of request volumes in which the entry sounds (0, 1) |
+| +0x30 | u16, u16 | the SPU2 voice's ADSR words: every entry attacks at once; 17,637 of 18,065 hold the top, 428 stage entries fall to the sustain nibble 3; the release rate is 0xc (170 ms) but for some |
 | +0x38 | u32 `size` | ADPCM byte length, multiple of 16 [C] |
 | +0x3c | u32 `offset` | offset of the sample *inside the bank's data block* (`data_off + offset`); entries of a bank are laid out back to back, so offsets are the cumulative sum of sizes (confirmed on a2/0001); two entries may share a sample [C] |
-| +0x40,+0x44 | f32 | 1.0, 1.0 [C] |
+| +0x40, +0x44 | f32 | 1.0, 1.0 [C] |
+| +0x48 | s16 | in the first entry of a **stage's** bank: the reverb's level in percent, 0 .. 80 (FUN_002799a8 [B03]) |
 | others | | 0 |
-
-Remaining fields (`b2`, `b3`, +0x04, +0x10, +0x1c, +0x20, +0x30) take few distinct values (2..11 each over 482
-entries) and are almost certainly envelope/volume/priority parameters; they are not needed to play the samples.
-Entry variants seen only in a4 (word0 = `0x1f05xxxx`, loop bodies, a3/a4 notes) are described by olk-a3.
 
 ### 2.2 Sample data
 
@@ -112,7 +120,5 @@ The 5-entry shape = 2 linked pairs (`link` words 0x10001, 0x10003) + the dummy; 
 
 ## 5. Open questions
 
-* exact meaning of `b2`, `b3`, +0x1c, +0x20, +0x30 (envelope? volume/pan? priority);
-* whether `link` pairs are true stereo or two alternative takes (same length, different `+0x20` low byte 0x00/0x7f);
 * where the external data of a2/0172 and a2/0175 live;
 * mapping of the 20 voice banks to characters (needs the character roster tables of another archive).

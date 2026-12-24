@@ -129,13 +129,13 @@ CMDS = {
     # ---- sound (2000-2999) ------------------------------------------------------------------------------------------------
     2000: ('sound', 'PLAY_SE', 'se id', "FUN_0027b4b0: the SE table a2/0005 chunk 14 (bank 0 global, 1 the side's weapon bank, 3 the stage bank by surface) or a remapped id (`05-rendering-audio-ui.md` 5.3; ported: `SoundSE`)", 'C', '0x27b4b0'),
     2001: ('sound', 'PLAY_VOICE_LINE', 'voice id, [variant=0]', "FUN_0027bc90: a voice line of the side (CHAR chunk 8's voice table -> voice bank entry + variant; ids & 0x4000 the face expression; 5.4; ported)", 'C', '0x27bc90'),
-    2007: ('sound', 'PLAY_SE_3D', '[a, b]', 'positional sound (0x280d08)', 'H', '0x280d08'),
-    2013: ('sound', 'STOP_SE', '-', 'stop the fighter\'s sounds (0x281b58)', 'H', '0x281b58'),
+    2007: ('vfx', 'BODY_DUST', '-', "FUN_00280d08 [B03 0x280750]: floor dust at the slots 1, 5, 9, 13, 16, 17, 20, 21 on the surface under the root, as a sliding foot's (`06-combat-logic.md` 8.0.10); one pack, a5/0633 [corrected 2026-12-24: not a sound]; ported (engine/foot_steps.gd `script_dust`)", 'C', '0x280d08'),
+    2013: ('sound', 'PLAY_SCABBARD', '-', "SE 0x9c (the scabbard) at volume 1.5 [corrected 2026-12-24: not a stop]; ported (engine/sound_se.gd)", 'C', '0x281b58'),
     2015: ('sound', 'PLAY_VOICE_SEQUENCE', 'group, [variant + 1]', "FUN_00278588: a vtb voice sequence of the group (no variant: the group's cursor, then + 1), its steps play voice lines after their delays (`05-rendering-audio-ui.md` 5.4; ported: `VoiceSeq`) [corrected 2026-10-19: not a sound at a bone]", 'C', '0x278588'),
-    2018: ('sound', 'PLAY_SE_PARAM', 'se, flags, a, b, [c]', 'sound with pan/pitch/volume parameters (0x284848); flag 0x1000', 'H', '0x284848'),
-    2019: ('sound', 'PLAY_SE_PARAM_B', 'se, flags, a, b, [c]', 'same, flag 0x8000', 'H', '0x284848'),
+    2018: ('vfx', 'BODY_IMPACT', 'bone-set, size/100, strength/100, [se id], [shake/1000]', "FUN_002806c0 [B03 0x280108] with kind 1: a body's fall, slam or throw: dust bursts at the root, grass blades, a wind blast, the SE (0x62 also hits the breakable pieces), the shake (`06-combat-logic.md` 8.0.2 \"The body's impact\") [corrected 2026-12-24: not a sound with parameters]; ported (engine/body_impact.gd)", 'C', '0x2806c0'),
+    2019: ('vfx', 'BODY_IMPACT_FLASH', 'bone-set, size/100, strength/100, [se id], [shake/1000]', "as 2018 with kind 8: added flashes and larger smoke [corrected 2026-12-24]; ported (engine/body_impact.gd)", 'C', '0x2806c0'),
     2022: ('sound', 'PLAY_SE_LOOP', 'se id', "FUN_0027b4b0 with the side's handle 0x53c648 + 0x24 side (2023 stops it; ported)", 'C', '0x27b4b0'),
-    2023: ('sound', 'STOP_SE_LOOP', '-', '0x27bbe8', 'H', '0x27bbe8'),
+    2023: ('sound', 'STOP_SE_LOOP', '-', "stops the voice of the side's handle (2022's); ported", 'C', '0x27bbe8'),
     2025: ('sound', 'SHOW_SUBTITLE_MS', 'text id, ms, [y]', 'FUN_00283d80: the text, then the empty FUN_00283d78 for ms / 1000 / dt frames (nothing in the arcade build) [corrected 2026-10-19]', 'C', '0x283d80'),
     # ---- motion-channel / status ------------------------------------------------------------------------------------------
     3000: ('anim', 'SET_MOTION_LENGTH', 'channel(1|2), frames | -1 (player 0) | -2 (player 1) | -3 (min of both)', 'channel+0x18 = length; -1/-2/-3 take it from the clip players\' remaining length', 'C', 'inline'),

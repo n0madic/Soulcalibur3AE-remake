@@ -536,11 +536,11 @@ func take_sounds() -> Array[Vector3i]:
 
 ## FUN_00292be8 / the select's set-up [B03 0x292c28 / 0x265028]: the track SELECT_TRACK read into memory (the task loadbgm) and
 ## played from there (FUN_0027d080), then the level MUSIC_LEVEL, the slider 4 (the stage's loops) at 0 and the sliders 1 .. 3 at
-## 1.0 (FUN_00278b90(0, 4, 1), FUN_001a8eb0(1, 1, 1); `05` 5.1 "The sliders").  (The set-up's FUN_0027a038, the bus 1's FX, is
-## not modelled, SoundBus.)  On `g`: the flow's Bgm, or the select's own when it runs without the flow (select/select.gd).
+## 1.0 (FUN_00278b90(0, 4, 1), FUN_001a8eb0(1, 1, 1); `05` 5.1 "The sliders"), the reverb at its word (FUN_0027a038).  On `g`: the flow's Bgm, or the select's own when it runs without the flow (select/select.gd).
 static func select_music(g: Bgm) -> void:
 	g.play_memory(SELECT_TRACK)
 	g.set_volume(MUSIC_LEVEL)
+	g.buses.set_reverb()
 	menu_sliders(g)
 
 
@@ -553,12 +553,15 @@ static func menu_sliders(g: Bgm) -> void:
 
 ## FUN_0019a860 (the end of sc3_match_state_reset FUN_0019a4d8, which FUN_0019a410 runs at the inits of the scenes NAMCO, TITLE
 ## and RANKING and at the attract bout's start FUN_0019d150; the boot's scenes 1 / 2 call it too): the stream stopped
-## (FUN_0027da88), the level 1.0 (FUN_0027daa8), the sliders back at 1.0 (FUN_00278b50).  The voices' stops (FUN_0027ce18,
-## FUN_0027ccc0(0)) have nothing to stop outside a bout in the port; FUN_0027a038 (the bus 1's FX) and FUN_0027de98 are not
-## modelled [L].
+## (FUN_0027da88), the level 1.0 (FUN_0027daa8), the sliders back at 1.0 (FUN_00278b50), the voices
+## stopped (FUN_0027ce18, FUN_0027ccc0(0); the bout's are gone with it) and the reverb at its word (FUN_0027a038).  FUN_0027de98
+## is not modelled [L].
 func _sound_reset() -> void:
 	bgm.stop()
 	bgm.set_volume(1.0)
+	bgm.buses.mix.stop_groups(VoiceMix.ALL_STOP + [SoundSE.SYSTEM_GROUP])
+	bgm.buses.mix.drop_waiting()
+	bgm.buses.set_reverb()
 	bgm.buses.reset()
 
 

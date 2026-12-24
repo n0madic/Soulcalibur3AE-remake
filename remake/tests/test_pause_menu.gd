@@ -414,6 +414,7 @@ func _finish() -> void:
 	check(await BoutHarness.drain_sounds(self, root), "the sounds let go")
 	if arc:
 		arc.flow = null
+		GameFlow.current = null                             # Arcade._exit_tree clears its own flow's alone, this one aborted the exit
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE))
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
