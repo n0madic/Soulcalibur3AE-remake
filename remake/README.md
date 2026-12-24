@@ -246,7 +246,8 @@ patterns that caused leaks:
   script instead (`engine/pad.gd`, `Pad`).
 
 Viewer tests must stop their audio players and wait for the audio server's next mix before quitting (`tests/test_viewer.gd`
-`CLOSE_MS`). The mix thread drops stopped playbacks only on that mix.
+`CLOSE_MS`). The mix thread drops stopped playbacks only on that mix. Wait on the clock (`Time.get_ticks_msec`), not on a
+`create_timer`: it counts frames' lengths, and a long test function's own frame uses the wait up.
 
 ## Exports: the pack, Android, iOS
 

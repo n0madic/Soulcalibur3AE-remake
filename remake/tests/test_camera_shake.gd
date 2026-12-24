@@ -28,7 +28,7 @@ const HIDDEN_MAX := 3                     # starts between two samples of one ca
 const BETWEEN_MAX := 1
 const TORN_MAX := 1
 const CTX_EYE := 0x30                     # the drawn view's eye in a capture's `ctx`
-const CLOSE_S := 0.3                      # the audio server drops a stopped playback only on its next mix (test_viewer.gd CLOSE_MS)
+const CLOSE_MS := 300                     # the audio server drops a stopped playback only on its next mix (test_viewer.gd CLOSE_MS)
 const BLEND_EYE := 0x130                  # the eye of the root's scratch camera, which each blend resets and fills before the root's own
 
 var failures := 0
@@ -51,7 +51,10 @@ func _run() -> void:
 	for path in OS.get_environment("SC3_SHAKE_EYES").split(",", false):
 		_eyes_capture(path)
 	_viewer()
-	await create_timer(CLOSE_S).timeout
+	# on the clock: a SceneTreeTimer counts frames' lengths, and the first one's is this whole function's
+	var closing := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - closing < CLOSE_MS:
+		await process_frame
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
 
