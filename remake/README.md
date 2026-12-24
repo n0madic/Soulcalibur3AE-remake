@@ -728,7 +728,7 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   (FUN_00104960).  The viewer's orbit camera is not
   the game's (`--camera=bout` runs the GameCamera, `--camera=showcase[=N]` the attract's showcase slot of the director with request N;
   a game flow's attract bout runs the director's mode 7 itself, at phase 1 / 2 frame 0 with `AttractDirector.REQUESTS`, and phase 1's bands,
-  `docs/05-rendering-audio-ui.md` 3.1 / 3.2, through the sub-camera blend; the throw camera starts on command 47, `BoutCameras.throw_commands`, from the code only, not checked against the game), so which nodes it shows differs from a bout (the screen-test occluders use Godot's frustum; under the game's camera the captures
+  `docs/05-rendering-audio-ui.md` 3.1 / 3.2, through the sub-camera blend; the throw camera starts on command 47, `BoutCameras.throw_commands`, equal to scripted bouts of the game step by step), so which nodes it shows differs from a bout (the screen-test occluders use Godot's frustum; under the game's camera the captures
   match, e.g. the mist planes over the cliff of 0000); the weight words of the gimmick objects (node record kind 4,
   `formats/stage-geometry.md` 3.1) start from their round-start values (breakable debris and broken versions hidden:
   `viewer_0008_stage0400_debris_rest_vs_round_start.png`), the clip players (type 0) sample their clips into the matrix arrays

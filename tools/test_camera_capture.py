@@ -11,6 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import camera_capture as C  # noqa: E402
+import force_commands  # noqa: E402
 import pad_script  # noqa: E402
 
 
@@ -47,6 +48,50 @@ class PokeHook(unittest.TestCase):
         self.assertEqual(poked, [(2, 7)])                                                      # the bout's phase and its timer
 
 
+class PlayersBout(unittest.TestCase):
+    """--player / --orbits: the throw camera's captures."""
+
+    @staticmethod
+    def frame(phase, kind):
+        block = bytearray(C.PHASE_OFF + 8)
+        struct.pack_into('<H', block, C.BATTLE_KIND - C.G_BLOCKS['g419d'][0], kind)
+        struct.pack_into('<ii', block, C.PHASE_OFF, phase, 7)
+        return {'g419d': bytes(block).hex()}
+
+    def test_the_battle_kind_goes_0_and_the_intro_runs_again(self):
+        then = mock.Mock(return_value=True)
+        with mock.patch.object(pad_script, 'write_words') as w:
+            hook = C.player_hook('pine', 'B03', then)
+            for phase, kind in ((0, 1), (1, 0), (2, 1)):
+                self.assertTrue(hook(self.frame(phase, kind)))                                 # `then`'s answer
+            w.assert_not_called()
+            C.player_hook('pine', 'B03')(self.frame(1, 1))
+        self.assertEqual(w.mock_calls, [mock.call('pine', 0x41971c, [0], pad_script.WRITE16, 2), mock.call('pine', 0x41972c, [0xffffffff])])
+        self.assertEqual(then.call_count, 3)
+
+    def test_both_camera_sets_once(self):
+        sets = {0x900000: struct.pack('<3I', 1, 12, 20) + b'track..1', 0xa00000: struct.pack('<2I', 0, 8)}
+        p1, p2 = (f + C.A10_SHIFT['B03'] + C.F_SETS for f in C.FIGHTERS)
+        for at2, want in ((0xa00000, [0x900000, 0xa00000]), (0x900000, [0x900000]), (0, [0x900000])):
+            mem = {p1: struct.pack('<I', 0x900000), p2: struct.pack('<I', at2)}
+
+            def read(_pine, at, size):
+                for base, data in [*mem.items(), *sets.items()]:
+                    if base <= at < base + len(data):
+                        return data[at - base:at - base + size]
+                raise AssertionError(hex(at))
+            with mock.patch.object(C, 'read', side_effect=read):
+                got = C.camera_sets('pine', 'B03')
+            self.assertEqual([(g['at'], bytes.fromhex(g['hex'])) for g in got], [(at, sets[at]) for at in want])
+
+    def test_the_flags_of_a_throws_track_alone(self):
+        rows = ((47, 5, -32767), (47, 5, 97), (46, 5, -32765))                             # a track, an orbit, another command
+        code = b''.join(b''.join(b'\x89' + struct.pack('>h', v) for v in row) + bytes(3) for row in rows)
+        at = [[k + 12 * n for k in (0, 3, 6, 9)] for n in range(len(rows))]                # each push's address, the call's
+        with mock.patch.object(force_commands, 'runs', return_value=iter([at])):
+            self.assertEqual(C.throw_flags(code, 0), [7])
+
+
 class ReplayHook(unittest.TestCase):
     @staticmethod
     def frame(phase, timer):
@@ -67,6 +112,72 @@ class ReplayHook(unittest.TestCase):
         hook = C.replay_hook(lambda bits: None, 90)
         self.assertFalse(hook(self.frame(C.REPLAY_PHASE + 1, C.REPLAY_AFTER)))
         self.assertTrue(hook(self.frame(C.REPLAY_PHASE + 1, 90)))
+
+
+class SceneHook(unittest.TestCase):
+    """The hook of `scenes`: a drawn round, a lost match, its continue and a challenger."""
+
+    class Driver:
+        def __init__(self):
+            self.words, self.freed = [], 0
+
+        def _write(self, pairs):
+            self.words += pairs
+
+        def free(self):
+            self.freed += 1
+
+    @staticmethod
+    def frame(phase, timer, winner=0, window=0):
+        block = bytearray(max(C.WINDOW_OFF, C.WINNER_OFF, C.PHASE_OFF + 4) + 4)
+        struct.pack_into('<ii', block, C.PHASE_OFF, phase, timer)
+        struct.pack_into('<i', block, C.WINDOW_OFF, window)
+        block[C.WINNER_OFF] = winner & 0xff
+        return {'g419d': bytes(block).hex()}
+
+    def run_frames(self, rows):
+        d = self.Driver()
+        hook = C.Scenes(d)
+        frames, wrote, ends = [], [], []
+        for row in rows:
+            frames.append(self.frame(*row))
+            d.words = []
+            ends.append(hook(frames[-1]))
+            wrote.append(d.words)
+        self.assertEqual(d.freed, len(rows))
+        return frames, wrote, ends
+
+    def test_the_wanted_frames_and_the_one_before_each(self):
+        for row, want in (((C.ENTRANCES, 9, 0, 0), True), ((C.CONTINUE, 500, 0, 0), True), ((C.DRAW_PHASE, 3, -1, 0), True),
+                          ((C.DRAW_PHASE, 3, 1, 0), False), ((C.FIGHT, 80, 0, 1), True), ((C.FIGHT, 80, 0, 0), False)):
+            self.assertEqual(C.Scenes.wanted(*row), want, row)
+        frames, _, _ = self.run_frames([(C.FIGHT, 5), (C.FIGHT, 6), (C.DRAW_PHASE, 0, -1), (C.FIGHT, 7), (C.FIGHT, 8)])
+        self.assertEqual([bool(f) for f in frames], [False, True, True, False, True])          # the last one may be the next scene's
+
+    def test_the_run_is_driven_from_the_draw_to_the_challenger(self):
+        start, late = C.FIGHT_START, C.CONTINUE_FRAMES
+        rows = [(C.FIGHT, start), (C.DRAW_PHASE, 0, -1), (C.DRAW_PHASE + 1, 0, -1), (C.FIGHT, start), (C.CONTINUE, 0, 1), (C.CONTINUE, late - late % 8, 1),
+                (C.CONTINUE, late + 8 - late % 8, 1), (C.ENTRANCES, 0), (C.FIGHT, start - start % 8 + 8), (C.FIGHT, start + 9, 0, 1)]
+        _, wrote, ends = self.run_frames(rows)
+        shift = C.A10_SHIFT['B03']
+        life = [f + shift + C.F_LIFE for f in C.FIGHTERS]
+        value = lambda words, at: [struct.unpack('<f', struct.pack('<I', v))[0] for a, v in words if a == at]  # noqa: E731
+        self.assertEqual([value(wrote[0], at) for at in life], [[C.FULL_LIFE]] * 2)            # round 1: full lives, the clock out
+        self.assertIn((C.SECONDS + shift, 1), wrote[0])
+        self.assertEqual([value(wrote[3], at) for at in life], [[1.0], [C.FULL_LIFE]])         # then P1 loses
+        pads = [sorted({v for a, v in w if a not in life and a != C.SECONDS + shift}) for w in wrote]
+        self.assertEqual(pads[4], [0])                                                         # CONTINUE? stands a while
+        self.assertEqual(pads[6], [0, C.START])                                                # P1's Start
+        self.assertEqual(pads[8], [0, C.START])                                                # the other side's
+        self.assertEqual([v for a, v in wrote[6] if v == C.START], [C.START] * (len(wrote[6]) // 2))
+        self.assertGreater(min(a for a, v in wrote[8] if v == C.START), max(a for a, v in wrote[6] if v == C.START))
+        self.assertEqual(value(wrote[8], life[0]), [])                                         # no life written after the continue
+        self.assertFalse(any(ends))
+
+    def test_it_ends_after_the_window_or_at_the_game_over(self):
+        _, _, ends = self.run_frames([(C.FIGHT, 70, 0, 1 + n) for n in range(C.WINDOW_FRAMES)])
+        self.assertEqual(ends, [False] * (C.WINDOW_FRAMES - 1) + [True])
+        self.assertEqual(self.run_frames([(C.GAME_OVER, 0, 1)])[2], [True])
 
 
 class EyeRows(unittest.TestCase):

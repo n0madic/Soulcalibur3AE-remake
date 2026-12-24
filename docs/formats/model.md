@@ -1437,9 +1437,10 @@ by the task GlareMan (vtable 0x4b5078: init FUN_002945f8 -> parse FUN_002952c8, 
   and since 2026-11-27 the bout viewer on both fighters (`BoutViewer._glare_frame`, one step a game tick after the camera, the
   switch `WeaponGlare.switch_on`: `+0x2338`, Olcadan off in the battle load, the rules 0x1a / 0xc; `--glare=off` leaves it out;
   `tests/test_weapon_glare.gd` `_switch`). The camera comes first in the game too [C PCSX2x6 task lists, 2026-11-27; corrected:
-  earlier L]: in a bout FUN_0022aa40 (priority -10000) and the camera task FUN_0012ab60 (-9999; FUN_0012a118 -> FUN_00135808
-  steps each sub-camera through its vtable `+0xd4` and blends them) head the list, before the battle task (10) whose children are
-  the fighters (100 / 101, 200 / 201), 360, 400, the effect manager (500), the two GlareMan tasks (500), WPNMDL (550 / 551) and the
+  earlier L]: in a bout FUN_0022aa40 (priority -10000) and FUN_0012ab60 (-9999, a blend of the frame before's
+  state) head the list, before the battle task (10) whose children are
+  the fighters (100 / 101, 200 / 201), 360, the camera task FUN_0012abc8 (400: it steps and blends the sub-cameras, `05` 3.2 "The frame's order"
+  [corrected 2026-12-24: at -9999]), the effect manager (500), the two GlareMan tasks (500), WPNMDL (550 / 551) and the
   body models (600 / 601); so the glare reads the eye (FUN_00135d60: the sub-cameras' eyes x their weights) of the same frame.
   FUN_001e1c20's own switch (`WeaponGlare.immediate_on` / `immediate`) is ported since 2026-11-27: `Round.show` and the K.O.
   replay's draw flags leave the request in `MotionVM.glare_switch`, `BoutViewer._glare_collect` files it under its tick, and

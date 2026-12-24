@@ -270,9 +270,10 @@ fighters' order on the screen taken from the eye the frame before left.  The cou
 the smoothed one counts whole turns on.  [corrected: "between counters 0 and 1 the rates fall ... with a step not found" L: a capture that steps on that
 counter leaves these frames out; and "59 of 60 pairs", the last spanning two updates: the test ran three, its two went on from
 the state its first try had written];
-of the director's other cameras the attract's showcase, follow and record slots are ported and checked, the throw camera (its
-track player for the moves' camera keys) and the blend between sub-cameras ported from the code only (3.2); its intro / stare
-cameras and its mode switches are not.
+of the director's other cameras the attract's showcase, follow and record slots, the throw camera with its track player and orbits,
+the blend between sub-cameras, the entrances' StareCamera and the cameras of a drawn round, of CONTINUE? and of a challenger's window
+are ported and checked step by step (3.2) [C capture, 2026-12-24; corrected: "ported from the code only", "its intro / stare cameras
+and its mode switches are not"].
 
 ### 3.2 The director's slots: the attract showcase (2026-10-19) [C code; C capture where marked]
 
@@ -366,7 +367,13 @@ runs mode 0xb instead (`drift_start`).  **Checked live** (2026-11-23, `test_came
 both captured mode-10 starts (list indexes 302 and 2491) and their next two steps equal the game word for word (the start
 read lands before the camera task's first step).
 
-**Type 12, the throw camera** (FUN_0021e230; ported from the code only, all [L] but the capture note): the director's mode 4
+**Type 12, the throw camera** (FUN_0021e230) [C code; C capture, 2026-12-24; corrected: "ported from the code only, all [L]"]: scripted
+bouts of a player's side (`tools/camera_capture.py capture --pads .. --player`; `--orbits` turns the throws' tracks into orbits)
+hold both paths, and `test_camera_director.gd` (`SC3_THROW_CAPTURE`) steps each frame to the next: the slot, the fader, every weight and
+the cameras are equal on 898 of 898 steps of `throw_track1.json`, 1,124 of 1,124 of `throw_escape1.json`, 414 of 414 of `throw_orbit2.json`
+(one more read torn) and 416 of 416 of `throw_orbit3.json`, with every start; five of the eight orbit presets came up (indexes 2, 3, 4, 6, 7),
+the other three are from the table alone [C data].  The fader divides each weight by their sum without a test (FUN_0021a690
+[0x21a1a8]): both weights 0 give the EE's largest float, clamped to 1 (the port left them at 0 before).  The director's mode 4
 (the bout: FUN_00220778 case 4) arms it idle on slot 3 (+0x10 = 0) with a MotionCamera "ThrowMotion" on sub-camera 2 and the
 GameCamera on 0; in the attract captures it returns at once (the slot-8 object +0xa4 = 0), sub-camera 5 keeping the record
 camera's last view [C capture]; a 50-minute attract capture filtered for it (`tools/camera_capture.py --throw`,
@@ -496,13 +503,39 @@ FUN_001349a8, debug control FUN_00134b68 when FUN_001354b8's two flags are set, 
 FUN_00226f70: with the pad's button 0x80 off it orbits (zoom speed from the right stick squared or buttons 0x100 / 0x200,
 turns from the left stick or buttons 0x400 / 0x800 / 0x1000 / 0x2000, the target 5 m ahead), with it on it flies at a
 speed growing 0.005 a frame to 0.05 (0.25 with button 4)); synthetic tests in `tests/test_throw_camera.gd`.
+**Checked against the game** [C capture, 2026-12-24]: `tools/camera_capture.py scenes` drives one Standard run through the
+entrances (mode 2, variant 0, P1 then P2, and P1 alone after a continue), a drawn round's phase 5 (mode 0xb), CONTINUE? (mode 6, phase 8)
+and a challenger's window (mode 8); `test_camera_director.gd` (`SC3_SCENES_CAPTURE`) steps every frame to the next.  All starts and
+steps are equal: mode 2 3 starts and 689 steps, mode 6 1 and 425, mode 8 1 and 314, mode 0xb 1 and 158 (seven steps over torn frames
+left out).  The window's start ran between two reads, so its line, height and side are taken from the captured slot [L for those three].
+What the entrance showed: the StareCamera starts from the base's values, not the AttentionCamera's, so its **smoothed distance +0x110
+starts at 0** and the first frames ease out from the fighter to the 3 m; the pitch's bounds are +0x1d0 = +0x1d4 and +0x1e0 =
++0x1e4; and it alone keeps the eye 0.3 above the stage's floor (its vtable calls FUN_00133090 with 1 [B03 0x37c680]).  Still from
+the code alone: mode 2's variant 1 (needs `+0x23ae`), and variant 2 and the modes 0x10, 0x12 and 0x13, which the arcade never starts.
 
-**The blend** (FUN_00135808, ported from the code only [L]; no capture weights two sub-cameras at once): the root resets its own
+**The blend** (FUN_00135808) [C code; C capture, 2026-12-24: the roots of the throw captures' frames with two weights equal `CameraBlend.blend`;
+corrected: "[L]; no capture weights two sub-cameras at once"]: the root resets its own
 camera at +0x120 (FUN_00131f88, rates 0) and adds each weighted sub-camera (FUN_00132770 with its share of the weights so far):
 eye, smoothed target, distances, rate and projection by weight; the pitch and then the yaw by quaternion slerp (two separate
 slerps toward the sub-camera's pitch alone and yaw alone), the roll linearly; the view offsets +0xd0 / +0xd8 by weight; the
 shake +0x300..+0x308 (with +0x310) moves the drawn view only ("The shake" below); the root keeps the projection +0, eye +0x10,
 target +0x20, distance +0xf0.
+
+**The frame's order** (2026-12-24) [C code, B03 addresses; C capture: the throw captures' roots and slots].  From the battle load on DAT_00398f51
+is 0, so FUN_0012ae08 clears DAT_00398f52 and a bout's frame runs its cameras so:
+1. priority -10000, FUN_0022aa40: the pointers alone;
+2. -9999, FUN_0012ab60 -> FUN_0012a118: the root is blended over the state the frame before left, whose fade tasks have moved the
+   weights since its own blend; the fighters and the battle task (10 .. 300) read the eye of this one;
+3. 400, the camera task FUN_0012abc8 (made by FUN_0012ac70, DAT_003939fc): FUN_0022aac0 runs the director's slots 0 .. 7, the shake
+   FUN_002276e8 and the fader, slot 8; then FUN_0012a310 -> FUN_001355b8 steps every sub-camera in the order of its number, and
+   FUN_0012a118 blends again: this view is drawn;
+4. the fade tasks (FUN_00219d20 / FUN_00219bf0) after it, then the effects (500 on), the lights and the sound.
+So a slot reads the GameCamera of the frame before (a drawn round's camera, the throw's way back), and a fade's weight reaches the
+picture one frame after it is written.  A task after the fades that sums the sub-cameras itself (FUN_00135d60: the glare, the
+lightning, many effects) takes the moved weights at once and never the shake.  On the other screens DAT_00398f52 is 1: the slots run
+at -10000 and the drawn blend at -9999.  Ported: `BoutCameras.begin` / `step` / `weighted_eye` (`test_viewer.gd` `_camera_order`); before,
+the port stepped the GameCamera first and drew a fade's weight a frame early.  The port's petals, fireflies, sheets and vortices still
+take the drawn view for this eye: off by the shake and by one step of a fade.
 
 **The shake** (2026-12-23) [C code, A10 addresses (B03 in brackets); C capture where marked]: one shake for the whole bout.  Its state lies in the views object
 (A10 0x445820 [0x445220], `+0x10` = the camera root = the render context + 0x470), a vec4 per word group, x = across the view, y = up, z = along it: the
@@ -538,7 +571,7 @@ decays `+0xb0`, fresh `+0xc0`, the steps `+0xc4`, the step last written into the
   the mesh comes from a guard broken by Auto-Break (contact code 3), command 6015 and the weapon effect MESH_FIGHTER.  Of the tasks that run in between
   (500 .. 9999, then the sound engine) the light evaluation reads the eye, the stage's sounds (FUN_0027bea8 [B03]) and the loops' mix (FUN_002793a0 [B03]) the target
   [C code; C capture, 2026-12-23: `eye_mesh1.json`, 39 frames under a shake: the root's eye is the drawn one in exactly the 4 with a guard break, still in
-  the other 35].  Ported: `BoutCameras.shake_blend` / `root_offset`, called by `EffectObjects.on_mesh` / `FxShapes.on_mesh` [corrected 2026-12-23: "not ported"].
+  the other 35].  Ported: `BoutCameras.shake_blend` (`late_eye`, `late_target`), called by `EffectObjects.on_mesh` / `FxShapes.on_mesh` [corrected 2026-12-23: "not ported"].
 * The root's `+0x314` sets the sign of the view matrix' word +0xc and with it the instance flag 0x40000000 of what is drawn
   (`formats/stage-geometry.md` 3.2): the shake would kick the bounce records 0xc, of which the DVD has none [C code + data].
 
@@ -580,12 +613,12 @@ frame 15 over 15 frames; left the fade, right the track). Every mode of the dire
 loaded in A10). In the port's bouts the attract runs the showcase (mode 7) and phase 5 the victory camera (mode 10, the record
 slot); the follow slot (type 5, sub-camera 7) runs only in `test_camera_director.gd`. The camera frame of FUN_00134b68 is
 reduced to the view and level-across axes [L]; the round start (mode 2, the StareCamera, slot type 4) and modes 6 / 8 / 0xb
-(slot types 11 / 7 / 9, the StayCamera) are ported from the code; the stage intro (mode 1, type 3) and the panorama (mode 0xd,
+(slot types 11 / 7 / 9, the StayCamera) are ported and checked ("Checked against the game" above); the stage intro (mode 1, type 3) and the panorama (mode 0xd,
 type 13) are ported (the a4 camera tracks K + 1 / K + 3 as track format 0, `formats/stage-geometry.md` 7; equal to the files
 frame by frame), and so are the "great" cameras of mode 3 (code only; their weights checked on a capture, phase 1 above).
 The tracks' transform by the render context's matrix (DAT_00398a08 +0x414; FUN_00225870 for format 0, FUN_002252d0 for format 1) runs where
 the file asks for it (`ThrowCamera.scene_inverse`, 2026-12-22; `formats/stage-geometry.md` 7 "The tracks that move with the stage"). Not
-ported: the view matrix FUN_00132138. Unchecked: the throw camera and the blend (code only: a capture needs a played throw).
+ported: the view matrix FUN_00132138.
 
 ### 3.3 The screen fades (2026-11-24) [C code; B03 addresses (scene code A10 = B03 - 0x40, data A10 = B03 + 0x600); not compared with a capture]
 

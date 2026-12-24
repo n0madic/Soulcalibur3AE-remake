@@ -127,6 +127,14 @@ class Ranges(unittest.TestCase):
             self.assertEqual((armed, loaded), (p.arm.return_value, [1, 2]))
             p.place_fighters.assert_called_once()
 
+    def test_a_scenario_installs_its_stubs_first(self):
+        """Regression: camera_capture --pads without pad_script.py install before it captured a bout of the AI."""
+        sc = {'name': 'x', 'tables': [[0], [0]]}
+        with mock.patch.object(M, 'P') as p, contextlib.redirect_stdout(io.StringIO()):
+            p.loaded_pair.return_value = [1, 2]
+            M.start_scripted('pine', 'B03', sc, 7.0)
+        self.assertEqual([c for c in p.method_calls if c[0] in ('install', 'load')], [mock.call.install('pine', 7.0), mock.call.load('pine', sc)])
+
 
 class Joints(unittest.TestCase):
     """--joints: the chained weapons' joint springs read with every frame (formats/model.md 5.6 "Chained weapons")."""

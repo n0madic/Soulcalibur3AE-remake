@@ -15,8 +15,9 @@ the reads is marked `ok = false`.  Blocks are stored as hex.
          --throw: as --director, only the frames where the throw camera (slot 3, type 12) is on;
          --vsync: step on the VSync count DAT_00399590 (each frame's `v`) instead of P1's counter, which stands still while a round
          is set up;
-         --pads FILE:NAME: that scenario's scripted bout (tools/pad_script.py, B03; first installed before the first bout), every frame
-         of it, as --director --vsync;
+         --pads FILE:NAME: that scenario's scripted bout (tools/pad_script.py, B03; start it before the emulator's first bout), every frame
+         of it, as --director --vsync; --player: with the cameras of a player's bout, whose throws run the throw camera (the attract's
+         do not), and both fighters' camera sets on the first frame (`sets`); --orbits A5_DIR: those throws' tracks as orbits;
          --settle --delay 0.006: the director's slots, the cameras and the fighters' blocks are read twice, and `ok` asks that nothing
          changed between: a read while the game works on the frame mixes two steps)
     python3 -I tools/camera_capture.py eyes --pads tools/pad_scenarios.json:auto_break --out work/captures/eye_mesh1.json
@@ -25,6 +26,9 @@ the reads is marked `ok = false`.  Blocks are stored as hex.
     python3 -I tools/camera_capture.py replay --out work/captures/camera_replay1.json   (right after the emulator)
         (a Standard bout won by a K.O. on one point of life: from the fight's end over the K.O. replay, phase 4, whose cameras are the views 1
          and 5, to phase 5's `REPLAY_AFTER` frames, as --director --vsync --settle, every frame; the replay's pad: `REPLAY_PADS`)
+    python3 -I tools/camera_capture.py scenes --out work/captures/camera_scenes1.json   (right after the emulator)
+        (a Standard bout's other cameras, read the same way: the entrances (phase 7), a round drawn at time up (phase 5 without a winner),
+         CONTINUE? (phase 8) after the lost match, the continue's entrance and a second player's challenge in the fight: `Scenes`)
 """
 import argparse
 import json
@@ -36,7 +40,7 @@ from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pine_dump import Pine  # noqa: E402
-from swing_capture import Batch, F_COUNTER  # noqa: E402
+from swing_capture import Batch, F_COUNTER, read  # noqa: E402
 
 A10_SHIFT = {'A10': 0, 'B03': -0x600}         # data addresses: B03 = A10 - 0x600 (0x398a08 -> 0x398408)
 FIGHTERS = (0x3dd980, 0x3fbb00)                # A10
@@ -47,13 +51,14 @@ SHAKE_OFF, SHAKE_BYTES = 0x70, 0x60            # the views object's camera shake
 SHAKE_DECAYS = (0.5, 0.65, 0.5)                # the commands' defaults (A10 0x419df8)
 SHAKE_EVERY, SHAKE_AMPLITUDES = 45, (0.09, 0.06, 0.12)   # --start-shakes
 VSYNCS = 0x399590                              # A10: the VSyncs since the boot
-F_BLOCKS = {'f0': (0x0, 0x20), 'f400': (0x400, 0x420), 'f1540': (0x1540, 0x1550), 'f2300': (0x2300, 0x2600),
+F_BLOCKS = {'f0': (0x0, 0x20), 'f400': (0x400, 0x430), 'f1540': (0x1540, 0x1550), 'f2300': (0x2300, 0x2600),
             'f3b30': (0x3b30, 0x3b40), 'f3d60': (0x3d60, 0x3de0), 'f4370': (0x4370, 0x44a0), 'fb90': (0xb90, 0xb94),
             'f22c0': (0x22c0, 0x22f0)}                       # the side, .., the pad words +0x22d8 / +0x22e8 / +0x22ec
 ARRAYS, ARRAY_STRIDE, ARRAY_BYTES = 0x54d0, 0x4000, 0x40 * 24   # the current matrix array (+0xb90), slots -1 .. 22
 G_BLOCKS = {'g3995': (0x399500, 0x3995c0), 'g419d': (0x419d00, 0x419e40), 'g41a6': (0x41a640, 0x41a680),
             'g425b': (0x425b50, 0x425b60), 'g425d': (0x425d80, 0x425dc0), 'g4659': (0x465fd0, 0x4662a0), 'g5239': (0x5239f0, 0x5239f8),
             'g5237': (0x5237b0, 0x5237c0), 'g41b3': (0x41b310, 0x41b318),
+            'g4435': (0x4435a0, 0x4435c0), 'g443a': (0x443a30, 0x443a70),    # the throw camera's globals, the orbit's flags by group
             'slots': (SLOTS, SLOTS + 0x400)}
 CONTACT_CODES, MESH_CODE = 0x3bc4, 3                 # fighter: its 19 contact codes; the one whose sparks start a spark mesh
 PHASE_OFF = 0x28                                     # the g419d block's battle phase, then its timer
@@ -67,6 +72,16 @@ GAME_VTABLE, OTHER_BYTES = 0x4b3dc8, 0x140          # A10 GameCamera vtable; the
 SLOT_TABLE, SLOT_STRIDE, SLOT_OBJ, SLOT_REC = 0x1d94, 0x340, 0x30, 0x18   # director slots: object +0x30, its record pointer +0x18
 THROW_SLOT, THROW_TYPE = 3, 12                      # --throw: the director's throw camera (slot 3 of type 12) is on
 F_OBJ, F_OBJ_BYTES = 0xb94, 0x200                   # the showcase reads (P1 / P2 +0xb94) +0x74 / +0x174
+BATTLE_KIND = 0x419d1c                              # A10 (u16): 1 / 2 an attract bout, 0 a player's (--player)
+F_SETS, SETS_MAX = 0x3ddc, 0x200000                 # fighter: its camera sets (KH11 chunk 2: u32 n, u32 offsets[n + 1])
+THROW_COMMAND, TRACK_FLAGS = 47, (-32767, -32765)   # the scripts' throw camera; its last argument for a camera track (05 3.2)
+ORBIT_FLAGS = 0x1ff                                  # --orbits: any of the orbit's eight presets
+INTRO_PHASE = 1
+# scenes: the battle phases, the g419d block's winner (s8) and challenger's window, the clock's seconds, the pads and the frames
+FIGHT, DRAW_PHASE, ENTRANCES, CONTINUE, GAME_OVER = 2, 5, 7, 8, 9
+WINNER_OFF, WINDOW_OFF, SECONDS = 0x1a, 0x4c, 0x419d94
+START, FULL_LIFE = 0x8000, 240.0
+FIGHT_START, CONTINUE_FRAMES, WINDOW_FRAMES = 60, 420, 0x140
 
 
 def u32(b, o=0):
@@ -217,6 +232,71 @@ def poke_hook(pine, scenario):
     return hook
 
 
+def player_hook(pine, build: str, then=None):
+    """`capture`'s hook that makes the scripted attract bout a player's one for the cameras (--player): in the intro phase the battle kind 0,
+    then the phase's timer back to its start (-1: the next update makes it 0), so the round's intro runs again as a player's (the
+    great camera, the GameCamera's weight), the fight starts with the director's mode 4 and a throw's command 47 runs.  `then`:
+    another hook."""
+    from pad_script import WRITE16, write_words
+
+    def hook(rec):
+        block = bytes.fromhex(rec['g419d'])
+        kind = BATTLE_KIND - G_BLOCKS['g419d'][0]
+        if struct.unpack_from('<i', block, PHASE_OFF)[0] == INTRO_PHASE and struct.unpack_from('<H', block, kind)[0]:
+            write_words(pine, BATTLE_KIND + A10_SHIFT[build], [0], WRITE16, 2)
+            write_words(pine, G_BLOCKS['g419d'][0] + PHASE_OFF + 4 + A10_SHIFT[build], [0xffffffff])
+        return then(rec) if then else None
+    return hook
+
+
+def camera_sets(pine, build: str) -> list[dict[str, Any]]:
+    """Both fighters' camera sets as they lie in RAM: [{at, hex}]."""
+    out: list[dict[str, Any]] = []
+    for f in FIGHTERS:
+        at = u32(read(pine, f + A10_SHIFT[build] + F_SETS, 4))
+        if not 0x100000 <= at < 0x2000000 or any(s['at'] == at for s in out):
+            continue
+        n = u32(read(pine, at, 4))
+        size = u32(read(pine, at + 4 + 4 * n, 4)) if n < 0x100 else 0
+        if 0 < size <= SETS_MAX:
+            out.append({'at': at, 'hex': read(pine, at, size).hex()})
+    return out
+
+
+def throw_flags(code: bytes, start: int) -> list[int]:
+    """Where a script's throw cameras push the flags of a camera track (command 47's last constant, a big-endian s16)."""
+    from force_commands import runs
+    out = []
+    for run in runs(code, start):
+        for *pushes, _call in run:
+            args = [struct.unpack_from('>h', code, pc + 1)[0] for pc in pushes]
+            if len(args) == 3 and args[0] == THROW_COMMAND and args[2] in TRACK_FLAGS:
+                out.append(pushes[2] + 1)
+    return out
+
+
+def force_orbits(pine, a5_dir: str, low: int) -> int:
+    """Give both fighters' throw cameras in RAM the low flags `low` (the orbit's: bit 0 with the presets' bits 1 .. 8); the calls rewritten."""
+    from force_commands import Forcer, F_PACK, HEAD, mv
+    packs, done = Forcer(a5_dir, calls=[(THROW_COMMAND,)]).packs, set()
+    for f in FIGHTERS:
+        at = u32(read(pine, f + A10_SHIFT['B03'] + F_PACK, 4))
+        name, c0 = packs.get(read(pine, at, HEAD), ('', b''))
+        if not name or at in done:
+            continue
+        pack = mv.Kh11(c0)
+        code = bytearray(c0)
+        for start in {pack.script_off(m) for m in pack.all_ids()}:
+            if 0 <= start < len(c0):
+                for i in throw_flags(c0, start):
+                    struct.pack_into('>h', code, i, low)
+        for i in range(0, len(c0) & ~3, 4):
+            if code[i:i + 4] != c0[i:i + 4]:
+                pine.write32(at + i, u32(code, i))
+                done.add(at)
+    return len(done)
+
+
 def eye_rows(reads):
     """One row per change of the drawn eye (`ctx`, which the frame's last tasks write) out of the reads of `eyes`: the root's eye then,
     the shake's words, the step, and the sides whose contact codes held `MESH_CODE` in a read since the row before."""
@@ -312,6 +392,76 @@ def replay(pine, build: str, timeout: float) -> list[dict[str, Any]]:
                    hook=replay_hook(d.pad, REPLAY_NONE))
 
 
+class Scenes:
+    """`capture`'s hook of a Standard run by the scenes of `scenes`: it writes the lives, the clock and both pads (`driver`: a
+    legend_capture.Driver) and keeps the frames of the wanted scenes, each with the frame before it; the others become {}."""
+
+    def __init__(self, driver):
+        self.d = driver
+        self.drawn = self.continued = self.over = False
+        self.phase = -1
+        self.stop = 0                                       # the frames of the challenger's window
+        self.before: dict[str, Any] | None = None
+
+    @staticmethod
+    def wanted(phase: int, timer: int, winner: int, window: int) -> bool:
+        return (phase in (ENTRANCES, CONTINUE) or phase == DRAW_PHASE and winner < 0 or window != 0
+                or phase == INTRO_PHASE and timer < 2)
+
+    def lives(self, one: float, two: float) -> None:
+        word = lambda v: struct.unpack('<I', struct.pack('<f', v))[0]  # noqa: E731
+        self.d._write([(f + A10_SHIFT['B03'] + F_LIFE, word(v)) for f, v in zip(FIGHTERS, (one, two), strict=True)])
+
+    def pads(self, one: int, two: int) -> None:
+        import legend_capture as L
+        from select_capture import PAD_STRIDE
+        self.d._write([(L.PAD1 + PAD_STRIDE * k + o, bits) for k, bits in enumerate((one, two)) for o in L.PAD_WORDS])
+        self.d.free()
+
+    def __call__(self, rec: dict[str, Any]) -> bool:
+        block = bytes.fromhex(rec['g419d'])
+        phase, timer = struct.unpack_from('<ii', block, PHASE_OFF)
+        winner, window = block[WINNER_OFF] - 256 * (block[WINNER_OFF] > 127), struct.unpack_from('<i', block, WINDOW_OFF)[0]
+        if self.phase == CONTINUE and phase not in (CONTINUE, GAME_OVER):
+            self.continued = True
+        if self.phase == DRAW_PHASE and phase != DRAW_PHASE and winner < 0:
+            self.drawn = True
+        self.phase = phase
+        pulse = START if timer % 8 < 4 else 0
+        one = two = 0
+        if window:
+            self.stop += 1
+        elif phase == FIGHT and self.continued:
+            two = pulse if timer >= FIGHT_START else 0
+        elif phase == FIGHT and self.drawn:
+            if timer >= FIGHT_START:
+                self.lives(1.0, FULL_LIFE)
+        elif phase == FIGHT:
+            self.lives(FULL_LIFE, FULL_LIFE)
+            if timer == FIGHT_START:
+                self.d._write([(SECONDS + A10_SHIFT['B03'], 1)])
+        elif phase == CONTINUE and timer >= CONTINUE_FRAMES:
+            one = pulse
+        self.pads(one, two)
+        if self.wanted(phase, timer, winner, window):
+            self.before = None
+        else:
+            if self.before is not None:
+                self.before.clear()
+            self.before = rec
+        return self.stop >= WINDOW_FRAMES or phase == GAME_OVER
+
+
+def scenes(pine, build: str, timeout: float) -> list[dict[str, Any]]:
+    """`Scenes` of a Standard run, from its first battle's load on."""
+    from results_capture import Driver
+    d = Driver(pine)
+    d.start()
+    d.pad(0)
+    frames = capture(pine, build, 1 << 30, timeout, director=True, keep_all=True, vsync=True, delay=REPLAY_DELAY, settle=True, hook=Scenes(d))
+    return [f for f in frames if f]
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -327,25 +477,32 @@ def main(argv):
     c.add_argument('--settle', action='store_true', help='read what the cameras step on twice, `ok` only without a change')
     c.add_argument('--delay', type=float, default=STEP_DELAY, help="seconds from a new count to the reads: past the game's own work on the frame")
     c.add_argument('--pads', metavar='FILE:NAME', help="capture that scenario's scripted bout (tools/pad_script.py), every frame")
+    c.add_argument('--player', action='store_true', help="with --pads: the cameras of a player's bout (the battle kind 0), the throw camera with them")
+    c.add_argument('--orbits', metavar='A5_DIR', help="with --pads: the throws' camera tracks run as orbits (their flags rewritten in RAM); "
+                   'restart the emulator after it')
     c.add_argument('--start-shakes', type=int, choices=(0, 1, 2), metavar='AXIS',
                    help='write a camera shake (0 across, 1 up, 2 along the view) into the state every %d frames' % SHAKE_EVERY)
     k = sub.add_parser('replay', help='the K.O. replay of a Standard bout')
     k.add_argument('--timeout', type=float, default=400.0)
     k.add_argument('--build', default='B03', choices=['B03'])
     k.add_argument('--out', required=True)
+    n = sub.add_parser('scenes', help="a Standard bout's entrances, a drawn round, CONTINUE? and a challenger")
+    n.add_argument('--timeout', type=float, default=600.0)
+    n.add_argument('--build', default='B03', choices=['B03'])
+    n.add_argument('--out', required=True)
     e = sub.add_parser('eyes', help="the root's eye against the drawn one, once a frame of a scripted bout")
     e.add_argument('--pads', metavar='FILE:NAME', required=True)
     e.add_argument('--timeout', type=float, default=600.0)
     e.add_argument('--build', default='B03', choices=sorted(A10_SHIFT))
     e.add_argument('--out', required=True)
     a = ap.parse_args(argv[1:])
-    if a.cmd == 'replay':
+    if a.cmd in ('replay', 'scenes'):
         from intro_capture import connect
         pine = connect()
         if pine is None:
             print('no PINE', file=sys.stderr)
             return 1
-        return save(replay(pine, a.build, a.timeout), a.out)
+        return save((replay if a.cmd == 'replay' else scenes)(pine, a.build, a.timeout), a.out)
     pine = Pine()
     if a.cmd == 'eyes':
         import motion_capture as M
@@ -367,10 +524,17 @@ def main(argv):
         scenario, = P.load_scenarios(a.pads)
         try:                                             # a load cut short by PINE must not leave its script armed
             M.start_scripted(pine, a.build, scenario, a.timeout)
+            if a.orbits:
+                print('%d packs with orbits' % force_orbits(pine, a.orbits, ORBIT_FLAGS), file=sys.stderr)
+            hook = poke_hook(pine, scenario)
             frames = capture(pine, a.build, a.frames, a.timeout, director=True, keep_all=True, vsync=True, delay=a.delay, settle=a.settle,
-                             hook=poke_hook(pine, scenario))
+                             hook=player_hook(pine, a.build, hook) if a.player else hook)
+            if a.player and frames:
+                frames[0]['sets'] = camera_sets(pine, a.build)
         finally:
             P.clear(pine)
+            if a.player:                                 # the attract ends its own bout at 2400 frames, a player's runs to the match's end
+                P.write_words(pine, BATTLE_KIND + A10_SHIFT[a.build], [1], P.WRITE16, 2)
     else:
         frames = capture(pine, a.build, a.frames, a.timeout, a.only_game, a.director or a.throw, a.throw, vsync=a.vsync,
                          delay=a.delay, settle=a.settle, hook=None if a.start_shakes is None else shake_hook(pine, a.build, a.start_shakes))

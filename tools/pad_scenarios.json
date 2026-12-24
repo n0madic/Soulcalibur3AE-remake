@@ -2261,6 +2261,52 @@
     "1 6",
     "105 5"
    ]
+  },
+  "throw_camera": {
+   "note": "the throw camera of both sides (docs/05 3.2, tools/camera_capture.py --player): P1 throws with A+G and B+G, then P2; the thrown one rises with G",
+   "p1": [
+    "20 5",
+    "50 6",
+    "1 5",
+    "1 A+G",
+    "290 5",
+    "50 6",
+    "1 5",
+    "1 B+G",
+    "290 5",
+    "205 5",
+    "50 G",
+    "87 5",
+    "205 5",
+    "50 G",
+    "87 5"
+   ],
+   "p2": [
+    "20 5",
+    "205 5",
+    "50 G",
+    "87 5",
+    "205 5",
+    "50 G",
+    "87 5",
+    "50 6",
+    "1 5",
+    "1 A+G",
+    "290 5",
+    "50 6",
+    "1 5",
+    "1 B+G",
+    "290 5"
+   ],
+   "stage": 2,
+   "fighters": [
+    1,
+    1
+   ],
+   "costumes": [
+    0,
+    1
+   ]
   }
  }
 }

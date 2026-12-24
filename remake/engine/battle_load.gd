@@ -39,7 +39,8 @@ extends RefCounted
 ## The screen's fades (ScreenFade on RoundFlow.screen, the arcade's; docs/05 3.3): FUN_001a7cc8's (`_cc8`) and the set-up's from
 ## the colour in 60 frames.  The tasks of the modes 0x1a / 0x1b run in the viewer (LegendLoad, LoadHelp).  The counter's frame 0
 ## stops each present side's sounds (FUN_0027c7e0(side, 2, 0) [B03]), which the port needs not: each bout is a new viewer scene.
-## Not modelled [C code, B03]: the render task FUN_0012ac70 and the flags DAT_00398f51 / 0x398f5c; at the end the sound driver's
+## Not modelled [C code, B03]: FUN_0012ac70, which makes the bout's camera task, and the flag DAT_00398f51 (BoutCameras runs that
+## order in every bout, docs/05 3.2 "The frame's order"), and 0x398f5c; at the end the sound driver's
 ## mode (FUN_0027d8b0) and the bus 1's FX send (FUN_002799a8: the stage's reverb depth), the port having no FX model.  The end starts the stage's loops' bus 11 ramp (FUN_0027c690, SoundBus.loops_start; live:
 ## their word from 0 at phase 6's frame 0, sound_state1.json); the set-up puts slider 4 (the loops' bus) at 0 in one frame
 ## (FUN_00278b90(0, 4, 1)).

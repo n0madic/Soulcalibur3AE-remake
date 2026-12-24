@@ -11,6 +11,14 @@ extends SceneTree
 ## (MotionVM.screen_order, FUN_0022c5b0) too, on every frame of the phases 2 and 3, from the frame before's view eye.
 ## With SC3_REPLAY_CAPTURE (tools/camera_capture.py replay): the K.O. replay's views 1 and 5 (ThrowCamera.replay_start ..,
 ## docs/06 2 "The K.O. replay"): their first state and every step.
+## With SC3_THROW_CAPTURE (tools/camera_capture.py capture --vsync --settle --pads .. --player captures, comma-separated) and
+## SC3_THROW_STAGE (the stage's glb of remake/assets, stage_0040.glb: the floor under the eye): the throw camera (command 47, ThrowCamera): each start and step
+## gives the next frame's slot, fader, weights and cameras; SC3_THROW_VERBOSE=N lists the first N differences.
+## With SC3_SCENES_CAPTURE (tools/camera_capture.py scenes): a Standard bout's entrances (mode 2), a drawn round's phase 5 (0xb),
+## CONTINUE? (6) and a challenger's window (8): each start and step gives the next frame's slot 3, sub-camera 3 and weights.
+## The window's start alone is held to less: it ran in the join's long frame, between two reads, so the line of the fighters,
+## the head's height and the side drawn by libc rand come from the captured slot itself (+0x9c, +0x24, +0xc4) and only what the
+## start makes of them is checked; its steps run on captured worlds as the others'.
 
 const TOL := 1e-4
 const SHOWCASE_SLOT := 3
@@ -30,12 +38,29 @@ const F_BLOCKS := {"f0": 0x0, "f400": 0x400, "f1540": 0x1540, "f2300": 0x2300, "
 		"fb90": 0xb90, "f22c0": 0x22c0}
 const G_BLOCKS := {"g3995": 0x399500, "g419d": 0x419d00, "g5237": 0x5237b0, "g41b3": 0x41b310}
 const REPLAY_BLOCKS := {"g41a6": 0x41a640, "g425b": 0x425b50, "g425d": 0x425d80, "g4659": 0x465fd0, "g5239": 0x5239f0}   # what a GameCamera reads too
+const THROW_BLOCKS := {"g4435": 0x4435a0, "g443a": 0x443a30}      # the throw camera's globals, the orbit's flags by group
+const THROW_ANGLES := {3: [0x2cc, 0x2fc], 8: []}                  # slot words in turns
+const THROW_CAMERA := [0x4, 0x10, 0x14, 0x18, 0x40, 0x44, 0x48, 0x50, 0x54, 0x58, 0x60, 0x68, 0x8c, 0x100, 0x104, 0x108, 0x120, 0x124, 0x128]
+const THROW_MOTION := [0x1c8, 0x1cc, 0x1e0, 0x1e4, 0x1e8, 0x1f0, 0x1f4, 0x1f8, 0x210, 0x220, 0x228, 0x234, 0x238, 0x240, 0x248]
+const THROW_GAME := [0x8c]                                        # the GameCamera: its weight ..
+const THROW_GAME_INTS := [0x2e8, 0x2ec]                           # .. and its fighters' order, kept by the throw
+const BLEND_ROOT := [0x0, 0x10, 0x14, 0x18, 0x20, 0x24, 0x28, 0xf0]                    # what the blend leaves in the root ..
+const BLEND_ANGLES := [0x40, 0x44, 0x48, 0x120, 0x124, 0x128]                          # .. and its own camera's angles (+0x120)
+const BLEND_LENGTHS := [0x10, 0x14, 0x18, 0x60, 0x74, 0x100, 0x104, 0x108, 0x110]
+const THROW_GAP := 4                                              # frames between two whole ones: a throw's first frame is long, read torn
+const PHASE_TIME := 0x2c                                           # g419d: the phase's timer
+const SCENE_MODES := [2, 6, 8, 0xb]                               # the director's modes of SC3_SCENES_CAPTURE
+const SCENE_SLOT := {2: [], 6: [0x0, 0x4, 0x10, 0x18, 0x1c], 0xb: [0x0, 0x10, 0x20],   # slot 3's words each type writes
+		8: [0x0, 0x10, 0x20, 0x24, 0x28, 0x50, 0x60, 0x68, 0x90, 0x94, 0x98, 0x9c, 0xa0, 0xa4, 0xa8, 0xb0, 0xb4, 0xb8, 0xc0, 0xc4]}   # (the rest is left over)
+const SCENE_KNOWN := {"camera_scenes1.json": [7, 1]}              # steps over frames read torn, eyes read before their clamp
+const SCENE_ANGLES := [0x40, 0x44, 0x48, 0x120, 0x124, 0x128]
 const REPLAY_PHASE := 4
 const REPLAY_FIELDS := {0: [0x10, 0x14, 0x18], ThrowCamera.STILL_VIEW: [0x10, 0x14, 0x18, 0x278, 0x27c, 0x284], ThrowCamera.REPLAY_VIEW: [0x10, 0x14, 0x18, 0x148, 0x180, 0x190, 0x1b0]}
 
 var failures := 0
 var mode7 := {requests = 0, requests_off = 0, starts = 0, starts_ok = 0, phases = {}}   # over all the captures
 var victory_starts := 0
+var _unclamped := 0                     # SC3_SCENES_CAPTURE: eyes read between their write and their clamp over the floor
 
 
 func _init() -> void:
@@ -55,6 +80,16 @@ func _init() -> void:
 		_replay_capture(JSON.parse_string(FileAccess.get_file_as_string(OS.get_environment("SC3_REPLAY_CAPTURE"))))
 	else:
 		print("replay test skipped (set SC3_REPLAY_CAPTURE)")
+	if OS.get_environment("SC3_THROW_CAPTURE") != "":
+		for path in OS.get_environment("SC3_THROW_CAPTURE").split(","):
+			_throw_capture(path)
+	else:
+		print("throw camera test skipped (set SC3_THROW_CAPTURE)")
+	if OS.get_environment("SC3_SCENES_CAPTURE") != "":
+		for path in OS.get_environment("SC3_SCENES_CAPTURE").split(","):
+			_scenes_capture(path)
+	else:
+		print("scene cameras test skipped (set SC3_SCENES_CAPTURE)")
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
 
@@ -655,3 +690,357 @@ func _victory_capture(frames: Array) -> void:
 		check(step_errs.is_empty(), "victory camera's first two steps at counter %d (%d fields off)" % [int(nb.c), step_errs.size()])
 	print("victory starts: %d" % starts)
 	victory_starts += starts
+
+
+## The throw camera's steps (docs/05 3.2 "Type 12"): from every whole frame whose slot runs, or starts running, to the next one.
+func _throw_capture(path: String) -> void:
+	var frames: Array = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var floors := FightStart.table_floors(BoutHarness.stage_table(OS.get_environment("SC3_THROW_STAGE")))
+	var stats := {steps = 0, equal = 0, starts = 0, starts_equal = 0, track = 0, orbit = 0, presets = {}, phases = {}, updates = {}, unseeded = 0, unread = 0,
+			blends = 0, blends_own = 0, blends_next = 0, blends_between = 0, blend_angles = 0}
+	var left := OS.get_environment("SC3_THROW_VERBOSE").to_int()
+	var fields := {}
+	var so := ThrowCamera.THROW_SLOT * CameraDirector.SLOT_STRIDE + CameraDirector.SLOT_OBJ
+	var fo := ThrowCamera.FADER_SLOT * CameraDirector.SLOT_STRIDE + CameraDirector.SLOT_OBJ
+	var tasks: Array = []                                     # the game's fade tasks, not captured: the port's from step to step
+	var seeded := true
+	var whole := range(frames.size()).filter(func(i: int) -> bool: return frames[i].ok)
+	for n in whole.size() - 1:
+		var i: int = whole[n]
+		var j: int = whole[n + 1]
+		var a: Dictionary = frames[i]
+		var b: Dictionary = frames[j]
+		var sa := (a.slots as String).hex_decode()
+		var sb := (b.slots as String).hex_decode()
+		var on := [sa.decode_u32(fo + 0xa4), sb.decode_u32(fo + 0xa4)]
+		if j - i > THROW_GAP or int(b.v) - int(a.v) != j - i or a.root_at != b.root_at or a.subs != b.subs or a.dir != b.dir \
+				or sa.decode_s32(4 * ThrowCamera.THROW_SLOT) != 12 or sb.decode_s32(4 * ThrowCamera.THROW_SLOT) != 12:
+			tasks = []
+			seeded = false
+			continue
+		var fresh: bool = on[1] == 1 and (on[0] == 0 or sb.decode_float(so + 4) < sa.decode_float(so + 4))
+		if on[0] == 0 and on[1] == 0 and sa.decode_s32(fo + 0x7c) in [0, 1] and tasks.is_empty():
+			seeded = true
+			continue                                        # nothing runs
+		if not seeded and not fresh and sa.decode_s32(so + 0x324) == 4:
+			seeded = [ThrowCamera.MOTION_VIEW, ThrowCamera.ORBIT_VIEW].all(func(k: int) -> bool:
+				return (a.sub[str(k)] as String).hex_decode().decode_float(0x8c) == 0.0)
+			if not seeded:
+				stats.unseeded += 1                         # after lost frames: fade tasks run that the check did not see start
+				continue
+		var best := {}
+		var kept: Array = []
+		var own: Array = []                                   # the weights before the last update's fade tasks
+		var hit := ""
+		for order in _throw_orders(a, b, j - i):
+			var from: int = order[0] - int(sb.decode_float(so + 4)) if fresh else -1   # the update whose script ran the command
+			if fresh and (from < 0 or from >= order[0]):
+				continue
+			var worlds := range(order[0]).map(func(k: int) -> Dictionary: return frames[clampi(j - order[1] - (order[0] - 1 - k), i, j)])
+			var t := _throw_steps(a, worlds, b, frames[0], floors, from, tasks)
+			var errs := _throw_errors(t.m, b, so, fo)
+			if errs.is_empty() or best.is_empty() or errs.size() < best.size():
+				best = errs
+				kept = t.tasks
+				own = t.get_meta("own", [])
+			if errs.is_empty():
+				hit = "%d of %d, %d late" % [order[0], j - i, order[1]]
+				break
+		tasks = kept
+		seeded = seeded or fresh
+		if hit == "" and (j - i > 1 or _phase_ticks(a, b, 0) > j - i):
+			stats.unread += 1                               # over a lost frame, or two updates between two VSyncs: fighters not read
+			continue
+		stats["starts" if fresh else "steps"] += 1
+		var run := sb.decode_s32(so + 0x318)
+		if fresh:
+			stats["track" if run == 1 else "orbit"] += 1
+			if run == 0:
+				var at := ThrowCamera.PRESETS.find(sb.decode_u32(so + 0x334))
+				stats.presets[at] = int(stats.presets.get(at, 0)) + 1
+		if hit != "":
+			stats["starts_equal" if fresh else "equal"] += 1
+			stats.updates[hit] = int(stats.updates.get(hit, 0)) + 1
+			var key := "%d/%d" % [run, sb.decode_s32(so + 0x324)]
+			stats.phases[key] = int(stats.phases.get(key, 0)) + 1
+			_throw_blend(b, own, stats)
+		else:
+			for k: String in best:
+				fields[k] = int(fields.get(k, 0)) + 1
+			if left > 0:
+				left -= 1
+				print("  %s %d -> %d (v %d): %s" % ["start" if fresh else "step", i, j, int(b.v), best])
+	print("throw camera %s: %s" % [path.get_file(), stats])
+	if not fields.is_empty():
+		print("  words off: ", fields)
+	check(stats.starts > 0 and stats.starts_equal == stats.starts, "every throw camera starts as the game's (%d of %d)" % [stats.starts_equal, stats.starts])
+	check(stats.blends > 0 and stats.blends_own + stats.blends_next + stats.blends_between == stats.blends and stats.blends_own > 0
+			and stats.blend_angles > 0, "every root blended of two cameras is the game's (%d + %d + %d of %d)" % [
+			stats.blends_own, stats.blends_next, stats.blends_between, stats.blends])
+	check(stats.steps > 0 and stats.equal == stats.steps, "every step of the throw camera equals the game's (%d of %d)" % [stats.equal, stats.steps])
+
+
+## The phase timer's updates from frame a to b, `other` over a phase's change.
+static func _phase_ticks(a: Dictionary, b: Dictionary, other: int) -> int:
+	var ga := (a.g419d as String).hex_decode()
+	var gb := (b.g419d as String).hex_decode()
+	return gb.decode_s32(PHASE_TIME) - ga.decode_s32(PHASE_TIME) if ga.decode_s32(PHASE_TIME - 4) == gb.decode_s32(PHASE_TIME - 4) else other
+
+
+## The updates that can lie between two whole frames `gap` apart, likeliest first: [how many, by how many frames their worlds lag].
+static func _throw_orders(a: Dictionary, b: Dictionary, gap: int) -> Array:
+	var ticks := _phase_ticks(a, b, gap)
+	var out := []
+	for n: int in [ticks, ticks + 1, ticks - 1]:
+		if n >= 0 and n <= THROW_GAP + 1:
+			out.append([n, 0])
+			if n > 0:
+				out.append([n, 1])
+			if n > 1:
+				out.append([n, -1])                         # frame a was read before its own update's end: all of them on newer ones
+	return out
+
+
+## The bout's director cameras as BoutCameras runs them, once on each of `worlds` from frame a's state; the command 47 of frame b's
+## camera before the update `from`.
+func _throw_steps(a: Dictionary, worlds: Array, b: Dictionary, first: Dictionary, floors: Object, from: int, tasks: Array) -> ThrowCamera:
+	var m := _memory(a, worlds[0] if not worlds.is_empty() else a)
+	var d := CameraDirector.new(m)
+	var t := ThrowCamera.new(d)
+	t.tasks = tasks.duplicate(true)
+	t.ground = func(x: float, z: float, mode := ThrowCamera.GROUND_MODE) -> float: return floors.floor_at(x, z, mode)[0]
+	for s: Dictionary in first.get("sets", []):
+		m.add(int(s.at), (s.hex as String).hex_decode())
+	for key: String in THROW_BLOCKS:
+		m.add(BoutCamera.g(THROW_BLOCKS[key]), (a[key] as String).hex_decode())
+	var count := (b.g3995 as String).hex_decode().decode_s32(ThrowCamera.FRAME_COUNT - G_BLOCKS.g3995)
+	for k in worlds.size():
+		if k > 0:
+			_add_world(m, worlds[k])
+		m.w32(BoutCamera.g(ThrowCamera.FRAME_COUNT), count - (worlds.size() - 1 - k))
+		if k == from:
+			_throw_start(t, b)
+		t.step(t.slot_object(ThrowCamera.THROW_SLOT))
+		t.fader_step()
+		d.camera_step(d.view(ThrowCamera.ORBIT_VIEW))
+		t.motion_step(d.view(ThrowCamera.MOTION_VIEW))
+		t.set_meta("own", range(8).map(t.weight))             # the blend comes here, the fade tasks after it
+		t.tasks_step()
+	return t
+
+
+## Frame b's root against CameraBlend on the captured sub-cameras, wherever two of them had weight: the frame's own blend over
+## the weights `own` before its fade tasks, or, read later, the next frame's first blend over the captured ones after them
+## (docs/05 3.2 "The frame's order").  The read often falls into the middle of that second blend: the angles of the root's own
+## camera are compared where its distances and points show a finished one.
+func _throw_blend(b: Dictionary, own: Array, st: Dictionary) -> void:
+	var after := range(8).map(func(k: int) -> float: return (b.sub[str(k)] as String).hex_decode().decode_float(0x8c))
+	var two := func(w: Array) -> bool: return w.filter(func(x: float) -> bool: return x != 0.0).size() > 1
+	if own.is_empty() or not two.call(own) and not two.call(after):   # (no update between the two frames read)
+		return
+	st.blends += 1
+	var root := int(b.root_at)
+	var raw := (b.root as String).hex_decode()
+	var hit := false
+	var left := BLEND_ROOT.duplicate()                       # the words neither blend gives, still or shaken
+	for turn: Array in [["blends_own", own], ["blends_next", after]]:
+		var m := _memory(b, b)
+		for k in 8:
+			m.wf(int(b.subs[k]) + 0x8c, turn[1][k])
+		CameraBlend.blend(m, root)
+		var near := func(k: int, more: float) -> bool:
+			return absf(raw.decode_float(k) - m.f32(root + k) - more) <= TOL * maxf(1.0, absf(m.f32(root + k)))
+		var off := CameraBlend.shake_offset(m, root)
+		var shaken := func(k: int) -> bool: return k >= 0x10 and k < 0x2c and near.call(k, off[(k & 0xf) >> 2])
+		if not hit and BLEND_ROOT.all(near.bind(0.0)):
+			hit = true
+			st[turn[0]] += 1
+		left = left.filter(func(k: int) -> bool: return not near.call(k, 0.0) and not shaken.call(k))
+		if BLEND_LENGTHS.all(func(k: int) -> bool: return near.call(CameraBlend.CAM + k, 0.0)):
+			var bad := BLEND_ANGLES.filter(func(k: int) -> bool:
+				return _off(raw.decode_float(CameraBlend.CAM + k), m.f32(root + CameraBlend.CAM + k), true))
+			check(bad.is_empty(), "the blended angles at v %d: %s" % [int(b.v), bad.map(func(k: int) -> String:
+				return "+%x %f / %f" % [k, raw.decode_float(CameraBlend.CAM + k), m.f32(root + CameraBlend.CAM + k)])])
+			st.blend_angles += 1
+	if not hit and left.is_empty():
+		st.blends_between += 1                               # read among the second blend's writes, or before the still one's
+	elif not hit:
+		print("  blend off at v %d: words %s, weights %s / %s" % [int(b.v), left, own, after])
+
+
+## The command 47 that started frame b's camera, its draws those the game made.
+func _throw_start(t: ThrowCamera, b: Dictionary) -> void:
+	var o := (b.slots as String).hex_decode().slice(ThrowCamera.THROW_SLOT * CameraDirector.SLOT_STRIDE + CameraDirector.SLOT_OBJ)
+	var flags := o.decode_u32(0x334)
+	var draw := o.decode_s32(0x32c)
+	if o.decode_s32(0x318) == 0:                            # the drawn preset's own bit, so the draw has one choice
+		flags = 1 | 2 << ThrowCamera.PRESETS.find(flags)
+		draw = 0
+	t.d.rand_int = func(_n: int) -> int: return draw
+	t.start(o.decode_u32(0x338), flags, o.decode_s32(0x328))
+
+
+## The words off frame b's (name -> "game / port"): the whole slot and fader, the globals, the cameras.
+func _throw_errors(m: EeMem, b: Dictionary, so: int, fo: int) -> Dictionary:
+	var out := {}
+	var sb := (b.slots as String).hex_decode()
+	for row: Array in [["slot", so, ThrowCamera.THROW_SLOT], ["fader", fo, ThrowCamera.FADER_SLOT]]:
+		var o := CameraDirector.slot(row[2])
+		for k in range(0, CameraDirector.SLOT_STRIDE, 4):
+			if m.u32(o + k) != sb.decode_u32(int(row[1]) + k) and _far(sb.decode_float(int(row[1]) + k), m.f32(o + k), k in THROW_ANGLES[row[2]]):
+				out["%s+%x" % [row[0], k]] = "%f / %f" % [sb.decode_float(int(row[1]) + k), m.f32(o + k)]
+	for key: String in THROW_BLOCKS:
+		var want := (b[key] as String).hex_decode()
+		for k in range(0, want.size(), 4):
+			if m.u32(BoutCamera.g(THROW_BLOCKS[key]) + k) != want.decode_u32(k):
+				out["%s+%x" % [key, k]] = "%x / %x" % [want.decode_u32(k), m.u32(BoutCamera.g(THROW_BLOCKS[key]) + k)]
+	for view: int in [0, ThrowCamera.MOTION_VIEW, ThrowCamera.ORBIT_VIEW]:
+		var cam := int(b.subs[view])
+		var want := (b.sub[str(view)] as String).hex_decode()
+		for k: int in (THROW_GAME if view == 0 else THROW_CAMERA + (THROW_MOTION if view == ThrowCamera.MOTION_VIEW else [])):
+			if _far(want.decode_float(k), m.f32(cam + k), k in [0x40, 0x44, 0x48, 0x120, 0x124, 0x128]):
+				out["cam%d+%x" % [view, k]] = "%f / %f" % [want.decode_float(k), m.f32(cam + k)]
+		if view == 0:
+			for k: int in THROW_GAME_INTS:
+				if want.decode_s32(k) != m.s32(cam + k):
+					out["cam0+%x" % k] = "%x / %x" % [want.decode_u32(k), m.u32(cam + k)]
+	return out
+
+
+static func _far(game: float, port: float, angle: bool) -> bool:
+	return is_nan(game) != is_nan(port) or not is_nan(game) and _off(game, port, angle)
+
+
+## The cameras of a Standard bout's scenes, from every whole frame to the next one: started where the director's mode changes (an
+## entrance's also where its own counter falls back), else stepped, on every likely number of updates between the two reads.
+func _scenes_capture(path: String) -> void:
+	var frames: Array = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var verbose := OS.get_environment("SC3_SCENES_VERBOSE").to_int()
+	var stats := {}
+	var known: Array = SCENE_KNOWN.get(path.get_file(), [0, 0])
+	var unread := 0                                              # steps over a frame whose fighters were not read whole
+	_unclamped = 0
+	for mode: int in SCENE_MODES:
+		stats[mode] = {starts = 0, starts_equal = 0, steps = 0, equal = 0}
+	var last := -1
+	var view := ThrowCamera.ORBIT_VIEW
+	var so := ThrowCamera.THROW_SLOT * CameraDirector.SLOT_STRIDE + CameraDirector.SLOT_OBJ
+	for j in frames.size():
+		var b: Dictionary = frames[j]
+		if not b.ok:
+			continue
+		var i := last
+		last = j
+		var mode := (b.dir as String).hex_decode().decode_s32(0)
+		if i < 0 or not mode in SCENE_MODES or int(b.v) - int(frames[i].v) != j - i or j - i > THROW_GAP:
+			continue
+		var a: Dictionary = frames[i]
+		var ca := (a.sub[str(view)] as String).hex_decode()
+		var cb := (b.sub[str(view)] as String).hex_decode()
+		var fresh: bool = a.dir != b.dir or mode == 2 and cb.decode_s32(0x230) < ca.decode_s32(0x230)
+		var best := {}
+		var hit := false
+		for order in _throw_orders(a, b, j - i):
+			for from in (range(order[0]) if fresh else [-1]):
+				var worlds := range(order[0]).map(func(k: int) -> Dictionary: return frames[clampi(j - order[1] - (order[0] - 1 - k), i, j)])
+				if mode == 8 and fresh:                      # the join's long frame: its start ran on a world between two reads
+					worlds[from] = frames[mini(i + 1 + from, j)]
+				var errs := _scene_errors(_scene_steps(a, worlds, b, mode, from), b, so, view, mode)
+				if fresh and not errs.is_empty() and from == order[0] - 1:   # read between the start and its first step
+					var still := _scene_errors(_scene_steps(a, worlds, b, mode, from, false), b, so, view, mode)
+					errs = still if still.size() < errs.size() else errs
+				if errs.is_empty() or best.is_empty() or errs.size() < best.size():
+					best = errs
+				hit = hit or errs.is_empty()
+				if hit:
+					break
+			if hit:
+				break
+		var steps := maxi(_phase_ticks(a, b, 0), cb.decode_s32(0x230) - ca.decode_s32(0x230) if mode == 2 else 0)
+		if not hit and not fresh and (j - i > 1 or steps > j - i):   # over a frame whose fighters were not read whole
+			unread += 1
+			continue
+		var st: Dictionary = stats[mode]
+		st["starts" if fresh else "steps"] += 1
+		if hit:
+			st["starts_equal" if fresh else "equal"] += 1
+		elif verbose > 0:
+			verbose -= 1
+			print("  mode %d %s %d -> %d (v %d): %s" % [mode, "start" if fresh else "step", i, j, int(b.v), best])
+	print("scene cameras %s: %s, %d over lost frames, %d read before the eye's clamp" % [path.get_file(), stats, unread, _unclamped])
+	check(unread <= int(known[0]) and _unclamped <= int(known[1]),
+			"no more frames left out than the capture's known ones (%d, %d of %s)" % [unread, _unclamped, known])
+	for mode: int in stats:
+		var st: Dictionary = stats[mode]
+		check(st.starts > 0 and st.starts_equal == st.starts and st.steps > 0 and st.equal == st.steps,
+				"director mode %d equals the game's (starts %d of %d, steps %d of %d)" % [mode, st.starts_equal, st.starts, st.equal, st.steps])
+
+
+## The updates on `worlds` from frame a's cameras: `mode`'s camera, started before the update `from` as frame b shows it started.
+func _scene_steps(a: Dictionary, worlds: Array, b: Dictionary, mode: int, from: int, last := true) -> EeMem:
+	var m := _memory(a, worlds[0] if not worlds.is_empty() else a)
+	var d := CameraDirector.new(m)
+	var t := ThrowCamera.new(d)
+	for key: String in THROW_BLOCKS:
+		m.add(BoutCamera.g(THROW_BLOCKS[key]), (a[key] as String).hex_decode())
+	var o := CameraDirector.slot(ThrowCamera.THROW_SLOT)
+	var want := (b.slots as String).hex_decode().slice(ThrowCamera.THROW_SLOT * CameraDirector.SLOT_STRIDE + CameraDirector.SLOT_OBJ)
+	d.rand_libc = func() -> float: return 0.0 if want.decode_s32(0xc4) == 0 else 0.75      # the watch's side, as the game drew it
+	for k in worlds.size():
+		if k > 0:
+			_add_world(m, worlds[k])
+		if k == from:
+			match mode:
+				2:
+					var fi := (b.sub[str(ThrowCamera.ORBIT_VIEW)] as String).hex_decode().decode_u32(0x1c8)
+					t.round_start(fi, int(m.u8(fi + 0x23ae) != 0))
+				6:
+					t.spin_start(want.decode_u32(0x18))
+				8:
+					var fi := want.decode_u32(0xc0)             # what the start read: the fighters' line, the head's height
+					m.wf(BoutCamera.g(0x419dd8), want.decode_float(0x9c) - (0.5 if m.s8(fi + BoutCamera.F_SIDE) == 0 else 0.0))
+					m.wf(fi + 0x4000 * m.s32(fi + 0xb90) + ThrowCamera.F_HEAD + 4, want.decode_float(0x24) - 0.1)
+					t.watch_start(fi)
+				0xb:
+					t.drift_start()
+		if not last and k == worlds.size() - 1:
+			break
+		match mode:
+			2:
+				t.stare_step(d.view(ThrowCamera.ORBIT_VIEW))
+			6:
+				t.spin_step(o)
+			8:
+				t.watch_step(o)
+			0xb:
+				t.drift_step(o)
+	return m
+
+
+## Whether a word is off: `far` as floats, or a small whole number (a flag, a counter: a float next to 0) that is another one.
+static func _word_off(got: int, want: int, far: bool) -> bool:
+	return got != want and (far or got & 0x7fffffff != 0 and got < 0x10000 or want & 0x7fffffff != 0 and want < 0x10000)
+
+
+## The words of slot 3 its type writes, sub-camera 3 and every weight that are not frame b's.
+func _scene_errors(m: EeMem, b: Dictionary, so: int, view: int, mode: int) -> Dictionary:
+	var out := {}
+	var sb := (b.slots as String).hex_decode()
+	var o := CameraDirector.slot(ThrowCamera.THROW_SLOT)
+	for k: int in SCENE_SLOT[mode]:
+		if _word_off(m.u32(o + k), sb.decode_u32(so + k), _far(sb.decode_float(so + k), m.f32(o + k), false)):
+			out["slot+%x" % k] = "%f / %f (%d / %d)" % [sb.decode_float(so + k), m.f32(o + k), sb.decode_s32(so + k), m.s32(o + k)]
+	var cam := int(b.subs[view])
+	var want := (b.sub[str(view)] as String).hex_decode()
+	for k in range(0, CameraDirector.CAMERA_SIZE, 4):
+		if not k in UNMODELLED_CAMERA_WORDS and _word_off(m.u32(cam + k), want.decode_u32(k), _far(want.decode_float(k), m.f32(cam + k), k in SCENE_ANGLES)):
+			out["cam+%x" % k] = "%f / %f (%d / %d)" % [want.decode_float(k), m.f32(cam + k), want.decode_s32(k), m.s32(cam + k)]
+	if mode == 2 and out.keys() == ["cam+14"]:               # the eye read between its write and its clamp over the floor
+		if not _far(want.decode_float(0x14), BoutCamera.new(m, cam).eye().y, false):
+			out.clear()
+			_unclamped += 1
+	for k in 8:
+		var w := (b.sub[str(k)] as String).hex_decode().decode_float(0x8c)
+		if m.f32(int(b.subs[k]) + 0x8c) != w:
+			out["weight %d" % k] = "%f / %f" % [w, m.f32(int(b.subs[k]) + 0x8c)]
+	return out

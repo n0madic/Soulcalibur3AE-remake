@@ -39,8 +39,14 @@ var start_slot := 0                    # the intro track's / great camera's / sh
                                        # round_intro / showcase_start)
 var showcase_phase := 0                # the phase whose frame 0 last started the showcase (1 or 2)
 var drives := false                    # `apply` put a game camera's view on the viewer's camera
-var still_eye := Vector3.ZERO          # ... from this eye, the shake apart
-var reblended := false                 # an effect blended the root with the shake after the frame's own blend (shake_blend)
+var shown := Transform3D.IDENTITY      # ... this one, the last tick's blend with the shake, and its field of view (_shoot)
+var shown_fov := 0.0
+var still_eye := Vector3.ZERO          # the root's eye and target, the shake apart
+var still_target := Vector3.ZERO
+var faded := false                     # a fade task moved the weights after the blend: the next frame starts with another (begin)
+var reblended := false                 # an effect blended the root with the shake after the frame's own blend (shake_blend) ..
+var moved_eye := Vector3.ZERO          # .. and left it here
+var moved_target := Vector3.ZERO
 var demo_slot := 0                   # the demonstration's camera track's slot object (director mode 0x11), 0 before phase 0x14's frame 0
 
 
@@ -52,6 +58,7 @@ func _init(h: BoutViewer) -> void:
 ## camera sets (KH11 chunk 2), the showcase, or an a4 track slot.  Once the bout's rigs have joined it.
 func setup() -> void:
 	start_cam = 0
+	faded = false
 	reblended = false
 	var m := bout.m
 	var h := host                                        # (a lambda on a member would hold this object: a cycle through throw_cam)
@@ -65,11 +72,12 @@ func setup() -> void:
 		throw_cam.xfade = bout.round.xfade               # FUN_00225388's cut
 		throw_cam.d.show = bout.round.show                # the showcase's
 		throw_cam.scene_inverse = inverse
-		throw_cam.ground = func(x: float, z: float) -> float: return h.floors.floor_at(x, z, ThrowCamera.GROUND_MODE)[0]
+		throw_cam.ground = func(x: float, z: float, mode := ThrowCamera.GROUND_MODE) -> float: return h.floors.floor_at(x, z, mode)[0]
 		for s in host.rigs.size():
 			load_sets(s)
 		bout_cam.eye()
 		CameraBlend.blend(m, DIRECTOR_AT)
+		_shoot()
 	elif showcase_request >= -1:
 		director = CameraDirector.setup(m, DIRECTOR_AT, showcase_request, bout.vm.rng)
 		director[0].show = bout.round.show
@@ -94,19 +102,28 @@ func load_sets(s: int) -> void:
 		bout.m.w32(r.fm.f + ThrowCamera.F_CAMERAS, CAMERA_SETS_AT[s])
 
 
-## One tick of the cameras after the fighters' tasks: the GameCamera, then the first camera of the chain whose phase runs (each
-## one, when it does not, hands the views back as it leaves; the order matters: a camera that takes the view skips the ones
-## after it), else the throw camera; the a4 track slot, the showcase.
+## The start of a frame, before the fighters' tasks: the game's first blend (B03 FUN_0012ab60, priority -9999) runs over the
+## weights the fade tasks left behind the frame before's own, and what reads the eye until this frame's cameras sees that one.
+func begin() -> void:
+	reblended = false
+	if faded:
+		faded = false
+		CameraBlend.blend(bout.m, DIRECTOR_AT)
+		_still()
+
+
+## One tick of the cameras after the fighters' tasks, in the order of the game's camera task (B03 FUN_0012abc8, priority 400 in a
+## battle, docs/05 3.2 "The frame's order"): the director's slots, the shake and the fader, then every sub-camera's own step (the
+## slots read the GameCamera of the frame before) and the blend that is drawn; the fade tasks after it.  The first camera of the
+## chain whose phase runs has the views (each one, when it does not, hands them back as it leaves; the order matters: a camera
+## that takes the view skips the ones after it), else the throw camera; the a4 track slot, the showcase.
 func step() -> void:
 	var m := bout.m
-	reblended = false
 	if _runs():                                           # one shake update a frame, before the root's blend
 		CameraShake.step(m, m.u32(BoutCamera.g(ThrowCamera.FRAME_COUNT)))
-	if bout_cam:                                          # the GameCamera after the fighters' tasks (task priority 400, docs/05 3.2)
-		bout_cam.update()
-		if not _load_camera() and not _replay_camera() and not _ring_camera() and not _victory_camera() and not _ending_camera() \
-				and not _demo_camera() and not _start_camera():
-			_throw_camera()
+	if bout_cam and not _load_camera() and not _replay_camera() and not _ring_camera() and not _victory_camera() \
+			and not _ending_camera() and not _demo_camera() and not _start_camera():
+		_throw_camera()
 	if intro_slot != 0:                                   # the stage intro / panorama track slot and its MotionCamera
 		throw_cam.track_slot(intro_slot)
 		throw_cam.motion_step(DIRECTOR_AT + 0x1400)
@@ -115,6 +132,33 @@ func step() -> void:
 		director[0].showcase(director[1])
 		director[0].camera_step(director[2])
 		CameraBlend.blend(m, DIRECTOR_AT)                 # the root's blend (only sub-camera 3 weighted)
+	_shoot()
+	if throw_cam:
+		faded = not throw_cam.tasks.is_empty()
+		throw_cam.tasks_step()
+
+
+## The GameCamera's own step and the root's blend, after the slots of the camera that has the views; the sub-cameras step in the
+## order of their numbers (FUN_001355b8): `next` the steps of those that read the GameCamera's.
+func _blend(next := Callable()) -> void:
+	bout_cam.update()
+	bout_cam.eye()
+	if next.is_valid():
+		next.call()
+	CameraBlend.blend(bout.m, DIRECTOR_AT)
+
+
+## The view of the frame's own blend: drawn until the next one, whatever blends the root in between.
+func _shoot() -> void:
+	if _runs():
+		shown = CameraBlend.transform(bout.m, DIRECTOR_AT)
+		shown_fov = CameraBlend.fov(bout.m, DIRECTOR_AT)
+		_still()
+
+
+func _still() -> void:
+	still_eye = bout.m.v3(DIRECTOR_AT + 0x10)
+	still_target = bout.m.v3(DIRECTOR_AT + 0x20)
 
 
 ## The director's blend on `camera` (its transform with the shake, the GS's field of view) when a game camera runs; false: the
@@ -123,9 +167,8 @@ func apply(camera: Camera3D) -> bool:
 	drives = _runs()
 	if not drives:
 		return false
-	still_eye = bout.m.v3(DIRECTOR_AT + 0x10)
-	camera.global_transform = CameraBlend.transform(bout.m, DIRECTOR_AT)
-	BoutCamera.set_gs_fov(camera, CameraBlend.fov(bout.m, DIRECTOR_AT))
+	camera.global_transform = shown
+	BoutCamera.set_gs_fov(camera, shown_fov)
 	return true
 
 
@@ -134,26 +177,50 @@ func _runs() -> bool:
 	return bout_cam != null or intro_slot != 0 or not director.is_empty()
 
 
-## The eye the game's logic reads (the root's +0x10, the render context's +0x480) of the view last put on `camera`: without the shake.
+## The eye the game's logic reads (the root's +0x10, the render context's +0x480): the last blend's, without the shake; without a
+## game camera the viewer's own.
 func eye(camera: Camera3D) -> Vector3:
 	return still_eye if drives else camera.global_position
 
 
-## The blended view's target (the root's +0x20: FUN_00135d60 for the stage sounds' mix).
+## FUN_00135d60 for the tasks after the cameras' (the glare, the lightning, the cascades): the sub-cameras' own eyes by the weights
+## the fade tasks have moved, never shaken; without a game camera the viewer's own.
+func weighted_eye(camera: Camera3D) -> Vector3:
+	if not drives:
+		return camera.global_position
+	var out := Vector3.ZERO
+	for k in 8:
+		var cam := bout.m.u32(DIRECTOR_AT + 0xf8 + 4 * k)
+		if cam != 0 and bout.m.f32(cam + 0x8c) != 0.0:
+			out += bout.m.v3(cam + 0x10) * bout.m.f32(cam + 0x8c)
+	return out
+
+
+## The blended view's target (the root's +0x20, for the stage sounds' mix).
 func target() -> Vector3:
-	return Vector3(bout.m.f32(DIRECTOR_AT + 0x20), bout.m.f32(DIRECTOR_AT + 0x24), bout.m.f32(DIRECTOR_AT + 0x28))
+	return still_target
 
 
 ## A spark mesh's init (FUN_002a5858, in the effects' tasks after the cameras') blends the root with the shake for the view's axes
-## (FUN_00135808): its eye and target are the drawn ones until the next frame's first blend, and what runs in between reads them
-## (`root_offset`: the lights, the target of the stage's sounds and loops).  docs/05 3.2 "The shake".
+## (FUN_00135808), over the weights the fade tasks have moved: its eye and target are these until the next frame's first blend,
+## and what runs in between reads them (`late_eye`, `late_target`: the lights, the target of the stage's sounds and loops).
+## docs/05 3.2 "The shake".
 func shake_blend() -> void:
 	reblended = _runs()
+	if reblended:
+		CameraBlend.blend(bout.m, DIRECTOR_AT)
+		var off := CameraBlend.shake_offset(bout.m, DIRECTOR_AT)
+		moved_eye = bout.m.v3(DIRECTOR_AT + 0x10) + off
+		moved_target = bout.m.v3(DIRECTOR_AT + 0x20) + off
 
 
-## What the root's eye and target are off the still ones (`eye`, `target`) for the tasks after the effects.
-func root_offset() -> Vector3:
-	return CameraBlend.shake_offset(bout.m, DIRECTOR_AT) if reblended and drives else Vector3.ZERO
+## The root's eye and target for the tasks after the effects; `own` the viewer's own target, without a game camera.
+func late_eye(camera: Camera3D) -> Vector3:
+	return moved_eye if reblended and drives else eye(camera)
+
+
+func late_target(own: Vector3) -> Vector3:
+	return moved_target if reblended and drives else own
 
 
 ## The command 47 among this tick's effect commands arms the throw camera for its fighter, either one (P1's task runs first).
@@ -166,17 +233,15 @@ func throw_commands() -> void:
 				print_verbose("throw camera: P%d, flags 0x%x delay %d armed %s" % [r.side + 1, fa[0], fa[1], ok])
 
 
-## The director's throw camera in the bout (docs/05 3.2): the command 47 arms it, then its slot, the fader, the fade tasks,
-## sub-camera 3's base and the blend with the GameCamera.
+## The director's throw camera in the bout (docs/05 3.2): the command 47 arms it, then its slot, the fader, the sub-cameras'
+## steps and the blend with the GameCamera.
 func _throw_camera() -> void:
 	throw_commands()
 	throw_cam.step(throw_cam.slot_object(ThrowCamera.THROW_SLOT))
 	throw_cam.fader_step()
-	throw_cam.tasks_step()
 	throw_cam.d.camera_step(DIRECTOR_AT + 0x1000)
 	throw_cam.motion_step(DIRECTOR_AT + 0x1400)
-	bout_cam.eye()
-	CameraBlend.blend(bout.m, DIRECTOR_AT)
+	_blend()
 	var o := throw_cam.slot_object(ThrowCamera.THROW_SLOT)
 	if OS.is_stdout_verbose() and bout.m.s32(o + 0x10) != 0:
 		print_verbose("throw camera: path %d phase %d frame %.1f of %.1f, weights 0 %.2f 2 %.2f 3 %.2f" % [bout.m.s32(o + 0x318),
@@ -205,7 +270,7 @@ func _load_camera() -> bool:
 		load_cam = true
 		throw_cam.vs_start(DIRECTOR_AT, BOUT_CAM_AT, REPLAY_CAMS_AT)
 	throw_cam.d.camera_step(throw_cam.d.view(ThrowCamera.REPLAY_VIEW))
-	CameraBlend.blend(m, DIRECTOR_AT)
+	_blend()
 	return true
 
 
@@ -230,8 +295,7 @@ func _replay_camera() -> bool:
 		throw_cam.replay_start(human, REPLAY_CAMS_AT, func() -> float: return vm.rng.mrg_float(), w)
 	throw_cam.replay_frame(bout.vm.gs32(RoundFlow.G_PHASE_TIME), w, r.fighters[r.replay_target], r.replay_weight)
 	throw_cam.replay_step(throw_cam.d.view(ThrowCamera.REPLAY_VIEW), m.u32(w + 0x22d8))
-	throw_cam.still_step()
-	CameraBlend.blend(m, DIRECTOR_AT)
+	_blend(throw_cam.still_step)
 	return true
 
 
@@ -251,7 +315,7 @@ func _ring_camera() -> bool:
 		ring_cam = true
 		throw_cam.ring_return_start(REPLAY_CAMS_AT, r.ring_fighter)
 	throw_cam.ring_return_step(r.ring_fighter, bout.vm.gs32(RoundFlow.G_PHASE_TIME))
-	CameraBlend.blend(m, DIRECTOR_AT)
+	_blend()
 	return true
 
 
@@ -280,7 +344,7 @@ func _victory_camera() -> bool:
 		throw_cam.victory_step(victory_slot)
 	else:
 		throw_cam.drift_step(victory_slot)
-	CameraBlend.blend(m, DIRECTOR_AT)
+	_blend()
 	return true
 
 
@@ -290,7 +354,10 @@ func _ending_camera() -> bool:
 	var e := bout.round.ending
 	if e == null or bout.round.phase() != EndingScene.PHASE or throw_cam == null:
 		return false
-	return e.camera_step(throw_cam, DIRECTOR_AT, BOUT_CAM_AT)
+	if not e.camera_step(throw_cam, DIRECTOR_AT, BOUT_CAM_AT):   # its own blend, the GameCamera without weight
+		return false
+	bout_cam.update()
+	return true
 
 
 ## Phase 0x14's camera (EnbuDemo; director mode 0x11, FUN_001d47e0): at the phase's frame 0 the director's mode 0 (FUN_0021fc30)
@@ -310,7 +377,7 @@ func _demo_camera() -> bool:
 		return false
 	throw_cam.track_slot(demo_slot, ThrowCamera.FIGHTER_TRACK)
 	throw_cam.motion_step(throw_cam.d.view(ThrowCamera.ORBIT_VIEW))   # the track's MotionCamera is sub-camera 3 itself
-	CameraBlend.blend(m, DIRECTOR_AT)
+	_blend()
 	return true
 
 
@@ -360,15 +427,11 @@ func _start_camera() -> bool:
 			throw_commands()                                  # a command 47 sets the mode word 4 only (DAT_00419d1c)
 			throw_cam.d.showcase(start_slot)
 			throw_cam.fader_step()
-			throw_cam.tasks_step()
 			throw_cam.d.camera_step(throw_cam.d.view(ThrowCamera.ORBIT_VIEW))
-			bout_cam.eye()
 		1:
 			throw_cam.great_step(start_slot)
 			throw_cam.fader_step()
-			throw_cam.tasks_step()
 			throw_cam.d.camera_step(throw_cam.d.view(ThrowCamera.ORBIT_VIEW))
-			bout_cam.eye()
 		6:
 			throw_cam.track_slot(start_slot)
 			throw_cam.motion_step(DIRECTOR_AT + 0x1400)
@@ -376,5 +439,5 @@ func _start_camera() -> bool:
 			throw_cam.stare_step(throw_cam.d.view(ThrowCamera.ORBIT_VIEW))
 		_:
 			return false
-	CameraBlend.blend(m, DIRECTOR_AT)
+	_blend()
 	return true

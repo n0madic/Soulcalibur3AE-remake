@@ -1051,6 +1051,7 @@ func _vm_tick() -> void:
 	var fc := BoutCamera.g(ThrowCamera.FRAME_COUNT)
 	if m.has(fc, 4):                                      # the game's frame counter DAT_00399590
 		m.w32(fc, vm_frames)
+	cameras.begin()
 	if camera:
 		bout.vm.camera_eye = game_eye()                      # look mode 2's target (the render context +0x480)
 	var poses := [rigs[0].pose, rigs[1].pose]             # each fighter's pose evaluation, after its motion part
@@ -1707,8 +1708,8 @@ func _process(delta: float) -> void:
 ## The weapons' glare (GlareMan's parts, which run before the weapon model's task WPNMDL switches them): one step per game tick
 ## of this frame, after FUN_001e1c20's switches of that tick (WeaponGlare.immediate) and with WPNMDL's (WeaponGlare.switch_on),
 ## seen from this frame's camera and lit by light channel 0's shadow direction, as the select's previews
-## (SelectView3D._glare_frame).  The game steps and blends its sub-cameras in the frame's first task (FUN_0012ab60, priority
-## -9999: FUN_00135808 runs each one's update), so the eye the glare reads (FUN_00135d60) is the drawn view's [C task list].
+## (SelectView3D._glare_frame).  In a bout the glare's tasks (500) run after the camera task (400) and the fade tasks (docs/05 3.2
+## "The frame's order"), so the eye they read (FUN_00135d60) is this frame's (`BoutCameras.weighted_eye`) [C code + capture].
 func _glare_frame() -> void:
 	_glare_collect()
 	var n := glare_ticks
@@ -1722,6 +1723,7 @@ func _glare_frame() -> void:
 		var v := StageLights.gv(lights.ev, StageLights.SHADOW_DIR)
 		shadow = Vector3(v.x, v.y, v.z)
 	var cam := camera.global_transform
+	var eye := cameras.weighted_eye(camera)
 	for s in 2:
 		var g: WeaponGlare = glares[s]
 		if g == null:
@@ -1733,7 +1735,7 @@ func _glare_frame() -> void:
 			if asked.has(f):                               # FUN_001e1c20 ran in that tick, before the glare's tasks
 				g.immediate(asked[f])
 			var model := bout.m.s32(f + BattleLoad.F_LOADED) != 0   # a side without a model has no weapon to glare (Bout.absent)
-			g.step(model and WeaponGlare.switch_on(bout.vm, f, s), cam.origin, shadow,
+			g.step(model and WeaponGlare.switch_on(bout.vm, f, s), eye, shadow,
 					func(b: int) -> Transform3D: return sk.global_transform * sk.get_bone_global_pose(b))
 		g.draw(cam, tan(deg_to_rad(camera.fov) * 0.5))
 
@@ -1876,7 +1878,7 @@ func _light_frame(present := true) -> void:
 	var cam := camera.global_transform
 	var fwd := -cam.basis.z
 	lights.view = engine_view(cam)
-	var eye := game_eye() + cameras.root_offset()         # FUN_00145378 reads the render context +0x480, after the effects
+	var eye := cameras.late_eye(camera)                   # FUN_00145378 reads the render context +0x480, after the effects
 	lights.cam_pos = Vector4(eye.x, eye.y, eye.z, 1)
 	lights.cam_yaw = 0.75 - atan2(fwd.z, fwd.x) / TAU     # render context +0x5d4 [C capture]
 	lights.cam_pitch = asin(clampf(-fwd.y, -1.0, 1.0)) / TAU  # +0x5d0 [C capture]
@@ -2188,7 +2190,7 @@ func _stage_frame(dt: float, present := true) -> void:
 		wall_crack = -1
 		wall_break = -1
 	if tasks:
-		stage_fx.lightning_step(camera.global_position, stage_anim)   # writes the weight words this frame's node programs read
+		stage_fx.lightning_step(cameras.weighted_eye(camera), stage_anim)   # writes the weight words this frame's node programs read
 		stage_anim.wind = wind.far if wind else Vector3.ZERO
 		stage_anim.step(dt, camera.global_transform, camera.get_frustum(), _occluder_targets(), drawn)
 	if present and drawn:
@@ -2231,7 +2233,7 @@ func _stage_frame(dt: float, present := true) -> void:
 				gr.draw()
 	for cs in stage_fx.cascades:                         # type 14: the falling-water streaks (frame steps)
 		if dt > 0.0 and not cascade_off:
-			cs.step(camera.global_position)
+			cs.step(cameras.weighted_eye(camera))
 		if present:
 			cs.draw(camera.global_transform)
 	if stage_fx.water:                                    # type 29: the water splashes (frame steps)
@@ -2372,9 +2374,9 @@ func game_eye() -> Vector3:
 	return cameras.eye(camera) if camera else Vector3.ZERO
 
 
-## The view's target as the stage's tasks and the loops' mix read it, after the effects (BoutCameras.root_offset).
+## The view's target as the stage's tasks and the loops' mix read it, after the effects (BoutCameras.late_target).
 func sound_target() -> Vector3:
-	return cam_target + cameras.root_offset()
+	return cameras.late_target(cam_target)
 
 
 func _update_camera() -> void:

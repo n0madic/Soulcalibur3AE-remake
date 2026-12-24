@@ -530,8 +530,9 @@ before the game's" before; corrected 2026-12-11: the loader ran before the task,
 stage's tasks until the loader's state 5 (`BattleLoad.stage_in`) and the model's draw until the word 3 (`BattleLoad.stage_shown`;
 `BoutViewer._stage_clock`, `tests/test_stage_clock.gd`; corrected 2026-12-11: the whole stage ran from the load's frame 0).  The counter's frame 0 stops each
 present side's sounds (`FUN_0027c7e0(side, 2, 0)` [B03]: its groups, voice stream, sequences and lip sync), which the port has
-no need of: each bout is a new viewer scene whose players start empty.  Not modelled: the render task `FUN_0012ac70` (class
-0x4bd4b0) and flags `DAT_00398f51` / `0x398f5c`, and at the end the sound driver's mode `FUN_0027d8b0` (`FUN_002731e0(2)` when
+no need of: each bout is a new viewer scene whose players start empty.  Not modelled: `FUN_0012ac70` (class
+0x4bd4b0), which makes the bout's camera task, with its flag `DAT_00398f51` (the port's bouts run that order throughout: `05` 3.2 "The
+frame's order" [corrected 2026-12-24: "the render task"]) and `0x398f5c`, and at the end the sound driver's mode `FUN_0027d8b0` (`FUN_002731e0(2)` when
 `DAT_00437954` is 1) and the bus 1's FX send `FUN_002799a8` (the stage's reverb depth / 100, else 0.1): the port has neither
 the GS / IOP plumbing nor an FX model [C code, B03].  It plays the system sound 0x1c at 8 (`RoundFlow.key_system`, the system bank
 `05` 5.3; ported 2026-11-23), entry 1 at 0x47 and shuts the eyelids at 0x5b, and plays the music: the level 0 at the set-up, the
@@ -687,10 +688,17 @@ CHARACTER CHANGE AT CONTINUE off (`DAT_00437908` = the setting `DAT_0055b761`, t
 opponent with the same stage (the course caches, `04` 2.2.3); with the setting on it calls `sc3_start_battle(2, -1, 0)`, so the player
 picks a fighter again in the select of scene 0x0b.  The join clears the offer either way.  An offer outside phase 8 is the versus
 loser's `VERSUS CONTINUE?`: its start is a new challenge (`FUN_0019e7f8`).
+**The picture behind it is the bout, which goes on** [C code; C capture, 2026-12-24, `camera_scenes1.json`: both fighters' matrix arrays
+change on every frame of the count]: phase 8's frame 0 turns both fighters' drawing on, places them again when the loser hangs over a
+void (`+0x23a2`), puts the HUD off (`DAT_00419818` = 0) and starts the camera mode 6 on the loser, which circles it (`05` 3.2); phase 9
+fades over the same view.  The port shows the bout's last frame, darkened, instead [port; open].
 **The game over** (phase 9, `FUN_001ae680`): a 30-frame fade, `FUN_0019bf68(0)`, scene 0x10 (the password screen, whose countdown
 ends in scene 0x0a).
-**A challenger** (the join `FUN_0019ea20` -> `FUN_0019e7f8` sets `DAT_0041974c`): scene 8's `FUN_001a88d8` stops the bout (both
-fighters frozen, sound 0x158, the HUD's life feed off, the interrupted game counted by mode in the bookkeeping block 0x455980:
+**A challenger** (the join `FUN_0019ea20` -> `FUN_0019e7f8` sets `DAT_0041974c`): scene 8's `FUN_001a88d8` stops the bout's rules, not the
+fighters: its frame 0 clears both sides' input flag 0x1e, plays the sound 0x158, puts the HUD's life feed off and in the phases 2 and 3 starts the
+camera mode 8 on the player `DAT_004197d4` unless it hangs over a void; the phase counter runs on and both fighters stay in motion [C code; C capture, 2026-12-24,
+`camera_scenes1.json`: their arrays change on every frame of the window; corrected: "both fighters frozen"; the port shows the bout's last
+frame instead, open].  The interrupted game is counted by mode in the bookkeeping block 0x455980:
 1 Standard, 2 Standard after a continue, 3 training, 4 Legend) and 0x14a frames later starts the versus battle
 (`sc3_start_battle(-1, -1, 0)`).  At the mode select (`sc3_modeselect_versus_join`, B03 0x293c08) the menu stands while its count
 runs and the versus battle starts once the count is past 0x77 (`sc3_start_battle(2, -1, 0)`); both, and the select's join

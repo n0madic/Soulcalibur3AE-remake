@@ -1,7 +1,7 @@
 class_name CameraBlend
 extends RefCounted
-## The camera root's blend of its 8 sub-cameras (FUN_00135808 with FUN_00132770; docs/05-rendering-audio-ui.md 3.2), ported
-## from the code only [L]: the attract captures never weight two sub-cameras at once, so no capture checks it.  The root (the
+## The camera root's blend of its 8 sub-cameras (FUN_00135808 with FUN_00132770; docs/05-rendering-audio-ui.md 3.2)
+## [C code; C capture: the roots of the throw captures' frames, two sub-cameras weighted, tests/test_camera_director.gd].  The root (the
 ## views object's +0x10) embeds a camera at +0x120 that is reset (FUN_00131f88, rates 0) and then accumulates each weighted
 ## sub-camera k (+0xf8 + 4 k, weight +0x8c): the eye +0x10, the smoothed target +0x100, the distances +0x60 / +0x110, the rate
 ## +0x74 and the projection +4 by weight; the smoothed and the goal pitch and yaw by quaternion slerp toward the sub-camera at
@@ -26,7 +26,7 @@ static func f(x: float) -> float:
 
 
 ## Quaternion of (pitch, yaw, roll) in turns (FUN_001003b8) and back (FUN_001020f8): any one convention, since only the
-## round trip matters [L].
+## round trip matters [C capture: the blends of two sub-cameras equal].
 static func _quat(a: Vector3) -> Quaternion:
 	return Quaternion.from_euler(a * TAU)
 

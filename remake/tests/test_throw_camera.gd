@@ -54,6 +54,7 @@ func _init() -> void:
 	_free_camera()
 	_orbit()
 	_track()
+	_fade_from_nothing()
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
 
@@ -214,6 +215,22 @@ func _track() -> void:
 	for i in 20:
 		tc.tasks_step()
 	check(tc.weight(0) == 1.0 and tc.weight(7) == 0.0 and tc.tasks.is_empty(), "the tasks fade back to the GameCamera")
+
+
+## A fade with every weight 0: the game divides each weight by their sum without a test and the EE's 0 / 0 is the largest float, so
+## the others show 1 until the end (throw_track1.json's first take, a bout without a round intro).
+func _fade_from_nothing() -> void:
+	var m := _world()
+	var tc := ThrowCamera.new(CameraDirector.new(m))
+	m.wf(SUBS + 0x8c, 0.0)
+	tc.fade(ThrowCamera.MOTION_VIEW, 0, 15)
+	for i in 3:
+		tc.fader_step()
+	check(tc.weight(0) == 1.0 and tc.weight(3) == 1.0 and absf(tc.weight(ThrowCamera.MOTION_VIEW) - 0.0432273) < 1e-6,
+			"0 of 0 weighs 1 (%f, %f)" % [tc.weight(0), tc.weight(ThrowCamera.MOTION_VIEW)])
+	for i in 12:
+		tc.fader_step()
+	check(tc.weight(0) == 0.0 and tc.weight(ThrowCamera.MOTION_VIEW) == 1.0, "the end leaves the new camera alone")
 
 
 ## With the GameCamera alone the blended view is the GameCamera's own (eye and view direction).
@@ -756,8 +773,15 @@ func _round_start() -> void:
 	check(m.s32(cam + 0x20) == ThrowCamera.STARE_TYPE and tc.weight(3) == 1.0 and tc.weight(0) == 0.0
 			and absf(m.f32(cam + 0x44) - 0.0625) < 1e-6 and m.f32(cam + 0x60) == 3.0 and absf(m.f32(cam + 0x40) + 0.0625) < 1e-6,
 			"wide shot: a StareCamera alone, yaw = facing - 3/16, 3 m, pitch -1/16")
-	for i in 10:
+	# The capture camera_scenes1.json's start.  Regression: the AttentionCamera's rates and a smoothed distance of 3 m stood in it,
+	# and the pitch's bounds were spread over the yaw's words.
+	_stare_start(m, cam, [-0.0625, 0.0212499984], "wide shot")
+	tc.stare_step(cam)
+	check(absf(m.f32(cam + 0x110) - m.f32(cam + 0x60) * m.f32(cam + 0x7c)) < 1e-5, "wide shot: the distance eases out from 0")
+	var away := absf(m.f32(cam + 0x18) - m.f32(cam + 0x108))
+	for i in 9:
 		tc.stare_step(cam)
+	check(m.f32(cam + 0x110) >= away, "wide shot: and on to its goal")
 	var t := Vector3(m.f32(cam + 0x50), m.f32(cam + 0x54), m.f32(cam + 0x58))
 	check(t.is_equal_approx(Vector3(1.0, 1.2, 0.5)), "wide shot: aimed at the fighter's matrix slot 3 (%s)" % t)
 	check(absf(m.f32(cam + 0x44) - (0.0625 + 10 * 0.000488281)) < 1e-5 and absf(m.f32(cam + 0x60) - (3.0 - 10 * 0.006)) < 1e-4,
@@ -778,6 +802,22 @@ func _round_start() -> void:
 	m.wf(BoutCamera.P1 + ThrowCamera.F_ROOT_TRAVEL[0], 0.01)
 	tc.stare_step(cam)
 	check(absf(m.f32(cam + 0x50) - (want.x - 0.01)) < 1e-5, "close-up: the target moves against the root step")
+	_stare_start(m, cam, [m.f32(cam + 0x1d0), m.f32(cam + 0x1e0)], "close-up", false)
+	# the eye keeps 0.3 m over the stage's floor (FUN_00133090 with 1, the StareCamera's alone).  Regression: it went under it
+	for floor_at: float in [0.0, 0.5, -2.0]:
+		var asked := []
+		tc.ground = func(_x: float, _z: float, mode := ThrowCamera.GROUND_MODE) -> float:
+			asked.append(mode)
+			return floor_at
+		m.wf(cam + 0x40, -0.2)                            # looking up from below the target
+		m.wf(cam + 0x120, -0.2)
+		m.wf(cam + 0x178, -0.25)
+		tc.stare_step(cam)
+		check(absf(m.f32(cam + 0x14) - (maxf(floor_at, 0.0) + 0.3)) < 1e-5 and asked == [0],
+				"close-up over a floor of %.1f: the eye at %f (the queries' modes %s)" % [floor_at, m.f32(cam + 0x14), asked])
+	var low := BoutCamera.new(m, cam).eye().y
+	check(low < 0.0, "the other cameras' eye has no such floor (%f)" % low)
+	tc.ground = Callable()
 	# the rising shot: slot type 4 lifts the target offset, the camera pitches up
 	var o := tc.round_start(BoutCamera.P1, 2)
 	check(o != 0 and m.s32(BoutCamera.g(CameraDirector.SLOTS) + 4 * ThrowCamera.THROW_SLOT) == ThrowCamera.RISE_TYPE
@@ -788,6 +828,15 @@ func _round_start() -> void:
 		tc.stare_step(cam)
 	check(absf(m.f32(cam + 0xe4) - (ThrowCamera.RISE_START + 99 * ThrowCamera.RISE_STEP)) < 1e-4 and m.f32(cam + 0x40) > p0,
 			"rising shot: the target offset rises 0.00765 a frame and the pitch climbs (%f)" % m.f32(cam + 0xe4))
+
+
+## A StareCamera's words at its start, `bounds` the pitch's low and high one.
+func _stare_start(m: EeMem, cam: int, bounds: Array, what: String, fresh := true) -> void:
+	var zero := [0x174, 0x1c0, 0x1a8, 0x148] + ([0x110, 0x120, 0x124] if fresh else [])
+	check(zero.all(func(o: int) -> bool: return m.f32(cam + o) == 0.0), "%s: the words the base starts at 0 (%s)"
+			% [what, zero.map(func(o: int) -> String: return "%x: %x" % [o, m.u32(cam + o)])])
+	for e: Array in [[0x1d0, bounds[0]], [0x1d4, bounds[0]], [0x1e0, bounds[1]], [0x1e4, bounds[1]]]:
+		check(absf(m.f32(cam + e[0]) - float(e[1])) < 1e-6, "%s: the pitch's bound +0x%x (%f)" % [what, e[0], m.f32(cam + e[0])])
 
 
 ## Director modes 6 / 8 / 0xb: slot types 11 (the circling camera), 7 (the watch: a StayCamera closing in) and 9 (the drift).
@@ -803,6 +852,7 @@ func _other_modes() -> void:
 	var o := tc.spin_start(BoutCamera.P1)
 	check(m.s32(BoutCamera.g(CameraDirector.SLOTS) + 4 * ThrowCamera.THROW_SLOT) == ThrowCamera.SPIN_TYPE and tc.weight(3) == 1.0,
 			"mode 6: slot type 11 on sub-camera 3 alone")
+	check(m.s32(cam + 0x148) == 1, "mode 6: the restart sets +0x148 (regression: 0)")
 	for i in 100:
 		tc.spin_step(o)
 	var t := 100.0
@@ -816,6 +866,8 @@ func _other_modes() -> void:
 	var w := tc.watch_start(BoutCamera.P1)
 	check(m.s32(cam + 0x20) == ThrowCamera.STAY_TYPE and m.s32(BoutCamera.g(CameraDirector.SLOTS) + 4 * ThrowCamera.THROW_SLOT)
 			== ThrowCamera.WATCH_TYPE, "mode 8: a StayCamera and slot type 7")
+	check(m.f32(cam + 0x174) == 0.0 and m.f32(cam + 0x1c0) == 0.0 and m.s32(cam + 0x148) == 1,
+			"mode 8: without the AttentionCamera's rates (regression: 1, 0.01), +0x148 set")
 	tc.watch_step(w)
 	var e0 := Vector3(m.f32(cam + 0x10), m.f32(cam + 0x14), m.f32(cam + 0x18))
 	for i in 10:

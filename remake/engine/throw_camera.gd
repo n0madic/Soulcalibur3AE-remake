@@ -1,8 +1,9 @@
 class_name ThrowCamera
 extends RefCounted
-## The director's throw camera (slot type 12, vtable 0x4b3830, FUN_0021e230; docs/05-rendering-audio-ui.md 3.2), ported from the
-## code only: no capture has it running (the attract never throws), so every part is [L].  Memory and addresses as in
-## CameraDirector (A10 globals through SHIFT, the fighters at B03 P1 / P2).
+## The director's throw camera (slot type 12, vtable 0x4b3830, FUN_0021e230; docs/05-rendering-audio-ui.md 3.2): both paths,
+## the fader and the starts equal the game step by step on scripted bouts, so do the entrances' StareCamera and the modes 6, 8 and
+## 0xb on a Standard run [C code + C captures, tests/test_camera_director.gd: SC3_THROW_CAPTURE, SC3_SCENES_CAPTURE].  Memory and
+## addresses as in CameraDirector (A10 globals through SHIFT, the fighters at B03 P1 / P2).
 ##
 ## The slot object (`o`): +4 the frame (float), +0x10 active, +0x20 the sub-camera it plays on, +0x2c0 a hard cut in, +0x2c4 a
 ## hard cut out, +0x318 the path (0 the orbit FUN_0021e818, 1 the camera track FUN_0021e370, 0xffff done), +0x324 the phase
@@ -187,8 +188,7 @@ func fader_step() -> void:
 			set_weight(to, m.f32(o + 0x64))
 			for k in 8:
 				if k != to:
-					var sum2 := m.f32(o + 0x18)
-					set_weight(k, f(m.f32(o + 0x5c) * f(m.f32(o + 0x1c + 4 * k) / sum2)) if sum2 != 0.0 else 0.0)
+					set_weight(k, f(m.f32(o + 0x5c) * EeMem.div(m.f32(o + 0x1c + 4 * k), m.f32(o + 0x18))))   # 0 / 0 is the largest float
 			m.w32(o, m.s32(o) + 1)
 			if m.s32(o + 0x80) <= m.s32(o):
 				if to == 0 and mode == 3:
@@ -1028,14 +1028,14 @@ const RISE_STEP := 0.00764999958          # ... and rises by this a frame up to 
 
 
 ## FUN_00227728(.., k, 4) -> FUN_002283b0: a fresh StareCamera (the base FUN_00131f88's values with its own: distance 3,
-## rates 1, range 0 .. 250, the fighter P1, slot 0, 180 frames, the unused bounds +0x1d0 .. +0x228).
+## rates 1, range 0 .. 250, the fighter P1, slot 0, 180 frames, the unused bounds +0x1d0 .. +0x228).  Its smoothed angles and
+## distance (+0x110) start from 0, so an entrance's first frames ease out from the fighter to the 3 m [C capture camera_scenes1.json].
 func stare_init(cam: int) -> void:
 	CameraDirector.fresh_camera(m, cam)
 	m.w32(cam + 0x20, STARE_TYPE)
 	m.w32(cam + 0x148, 0)
-	m.wf(cam + 0x8c, 0.0)
-	m.wf(cam + 0x1a8, 0.0)
-	m.wf(cam + 0x110, 3.0)
+	for o in [0x8c, 0x1a8, 0x174, 0x1c0, 0x1c4]:        # the last three the AttentionCamera's alone (FUN_00134120)
+		m.wf(cam + o, 0.0)
 	m.w32(cam + 0x1c8, BoutCamera.P1)
 	for kv in [[0x1d0, -1.0], [0x1d4, -1.0], [0x1d8, -1.0], [0x1e0, 1.0], [0x1e4, 1.0], [0x1e8, 1.0], [0x1f0, -5.0],
 			[0x1f4, -5.0], [0x1f8, -5.0], [0x200, 5.0], [0x204, 5.0], [0x208, 5.0], [0x210, -5.0], [0x214, -5.0], [0x218, -5.0],
@@ -1085,27 +1085,27 @@ func round_start(fighter: int, arg: int) -> int:
 			var yaw := f(yaw0 - spin)
 			var turn := 0.000488280988
 			var dist := 3.0
-			var bounds := [-0.0625, yaw, 0.0212499984, f(yaw0 + spin)]
+			var bounds := [-0.0625, 0.0212499984]       # of the pitch, twice each (FUN_00228250 / FUN_00228240 keep their first argument)
 			if side != 0:
 				yaw = f(f(yaw0 + spin) + 0.0292968582)
 				pitch = 0.0305468570
 				turn = -0.000488280988
-				bounds = [-0.0280468576, f(f(yaw0 - spin) + 0.0292968582), 0.0280468576, yaw]
+				bounds = [-0.0280468576, 0.0280468576]
 			if alt:
 				var near := 0.0433593653
 				pitch = -0.0555555522
 				turn = 9.76561860e-05 if side == 0 else -9.76561860e-05
 				yaw = f(yaw0 - near) if side == 0 else f(yaw0 + near)
 				dist = 10.0
-				bounds = [pitch, yaw, pitch, f(yaw0 + near) if side == 0 else yaw]
+				bounds = [pitch, pitch]
 			m.wf(cam + 0x78, STARE_RATE)                # FUN_0021f138
 			m.wf(cam + 0x7c, STARE_RATE)
 			m.w32(cam + 0x230, 0)
 			m.w32(cam + STARE_LIMIT_AT, STARE_LIMIT)
 			m.wf(cam + 0x1d0, bounds[0])
-			m.wf(cam + 0x1d4, bounds[1])
-			m.wf(cam + 0x1e0, bounds[2])
-			m.wf(cam + 0x1e4, bounds[3])
+			m.wf(cam + 0x1d4, bounds[0])
+			m.wf(cam + 0x1e0, bounds[1])
+			m.wf(cam + 0x1e4, bounds[1])
 			_stare_motion(cam, pitch, yaw, dist, Vector3(0.0 if alt else turn, turn, STARE_ZOOM), Vector3.ZERO)
 			m.w32(cam + 0x1c8, fighter)
 			m.w32(cam + 0x1c4, 3)
@@ -1172,7 +1172,7 @@ func stare_step(cam: int) -> void:
 	var c := BoutCamera.new(m, cam)
 	c.ground = ground
 	c._base()
-	c.eye()
+	c.eye(true)
 
 
 ## Slot type 4 (FUN_0021b078): with +0x18 = 2 sub-camera 3's target offset +0xe0 .. +0xe8 is the slot's +0x20 .. +0x28, the
@@ -1199,7 +1199,8 @@ const F_STILL := 0x23a2                   # mode 0xb drifts only while neither f
 
 
 ## Sub-camera 3 made fresh as camera type `type` (FUN_00227728: 1 an AttentionCamera, 4 a StareCamera, 5 a StayCamera) and
-## alone with weight 1 (FUN_00227068); the AttentionCamera's +0x148 = 0 (FUN_00134080).  Returns it.
+## alone with weight 1 (FUN_00227068 [B03 FUN_00226b80], whose restart, vtable +0xdc, comes after the directors' +0x148 = 0
+## (FUN_00134080): it is 1 again in an AttentionCamera and a StayCamera [C capture camera_scenes1.json].  Returns it.
 func _alone(type: int) -> int:
 	var cam := d.view(ORBIT_VIEW)
 	if type == STARE_TYPE:
@@ -1213,8 +1214,9 @@ func _alone(type: int) -> int:
 		m.wf(cam + 0x60, 10.0)
 		m.wf(cam + 0x14, 1.0)
 		m.wf(cam + 0x18, -3.0)
-		m.wf(cam + 0x1a8, 0.0)
-	m.w32(cam + 0x148, 0)
+		for o in [0x1a8, 0x174, 0x1c0]:                 # the last two the AttentionCamera's alone (FUN_00134120)
+			m.wf(cam + o, 0.0)
+	m.w32(cam + 0x148, int(type in [1, STAY_TYPE]))
 	for k in 8:
 		set_weight(k, 1.0 if k == ORBIT_VIEW else 0.0)
 	m.w32(slot_object(FADER_SLOT) + 0x7c, 1)

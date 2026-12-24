@@ -582,8 +582,8 @@ def main(argv):
     c.add_argument('--shot-kinds', default=','.join(SHOT_KINDS), help='the effect kinds a shot waits for (wave, light)')
     c.add_argument('--charge', action='store_true', help='start a training bout and hold player 1\'s Soul Charge (B03)')
     c.add_argument('--aura', default='', help="hold P1's stun value at these levels in turn (the stun aura's 5 and 6, which no pad reaches)")
-    c.add_argument('--pads', metavar='FILE:NAME', help="capture that scenario's scripted bout (tools/pad_script.py, B03; first installed "
-                   'before the first bout), to its end')
+    c.add_argument('--pads', metavar='FILE:NAME', help="capture that scenario's scripted bout (tools/pad_script.py, B03; start it "
+                   "before the emulator's first bout), to its end")
     k = sub.add_parser('commands', help="the motion commands' effect tasks (B03), the frames with one alone")
     k.add_argument('--frames', type=int, default=1200)
     k.add_argument('--timeout', type=float, default=600.0)

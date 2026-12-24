@@ -644,8 +644,10 @@ def merge(caps) -> dict[str, Any]:
 
 def start_scripted(pine, build: str, sc, timeout: float, stage: int | None = None, layout: int = 0) -> tuple[Any, Any]:
     """Load a scenario into the next attract bout: its stage (or `stage`), fighters, life scale and places; (what P.arm gives, the
-    loaded pair).  The caller clears the script (P.clear), whatever happens here."""
+    loaded pair).  Installs the stubs if they are not in place (an error once a bout ran: the AI would play the bout).  The caller
+    clears the script (P.clear), whatever happens here."""
     print(P.describe(sc))
+    P.install(pine, timeout)
     P.load(pine, sc)
     if stage is None:
         stage, layout = sc.get('stage'), sc.get('layout', 0)

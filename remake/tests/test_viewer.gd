@@ -532,6 +532,7 @@ func _flow_bout_checks() -> void:
 		check(bm.u32(tc.slot_object(ThrowCamera.THROW_SLOT) + 0x338) == f, "P%d's command 47 arms the throw camera for it" % (s + 1))
 		w.rigs[s].fm.effects = fx
 		w.rigs[1 - s].fm.effects = other
+	_camera_order(w)
 	# Regression: without the world step (--push=off) the round never runs, so a load started there held the LOADING screen for
 	# good; the bout starts in the stage intro instead, and with the world step it loads.
 	w.hitbones_on = false
@@ -1665,3 +1666,58 @@ func _deck_checks() -> void:
 	check(absf(feet.y - (v.fighter_pos as Vector3).y) < 1e-4, "the fighter stands on the deck (%s)" % feet)
 	print("deck: %d nodes move around it, M^-1 would carry the start point to %s, fighter root %s" % [moved,
 		m_inv * Vector3(-1.7, 0, 0), feet])
+
+
+## A frame's camera order in a battle (docs/05 3.2 "The frame's order"; B03 FUN_0012abc8, FUN_0012ab60).  Regression: the fade
+## tasks moved the weights before the frame's own blend, and the director's slots read the GameCamera already stepped.
+func _camera_order(w: BoutViewer) -> void:
+	var c := w.cameras
+	var m := w.bout.m
+	var tc := c.throw_cam
+	var root := BoutCameras.DIRECTOR_AT
+	var r := w.bout.round
+	r.set_phase(2)
+	m.w32(MotionVM.g(RoundFlow.G_PHASE_TIME), 10)
+	m.w32(tc.slot_object(ThrowCamera.THROW_SLOT) + 0x10, 0)
+	c.step()
+	check(c.start_cam == 0 and tc.tasks.is_empty(), "the bout's cameras, no fade")
+	tc.set_weight(0, 0.0)
+	tc.set_weight(ThrowCamera.MOTION_VIEW, 1.0)
+	m.w32(BoutCamera.g(ThrowCamera.FADE_OVERRIDE), 0)
+	tc.fade_task(1.0, 0, 15)
+	tc.fade_task(0.0, ThrowCamera.MOTION_VIEW, 15)
+	var motion := tc.d.view(ThrowCamera.MOTION_VIEW)
+	var game := tc.d.view(0)
+	for k in 2:
+		c.begin()
+		c.step()
+	var at := m.v3(motion + 0x10)
+	var gap := m.v3(game + 0x10) - at
+	check(gap.length() > 0.5 and absf(tc.weight(0) - 1.0 / 15.0) < 1e-6 and m.v3(root + 0x10).distance_to(at) < 1e-5
+			and c.shown.origin.distance_to(at) < 1e-5 and c.still_eye.distance_to(at) < 1e-5,
+			"the frame's blend comes before the fade tasks (weight %f, %.4f m off)" % [tc.weight(0), c.shown.origin.distance_to(at)])
+	c.begin()
+	var faded := at + gap / 15.0
+	check(c.still_eye.distance_to(faded) < 1e-4 and c.shown.origin.distance_to(at) < 1e-5,
+			"the next frame starts with the faded weights for the readers of the eye, the picture kept (%.4f m off)" % c.still_eye.distance_to(faded))
+	c.step()
+	c.shake_blend()
+	check(c.late_eye(w.camera).distance_to(at + (m.v3(game + 0x10) - at) * tc.weight(0)) < 1e-4 if c.drives else true,
+			"an effect's blend takes the weights after the fade tasks")
+	var sum := at * tc.weight(ThrowCamera.MOTION_VIEW) + m.v3(game + 0x10) * tc.weight(0)
+	var drove := c.drives
+	c.drives = true
+	check(c.weighted_eye(w.camera).distance_to(sum) < 1e-4, "FUN_00135d60's eye has them too (%.4f m off)" % c.weighted_eye(w.camera).distance_to(sum))
+	c.drives = drove
+	tc.tasks = []
+	r.set_phase(5)                                        # no winner: view 3 copies the GameCamera's view at its first frame
+	m.w32(MotionVM.g(RoundFlow.G_PHASE_TIME), 0)
+	r.victory_view = RoundFlow.VIEW_DRAW
+	m.wf(game + 0x50, 123.0)
+	c.step()
+	check(m.f32(tc.d.view(ThrowCamera.ORBIT_VIEW) + 0x50) == 123.0 and m.f32(game + 0x50) != 123.0,
+			"a slot reads the GameCamera of the frame before (%f, then %f)" % [m.f32(tc.d.view(ThrowCamera.ORBIT_VIEW) + 0x50), m.f32(game + 0x50)])
+	r.victory_view = 0
+	r.set_phase(1)
+	c.step()
+	check(c.victory_cam == 0, "the bout's cameras back")

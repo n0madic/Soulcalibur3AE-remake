@@ -38,10 +38,12 @@ const GS_PIXEL_SHIFT := Vector2(0.5, 0.5)   # set_gs_fov: the GS's pixel points 
 const VIEW_0 := 0xf8                    # the root's pointer to view 0, the bout's GameCamera
 const KIND_SIDE := 6                    # +0x20 = 6: the "side" variant (+0x278 = 1 / 2)
 const EYE_RISE := 0.049999997           # FUN_00132b20's eye modes other than 1 / 2: the eye's height eases up by 0.05 a frame
+const EYE_CLEARANCE := 0.29999998       # FUN_00133090's height over the floor
 
 var m: EeMem
 var cam: int                            # the camera object's address in `m`
-var ground := Callable()                # (x, z) -> the stage's floor (FUN_001c28b0 mode 1) for the eye modes other than 1 / 2; else 0
+var ground := Callable()                # (x, z, the query's mode := 1) -> the stage's floor (FUN_001c28b0) for the eye modes other than 1 / 2
+										# and the StareCamera's eye (mode 0); without it 0
 
 
 func _init(mem: EeMem, at: int) -> void:
@@ -582,8 +584,9 @@ static func _wrap_half(x: float) -> float:
 	return v - 1.0 if v > 0.5 else v
 
 
-## FUN_00133090(cam, 0): the eye from the smoothed target, angles and distance.
-func eye() -> Vector3:
+## FUN_00133090(cam, `above`): the eye from the smoothed target, angles and distance; `above` (the StareCamera's, B03 FUN_0037c680:
+## the other cameras' vtables pass 0) keeps it EYE_CLEARANCE over the stage's floor under it (FUN_001c28b0 mode 0, at least 0).
+func eye(above := false) -> Vector3:
 	var p := EeMem.f(r(0x120) + r(0xd0) * r(0x78))
 	var yaw := EeMem.f(r(0x124) + r(0xd4) * r(0x78))
 	var dd := EeMem.f(r(0x110) + r(0xf0) * r(0x7c))
@@ -591,6 +594,9 @@ func eye() -> Vector3:
 	var cp := sin_t(EeMem.f(p + 0.75))
 	var e := Vector3(EeMem.f(r(0x100) + r(0xe0) - dd * sin_t(yaw) * cp), EeMem.f(r(0x104) + r(0xe4) - dd * sp),
 			EeMem.f(r(0x108) + r(0xe8) - dd * sin_t(EeMem.f(yaw + 0.25)) * cp))
+	if above:
+		var h: float = ground.call(e.x, e.z, 0) if ground.is_valid() else 0.0
+		e.y = maxf(e.y, EeMem.f(maxf(h, 0.0) + EYE_CLEARANCE))
 	w(0x10, e.x)
 	w(0x14, e.y)
 	w(0x18, e.z)
