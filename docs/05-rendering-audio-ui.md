@@ -117,8 +117,8 @@ This document describes *what the engine does* so the remake can reproduce the l
   the game dropped 249 of 5131 drawn volumes, 33 of them of thighs and shins, and `ShadowVolumes.gs_dropped` drops the same ones
   on the camera the newest volumes were built on (the picture's, a frame older, differs on 5).  **The remake leaves the volumes
   whole**, its own choice: no drop, and no shortening or hiding near the camera (`ShadowVolumes.WHOLE`);
-  `--arcade-shadows` brings the arcade's cuts back.  No pixel then turns white by the mask's wrap below: at most 12 volumes lie
-  over a floor point of those states, of 16 [C state].  **The mask's level** [C code]: the mask starts white (5 bits a
+  `--arcade-shadows` brings the arcade's cuts back.  The mask's wrap at 16 (below) is not reached by it: at most 12 volumes lie
+  over a floor point of the picture (every 8th pixel, 108 of the states) [C state].  **The mask's level** [C code]: the mask starts white (5 bits a
   channel, 248) and each drawn face in front of the scene's point adds or subtracts 16 with COLCLAMP off, so it holds 248 +
   16 n modulo 256; a volume whose front faces add and back faces subtract (seen from outside) changes n by +1 where it holds
   the point and leaves it where the point lies in front of or behind it, a subtracting volume by -1; a kept volume never holds
@@ -169,7 +169,7 @@ This document describes *what the engine does* so the remake can reproduce the l
   mask is one for the pixel, taken on the z buffer End finds [C code + C picture, 2026-12-25; corrected: the port tested a stage's
   layers without z at the opaque scene behind them, which on a half-transparent floor is the ground below it].  Left open: a
   fighter's own section-0 blends are not in the port's depth picture, so a late layer of the fighters over such an edge (Rock's
-  face, about 50 pixels of a view) still takes the opaque point behind it [L: no picture shows a difference].
+  face, about 50 pixels of a view) still takes the opaque point behind it [L: not measured on a picture].
   **Port**: `engine/shadow_volumes.gd` (`ShadowVolumes`: the records `extras.sc3_shadow_volumes` of `tools/shadow_volumes.py`,
   ChkLand, the volumes, the colour) and `engine/shadow_pass.gd` (`ShadowPass`: one screen pass after the opaque scene, a pixel's
   depth point tested against the volumes' prisms, darkened by (S - D) A / 128 + D in the frame buffer's gamma values); the
