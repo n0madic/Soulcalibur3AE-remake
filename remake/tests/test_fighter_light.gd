@@ -242,9 +242,9 @@ func _alpha_test() -> void:
 	var got := {}
 	for m in fl.mats:
 		got["%s/%d" % [ops.find_key(m.op) if m.op.has("above") else "none", m.role]] = m.sm.get_shader_parameter("cutoff")
-	check(got.size() == 8 and got.keys().all(func(k: String) -> bool:
+	check(got.size() == 10 and got.keys().all(func(k: String) -> bool:
 			return got[k] == (0.0 if k.begins_with("none") else 3.0 / 128.0)),
-			"the tested draws, a mark and a redraw pass at 3 / 128, the others at 0 (%s)" % got)
+			"the tested draws, a mark, its early z and a redraw pass at 3 / 128, the others at 0 (%s)" % got)
 	root.free()
 
 
@@ -363,6 +363,9 @@ func _sections() -> void:
 	var mark := face.next_pass as ShaderMaterial
 	check(mark != null and mark.render_priority == FighterLight.MARK_PRIORITY
 			and mark.shader == FighterLight.shader(FighterLight.BLEND, false, false, FighterLight.MARK), "the face's mark pass: before the reset")
+	var early_z := mark.next_pass as ShaderMaterial
+	check(early_z != null and early_z.shader == FighterLight.shader(FighterLight.BLEND, false, false, FighterLight.EARLY_Z)
+			and early_z.render_priority == 0 and early_z.next_pass == null, "and its z in the opaque scene, the last of its passes")
 	check(skin.render_priority == 0 and not "stencil_mode" in skin.shader.code and skin.next_pass == null,
 			"an opaque surface of set 1 keeps the default priority, no stencil, no redraw")
 	var redraw := eye.next_pass as ShaderMaterial
@@ -376,7 +379,8 @@ func _sections() -> void:
 	var sl := StageLights.new()
 	sl.reset()
 	fl.update(sl.block(1), 1.0, Vector3.ZERO, Vector3.ZERO)
-	check(mark.get_shader_parameter("bg_on") == false, "no background: the mark writes the stencil alone")
+	check(mark.get_shader_parameter("bg_on") == false and early_z.get_shader_parameter("bg_on") == false,
+			"no background: the mark writes the stencil alone, the early z nothing")
 	var t := PackedByteArray()
 	t.resize(StageBackground.FLAG + 4)
 	for i in 3:
@@ -385,8 +389,8 @@ func _sections() -> void:
 	fl.update(sl.block(1), 1.0, Vector3.ZERO, Vector3.ZERO)
 	var bg := fl.background.uniforms()
 	check(mark.get_shader_parameter("bg_on") == true and mark.get_shader_parameter("bg_above") == bg.bg_above
-			and mark.get_shader_parameter("bg_split") == false and face.get_shader_parameter("bg_on") == null,
-			"the background's colours go to the mark pass alone")
+			and mark.get_shader_parameter("bg_split") == false and face.get_shader_parameter("bg_on") == null
+			and early_z.get_shader_parameter("bg_on") == true, "the background's colours go to the mark pass, bg_on to the early z too")
 	mi.free()
 	# the env passes: an additive weapon pass of section 1, a body pass of section 0 and a body pass blended Cd x As
 	# (FighterRig.env_passes)
@@ -439,6 +443,13 @@ func _set0_redraw() -> void:
 	var names := FighterLight.shader(FighterLight.BLEND, false, false, FighterLight.MARK).get_shader_uniform_list().map(func(u): return u.name)
 	check(["bg_on", "bg_above", "bg_below", "bg_split", "bg_height", "cutoff"].all(func(n): return n in names),
 			"the mark's uniforms: the background's and the alpha test (%s)" % [names])
+	# what makes Godot draw it with the opaque scene, before its depth texture is taken: no alpha, no blend, no screen or depth texture
+	var early := FighterLight.shader(FighterLight.BLEND, true, false, FighterLight.EARLY_Z).code
+	check("depth_draw_opaque;" in early and not "blend_" in early.get_slice("render_mode", 1).get_slice(";", 0) and not "ALPHA =" in early
+			and not "hint_" in early and not "stencil_mode" in early and "cull_back" in early,
+			"the early z is of the opaque pass")
+	check("if (a < cutoff)" in early and "if (!bg_on || sdw_count == 0) {" in early and "POSITION.z *= 0.99999;" in early
+			and "global uniform int sdw_count;" in early, "it tests the alpha, draws under shadows before a background alone, a hair farther")
 	for kind in [FighterLight.OPAQUE, FighterLight.MASK]:
 		var redraw := FighterLight.shader(kind, true, false, FighterLight.REDRAW).code
 		check("stencil_mode read, compare_equal, 1;" in redraw and "depth_draw_always, blend_mix" in redraw and "ALPHA = 1.0;" in redraw
@@ -453,6 +464,8 @@ func _set0_redraw() -> void:
 			"the reset quad covers the screen at its priority")
 	rp.free()
 	for k in [FighterLight.ADD, FighterLight.SUB, FighterLight.MUL]:
+		check(FighterLight.shader(k, false, false, FighterLight.EARLY_Z) == FighterLight.shader(k) and FighterLight.passes_of(k, 0).is_empty(),
+				"kind %d: no early z" % k)
 		check(FighterLight.shader(k, false, false, FighterLight.MARK) == FighterLight.shader(k)
 				and FighterLight.shader(k, false, false, FighterLight.REDRAW) == FighterLight.shader(k), "kind %d: no mark, no redraw" % k)
 	check(FighterLight.shader(FighterLight.BLEND, false, true, FighterLight.MARK) == FighterLight.shader(FighterLight.BLEND, false, true)
@@ -595,6 +608,9 @@ func _rock_cull() -> void:
 			marks += 1
 			check(int(m.op.get("section", 0)) == 0 and (m.sm as ShaderMaterial).render_priority == FighterLight.MARK_PRIORITY,
 					"a mark pass of section 0, before the reset")
+			var early := (m.sm as ShaderMaterial).next_pass as ShaderMaterial
+			check(early != null and fl.mats.any(func(e: Dictionary) -> bool: return e.sm == early and e.role == FighterLight.EARLY_Z),
+					"and its early z")
 	check(marks == 2, "Rock's two section-0 blends mark their pixels (%d)" % marks)
 	f.free()
 

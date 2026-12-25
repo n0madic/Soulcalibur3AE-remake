@@ -39,8 +39,8 @@ const AHEAD := 0.005                      # ... and of those that ran into the n
 const MIN_ROWS := 0.85                    # the share of a run's phase frames the capture read (its last run is cut short)
 ## The runs of the console's theatre whose fighter wears another body than the arcade's of the same costume (the captured image is a
 ## fan modification, whose CHAR slots hold other models, tools/console_capture.py): [id, k].  The legs carry the body point, so its
-## height is that model's; with those bodies in place of the arcade's the heights equal the port's too (Kilik,
-## Yoshimitsu and Zasalamel tried, 2026-12-25).
+## height is that model's; with those bodies in place of the arcade's all seven runs pass without this exception, the places
+## within 0.7 mm at the 99th percentile (2026-12-25, a copy of the project with the image's bodies; the arcade's: 2 .. 34 mm).
 const OTHER_BODIES := [[0x04, 1], [0x08, 0], [0x08, 1], [0x0c, 9], [0x0d, 9], [0x0f, 1], [0x24, 9]]
 const HEIGHT := 0.04                      # m: the largest height such a body makes; on the floor POS_P99 as the others
 ## The 25 fighters with a demonstration record (MODE DATA +0xc), as EnbuDemo.all_fighters lists them: the console's three first.

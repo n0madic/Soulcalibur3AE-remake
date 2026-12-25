@@ -9,9 +9,15 @@ extends SceneTree
 ## later) behind both.  Regression: where the stage stood between the blend and P2's weapon the port showed the blend over the
 ## background colour (the weapon's place never reached the stencil); the background's colour under the blend, the later
 ## model hidden by the blend's z and the blend behind the stage keep their checks.
+## Then the shadows (`_shadows`): the game's End tests its z buffer, where the blend stands, so a volume at the blend darkens the
+## whole pixel, the late layers over the blend and the surfaces under it too, and a volume behind it nothing there (docs/05 3
+## "Shadows").  Regression: Godot's depth texture lacked the blend (FighterLight EARLY_Z), so the late layers over it took the mask of
+## the scene behind: a dark sheet beside the end of Rock's braid on 0428 that the game does not show.
 
 const BG := Color(0.2, 0.2, 0.2)          # the frame background (GS values)
 const TOLERANCE := 1.5 / 255.0
+const SHADE := Vector4(0.1, 0.02, 0.05, 0.6)     # the shadow's S (gamma), A
+const BLEND_Z := -3.0
 
 
 func _init() -> void:
@@ -93,17 +99,21 @@ func _run() -> void:
 	# P1: its body's section-0 blend in front of everything, and a second one behind the stage
 	var p1 := Node3D.new()
 	vp.add_child(p1)
-	p1.add_child(_quad("b_front", -4, 4, -2, 2, -3, Color(0, 0, 1, 0.5), true))
+	p1.add_child(_quad("b_front", -4, 4, -2, 2, BLEND_Z, Color(0, 0, 1, 0.5), true))
+	for x: float in [-3.8, 0.6, 3.2]:                       # its late layer over the stage, P2's weapon and nothing behind the blend
+		p1.add_child(_quad("b_late", x, x + 0.3, 0.3, 0.7, BLEND_Z + 0.1, Color(1, 1, 1, 0.5), true))
 	p1.add_child(_quad("b_back", -1.5, -0.5, 3, 4, -4.5, Color(1, 0, 1, 0.5), true))
 	var fl1 := FighterLight.new()
 	fl1.background = bg
-	fl1.bind(p1, {b_front = {section = 0}, b_back = {section = 0}}, 0)
+	fl1.bind(p1, {b_front = {section = 0}, b_back = {section = 0}, b_late = {section = 1}}, 0)
 	var sl := StageLights.new()
 	sl.reset()
 	for fl in [fl1, fl2]:
 		(fl as FighterLight).update(sl.block(1), 1.0, Vector3.ZERO, Vector3.ZERO)
 		_unlit(fl)
 	vp.add_child(FighterLight.reset_pass())
+	var pass_ := ShadowPass.new()
+	vp.add_child(pass_)
 	for i in 4:
 		await process_frame
 	await RenderingServer.frame_post_draw
@@ -130,5 +140,40 @@ func _run() -> void:
 		failed += int(not ok)
 		print("%s %s: (%.3f, %.3f, %.3f), want (%.3f, %.3f, %.3f)" % ["ok  " if ok else "FAIL", c[3], px.r, px.g, px.b,
 				want.r, want.g, want.b])
-	print("OK" if failed == 0 else "FAILED: %d of %d" % [failed, cases.size()])
+	failed += await _shadows(vp, pass_, im)
+	print("OK" if failed == 0 else "FAILED: %d" % failed)
 	quit(1 if failed else 0)
+
+
+## The same picture under volumes at the blend, behind it and in front, against `plain`: the shade once on every pixel whose z
+## buffer's point lies in the volume; returns the failures.
+func _shadows(vp: SubViewport, pass_: ShadowPass, plain: Image) -> int:
+	var s: Vector3 = ShadowPass.packed(SHADE)[0]
+	var a: float = ShadowPass.packed(SHADE)[1]
+	# [x, y, the z of the pixel's nearest z writer, name]
+	var places := [[-3.65, 0.5, BLEND_Z, "a late layer over the blend, the stage behind"], [0.75, 0.5, BLEND_Z, "one with P2's weapon behind"],
+		[3.35, 0.5, BLEND_Z, "one with nothing behind"], [-3.0, 0.0, BLEND_Z, "the blend, the stage behind"],
+		[-1.0, 1.0, BLEND_Z, "the blend over P2's weapon behind the stage"], [0.5, 1.0, BLEND_Z, "the blend over P2's weapon"],
+		[0.5, -1.0, BLEND_Z, "the blend before P2's body"], [2.5, 0.0, BLEND_Z, "the blend with nothing behind"],
+		[-1.0, -3.0, -4.0, "the stage"], [0.5, 3.0, -5.0, "P2's weapon"], [3.0, 3.0, -INF, "nothing"]]
+	var failed := 0
+	for v: Array in [["at the blend", BLEND_Z - 0.05, BLEND_Z + 0.05], ["behind the blend", -5.5, BLEND_Z - 0.5],
+			["at its late layers alone", BLEND_Z + 0.07, BLEND_Z + 0.2]]:
+		var box := Transform3D(Basis(Vector3(40, 0, 0), Vector3(0, 0, v[2] - v[1]), Vector3(0, -40, 0)), Vector3(0, 0, v[1]))
+		pass_.show_volumes([{matrix = box, kind = 0, sign = 1}], SHADE)
+		for i in 4:
+			await RenderingServer.frame_post_draw
+		var im := vp.get_texture().get_image()
+		for p: Array in places:
+			var at := Vector2i(int((float(p[0]) + 5.0) * 10.0), int((5.0 - float(p[1])) * 10.0))
+			var was := plain.get_pixelv(at).srgb_to_linear()
+			var got := im.get_pixelv(at).srgb_to_linear()
+			var shadowed: bool = p[2] > v[1] and p[2] < v[2]
+			var want := Vector3(was.r, was.g, was.b)
+			if shadowed:
+				want += (s - want) * a
+			var ok := absf(got.r - want.x) <= TOLERANCE and absf(got.g - want.y) <= TOLERANCE and absf(got.b - want.z) <= TOLERANCE
+			failed += int(not ok)
+			print("%s a volume %s, %s: (%.3f, %.3f, %.3f), want (%.3f, %.3f, %.3f)%s" % ["ok  " if ok else "FAIL", v[0], p[3],
+					got.r, got.g, got.b, want.x, want.y, want.z, " in the shadow" if shadowed else ""])
+	return failed

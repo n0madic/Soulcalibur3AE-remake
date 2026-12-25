@@ -37,7 +37,9 @@ const GLOBALS := {&"sdw_count": RenderingServer.GLOBAL_VAR_TYPE_INT, &"sdw_colou
 ## meshes' outlines, sdw_level(p) = ShadowVolumes.mask_level at the world point p (a point outside a volume's sphere skips its
 ## four other texels and the test: a texture fetch costs every shaded pixel more than a uniform array's read did),
 ## sdw_shade(d) = (S - D) A / 128 + D on gamma values, sdw_masked(uv, ...) = the level at the point of a screen position in the
-## game's z buffer not 0, sdw_own(uv, p, ...) = the same for a draw that wrote its own z there, its view point `p`.
+## game's z buffer not 0, sdw_own(uv, p, ...) = the same for a draw that wrote its own z there, its view point `p`; COUNT_GLSL
+## the count alone, for a shader of the opaque pass (one that reads the depth texture is drawn after it).
+const COUNT_GLSL := "global uniform int sdw_count;"
 const MASK_GLSL := """
 global uniform sampler2D sdw_vols;
 global uniform int sdw_count;
@@ -116,10 +118,19 @@ bool sdw_masked(vec2 uv, mat4 inv_proj, mat4 inv_view) {
 	return sdw_level((inv_view * vec4(p, 1.0)).xyz) != 0;
 }
 
-// at a draw's own point p (view space) unless a blended one before it wrote its z there too
-bool sdw_own(vec2 uv, vec3 p, mat4 inv_view) {
+// at a draw's own point p (view space) unless another one before it wrote its z there: the opaque scene's or a blended one's
+bool sdw_own(vec2 uv, vec3 p, mat4 inv_proj, mat4 inv_view) {
+	float z = textureLod(sdw_depth, uv, 0.0).r;
+	float d = -p.z;
+	if (z > 0.0) {
+		vec4 v = inv_proj * vec4(uv * 2.0 - 1.0, z, 1.0);
+		d = min(d, -v.z / v.w);
+	}
 	float blend = sdw_blend_distance(uv);
-	return sdw_level((inv_view * vec4(blend > 0.0 && blend < -p.z ? p * (blend / -p.z) : p, 1.0)).xyz) != 0;
+	if (blend > 0.0) {
+		d = min(d, blend);
+	}
+	return sdw_level((inv_view * vec4(p * (d / -p.z), 1.0)).xyz) != 0;
 }
 """
 
@@ -180,6 +191,12 @@ static func mask_glsl() -> String:
 			pts.append("vec2(%.9f, %.9f)" % [p.x, p.y])
 	return MASK_GLSL % [pts.size(), ", ".join(pts), ", ".join(starts), ", ".join(sizes), VOLUME_TEXELS, SUBTRACT,
 			ShadowVolumes.MASK_LEVELS - 1]
+
+
+## COUNT_GLSL, its global made before.
+static func count_glsl() -> String:
+	_add_globals()
+	return COUNT_GLSL
 
 
 ## MASK_GLSL's global uniforms, added once (a shader that names a global the RenderingServer does not hold does not compile).

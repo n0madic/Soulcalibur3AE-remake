@@ -164,12 +164,16 @@ This document describes *what the engine does* so the remake can reproduce the l
   ZBUF_1 with ZMSK 1, and End, in the last piece of the GIF list, follows set 1 [C code + C state, 2026-12-22]; **section 2 and the effects
   go out after End**, in the ordering table, and take no shadow (`formats/model.md` 2.2 "The frame's three lists") [corrected
   2026-12-22: "sections 1 / 2", the port darkened section 2 as well]; a section-0 blend (Rock's face) writes z
-  with the opaque scene, so its own point decides, which the port's depth pre-pass gives it (`FighterLight.shader`); a stage's
+  with the opaque scene, so its own point decides (`sdw_own`: the nearest z writer's at the pixel); a stage's
   section-0 blend the same (`stage-geometry.md` 3.2 "Draw sections") [2026-12-22], and with it **every layer drawn over it**: the
   mask is one for the pixel, taken on the z buffer End finds [C code + C picture, 2026-12-25; corrected: the port tested a stage's
-  layers without z at the opaque scene behind them, which on a half-transparent floor is the ground below it].  Left open: a
-  fighter's own section-0 blends are not in the port's depth picture, so a late layer of the fighters over such an edge (Rock's
-  face, about 50 pixels of a view) still takes the opaque point behind it [L: not measured on a picture].
+  layers without z at the opaque scene behind them, which on a half-transparent floor is the ground below it].  A fighter's own
+  section-0 blends (Rock's six files and 0176) likewise: they are drawn once more in the opaque scene of a frame that casts
+  shadows (`FighterLight.EARLY_Z`, `formats/model.md` 2.2), so Godot's depth texture holds their z, for the late layers over them
+  and the surfaces under them alike [C code + C picture, 2026-12-25; corrected: "a late layer over such an edge still takes the
+  opaque point behind it, about 50 pixels of a view", and the surfaces under the blend took their own].  On the 31 save states
+  with Rock it moves five pictures, all toward the game: 0428 (`states_stages/s0428_300`) lost a dark sheet of 131 pixels beside the
+  claw-like ornament at the end of his braid (0055's draws +0x2610) that the game does not show, the mean difference there 9.9 -> 4.8 levels, 0028 29.4 -> 25.0 on 82, the other three 9 pixels.
   **Port**: `engine/shadow_volumes.gd` (`ShadowVolumes`: the records `extras.sc3_shadow_volumes` of `tools/shadow_volumes.py`,
   ChkLand, the volumes, the colour) and `engine/shadow_pass.gd` (`ShadowPass`: one screen pass after the opaque scene, a pixel's
   depth point tested against the volumes' prisms, darkened by (S - D) A / 128 + D in the frame buffer's gamma values); the

@@ -62,9 +62,10 @@ const KIND_MODES := {OPAQUE: "", MASK: "", BLEND: ", blend_mix", ADD: ", blend_a
 		OVER: ", blend_premul_alpha"}
 ## The depth mode of a section-0 blend (in place of the base's depth_draw_opaque).
 const SECTION0_DEPTH := "depth_draw_always"
-## A section-0 blend's fragment wrote its z, so the game's mask at its pixel is its own point's (the late ones leave the opaque
+## A section-0 blend's fragment wrote its z, so the game's mask at its pixel is the nearest z writer's, its own point or one
+## before it: the surfaces redrawn under a blend take the blend's (the late ones leave the opaque
 ## scene's z behind them, MASK_SHADE).
-const OWN_MASK_SHADE := "\tif (sdw_own(SCREEN_UV, VERTEX, INV_VIEW_MATRIX)) {\n\t\t%s\n\t}"
+const OWN_MASK_SHADE := "\tif (sdw_own(SCREEN_UV, VERTEX, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX)) {\n\t\t%s\n\t}"
 ## A blend of a late section (1 / 2) writes no depth at all: buffer set 1 starts with ZBUF_1's ZMSK set, and the ordering
 ## table's draws (section 2) test the depth alone like the effects.
 const LATE_BLEND_MODES := ", blend_mix"
@@ -87,7 +88,14 @@ const SET0_MODELS := 4                    # the four models of buffer set 0 (`or
 ## section-0 blends (`priority`), all of them writing z.  So a blend lies over the earlier models' surfaces and its own model's,
 ## a later model's surface behind it and the stage behind it stay hidden under it, and a stage surface between it and a fighter
 ## surface no longer takes that surface's place.
-enum { DRAW, MARK, REDRAW }
+## EARLY_Z: the blend once more in the opaque scene, after its mark pass in the chain, in a frame that casts shadows: Godot's depth
+## texture, on which the shadows' mask is taken, then holds the blend's z as the game's z buffer does (ShadowPass), for every
+## layer over it (Rock's late blends, the env passes, the stage's blended layers before him) and the surfaces under it.  Its
+## colour never stays: the mark pass writes the background over it, the reset clears its z, and set 0 is drawn again there; so it
+## draws only where they do (`bg_on`), a hair farther than the blend, which the mark's depth test must pass.
+enum { DRAW, MARK, REDRAW, EARLY_Z }
+const EARLY_Z_BACK := "\n\tPOSITION.z *= 0.99999;"          # reverse z: 1e-5 of the distance farther
+const EARLY_Z_COLOUR := "\tif (!bg_on || sdw_count == 0) {\n\t\tdiscard;\n\t}"
 const STENCIL_MARK := 1
 const STENCIL_SET := "\nstencil_mode write, compare_always, 1;"   # STENCIL_MARK
 const STENCIL_MARKED := "\nstencil_mode read, compare_equal, 1;"
@@ -98,7 +106,7 @@ const MARK_COLOUR := "\tif (bg_on) {\n\t\tvec3 eye = INV_VIEW_MATRIX[3].xyz;\n\t
 const MARK_ALPHA := "\n\tALPHA = bg_on ? 1.0 : 0.0;"
 ## The mark pass writes no z (a later fragment of the same blend behind a nearer one still marks its pixel).
 const MARK_DEPTH := "depth_draw_never"
-## A redraw writes its colour whole and its z, in the transparent pass, shaded at its own point like a section-0 blend.
+## A redraw writes its colour whole and its z, in the transparent pass, shaded like a section-0 blend (OWN_MASK_SHADE).
 const REDRAW_ALPHA := "\n\tALPHA = 1.0;"
 const REDRAW_MODES := "depth_draw_always, blend_mix"
 const RESET_PRIORITY := SECTION0_PRIORITY - 2 * SET0_MODELS
@@ -157,6 +165,7 @@ vec3 billboard_vertex(vec3 at, vec3 own, mat4 model, mat4 inv_view) {
 	return (inverse(model) * vec4(o + mat3(x, y, z) * own, 1.0)).xyz;
 }
 """
+const CORNER_POSITION := "POSITION = gs_corner(PROJECTION_MATRIX, at, true);"
 const SHADER := """
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_opaque;//STENCIL
@@ -260,14 +269,14 @@ const LAYER_COLOUR := {ADD: "\tc = gs_layer(c, a, false);", SUB: "\tc = gs_layer
 ## part its first bone buki_1 (`update`'s `weapon`) [L: its packets were not matched to nodes].
 enum { AT_BODY, AT_NODE, AT_WEAPON }
 
-static var _shaders := {}                 # [kind, back faces culled, late, pass (DRAW, MARK, REDRAW)] -> Shader
+static var _shaders := {}                 # [kind, back faces culled, late, pass (DRAW .. EARLY_Z), section 2] -> Shader
 static var _white: ImageTexture
 var mats: Array = []                      # [{sm: ShaderMaterial, op: Dictionary, at: AT_BODY .. AT_WEAPON, kind: OPAQUE .. OVER,
-										  #   role: DRAW, MARK (a section-0 blend's) or REDRAW (an opaque section-0 surface's)}]
+										  #   role: DRAW, MARK and EARLY_Z (a section-0 blend's) or REDRAW (an opaque section-0 surface's)}]
 var _groups: Array = []                   # `update`'s: [{op, sms: its materials, held: {uniform: the value they hold}}]
 var _pointed: Array = [[], []]            # the materials that read spec_point: [the body's, the weapon's]
 var _points_held: Array = [Vector3.INF, Vector3.INF]   # and the points they hold
-var _marks: Array = []                    # the mark passes' materials
+var _marks: Array = []                    # the mark and early z passes' materials
 var _grouped := 0                         # the count of `mats` these were made of
 var background: StageBackground           # the frame's background (the owner's stage), for the section-0 blends' mark passes
 var anims: Array = []                     # the op-8 UV animations: [{mode, cols, v: its floats, scale: Vector2, sms: [Material]}]
@@ -276,12 +285,12 @@ var flickers: Array = []                  # the flickering node weights: [{a, b,
 
 ## The lit shader of a kind (OPAQUE .. OVER): the alpha test and the texel's alpha as the kind needs them, the kind's render modes;
 ## `back_culled`: the back faces are not drawn (`culled`); `late`: a draw of section 1 / 2, whose blend writes no depth
-## (LATE_BLEND_MODES); `pass_kind`: DRAW, a section-0 blend's MARK pass or an opaque / alpha-tested section-0 surface's REDRAW
+## (LATE_BLEND_MODES); `pass_kind`: DRAW, a section-0 blend's MARK or EARLY_Z pass or an opaque / alpha-tested section-0 surface's REDRAW
 ## pass (SET0 redraw; another kind or a late draw has none: DRAW); `table`: a late draw of section 2, which the ordering table
 ## draws after the shadows' End, the last draw of the models' list [C state], so the shadows leave it alone.
 static func shader(kind: int = OPAQUE, back_culled := false, late := false, pass_kind := DRAW, table := false) -> Shader:
 	var early_blend := kind == BLEND and not late
-	if pass_kind == MARK and not early_blend or pass_kind == REDRAW and (late or not kind in [OPAQUE, MASK]):
+	if pass_kind in [MARK, EARLY_Z] and not early_blend or pass_kind == REDRAW and (late or not kind in [OPAQUE, MASK]):
 		pass_kind = DRAW
 	var key := [kind, back_culled, late, pass_kind, table]
 	if not _shaders.has(key):
@@ -290,7 +299,7 @@ static func shader(kind: int = OPAQUE, back_culled := false, late := false, pass
 		if pass_kind == REDRAW:
 			code = code.replace("//ALPHA", (ALPHA_TEST if kind == MASK else "") + REDRAW_ALPHA)
 		elif kind != OPAQUE:
-			code = code.replace("//ALPHA", ALPHA_TEST if kind == MASK else
+			code = code.replace("//ALPHA", ALPHA_TEST if kind == MASK or pass_kind == EARLY_Z else
 					(ALPHA_TEST + MARK_ALPHA if pass_kind == MARK else OVER_OUT if kind == OVER else ALPHA_OUT))
 		code = code.replace(GsDepth.BLEND_TOKEN, GsDepth.BLEND_GLSL).replace(GsDepth.CORNER_TOKEN, GsDepth.CORNER_GLSL)
 		if kind == MUL:
@@ -302,13 +311,16 @@ static func shader(kind: int = OPAQUE, back_culled := false, late := false, pass
 					.replace("//STENCIL", STENCIL_SET)
 		elif pass_kind == REDRAW:
 			code = code.replace("//STENCIL", STENCIL_MARKED)
+		elif pass_kind == EARLY_Z:
+			code = code.replace("//BG_GLSL", "uniform bool bg_on = false;\n" + ShadowPass.count_glsl()).replace("//COLOUR", EARLY_Z_COLOUR) \
+					.replace(CORNER_POSITION, CORNER_POSITION + EARLY_Z_BACK)
 		if back_culled:
 			code = code.replace("cull_disabled", "cull_back")
-		if (SHADED.has(kind) or pass_kind == REDRAW) and not table:
+		if (SHADED.has(kind) or pass_kind == REDRAW) and not table and pass_kind != EARLY_Z:
 			code = code.replace("//MASK_GLSL", ShadowPass.mask_glsl()).replace("//MASK_SHADE",
 					(OWN_MASK_SHADE if early_blend or pass_kind == REDRAW else MASK_SHADE) % SHADED[BLEND if pass_kind == REDRAW else kind])
-		var modes: String = LATE_BLEND_MODES if late and kind == BLEND else KIND_MODES[kind]
-		var depth := MARK_DEPTH if pass_kind == MARK else SECTION0_DEPTH if early_blend else \
+		var modes: String = "" if pass_kind == EARLY_Z else LATE_BLEND_MODES if late and kind == BLEND else KIND_MODES[kind]
+		var depth := MARK_DEPTH if pass_kind == MARK else SECTION0_DEPTH if early_blend and pass_kind != EARLY_Z else \
 				REDRAW_MODES if pass_kind == REDRAW else "depth_draw_opaque"
 		var sh := Shader.new()
 		sh.code = code.replace("depth_draw_opaque;", depth + modes + ";")
@@ -428,22 +440,31 @@ func _bind(node: Node, ops: Dictionary, made: Dictionary, side: int, uv: Diction
 				made[key] = sm
 				SkinNormals.give(mi, s, sm)
 				mats.append({sm = sm, op = op, at = at, kind = kind, role = DRAW})
-				var pass_kind := DRAW if section != 0 else MARK if kind == BLEND else REDRAW if kind in [OPAQUE, MASK] else DRAW
-				if pass_kind != DRAW:
+				var passes := [sm]
+				for pass_kind: int in passes_of(kind, section):
 					var extra := _material(mat, shader(kind, culled(op), false, pass_kind), kind, at, op)
-					extra.render_priority = MARK_PRIORITY if pass_kind == MARK else redraw_priority(at == AT_BODY, side)
-					sm.next_pass = extra
+					if pass_kind != EARLY_Z:
+						extra.render_priority = MARK_PRIORITY if pass_kind == MARK else redraw_priority(at == AT_BODY, side)
+					(passes.back() as ShaderMaterial).next_pass = extra
+					passes.append(extra)
 					SkinNormals.give(mi, s, extra)
 					mats.append({sm = extra, op = op, at = at, kind = kind, role = pass_kind})
 				if op.has("uv"):
-					_animate(uv, mat.resource_name, op.uv, [sm] + ([sm.next_pass] if sm.next_pass else []))
+					_animate(uv, mat.resource_name, op.uv, passes)
 				if op.has("flicker"):
-					_flicker(op.flicker, [sm] + ([sm.next_pass] if sm.next_pass else []))
+					_flicker(op.flicker, passes)
 			if billboard(ops[mat.resource_name]):
 				fit_billboard(mi, s)
 			mi.set_surface_override_material(s, made[key])
 	for c in node.get_children():
 		_bind(c, ops, made, side, uv)
+
+
+## The passes that follow the draw of a surface of `kind` in the draw section `section` (`next_pass`, SET0 redraw).
+static func passes_of(kind: int, section: int) -> Array:
+	if section != 0:
+		return []
+	return [MARK, EARLY_Z] if kind == BLEND else [REDRAW] if kind in [OPAQUE, MASK] else []
 
 
 ## The op-8 animation `a` (`extras.sc3_light` `uv`: mode, cols, its floats, the UV scale) of the material `name` moving `sms`:
@@ -592,7 +613,7 @@ func _group() -> void:
 		(of[m.op].sms as Array).append(m.sm)
 		if lighting(int(m.op.get("program", 1))) == 2 and m.at != AT_NODE:
 			(_pointed[1 if m.at == AT_WEAPON else 0] as Array).append(m.sm)
-		if m.role == MARK:
+		if m.role in [MARK, EARLY_Z]:
 			_marks.append(m.sm)
 
 

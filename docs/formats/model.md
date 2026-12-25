@@ -416,7 +416,7 @@ z everywhere, TEST_1 0x50000 with no alpha test; Rock's draw 25 (0051, 0053, 005
 alone tests alpha > 2 / 128, 0x5002d, its op's `above`, so its transparent texels write none; the layer covers about 50 pixels
 of a view, the test moves at most one of them [C data + C render; corrected 2026-12-21: "0x5002d, the material's cutoff", which
 a glTF `BLEND` material does not hold: the port left the test out]), its
-shadow mask taken at its own point (it wrote its z; a late blend takes the z buffer's behind it: the opaque scene's or a stage's section-0 blend's, `05` 3 "Shadows") [C code; corrected:
+shadow mask taken at its own point (it wrote its z; a late blend takes the z buffer's behind it: the opaque scene's, with the fighters' section-0 blends in it, or a stage's section-0 blend's, `05` 3 "Shadows") [C code; corrected:
 "with the depth pre-pass (its opaque texels write depth)", the fragments below alpha 1 wrote none], and a late one without
 depth, and gives the layers the render priority `FighterLight.priority`: -7 .. -1 for
 section 0 (the models in set 0's order, before the stage's blended layers, 0; "SET0 redraw" below), 1 .. 4 for section 1 (P1's weapon, P2's weapon, P1's body, P2's body),
@@ -495,10 +495,13 @@ once more where a section-0 blend draws ("SET0 redraw"), in the game's order the
 `FighterLight.MARK_PRIORITY` = -10, after the shadow pass) writes the stencil's mark where its fragments pass its alpha test and
 the opaque scene's depth (every fragment but the alpha test's, as the game's draw writes the z of its alpha-0 texels) and the
 frame background's colour there (`StageBackground.uniforms`, its ray through the fragment; shaded by the mask at the blend's point
-like the blend; without a background, as on the select, the mark alone); one quad over the screen (`FighterLight.reset_pass`,
+like the blend; without a background, as on the select, the mark alone); under shadows the blend is drawn a third time, opaque, in
+the opaque scene (`EARLY_Z`, last in the chain, 1e-5 of its distance farther so that the mark passes), whose depth texture then
+holds the z the game's z buffer has there; its colour goes under the mark's and its z in the reset; one quad over the screen (`FighterLight.reset_pass`,
 `RESET_PRIORITY` = -9, a child of the bout viewer) puts the z of every marked pixel back to nothing (the depth test inverted: a
 pass that tests no depth writes none); then each model in set 0's order draws its opaque and alpha-tested section-0 surfaces again
-on the marked pixels (their REDRAW pass: the same lighting, its colour whole and its z, shaded at its own point;
+on the marked pixels (their REDRAW pass: the same lighting, its colour whole and its z, shaded at the pixel's nearest z writer, the
+blend, as End darkens the finished pixel [corrected 2026-12-25: at its own point];
 `FighterLight.redraw_priority`) and its section-0 blends (`FighterLight.priority`: P1's weapon -8 / -7, P2's weapon -6 / -5,
 P1's body -4 / -3, P2's body -2 / -1, the redraw before the blends), every one writing z.  So a section-0 blend lies over the
 earlier models' surfaces and its own model's, a later model's surface behind it and the stage behind it stay hidden under its z,
@@ -509,7 +512,7 @@ background where it held less than the blend's, so where a stage surface stood b
 four models' blends, the depth sort's order, so a later model's blend behind an earlier one showed through it].  Regressions:
 `tests/render_section0.gd` (run with a display: the blend over an earlier model's surface with the stage between, over the
 background, a later model hidden, the stage behind the blend hidden, a blend behind the stage covered by it: 11 pixels equal to the
-game's order), `tests/test_fighter_light.gd` `_set0_redraw` / `_sections`.  The 43 section-0 blends of the 555 models are Rock's
+game's order; and 33 under shadow volumes at, behind and before the blend), `tests/test_fighter_light.gd` `_set0_redraw` / `_sections`.  The 43 section-0 blends of the 555 models are Rock's
 and 0176's draw 12 (above); every opaque section-0 surface carries a redraw pass, since a blend's mark may lie over any model's.
 
 ### 2.3 DMA chains [C]

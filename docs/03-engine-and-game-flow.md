@@ -313,8 +313,9 @@ LOOP, CHARACTER, CAMERA (NORMAL / FREE / AUTO), OPTIONS, CHARACTER SELECT, RETUR
   colours of EDIT COLOR 1 / 2 (`formats/model.md` 1.2).  **The weapon** is a random one he owns (`FUN_0019eb20`), Olcadan's -1: none.
 * **All 25 fighters with a record were captured** (46 runs, Lizardman in all four k) and the port's demonstrations equal them: the stage, the
   length, P1's place, the drawn eye with its shakes and the weight words (`test_enbu_demo.gd`, `SC3_ENBU_CAPTURE`).  Only P1's height is off, by 2 .. 39 mm in
-  the runs of 0x04, 0x08, 0x0c, 0x0d, 0x0f and 0x24: the modified image wears other bodies there, and with the console's own the
-  heights are equal too [C data + check].  The select's and the theatre's own screens are the console's and not ported.
+  the runs of 0x04, 0x08, 0x0c, 0x0d, 0x0f and 0x24: the modified image wears other bodies there; with that image's bodies in
+  place of the arcade's the port's places in all seven runs are within 0.7 mm at the 99th percentile, against 2 .. 34 mm with the
+  arcade's [C data + check, 2026-12-25: the CHAR slots 45, 92, 93, 125, 137, 153 and 287, converted onto a copy of the project].  The select's and the theatre's own screens are the console's and not ported.
 Other values seen in the code: **0x0d (13) = Versus** (HUD `CHAMPION %d WIN(S)`, `CHALLENGER`, `VERSUS CONTINUE? %d`); the values 3, 0x04, 7, 8, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x16, 0x18 that the code compares against are **never stored** in the A10 build, nor in B03 (its 15 stores of `0x41971e` read 2026-11-24: the same constants and copies; FUN_0019f6a0 [B03] gets 1 or `DAT_0041a0c8` in a mode-6 branch, FUN_001b1700 [B03] the current mode, 9 or 10) [corrected: 3, 7 and 8 were not listed] (see above:
 `sc3_start_battle` 0x19d720 and the other mode setters only re-store the current mode), so their branches (0x12/0x13 memory profiles 3/4 in `0x1a7138`,
 0x18 -> scene 0x29, 0x14 -> scene 0x30, which are not in the arcade scene table, the 0x11 "press start to join" test) are dead code inherited from
