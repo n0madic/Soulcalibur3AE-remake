@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""console_assets.py: the console's files of the a3 scene 0xa0 found in a disc image (docs/formats/a3-scene-package.md 3.3).
+
+    python3 -I -W error tools/test_console_assets.py
+
+on synthetic images; SC3_CONSOLE_ISO=<an image of the console disc> also converts the two real files.
+"""
+from __future__ import annotations
+
+import io
+import os
+import struct
+import sys
+import tempfile
+import types
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import console_assets as C  # noqa: E402
+import gltf  # noqa: E402
+from iso_list import SEC  # noqa: E402
+
+ISO = os.environ.get('SC3_CONSOLE_ISO')
+TAIL_BONES = 10                           # LIZ1p_SHIPPO01 .. 10__SWING
+
+
+def record(name: bytes, lba: int, size: int, folder: bool) -> bytes:
+    """An ISO9660 directory record."""
+    n = 33 + len(name) + (1 - len(name) % 2)
+    r = bytearray(n)
+    r[0] = n
+    struct.pack_into('<I', r, 2, lba)
+    struct.pack_into('<I', r, 10, size)
+    r[25] = 2 if folder else 0
+    r[32] = len(name)
+    r[33:33 + len(name)] = name
+    return bytes(r)
+
+
+def image(files: list[tuple[bytes, bytes]]) -> io.BytesIO:
+    """An image whose folder DATA holds `files` (name, content), one sector each."""
+    pvd = bytearray(SEC)
+    pvd[1:6] = b'CD001'
+    root = record(b'\0', 18, SEC, True)
+    pvd[156:156 + len(root)] = root
+    top = record(b'\0', 18, SEC, True) + record(b'\1', 18, SEC, True) + record(b'DATA', 19, SEC, True)
+    folder = b''.join(record(name, 20 + i, len(d), False) for i, (name, d) in enumerate(files))
+    sectors = [bytes(16 * SEC), bytes(pvd), bytes(SEC), top, folder] + [d for _, d in files]
+    return io.BytesIO(b''.join(s.ljust(SEC, b'\0') if len(s) <= SEC else s for s in sectors))
+
+
+def archive(files: dict[int, bytes], count: int) -> bytes:
+    """An olnk archive of `count` slots."""
+    data, entries = b'', b''
+    for i in range(count):
+        d = files.get(i, b'')
+        entries += struct.pack('<4I', len(data), len(d), 0, 0)
+        data += d
+    at = 0x20 + len(entries)
+    return struct.pack('<I4sII', count, b'olnk', 16, 0) + struct.pack('<4I', at, len(data), 0, 0) + entries + data
+
+
+class FindFile(unittest.TestCase):
+    def test_in_a_folder(self):
+        f = image([(b'OTHER.BIN;1', b'x'), (b'root.olk;1', b'olk')])
+        at = C.find_file(f, C.ROOT_OLK)
+        self.assertEqual(at, 21 * SEC)
+        w = C.Window(f, at)
+        w.seek(1)
+        self.assertEqual(w.read(2), b'lk')
+
+    def test_errors(self):
+        with self.assertRaisesRegex(ValueError, 'no ROOT.OLK'):
+            C.find_file(image([(b'OTHER.BIN;1', b'x')]), C.ROOT_OLK)
+        with self.assertRaisesRegex(ValueError, 'ISO9660'):
+            C.find_file(io.BytesIO(bytes(20 * SEC)), C.ROOT_OLK)
+
+
+class TailFiles(unittest.TestCase):
+    """The archive is picked by what its two slots hold."""
+
+    def root(self, *archives: bytes) -> C.Window:
+        return C.Window(io.BytesIO(archive(dict(enumerate((b'stub',) + archives)), len(archives) + 1)), 0)
+
+    def files(self, bones: dict[bytes, list[str]], *archives: bytes) -> dict[int, bytes]:
+        with mock.patch.object(C, 'model_bones', lambda data, count: bones.get(data, [])):
+            return C.tail_files(self.root(*archives))
+
+    def test_the_archive_with_the_tail(self):
+        n = C.WEAPON_SLOT + 1
+        small = archive({C.BODY_SLOT: b'body'}, C.BODY_SLOT + 1)
+        plain = archive({C.BODY_SLOT: b'body', C.WEAPON_SLOT: b'axe'}, n)
+        tail = archive({C.BODY_SLOT: b'body', C.WEAPON_SLOT: b'axe and tail'}, n)
+        bones = {b'body': ['koshi'], b'axe': ['buki_1', 'buki_2'], b'axe and tail': ['buki_1', 'buki_3', 'LIZ1p_SHIPPO01__SWING']}
+        self.assertEqual(self.files(bones, small, plain, tail), {C.BODY_SLOT: b'body', C.WEAPON_SLOT: b'axe and tail'})
+        with self.assertRaisesRegex(ValueError, 'no archive'):
+            self.files(bones, small, plain)
+
+    def test_not_a_model(self):
+        for data in (b'', b'\0' * 64, b'\xff' * 64):
+            self.assertEqual(C.model_bones(data, C.WEAPON_CHUNKS), [])
+
+
+class Silent(unittest.TestCase):
+    def test_sounds_left_out(self):
+        g = types.SimpleNamespace(j=dict(nodes=[dict(extras=dict(sc3_sound=[1], sc3_swing=[2])), dict(name='mesh'),
+                                                dict(extras=dict(sc3_weapon=dict(sound=[3], group=4)))]))
+        self.assertEqual(C.silent(g).j['nodes'], [dict(extras=dict(sc3_swing=[2])), dict(name='mesh'), dict(extras=dict(sc3_weapon=dict(group=4)))])
+
+
+@unittest.skipUnless(ISO, 'SC3_CONSOLE_ISO not set')
+class RealImage(unittest.TestCase):
+    def test_converts(self):
+        with tempfile.TemporaryDirectory() as out:
+            paths = C.convert(str(ISO), out)
+            self.assertEqual([os.path.basename(p) for p in paths], list(C.OUTPUTS.values()))
+            names = []
+            for p in paths:
+                with open(p, 'rb') as f:
+                    names.append({n.get('name') for n in gltf.read_glb(f.read())[0]['nodes']})
+        self.assertIn('koshi', names[0])
+        self.assertEqual(sum('LIZ1p_SHIPPO' in (n or '') and (n or '').endswith('__SWING') for n in names[1]), TAIL_BONES)
+
+
+if __name__ == '__main__':
+    unittest.main()

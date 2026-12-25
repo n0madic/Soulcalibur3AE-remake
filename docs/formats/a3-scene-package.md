@@ -202,11 +202,34 @@ Chronicles of the Sword (`FUN_0029e428`, the byte +4 of their event records), an
 `remake/engine/ending_scene.gd`, the glb files `select/exhibition_0160.glb` / `0161.glb` of `tools/convert.py`), the scene from battle
 phase 0x19's frame 0 as the ending's controller runs it.  0xa1: Kilik and Xianghua on stage 15 [C code + capture: an immediate of the console's attract, below]; the clips start at the phase frames 1, 424, 812 and 1072 and the end flag ends it at 1353, as the script's times say
 (`tests/test_ending.gd`).  0xa0 (`EndingScene.EXHIBITION_SIDES`): side 0 runs the routing as
-id 56 on Lizardman's second costume (fighter_0081) with the first costume's weapon, side 1's, so the two weapons drawn after the
-swap are one [H: its own CHAR and weapon files are not on the arcade's DVD], side 1 as Lizardman (fighter_0080), on stage 12
+id 56 on the console's two files ("The tail comes off" below), or without them on Lizardman's second costume (fighter_0081) with the
+first costume's weapon, side 1's, side 1 as Lizardman (fighter_0080), on stage 12
 (stage_0216); both play the clips from the phase frames 1, 501 and 1111, side 0 is drawn from 537 with side 1's weapon, only side
 1 sounds, and the scene ends at 1232 (`tests/test_ending_viewer.gd`).  [C port, from the data; both timelines equal the console's,
 below.]
+
+**The tail comes off** [C data + code + capture, 2026-12-25; corrected: the port drew the second fighter with his tail on, "its own CHAR
+and weapon files are not on the arcade's DVD" [H]].  This is what the second fighter is for: Lizardman swings his axe through his own
+tail, and from the swap at 537 on the scene shows a body without one.  The console's roster gives the id 56 the CHAR slot 672 and the
+WEAP slot 1267 of the sixth archive of its ROOT.OLK (1413 slots; the arcade's a5 ends long before) [C data, the "Deluxe" image; L: both
+files are Namco's own, by their place among the neighbours' time stamps]:
+* CHAR 672 (9 chunks: no weapon package) is the body of Lizardman's first costume with a black stump where the tail was;
+* WEAP 1267 holds the axe on `buki_1`, the shield on `buki_2` (4 cm off weapon 0456's) and **the severed tail on `buki_3`**, skinned
+  on ten nested springs `LIZ1p_SHIPPO01 .. 10__SWING` (`model.md` 5.6).  The clips 0x3002 / 0x3003 move `buki_3` themselves: at the hip
+  to 545, up in the air (560 .. 600), on the floor from about 700 to the end, in front of the camera, while he looks round; the springs
+  let the rest of it drag and settle.
+
+The file draws **four tails over one another** [C data]: four draw nodes under the weight words 1 .. 4 of its table +0x44 (count 5, all
+1.0), green, grey, blue and green.  They are one per colour of the fighter: Lizardman's pack 0632, script 0, clears the four words by
+command 4050 and sets the one of his variant (query 142: k = 0, 1, 8 or 9).  The scene's scripts are not that one, and no word changes
+in the whole run, so all four stay on, and the blue one with green patches is what the console shows [C port run + console shots].  Five of its
+21 entries start with the draw-list op 0x0a (`model.md` 2.2), which no arcade file has.
+
+`tools/console_assets.py` (`make console-assets CONSOLE=<image>`, then `make import`) takes the two files from an image of the console's
+disc; `EndingScene.CONSOLE_SIDE` uses them when they are there.  The port's run against the console's [C capture,
+`console_tail_swing1.json` and a probe of both sides' matrices]: `buki_3` and the tail's ten bones within 1 mm on every whole frame read
+from 537 to 1232.  Three rules it took: the root's scale in the scenes' phases (`animation.md` 2.2, the evaluator's flag 0x20), a
+spring reset that leaves the weapon's chains alone and the weapon's scale on the nested springs' stale axes (both `model.md` 5.6).
 
 **Checked on the console** [C capture, 2026-12-08, taken again with the same result 2026-12-25: `tools/console_capture.py`, `work/captures/console_a1_1.json` /
 `console_a0_1.json` and their shots].  The image is the fan-modified "Deluxe" one: its models are not the console's (0xa1's
@@ -232,6 +255,8 @@ arcade's +0x820) and the words +0x2300 .. at +0x2100 (id +0x2120, resource id +0
   `EndingScene.side_fighter`): P1 drawn from frame 1, at 537 its body word 0 with its weapon word kept 1, P2 drawn.  So this run
   had the slots as the scene viewer's record has them (slot 0 id 56, slot 1 Lizardman), by the patch's choice.
   The stage is 15 here too, as it is the attract's immediate, not the fighters'.
+* The event block's word of the side (+0x28, +0x2a) is 1 for both sides through 0xa0 [C capture, 2026-12-25]: the scene's start
+  writes it, so the pose takes the hip scale on the root's height alone (`animation.md` 2.2): the fighters stand at the clips' own x / z.
 * The hidden side's weapon is drawn, as the port draws it (4008's third argument, `FighterRig.show_drawn`) [C code + capture,
   `work/captures/console_a0_weapon1.txt`, `console_a0_hide1/`]: the console's WPNMDL (`FUN_001e00f8`, B03 `FUN_001e1878`'s
   instructions on the console's offsets: the words 0x200 lower, but the flag `+0x2197` for the arcade's `+0x239b` and the task's
@@ -468,7 +493,7 @@ Model-container clusters: `{4,6,7,8,21,22,90}` (one 128,000-byte container: a si
   motion format (a4/a5 will contain the same compressed clips); the script VM is the remake's `engine/motion_vm.gd` (section 3.3:
   the byte code is KH11's; of its event commands 4004 .. 4056, decoded in section 3.3, 4014's event camera (`engine/throw_camera.gd`)
   and 4022, 4023 and 4050 (`engine/motion_cmd.gd`, which the KH11 packs call too, so they run in a bout: `motion-commands.md` 1;
-  4050 writes nothing on Lizardman's weapons, 4023's word has no reader there) are ported; the rest wait for a scene player, which
+  4050 writes nothing on Lizardman's arcade weapons, 4023's word is read in the console's scenes only) are ported; the rest wait for a scene player, which
   the arcade needs for the two ending scenes 0x4b / 0x4c only (section 3.3); the query the scenes add, 27 (the language word), is ported too.
 * Units: camera coordinates are large integers-ish floats (hundreds .. tens of thousands); the scene is positioned far from the
   origin (x about -27,000) so the stage geometry probably lives in the same coordinate frame in another archive (hypothesis).

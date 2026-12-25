@@ -1104,6 +1104,15 @@ func _units() -> void:
 	pose.apply([_layer(0, 0)])
 	check(absf((r.root as Node3D).position.y - 0.96) < 1e-6, "hip scale on the root height")
 	check((r.root as Node3D).basis.is_equal_approx(Basis(Vector3.RIGHT, 0.4)), "anchored root")
+	# the evaluator's flags (FighterMotion.eval_flags): the scale on the whole translation, on none of it (0x10), on the height
+	# alone (0x20; regression: the console's scenes stood their fighters at x / z times the hip scale)
+	for want in [[FighterPose.EVAL_ROOT_KEPT, 0.96, 0.96], [FighterPose.EVAL_ROOT_UNSCALED, 1.0, 1.0], [FighterPose.EVAL_ROOT_HEIGHT, 1.0, 0.96]]:
+		pose.eval_flags = want[0]
+		check(pose._root_ground(_layer(0, 0), Vector3(1.0, 1.0, -2.0), 0.0).is_equal_approx(Vector3(want[1], 0.0, -2.0 * want[1])),
+				"flags 0x%x: the root's x / z x %.2f" % [want[0], want[1]])
+		pose.apply([_layer(0, 0)])
+		check(absf((r.root as Node3D).position.y - want[2]) < 1e-6, "flags 0x%x: its height x %.2f" % [want[0], want[2]])
+	pose.eval_flags = FighterPose.EVAL_ROOT_GROUND
 	pose.root_basis = null
 	pose.hip_scale = 1.0
 	# the look: a target to the fighter's side turns mune1 about its own x and koshi back, limited to 20 degrees

@@ -474,20 +474,22 @@ def section_at(sections, pos):
 
 LIST_SIZES = {1: 4, 2: 0x18, 4: 8, 5: 8, 6: 0x14, 9: 8}     # draw-list command sizes the size byte does not give (FUN_001088e0)
 LIST_ENTRY, LIST_TEXTURE, LIST_PROGRAM, LIST_PACKET, LIST_CHAIN, LIST_END = 0x0b, 3, 1, 2, 5, 0
+LIST_OWN_ENTRY = 0x0a          # an entry with lighting constants of its own, by a pointer (no arcade fighter or weapon file has one)
 # UV animation (stage-geometry.md 4.1, FUN_00108bc8): op 8 hands its offset to the VU1 constants of the draws after it, then
 # steps its own floats by dt; the draws of program 5 (the only ones after an op 8) sample (uv + offset) x the bind's UV scale.
 # Arg byte 2 = mode, byte 3 = columns; byte 7 != 0 (store into the op instead) never occurs.
 LIST_UV_ANIM = 8
 UV_ANIM_FLOATS = {0: 4, 1: 3, 2: 5}     # mode 0 scroll {u, v, du, dv}; 1 sprite sheet {t, n, speed}; 2 wave {phase, v, amp, dphase, dv}
-LIST_OPS = {LIST_ENTRY, LIST_TEXTURE, LIST_PROGRAM, LIST_PACKET, LIST_CHAIN, LIST_UV_ANIM, 4, 6, 7, 9, 0xa, 0xc}   # FUN_001088e0's cases
+LIST_OPS = {LIST_ENTRY, LIST_TEXTURE, LIST_PROGRAM, LIST_PACKET, LIST_CHAIN, LIST_UV_ANIM, LIST_OWN_ENTRY, 4, 6, 7, 9, 0xc}   # FUN_001088e0's cases
 PACKET_PTR = 0x14              # op 2 {u8 op, u8 size, u16 arg; f32 x, y, z, r; u32 packet}: the packet's word
 
 
 def parse_drawlist(c, p, limit):
     """A draw list walked command by command as FUN_001088e0 walks it (`{u8 op, u8 size, u16 arg, payload}`, the sizes the
-    size byte does not give in `LIST_SIZES`) up to its op 0; every op 0x0b (the lighting constants) starts an
+    size byte does not give in `LIST_SIZES`) up to its op 0; every op 0x0b or 0x0a (the lighting constants) starts an
     **entry** (model.md 2.2):
-        op 0x0b  w0 (byte 2 bit 2: an index word follows w1), w1, [idx]
+        op 0x0b  w0 (byte 2 bit 2: an index word follows w1), w1, [idx]: rows of the model's lighting tables
+        op 0x0a  w0, w1 = the blob offset of the entry's own constants (`own`), the rest as in op 0x0b
         op 3     w3 (0x06011403; 0x03000c03 without the uv pair), tex ptr, tex ptr (blob offsets of a GS texture descriptor),
                  [f32 u_scale, f32 v_scale]
         op 8     a UV animation (`uv_anim`: mode, cols, its floats; None when they are all 0)
@@ -503,10 +505,10 @@ def parse_drawlist(c, p, limit):
         n = LIST_SIZES.get(op, (w >> 8) & 0xff)
         if op == LIST_END or op not in LIST_OPS or not n or p + n > limit:
             break
-        if op == LIST_ENTRY:
-            idx = struct.unpack_from('<I', c, p + 8)[0] if (w >> 16) & 4 else None
-            ents.append(dict(pos=p, w0=w, w1=struct.unpack_from('<I', c, p + 4)[0], idx=idx, w3=None, tex=None, tex2=None,
-                             u=None, v=None, uv_anim=None, w8=0, w9=0, chain=0, packets=[]))
+        if op in (LIST_ENTRY, LIST_OWN_ENTRY):
+            idx = struct.unpack_from('<I', c, p + 8)[0] if op == LIST_ENTRY and (w >> 16) & 4 else None
+            ents.append(dict(pos=p, w0=w, w1=struct.unpack_from('<I', c, p + 4)[0], idx=idx, own=op == LIST_OWN_ENTRY,
+                             w3=None, tex=None, tex2=None, u=None, v=None, uv_anim=None, w8=0, w9=0, chain=0, packets=[]))
         elif ents and op == LIST_TEXTURE:
             e = ents[-1]
             e['w3'], e['tex'], e['tex2'] = struct.unpack_from('<III', c, p)
@@ -693,7 +695,9 @@ def state_descriptor(pack: bytes, pos: int) -> dict[str, int | None] | None:
 SHADING_VERSION = 9005                  # FUN_001050e8: models above it carry a shading block at header +0x48
 SHADING_PTR = 0x48
 LIGHT_NO_FOG = 4                        # op 0x0b mode bit: the micro-programs 6 .. 11, without the fog word (root-a4.md 4.2)
-LIGHT_BITS = (1, 2, 4, 8, 0x10)          # draw-list op 0x0b flags, one u16 index each in this order (FUN_00109100)
+LIGHT_AMBIENT, LIGHT_DIFFUSE, LIGHT_SPEC, LIGHT_ENV = 1, 2, 4, 8
+LIGHT_BITS = (LIGHT_AMBIENT, LIGHT_DIFFUSE, LIGHT_SPEC, LIGHT_ENV, 0x10)     # draw-list op 0x0b flags, one u16 index each in this order
+LIGHT_TABLES = {LIGHT_AMBIENT: 'colours', LIGHT_DIFFUSE: 'colours', LIGHT_SPEC: 'spec'}    # FUN_00109100: the tables of `shading_tables`
 # The run-time micro-program tables of op 1 (B03 0x391b80, 4 x 12 words, zero in the image, read from the save states): arg bits
 # 0x20 / 0x40 pick the table (bits 5..6), 0x40 the skinned program set B, else set A (model.md 2.2).  Bit 31 of a table word marks the
 # micro-programs that drop the triangles facing away from the camera (`fmand` of the screen-space cross product's z sign into the
@@ -751,20 +755,28 @@ def light_op(c, entry, tables) -> dict[str, Any]:
     (FUN_00109918 / FUN_00109958 -> FUN_00109100) and the micro-program of its op 1 (`w8`: arg byte 2 = index | 0x20 / 0x40
     table | 0x80 +6; `culled`: its back faces are not drawn, `culled_program`).  Flags 1 ambient, 2 diffuse, 4 specular (colours /
     spec tables), 8 env, 0x10 another table; mode bit 0 doubles the colours (x 1.9921875), bit 1 leaves out the evaluator's ambient,
-    bit 2 the fog (`fogged`)."""
+    bit 2 the fog (`fogged`).  An op 0x0a (`own`) has the same flags and mode and a pointer to the constants themselves, one
+    after another in the flags' order (FUN_001098a8 / FUN_001098f0 -> FUN_00108dd0: 0x10 bytes each, the specular 0x20)."""
     w0 = entry['w0']
     flags, mode = (w0 >> 16) & 0xff, w0 >> 24
-    idx, k = {}, entry['pos'] + 4
-    for b in LIGHT_BITS:
-        if flags & b:
-            idx[b] = struct.unpack_from('<H', c, k)[0]
-            k += 2
     arg = program_arg(entry)
-    t = tables or dict(colours=[], spec=[], env=[])
-    def pick(rows, i):
-        return rows[i] if i is not None and i < len(rows) else None
+    rows: dict[int, list[float] | None] = {}
+    if entry.get('own'):
+        k = entry['w1']
+        for b in LIGHT_BITS:
+            if flags & b:
+                n = 8 if b == LIGHT_SPEC else 4
+                rows[b] = list(struct.unpack_from('<%df' % n, c, k))
+                k += 4 * n
+    else:
+        t, k = tables or {}, entry['pos'] + 4
+        for b in LIGHT_BITS:
+            if flags & b:
+                table, i = t.get(LIGHT_TABLES.get(b), []), struct.unpack_from('<H', c, k)[0]
+                rows[b] = table[i] if i < len(table) else None
+                k += 2
     return dict(flags=flags, mode=mode, program=(arg & PROGRAM_INDEX) + (PROGRAM_NO_FOG if arg & 0x80 else 0), table=(arg >> 5) & 3,
-                culled=culled_program(arg), ambient=pick(t['colours'], idx.get(1)), diffuse=pick(t['colours'], idx.get(2)), spec=pick(t['spec'], idx.get(4)))
+                culled=culled_program(arg), ambient=rows.get(LIGHT_AMBIENT), diffuse=rows.get(LIGHT_DIFFUSE), spec=rows.get(LIGHT_SPEC))
 
 
 def strip_triangles(adc, base=0):

@@ -12,6 +12,8 @@
 #   make import                     copy the converted files to remake/assets and import them in Godot: every stage, fighter (its
 #                                   costumes, colours, weapons, motion pack), the select's files, the SE / voice banks, the roster's
 #                                   AI command files (a1, raw); links the streamed audio of `make audio` as remake/assets/audio
+#   make console-assets CONSOLE=<image>   the two files the console's scene 0xa0 needs and the arcade's DVD lacks (Lizardman's severed
+#                                   tail) from an image of the console disc -> $(CONSOLE_OUT); then `make import`
 #   make run-release                the game on Godot's release export template (remake/README.md "Speed": less time a game frame
 #                                   than on the editor binary), of this machine (macOS, Linux, Windows; TEMPLATES=<the export
 #                                   templates' folder>); SCENE=res://viewer/viewer.tscn ARGS="--stage=..." another scene and
@@ -35,6 +37,8 @@ A1     ?= $(WORK)/ex/a1
 A2     ?= $(WORK)/ex/a2
 EXE    ?= $(WORK)/iso/SC3AC10.BIN
 AUDIO  ?= $(WORK)/audio_out
+# the files of `make console-assets CONSOLE=<image>` (tools/console_assets.py), which `make import` copies when they are there
+CONSOLE_OUT ?= work/console_assets
 PY     ?= python3 -I
 # this machine's system and its platform name of PLATFORM, for the defaults below
 HOST_OS       := $(shell uname -s)
@@ -98,7 +102,7 @@ ANDROID_SIGN   = GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$${GODOT_ANDROID_KEYSTORE_
 IOS_SDK       ?= iphoneos
 TESTS  := $(sort $(wildcard tools/test_*.py))
 
-.PHONY: test test-godot extract assets audio convert verify import release-engine run-release bench bench-release pack run-pack \
+.PHONY: test test-godot extract assets audio convert verify import console-assets release-engine run-release bench bench-release pack run-pack \
         pack-macos pack-linux pack-windows pack-unknown android android-install android-bench android-bench-run ios
 
 test: test-godot
@@ -159,6 +163,8 @@ import:
 	   else echo "no $(AUDIO)/audio: the music and the voice lines stay silent (make audio)"; fi
 	@for f in remake/assets/*.glb; do n=$$(basename $$f); for d in stages fighters motions weapons effects tracks select; do \
 	   if [ -f $(OUT)/$$d/$$n ]; then cp $(OUT)/$$d/$$n $$f; fi; done; done   # refresh the files copied before
+	@# the console disc's fighter of the scene 0xa0 (`make console-assets`), when its files were made
+	@if ls $(CONSOLE_OUT)/*.glb >/dev/null 2>&1; then cp $(CONSOLE_OUT)/*.glb remake/assets/; fi
 	@# the rest of the list, new files only (cp -n keeps the ones just refreshed)
 	@for p in $$($(PY) tools/viewer_assets.py $(OUT)); do cp -n $(OUT)/$$p remake/assets/; done; true
 	@# clips keep their stored frames (FighterPose.BAKE_FPS / KEEP_IMMUTABLE, the animation optimizer off: it dropped keys under its
@@ -170,6 +176,12 @@ import:
 	@# before them or re-imported VRAM-compressed by the editor's Detect 3D (tools/import_pins.py)
 	$(PY) tools/import_pins.py remake/assets
 	$(GODOT) --headless --path remake --import
+
+# the two files the a3 scene 0xa0 takes from the console game's disc: Lizardman without his tail, and the tail
+# (tools/console_assets.py; without them the scene draws Lizardman's second costume); then `make import`
+console-assets:
+	@test -n "$(CONSOLE)" || (echo "usage: make console-assets CONSOLE=<image of the console disc>"; exit 2)
+	$(PY) tools/console_assets.py "$(CONSOLE)" $(CONSOLE_OUT)
 
 # The export template takes no --path and no scene argument and looks for the project beside its own file: $(RELEASE) holds
 # the binary and a link to each entry of remake/ (the generated .godot too: run `make import` first), on Windows junctions

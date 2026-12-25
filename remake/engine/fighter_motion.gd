@@ -13,6 +13,8 @@ const KH11_SIDE := 0x00400000
 const COMMANDS_AT := 0x01800000           # the common input command table (a5/0000 chunk 6), shared
 const REACTIONS_AT := 0x01880000          # the reaction table (a5/0000 chunk 3: u32 count + 0x34-byte entries), shared
 const PARAMS_AT := 0x01900000             # the fighter-info record per side (+0x234c): FighterInfo.record of its id
+## `eval_flags` by the event block's word of the side in the scenes' phases (FUN_001df448).
+const EVENT_FLAGS := [FighterPose.EVAL_ROOT_KEPT, FighterPose.EVAL_ROOT_HEIGHT, FighterPose.EVAL_ROOT_UNSCALED]
 const F_SCENE_FLAG := MotionVM.F_FLAGS + 8  # +0x2378: the a3 scene's flag 8 (EndingScene.FLAG_SCENE): no root motion, `eval_flags` 0
 const PARAMS_SIDE := 0x40
 const WEAPON_AT := 0x01910000             # a zeroed weapon object per side (+0x22d4: FUN_001e6c10 needs one, FUN_001e6838 writes +0x6a)
@@ -20,7 +22,8 @@ const WEAPON_AT := 0x01910000             # a zeroed weapon object per side (+0x
 ## the table of weight words +0x44 at WEAPON_FILE_TABLE, empty.  Of the WEAP groups 368 .. 607 the 227 files of version 9014
 ## have an empty table, Night Terror's 592 .. 597 one word (entry 1, 1.0) and 590 / 591 / 598 / 599 (version 9000) none
 ## (formats/motion-commands.md 4050); no script but Lizardman's calls 4050 and no other code touches a weapon's table (the
-## other writers work on the stage model), so Night Terror's word keeps its file value and the empty table is every weapon's here.
+## other writers work on the stage model), so Night Terror's word keeps its file value and the empty table is every weapon's here
+## (the console's file with the four tails, tools/console_assets.py, has their weights 1 .. 4, but its scene calls no 4050).
 const WEAPON_FILE_AT := 0x01918000
 const WEAPON_FILE_VERSION := [9, 14]      # bytes 0, 1: 1000 x 9 + 14
 const WEAPON_FILE_TABLE := 0x48
@@ -615,10 +618,19 @@ func eye_params() -> Dictionary:
 ## The pose evaluator's flags (FUN_001df448 [B03 FUN_001df440] -> FUN_001c5f00's third argument) for FighterPose.eval_flags: 1
 ## while the scene flag 8 (+0x2378) is clear (the root slot's x / z zeroed: root motion FUN_001df050 carries them, and the same
 ## flag stops it), else 0 (an a3 scene's fighters, EndingScene: the root slot keeps its whole translation).  In the battle phases
-## 0x16 / 0x17 the event block's word of the side (+0x28 + 2 side) & 0xf picks 0x20 (1), 0x10 (2), 0 (0) or no evaluation (not
-## ported: the arcade never enters them).  [C code]
+## 0x16 / 0x17, the console's scenes (EndingScene.event_words), the event block's word of the side (+0x28 + 2 side) & 0xf picks
+## 0x20 (1), 0x10 (2) or 0 (0); past 2 the game does not evaluate the pose (no scene the port plays has such a word: logged).
+## [C code; C capture: the console's scene 0xa0 has the word 1]
 func eval_flags() -> int:
-	return FighterPose.EVAL_ROOT_GROUND if m.u8(f + F_SCENE_FLAG) == 0 else FighterPose.EVAL_ROOT_KEPT
+	if m.u8(f + F_SCENE_FLAG) == 0:
+		return FighterPose.EVAL_ROOT_GROUND
+	if not EndingScene.event_words(m):
+		return FighterPose.EVAL_ROOT_KEPT
+	var word := m.u16(MotionVM.g(MotionQuery.EVENT + MotionCmd.EVENT_WORDS) + 2 * m.s8(f + MotionVM.F_SLOT)) & 0xf
+	if word >= EVENT_FLAGS.size():
+		vm.log_unknown("event word %d (no pose evaluation)" % word)
+		return FighterPose.EVAL_ROOT_KEPT
+	return EVENT_FLAGS[word]
 
 
 ## The anchored root's rotation (fighter +0x20a4 -> +0x43e0, command 56) for FighterPose.root_basis, null when free.

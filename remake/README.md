@@ -164,8 +164,10 @@ clip from its start to t with the physics running, then pauses; `--training` pla
 the computer, for SECONDS (default 300) over the rounds, Start (1 / 2) held with left / right changes the computer's mode; `--exhibition` plays the
 console's martial-arts demo (the a3 scene 0xa1 対戦演武, `select/exhibition_0161.glb` of `make assets` / `make import`: Kilik and Xianghua by
 default on Kilik's home stage, `--fighter` / `--p2` / `--stage` replace them; the scene's camera, its BGM 45, again from its start once it
-ends; `--exhibition=0xa0` Lizardman's kata, `select/exhibition_0160.glb`: two sides on one spot, Lizardman's costumes B (as the fighter
-id 56) and A on stage 12, the second side's body giving way to the first's at frame 537; `engine/ending_scene.gd`,
+ends; `--exhibition=0xa0` Lizardman's kata, `select/exhibition_0160.glb`: two sides on one spot on stage 12, the second side's body giving
+way to the first's at frame 537, whose tail he has just cut off: the fighter id 56 on the console disc's own two files, which
+`make console-assets CONSOLE=<image of the console disc>` followed by `make import` puts into the assets; without them Lizardman's costume B stands in,
+tail and all; `engine/ending_scene.gd`,
 `docs/formats/a3-scene-package.md` 3.3 "The martial-arts demos"); `--demo[=ID]` plays the console's demonstration (演武, game mode 10,
 battle phase 0x14; `engine/enbu_demo.gd`): fighter ID (default Zasalamel 0x24; Tira 0x23 and Setsuka 0x22 are the console attract's
 others; any of the 25 fighters with a MODE DATA record plays, Olcadan 0x25 his own kata, Abyss 0x26 Zasalamel's on his model) alone runs its kata, the small KH11 file after its pack, under that file's camera track, with weapon 1 and EnbuWind, on the
@@ -673,8 +675,8 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   patched attract), whose first side is the Lizardman-type fighter id 56 (with `--console-attract` the arcade's attract plays 0xa1 and
   the demonstrations of game mode 10 as the console's step 2; the demonstration's caption DEMONSTRATION is not drawn; of the 25
   demonstrations `--console-attract=all` plays, only the console's three (Zasalamel, Tira, Setsuka) are checked against the console; the
-  others run their records and katas from the code and are tested in costume 0 only): its own model is not on the arcade's DVD, the viewer draws
-  it with Lizardman's second costume, and the costumes are picks: its slots and stage 12 are those of the console's scene viewer; the test
+  others run their records and katas from the code and are tested in costume 0 only): its own two files are not on the arcade's DVD, so they
+  come from the console's disc (`make console-assets`), and without that image the viewer draws Lizardman's second costume, whose tail stays on; its slots and stage 12 are those of the console's scene viewer; the test
   menu screens and the password / 2D code are not ported; the
   coin settings are the remake's defaults [H]; the life rates per LIFE BAR are computed from the code, not captured; only the select's
   texts follow the Japanese bank.

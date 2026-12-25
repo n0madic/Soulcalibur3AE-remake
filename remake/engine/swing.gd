@@ -9,9 +9,9 @@ extends RefCounted
 ## Per frame: `step(mats, wind, floor_y)` = one sc3_collision_pass (0x1cb1e8) for the fighter's chains, then the chains of
 ## its weapon (records marked `weapon`, model.md 5.5); `reset()` + 10 calls = the engine's reset (fighter + 0x22a0, FUN_001cfe08).
 ## The engine runs the pass on matrices of `buki_N` divided by the weapon's scale (the fighter's `weapon_scale`) and scales
-## them back afterwards; `step` does the same with the matrices it is given.  The spring bones keep unit axes here; the game then
-## scales the axes of the weapon's nested bones too, the first nine of its block (`Spring.late`: the others stay at 1), and leaves
-## their origins: `write_back` gives the skeleton's bones both.
+## them back afterwards; `step` does the same with the matrices it is given.  It then scales the axes of the weapon's nested bones
+## too, the first nine of its block (`Spring.late`: the others stay at 1), and leaves their origins: the pass three frames later
+## reads them so (`frame`), and `write_back` gives the skeleton's bones both.
 
 const EPS := 1e-6
 const NONE := 0xff
@@ -299,9 +299,14 @@ func _make_chain(g: int, weapon_list: bool, order: Array, by_bone: Dictionary, g
 	return ch
 
 
-## FUN_001cfe08: every spring re-initialises on the next pass.
+## A reset request's (fighter +0x22a0) first half: FUN_001cfe08 on every chain of the fighter's list (+0xbcc, context + 0xc), whose
+## springs re-initialise on the next pass.  The weapon's chains (+0xbd4, context + 0x14) are not in that list and swing on: they
+## initialise once, on the first pass after the weapon's load.  [C code, sc3_fighter_task_2nd_hitreact B03 0x1daca0; C capture:
+## the console's scene 0xa0, whose severed tail, weapon springs, runs on through the requests of the camera's cuts]
 func reset() -> void:
 	for s in springs:
+		if s.weapon:
+			continue
 		s.state_step = 0
 		s.state_commit = 0
 
@@ -309,20 +314,20 @@ func reset() -> void:
 ## The EE keeps three bone-matrix arrays and rotates them every frame (fighter + 0xb94); the pose evaluator does not write
 ## the spring bones, so before a pass their slots hold what was committed three frames earlier (verified on the emulator
 ## capture, model.md 5.6).  `mats` holds this frame's pose of the other bones; the spring bones are filled in, `passes`
-## physics passes run on the same array (10 after a reset), the result is kept for three frames later.
+## physics passes run on the same array (10 after a reset), the result is kept for three frames later.  `recorded`: `step`'s.
 const RING := 3
 var _ring: Array = range(RING).map(func(_i: int) -> Dictionary: return {})
 var _slot := 0
 
 
-func frame(mats: Array, wind: Vector3, floor_y: float, passes := 1) -> void:
+func frame(mats: Array, wind: Vector3, floor_y: float, passes := 1, recorded := false) -> void:
 	var buf: Dictionary = _ring[_slot]
 	for s in springs:               # bone order: a spring parent is filled before its children
 		if s.chain:                 # the evaluator writes the weapon joints: this frame's clip pose
 			continue
 		mats[s.bone] = buf[s.bone] if buf.has(s.bone) else _rest_world(s, mats)
 	for i in passes:
-		step(mats, wind, floor_y)
+		step(mats, wind, floor_y, recorded)
 	for s in springs:
 		buf[s.bone] = mats[s.bone]
 	_slot = (_slot + 1) % _ring.size()
@@ -338,10 +343,8 @@ func settle(mats: Array, wind: Vector3, floor_y: float) -> void:
 ## skeleton bone, `g`: the skeleton's global transform.  A bone hanging from its spring parent in the skeleton is read in that
 ## parent's new matrix; any other in its skeleton parent's pose, or in the skeleton's frame for a bone at the skeleton's top
 ## level: the weapon joints, which WeaponAttach.placed_bones puts there whatever their spring parent (Ivy's buki_2 .. on buki_1).
-## The matrices of nested weapon springs have unit axes, their bones the weapon's scale: `scales`, engine bone -> that scale.
-## On a K.O. replay's `recorded` pose the pass (mode 1) scales the slots alone: every nested bone's axes stay at 1.
-func write_back(skeleton: Skeleton3D, bones: Dictionary, mats: Array, g: Transform3D, recorded := false) -> void:
-	var scales := {}
+## The nested weapon springs' axes hold the scale `step` left on them.
+func write_back(skeleton: Skeleton3D, bones: Dictionary, mats: Array, g: Transform3D) -> void:
 	for s in springs:
 		if not bones.has(s.bone) or s.parent == NONE:
 			continue
@@ -354,19 +357,15 @@ func write_back(skeleton: Skeleton3D, bones: Dictionary, mats: Array, g: Transfo
 			parent = g * (skeleton.get_bone_global_pose(sp) if sp >= 0 else Transform3D.IDENTITY)
 		var local: Transform3D = parent.affine_inverse() * mats[s.bone]
 		if s.weapon and not s.chain and sp >= 0:
-			var in_mats := parent.basis.get_scale()            # buki_N's own scale is in its matrix, a spring parent's is not
-			var of_parent: Vector3 = scales.get(s.parent, in_mats)
-			var own := Vector3.ONE if s.late or recorded else of_parent
-			scales[s.bone] = own
-			local.origin *= in_mats / of_parent
-			skeleton.set_bone_pose_scale(b, own / of_parent)
+			skeleton.set_bone_pose_scale(b, (mats[s.bone] as Transform3D).basis.get_scale() / parent.basis.get_scale())
 		skeleton.set_bone_pose_position(b, local.origin)
 		skeleton.set_bone_pose_rotation(b, local.basis.get_rotation_quaternion())
 
 
 ## One sc3_collision_pass for this fighter's springs: colliders, then every chain (centrifugal term, integrate, solve,
-## commit).  `mats` (engine bone index -> world) must hold the pose of this frame; the spring bones are written into it.
-func step(mats: Array, wind: Vector3, floor_y: float) -> void:
+## commit).  `mats` (engine bone index -> world) must hold the pose of this frame; the spring bones are written into it.  On a
+## K.O. replay's `recorded` pose the pass (mode 1) puts the scale back on the weapon's slots alone, not on its nested bones.
+func step(mats: Array, wind: Vector3, floor_y: float, recorded := false) -> void:
 	_floor = floor_y
 	_wind = wind
 	if wind.length_squared() < EPS:
@@ -380,7 +379,7 @@ func step(mats: Array, wind: Vector3, floor_y: float) -> void:
 		var sc := Vector3(m.basis.x.length(), m.basis.y.length(), m.basis.z.length())
 		if sc.x > EPS and sc.y > EPS and sc.z > EPS and not sc.is_equal_approx(Vector3.ONE):
 			scaled[i] = sc
-			mats[i] = Transform3D(Basis(m.basis.x / sc.x, m.basis.y / sc.y, m.basis.z / sc.z), m.origin)
+			mats[i] = _on_axes(m, Vector3.ONE / sc)
 	for c in colliders:             # FUN_001ccb98
 		c.world = mats[c.parent] * c.local if c.parent != NONE else c.local
 		c.inverse = _rigid_inverse(c.world)
@@ -389,7 +388,17 @@ func step(mats: Array, wind: Vector3, floor_y: float) -> void:
 	for i in scaled:
 		var m: Transform3D = mats[i]
 		var sc: Vector3 = scaled[i]
-		mats[i] = Transform3D(Basis(m.basis.x * sc.x, m.basis.y * sc.y, m.basis.z * sc.z), m.origin)
+		mats[i] = _on_axes(m, sc)
+	if recorded or not scaled.has(WEAPON_SLOTS[0]):
+		return
+	for s in springs:               # the rest of the block's first nine matrices: buki_1's scale (DAT_0055b650)
+		if s.weapon and not s.chain and not s.late:
+			mats[s.bone] = _on_axes(mats[s.bone], scaled[WEAPON_SLOTS[0]])
+
+
+## 0x102440: `m` with its axes times the scale `sc`, its origin kept.
+static func _on_axes(m: Transform3D, sc: Vector3) -> Transform3D:
+	return Transform3D(Basis(m.basis.x * sc.x, m.basis.y * sc.y, m.basis.z * sc.z), m.origin)
 
 
 func _chain_pass(ch: Chain, mats: Array) -> void:

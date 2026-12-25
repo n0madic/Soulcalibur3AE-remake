@@ -25,6 +25,13 @@ const LIZARD_FILES := ["fighter_0080.glb", "fighter_0081.glb", "motions_0631.glb
 const LIZARD_SWAP := 537                  # 0xa0: side 1 hidden, side 0 shown at script time 536 (phase frame 537)
 const LIZARD_CLIPS := [[1, 0x3001], [501, 0x3002], [1111, 0x3003]]   # [phase frame, the clip both sides play from it]
 const LIZARD_END := 1232                  # its end flag at phase frame 1231 (script time 1230)
+const TAIL_ROOT := "buki_3"                # the severed tail's joint and last spring bone in the console's weapon file
+const TAIL_TIP := "LIZ1p_SHIPPO10__SWING"
+## The console's places of the joint and the tip at phase frames, on the hip's bone koshi the first [C capture, tools/console_capture.py's
+## scene 0xa0 of 2026-12-25]: whole in the swing, in the air, on the floor, and as it lies while he looks round.
+const TAIL_PLACES := {545: [Vector3(-0.053, 1.321, 0.865), Vector3(-0.115, 1.294, -0.586)], 600: [Vector3(-0.089, 0.489, 1.926), Vector3(0.103, 1.930, 0.836)],
+		700: [Vector3(-0.107, 0.105, 2.892), Vector3(-0.036, 0.917, 1.651)], 900: [Vector3(-0.116, 0.105, 2.889), Vector3(-0.474, 0.645, 1.640)],
+		1200: [Vector3(-0.116, 0.105, 2.886), Vector3(-0.352, 0.489, 1.518)]}
 const SOUNDS_FX := [2000, 2015, 6016, 1010, 1012]   # PLAY_SE, PLAY_VOICE_SEQUENCE, BONE_DUST, BONE_TRACKER, SPAWN_COLOR_FX_A
 
 var failures := 0
@@ -224,14 +231,20 @@ func _weapons_one(a: Node3D, b: Node3D) -> bool:
 	return true
 
 
-## Lizardman's demo 0xa0 (`--exhibition=0xa0`, EndingScene.EXHIBITION_SIDES): side 0 runs the routing as fighter id 56 on
+## Lizardman's demo 0xa0 (`--exhibition=0xa0`, EndingScene.EXHIBITION_SIDES): side 0 runs the routing as fighter id 56, on the
+## console disc's files where there are any (EndingScene.CONSOLE_SIDE: his body without the tail, the tail on his weapon), else on
 ## Lizardman's second costume, side 1 as Lizardman; both play the clips 0x3001 .. 0x3003 on one spot, side 1 drawn first, side 0
-## from the swap, when side 1 keeps only its weapon (4008(1, 0, 1)); only side 1's scripts make sounds and effects.
+## from the swap, when side 1 keeps only its weapon (4008(1, 0, 1)); only side 1's scripts make sounds and effects.  The tail falls
+## and lies as the console's (TAIL_PLACES; regressions: the tail stayed on, the weapon's springs were reset at the camera's cuts and
+## the root's x / z took the hip scale).
 func _lizard_demo() -> void:
 	var fs := EndingScene.exhibition_files(EndingScene.SCENE_DEMO_LIZARDMAN)
-	check(fs.fighter == ASSETS + "fighter_0081.glb" and fs.p2 == ASSETS + "fighter_0080.glb" and fs.stage == ASSETS + "stage_0216.glb"
-			and fs.p2_weapon == "" and fs.weapon == WeaponAttach.path_of(EndingScene.LIZARDMAN, 0) and fs.weapon != "",
-			"0xa0's files: Lizardman's costumes B / A, side 0 with side 1's weapon, stage 12 (%s)" % [fs])
+	var disc: Array = EndingScene.CONSOLE_SIDE[EndingScene.SCENE_DEMO_LIZARDMAN].map(func(f: String) -> String: return ASSETS + f)
+	var console := disc.all(func(p: String) -> bool: return ResourceLoader.exists(p))
+	print("Lizardman's demo on ", "the console's files" if console else "the arcade's files (the tail's checks skipped: make console-assets)")
+	check([fs.fighter, fs.weapon] == (disc if console else [ASSETS + "fighter_0081.glb", WeaponAttach.path_of(EndingScene.LIZARDMAN, 0)])
+			and fs.p2 == ASSETS + "fighter_0080.glb" and fs.stage == ASSETS + "stage_0216.glb" and fs.p2_weapon == "" and fs.weapon != "",
+			"0xa0's files: side 0's, Lizardman's first costume on side 1, stage 12 (%s)" % [fs])
 	var cli := BoutSetup.new()                          # the command line's `--exhibition=0xa0`
 	cli.exhibition = EndingScene.SCENE_DEMO_LIZARDMAN
 	ViewerArgs.default_files(cli)
@@ -258,8 +271,10 @@ func _lizard_demo() -> void:
 	var clips_ok := true
 	var guard := 0
 	while not r.ending_over and guard < LIZARD_END + 10:
-		w._vm_tick()
+		w._process(BoutViewer.FRAME)                         # a whole frame: the springs run after the tick
 		guard += 1
+		if console and TAIL_PLACES.has(pt.call()):
+			_tail_places(w.rigs[0], pt.call())
 		for c in LIZARD_CLIPS:
 			if pt.call() == c[0] + 1 and (clip.call(P1) != c[1] or clip.call(P2) != c[1]):
 				clips_ok = false
@@ -277,7 +292,8 @@ func _lizard_demo() -> void:
 					and not w.effect_lights.shown.call(P2) and w.effect_lights.shown.call(P1),
 					"the effects take side 1 as not drawn, side 0 as drawn")
 		elif pt.call() == LIZARD_SWAP + 180:
-			check(_weapons_one(w.rigs[0].node, w.rigs[1].node), "the two weapons drawn after the swap are one: the same meshes on one spot")
+			check(_joints_one(w.rigs) if console else _weapons_one(w.rigs[0].node, w.rigs[1].node),
+					"the two weapons drawn after the swap are one: the same meshes on one spot")
 	check(clips_ok, "both sides play 0x3001 / 0x3002 / 0x3003 from the phase frames 1 / 501 / 1111")
 	check(r.ending_over and pt.call() == LIZARD_END, "the demo ends at phase frame %d (%d)" % [LIZARD_END, pt.call()])
 	check(made[0].is_empty() and made[1].has(2000) and made[1].has(1010) and made[1].has(6016),
@@ -285,6 +301,23 @@ func _lizard_demo() -> void:
 	check(w.bout.vm.unknown.is_empty(), "nothing unported: %s" % [w.bout.vm.unknown])
 	check(await BoutHarness.drain_sounds(self, w), "Lizardman's demo's sounds let go")
 	w.queue_free()
+
+
+## Whether the axe and the shield of both sides hang on one spot (the console's weapon file has its own meshes of them).
+func _joints_one(rigs: Array) -> bool:
+	return ["buki_1", "buki_2"].all(func(n: String) -> bool: return _bone_at(rigs[0], n).distance_to(_bone_at(rigs[1], n)) < 1e-3)
+
+
+func _bone_at(rig: FighterRig, bone: String) -> Vector3:
+	return (rig.skeleton.global_transform * rig.skeleton.get_bone_global_pose(rig.skeleton.find_bone(bone))).origin
+
+
+## The severed tail of `rig` at phase frame `n`: within 5 mm of the console's.
+func _tail_places(rig: FighterRig, n: int) -> void:
+	for k in 2:
+		var bone: String = [TAIL_ROOT, TAIL_TIP][k]
+		var got := _bone_at(rig, bone)
+		check(got.distance_to(TAIL_PLACES[n][k]) < 5e-3, "phase frame %d: %s at the console's place (%s, want %s)" % [n, bone, got, TAIL_PLACES[n][k]])
 
 
 ## [any body mesh drawn, any weapon mesh drawn] of a fighter scene (FighterRig.show_drawn's split; layers left out).

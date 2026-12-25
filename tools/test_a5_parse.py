@@ -218,6 +218,32 @@ class ProgramArgTests(unittest.TestCase):
         self.assertFalse(A.light_op(b'\0' * 8, {'w0': 0x0b, 'pos': 0, 'w8': 0x00410401}, None)['culled'])
 
 
+class OwnLightTests(unittest.TestCase):
+    """model.md 2.2: the draw-list op 0x0a carries a pointer to its lighting constants, op 0x0b row numbers of the model's tables."""
+
+    ROWS = (0.1, 0.2, 0.3, 1.0), (0.4, 0.5, 0.6, 1.0), (0.7, 0.8, 0.9, 1.0, 8.0, 0.0, 0.0, 0.0)
+
+    def test_constants_by_pointer(self):
+        ambient, diffuse, spec = self.ROWS
+        c = bytes(32) + struct.pack('<4f', *ambient) + struct.pack('<4f', *diffuse) + struct.pack('<8f', *spec)
+        op = A.light_op(c, dict(w0=0x0107080a, w1=32, pos=0, w8=0x00420401, own=True), None)
+        self.assertEqual((op['flags'], op['mode'], op['program']), (7, 1, 2))
+        for name, want in (('ambient', ambient), ('diffuse', diffuse), ('spec', spec)):
+            np.testing.assert_allclose(op[name], want, rtol=1e-6, err_msg=name)
+        # only the flagged ones are there, one after another
+        op = A.light_op(c, dict(w0=0x0002080a, w1=48, pos=0, w8=0x00420401, own=True), None)
+        np.testing.assert_allclose(op['diffuse'], diffuse, rtol=1e-6)
+        self.assertEqual((op['ambient'], op['spec']), (None, None))
+
+    def test_constants_by_row(self):
+        ambient, diffuse, spec = self.ROWS
+        c = struct.pack('<I4H', 0x00070c0b, 1, 0, 0, 0)
+        tables = dict(colours=[diffuse, ambient], spec=[spec], env=[])
+        for entry in (dict(w0=0x00070c0b, pos=0, w8=0x00420401), dict(w0=0x00070c0b, pos=0, w8=0x00420401, own=False)):
+            op = A.light_op(c, entry, tables)
+            self.assertEqual((op['ambient'], op['diffuse'], op['spec']), (ambient, diffuse, spec))
+
+
 class VuStripTests(unittest.TestCase):
     """model.md 2.2 "Back-face culling": the culled micro-programs alternate their cross product's order with the vertex index
     across the ADC restarts from the packet's flag; the port had oriented every triangle by its vertex normals, so where those
@@ -415,6 +441,18 @@ class SwingRecordTests(unittest.TestCase):
         # op 8's animation (FUN_00108bc8): mode and columns from its arg, the mode's floats
         self.assertEqual([e['uv_anim'] for e in ents], [dict(mode=0, cols=0, values=[0.0, 0.0, 0.5, 0.0]),
                                                         dict(mode=1, cols=8, values=[0.0, 64.0, 16.0])])
+        self.assertEqual([e['own'] for e in ents], [False, False])
+
+    def test_parse_drawlist_starts_an_entry_on_op_0a(self):
+        # regression: only op 0x0b started one, so the texture and chain after an op 0x0a overwrote the entry before it (the
+        # severed tail of the console's weapon file: grey, 16 draws of 21)
+        entry = lambda w0, w1, tex, chain: (struct.pack('<II', w0, w1) + struct.pack('<III', 0x03000c03, tex, tex)   # noqa: E731
+                                            + struct.pack('<III', 0x00420401, 0x805, chain))
+        c = bytes(16) + entry(0x0001080b, 0, 0x500, 0x900) + entry(0x0007080a, 0x740, 0x580, 0xa00) + bytes(16)
+        ents, end = A.parse_drawlist(c, 16, len(c))
+        self.assertEqual(end, len(c) - 16)
+        self.assertEqual([(e['own'], e['w1'], e['idx'], e['tex'], e['chain']) for e in ents],
+                         [(False, 0, None, 0x500, 0x900), (True, 0x740, None, 0x580, 0xa00)])
 
 
 def helper_skeleton(kind, wt=(0.0, 0.0, 0.0), ref_a=0, ref_b=0, q=(0.0, 0.0, 0.0, 1.0)):

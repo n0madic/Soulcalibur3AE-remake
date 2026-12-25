@@ -19,6 +19,8 @@ particle swings, and the children are blended with the clip.
         [--poke 0x257c:2:8]    (written into the fighter object before every read: Ivy's value 4 = 8, joint mode 2)
     python3 -I tools/swing_capture.py replay --player 1 --out work/captures/swing_replay1.json      (right after the emulator)
         the springs under a K.O. replay (battle phase 4) of a Standard bout, by the phase's time: the fighters' own counters stand still
+    python3 -I tools/swing_capture.py scene --out work/captures/console_tail_swing1.json
+        the springs of the console's a3 scene 0xa0 (stock PCSX2 on the image of `console_capture.py patch --scene 0xa0 --fighters 14,56`)
     python3 -I tools/swing_capture.py summary work/captures/swing_p1.json [--char <a5>/0008.bin]
 """
 import argparse
@@ -41,8 +43,13 @@ BUILDS = {
                 pause=0x4e5100, c1=0x399570, ck=0x39957c),
     'B03': dict(fighters=(0x3dd380, 0x3fb500), spring_vt=0x4b27e0, joint_vt=0x4b27b8, collider_vt=0x4b2808, floor=0x4e4afc,
                 pause=0x4e4b00, c1=0x398f70, ck=0x398f7c, phase=0x419728),   # the battle phase (docs/09), B03 only
+    # the console's executable (tools/console_capture.py): the fighter's fields lie 0x200 lower, a scene's frame is the phase's time
+    # (the chained weapons' joint class was not looked up there: `discover` raises on one)
+    'SLUS': dict(fighters=(0x4b2740, 0x4cfec0), spring_vt=0x57c470, joint_vt=None, collider_vt=0x57c498, floor=0x5be4fc,
+                 pause=0x5be500, c1=0x46e5f0, ck=0x46e5fc, phase=0x4ed6e8, clock=0x4ed6ec, fields=-0x200),
 }
-# fighter fields (identical in both builds)
+SCENE_PHASE, SCENE_SETTLE = 0x16, 2                     # the battle phase of the console's a3 scenes; its first frames build the chains
+# fighter fields (identical in the arcade's builds; `fields` moves them)
 F_MATRICES, F_CTX, F_COUNTER = 0xb94, 0xbc0, 0x4388
 F_RESET, F_PAUSE = 0x22a0, 0x22c4                      # reset request (u32), physics pause of this fighter (u8, = param 3 of the pass)
 F_LAYER_ID = 0x2324                                     # the second resource id (FUN_001d5fa8): the joint springs' fighter (s16)
@@ -130,13 +137,20 @@ def read(pine, addr, size):
     return b.run(pine)[0]
 
 
+def fields_of(build, player) -> int:
+    """What the F_ offsets of a player's fighter count from."""
+    B = BUILDS[build]
+    return B['fighters'][player - 1] + B.get('fields', 0)
+
+
 def discover(pine, build, player, poll=1.0) -> dict[str, Any]:
     """Addresses of the matrices and of every chain / spring / collider object of one fighter; `joints`: the springs of the
     joint class (read JOINT_SIZE bytes); `fighter_id`: the id FUN_001ca468 and FUN_001e6838 give the joint springs and their
     mode by (+0x2324, 4 / 0xb / 0x4b / 0x51 for the chained weapons).  Any other object class raises."""
     B = BUILDS[build]
     fighter = B['fighters'][player - 1]
-    head = read(pine, fighter + F_MATRICES, 4) + read(pine, fighter + F_CTX, 0x18)
+    at = fields_of(build, player)
+    head = read(pine, at + F_MATRICES, 4) + read(pine, at + F_CTX, 0x18)
     mats = u32(head, 0)
     ctx = head[4:]
     chains, springs, joints, colliders = [], [], [], []
@@ -163,10 +177,11 @@ def discover(pine, build, player, poll=1.0) -> dict[str, Any]:
             raise RuntimeError('object at %#x is not a collider' % x)
     buffers, t0 = {mats}, time.time()                    # the matrix array is triple buffered: collect every target
     while len(buffers) < MATRIX_BUFFERS and time.time() - t0 < poll:
-        buffers.add(u32(read(pine, fighter + F_MATRICES, 4), 0))
-    fid = struct.unpack('<h', read(pine, fighter + F_LAYER_ID, 2))[0]
+        buffers.add(u32(read(pine, at + F_MATRICES, 4), 0))
+    fid = struct.unpack('<h', read(pine, at + F_LAYER_ID, 2))[0]
     return dict(build=build, player=player, fighter=fighter, fighter_id=fid, matrices=mats, matrix_buffers=sorted(buffers),
-                ctx=fighter + F_CTX, chains=chains, springs=springs, joints=joints, colliders=sorted(colliders))
+                ctx=at + F_CTX, chains=chains, springs=springs, joints=joints, colliders=sorted(colliders),
+                **({'clock': B['clock']} if 'clock' in B else {}))
 
 
 def spring_size(layout, a) -> int:
@@ -180,19 +195,20 @@ FIGHTER_SIZE = 0x1e180                                   # stride P1 -> P2 (docs
 def sample_batch(layout, fighter_struct=False):
     B = BUILDS[layout['build']]
     f = layout['fighter']
-    clock = layout.get('clock', f + F_COUNTER)           # the word that names the frame
+    at = fields_of(layout['build'], layout['player'])
+    clock = layout.get('clock', at + F_COUNTER)           # the word that names the frame
     b = Batch()
     b.add('counter0', clock, 4)
     if fighter_struct:                                   # whole fighter object (pose, motion state, positions)
         b.add('fighter', f, FIGHTER_SIZE)
-    b.add('fstate', f + F_RESET, F_PAUSE + 4 - F_RESET)
+    b.add('fstate', at + F_RESET, F_PAUSE + 4 - F_RESET)
     if 'phase' in B:
         b.add('phase', B['phase'], 4)
     b.add('floor', B['floor'], 4)
     b.add('pause', B['pause'], 4)
     b.add('consts', B['c1'], 16)
     b.add('wind', layout['ctx'] + CTX_WIND, 16)
-    b.add('matptr', f + F_MATRICES, 4)
+    b.add('matptr', at + F_MATRICES, 4)
     for a in layout['matrix_buffers']:
         b.add('matrices_%x' % a, a + MATRIX_BASE, MATRIX_BONES * 0x40)
     for a in layout['chains']:
@@ -334,6 +350,24 @@ def replay(pine, build, player, timeout) -> dict[str, Any]:
     return dict(layout=layout, torn=torn, dropped=dropped, pokes=[], frames=frames)
 
 
+def scene(pine, build, player, timeout) -> dict[str, Any]:
+    """The springs of a fighter through the console's a3 scene (battle phase 0x16) that starts next: the capture's dict.  Its
+    clock, the phase's time, ticks apart from the physics pass: a tick may have none or two (tests/test_swing.gd)."""
+    B, t0 = BUILDS[build], time.time()
+    now = lambda: struct.unpack('<ii', read(pine, B['phase'], 8))                 # noqa: E731
+    while now()[0] == SCENE_PHASE and time.time() - t0 < timeout:                  # the one that already runs
+        time.sleep(0.01)
+    while time.time() - t0 < timeout:
+        phase, t = now()
+        if phase == SCENE_PHASE and t >= SCENE_SETTLE:
+            break
+        time.sleep(0.002)
+    layout = discover(pine, build, player, poll=0.15)
+    dropped = {}
+    frames, torn = capture(pine, layout, 1 << 30, timeout, dropped=dropped, phases=(SCENE_PHASE,))
+    return dict(layout=layout, torn=torn, dropped=dropped, pokes=[], frames=frames)
+
+
 def runs(counters) -> list[int]:
     """The run of each frame of a capture in the order read: a counter below the one before starts the next (a new round)."""
     out, run = [], 0
@@ -456,6 +490,11 @@ def main(argv):
     r.add_argument('--timeout', type=float, default=420.0)
     r.add_argument('--build', default='B03', choices=[k for k in BUILDS if 'phase' in BUILDS[k]])
     r.add_argument('--out', required=True)
+    e = sub.add_parser('scene')
+    e.add_argument('--player', type=int, default=2, choices=(1, 2))
+    e.add_argument('--timeout', type=float, default=300.0)
+    e.add_argument('--build', default='SLUS', choices=[k for k in BUILDS if 'clock' in BUILDS[k]])
+    e.add_argument('--out', required=True)
     s = sub.add_parser('summary')
     s.add_argument('path')
     s.add_argument('--char')
@@ -472,8 +511,8 @@ def main(argv):
             json.dump(dict(layout=layout, torn=torn, dropped=dropped, pokes=a.poke, frames=frames), f)
         print('%d frames, %d torn %s -> %s' % (len(frames), torn, {k: v['reads'] for k, v in dropped.items()}, a.out),
               file=sys.stderr)
-    elif a.cmd == 'replay':
-        cap = replay(Pine(), a.build, a.player, a.timeout)
+    elif a.cmd in ('replay', 'scene'):
+        cap = (replay if a.cmd == 'replay' else scene)(Pine(), a.build, a.player, a.timeout)
         os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
         with open(a.out, 'w') as f:
             json.dump(cap, f)

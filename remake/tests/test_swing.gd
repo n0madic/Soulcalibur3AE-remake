@@ -9,6 +9,7 @@ extends SceneTree
 ## chained weapon (Maxi, Ivy: the layout's `fighter_id` and joint springs, model.md 5.6 "Chained weapons") steps the joint springs
 ## too, on frame n+1's mode and weight (`joint_ctl`), where its matrices after the pass give their clip pose back (`_joint_cases`).
 
+const CONSOLE := "SLUS"                  # the build of a capture of the console's executable
 const STEP_TOL := 1e-4              # metres; the EE computes in float32
 const SYNC_TOL := 2e-5              # committed spring vs its bone matrix within one pass (float32 rounding)
 
@@ -253,11 +254,15 @@ func _weapon_tests() -> void:
 		tips.append(sys.springs[0].P)
 	check(near(tips[0], Vector3(0.3, 0, 0), 1e-6) and tips[1].y < -0.05, "no frozen weapon chains %s" % [tips])
 	_nested_scale()
+	_weapon_reset()
 
 
 ## The springs of a scaled weapon hang at the pass's places, whose links no scale stretches; the bones of the block's first nine
 ## matrices take the weapon's scale on their axes, a `late` one stays at 1 (regression: write_back read the nested bones' offsets
-## through the scaled buki_1, so the chains of the weapons 0456 / 0457 / 0462 / 0463 came out 7 % short).
+## through the scaled buki_1, so the chains of the weapons 0456 / 0457 / 0462 / 0463 came out 7 % short).  The matrices the pass
+## leaves hold those axes, and so do the ones it finds in the array three frames later (regression: the ring kept them at 1, so a
+## nested spring's target stood a bone length off, not that times the scale, and the console's severed tail settled in another
+## shape); a recorded pose's pass leaves every nested bone at 1.
 func _nested_scale() -> void:
 	var scale := Vector3.ONE * 0.931
 	var names := ["buki_1", "W1", "W2", "W3"]
@@ -284,9 +289,33 @@ func _nested_scale() -> void:
 			got = got * sk.get_bone_pose(i + 1)
 			var want: Transform3D = mats[200 + i]
 			var axes := Vector3.ONE if i == 2 else scale
-			check(near(got.origin, want.origin, 1e-5) and near(got.basis.x, want.basis.x * axes, 1e-5) and near(got.basis.y, want.basis.y * axes, 1e-5),
-					"frame %d: %s at the pass's place and the scale %s (%s, want %s)" % [n, names[i + 1], axes, got, want])
+			check(near(got.origin, want.origin, 1e-5) and near(got.basis.x, want.basis.x, 1e-5) and near(got.basis.y, want.basis.y, 1e-5),
+					"frame %d: %s at the pass's matrix (%s, want %s)" % [n, names[i + 1], got, want])
+			check(near(want.basis.get_scale(), axes, 1e-5) and near((sw._ring[n % SwingSystem.RING][200 + i] as Transform3D).basis.get_scale(), axes, 1e-5),
+					"frame %d: %s's axes %s in the array and in the ring (%s)" % [n, names[i + 1], axes, want.basis.get_scale()])
+	var recorded := _mats(256)
+	recorded[21] = g * sk.get_bone_pose(0)
+	sw.frame(recorded, Vector3.ZERO, -10.0, 1, true)
+	for i in 3:
+		check(near((recorded[200 + i] as Transform3D).basis.get_scale(), Vector3.ONE, 1e-5), "recorded: %s's axes at 1" % names[i + 1])
+	check(near((recorded[21] as Transform3D).basis.get_scale(), scale, 1e-5), "recorded: buki_1 has its scale back")
 	sk.free()
+
+
+## A reset request re-initialises the fighter's own chains alone (FUN_001cfde0 on +0xbcc): the weapon's swing on (regression:
+## `reset` took both, so the severed tail of the scene 0xa0 stood up again at every camera cut).
+func _weapon_reset() -> void:
+	var sw := SwingSystem.new({"springs": [_spring("S", 40, 1, [], [], {"k": 0.05}), _spring("W", 200, 21, [], [], {"k": 0.05, "weapon": true})],
+		"colliders": []})
+	for i in 20:
+		sw.frame(_mats(256), Vector3.ZERO, -10.0)
+	var before := [sw.springs[0].P, sw.springs[1].P]
+	check(before.all(func(p: Vector3) -> bool: return p.y < -1e-3), "both hang after 20 frames (%s)" % [before])
+	sw.reset()
+	check(sw.springs[0].state_step == 0 and sw.springs[1].state_step != 0, "the reset takes the body's spring, not the weapon's")
+	sw.frame(_mats(256), Vector3.ZERO, -10.0)
+	check(sw.springs[1].P.distance_to(before[1]) < 0.5 * absf(before[1].y), "the weapon's spring goes on (%s after %s)" % [sw.springs[1].P, before[1]])
+	check(sw.springs[0].P.distance_to(before[0]) > 0.5 * absf(before[0].y), "the body's starts anew (%s after %s)" % [sw.springs[0].P, before[0]])
 
 
 # --- capture tests --------------------------------------------------------------------------------------------------------
@@ -565,15 +594,22 @@ func _capture_tests(glb: String, weapon: String, path: String) -> void:
 	check(ram_chains.slice(0, ours.size()) == ours, "chains %s vs RAM %s" % [ours.slice(0, 6), ram_chains.slice(0, 6)])
 	# one-step test under each hypothesis for the pre-physics matrices of the spring bones
 	var stats := {}
+	var bufs: Array = lay["matrix_buffers"]
 	var joints := {"clip": [], "full": [], "root": [], "mode 2": []}     # "mode 2": those of the others that ran mode 2
 	for hyp in ["rest", "prev", "stale"]:
 		stats[hyp] = {"pairs": 0, "worst": 0.0, "over": 0, "errs": [], "weapon": []}
+	var behind := false             # the console's scenes: the wind stepped in a tick without a pass and is one ahead, until a tick with two
 	for n in keys:
 		if not frames.has(n + 1):
 			continue
 		var a: Frame = frames[n]
 		var b: Frame = frames[n + 1]
-		if a.buffer == b.buffer:        # the K.O. replay's clock moves ahead of its array: one tick read under two values
+		# one pass between the two: b's array is the ring's next.  The K.O. replay's clock moves ahead of its array (one array read
+		# under two values), the console's scenes tick it apart from the pass (no pass or two between two values)
+		var turned := posmod(bufs.find(float(b.buffer)) - bufs.find(float(a.buffer)), SwingSystem.RING)
+		var wind: Vector3 = a.wind if behind else b.wind
+		if turned != 1:
+			behind = turned == 0 and lay.get("build", "") == CONSOLE
 			continue
 		for hyp in stats:
 			var stale: Frame = null     # the frame committed into the array frame n+1 is evaluated in, a turn of the ring before
@@ -597,7 +633,7 @@ func _capture_tests(glb: String, weapon: String, path: String) -> void:
 			sim.paused = b.pause > 0
 			sim.chain_mode = b.joint_mode
 			sim.chain_weight = b.joint_weight
-			sim.step(mats, b.wind, b.floor_y)
+			sim.step(mats, wind, b.floor_y)
 			if not (mats[21] as Transform3D).is_equal_approx(buki):
 				check(false, "the weapon scale is put back after the pass (frame %d)" % n)
 			var worst := 0.0
@@ -609,7 +645,7 @@ func _capture_tests(glb: String, weapon: String, path: String) -> void:
 					continue
 				var want: Transform3D = b.mats[s.bone]
 				var e := maxf(mats[s.bone].origin.distance_to(want.origin),
-					(mats[s.bone].basis.x - want.basis.x.normalized()).length() * s.length)
+					(mats[s.bone].basis.x - want.basis.x).length() * s.length)     # the weapon's scale on the axes included
 				for addr in b.springs:
 					if b.springs[addr].decode_s16(0x10) == s.bone:
 						e = maxf(e, s.P.distance_to(_vec(b.springs[addr], 0x60)))

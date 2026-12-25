@@ -224,7 +224,10 @@ the placement's frame the weapon stands at conj(q_root) L less the root sample's
 corrected: "at conj(q_root) L wherever the root slot is"].  That zeroing is the evaluator's flags 1 (B03 FUN_001c5ed8: after the
 layers, flags 1 zero slot 1's x and z, 2 its y, 3 all three), which the pose step (B03 FUN_001df440) passes while the fighter's flag
 8 (`+0x2378`) is clear; an a3 scene's fighters (flag 8 set, `03` 2.4.1 "The ending's scene") evaluate with flags 0 (in the phases
-0x16 / 0x17 by the event block's word of the side: 0x20, 0x10, 0 or none) and keep the slot's whole translation, the clips' x / z
+0x16 / 0x17, the console's scenes, by the event block's word of the side & 0xf: 1 gives 0x20, the hip scale on the slot's height alone,
+2 gives 0x10, no hip scale on it, 0 the whole slot scaled, 3 .. 15 no evaluation; ported 2026-12-25, `FighterMotion.eval_flags`: the
+console's 0xa0 has the word 1, and the port, which scaled x / z too, stood its fighters up to 0.26 m off [C code + capture]) and keep
+the slot's whole translation, the clips' x / z
 then placing them while their positions stay 0 (flag 8 also stops root motion) [C code; C capture `ending_standard1.json`: the
 slot-1 matrices hold the clips' x / z on every frame, e.g. Abyss 5.33 m up at (0.02, -3.46), Zasalamel at (-0.10, 4.81); the port
 equals them within 1 cm on 735 of 736 records, `FighterPose.eval_flags`; corrected: the port kept only the height in the scenes

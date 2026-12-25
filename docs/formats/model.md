@@ -72,7 +72,7 @@ slots `6/8/9/a`, `(0xb, draw list)` - the palette belongs to the draw list that 
 
 `(0xb, ptr)` -> a **draw list**: the command list FUN_001088e0 walks (`{u8 op, u8 size, u16 arg, payload}`, the sizes of ops 1 / 2 /
 4 / 5 / 6 / 9 fixed, `a5_parse.LIST_SIZES`; `stage-geometry.md` 4.1's table) up to its op 0 (normally the word `0x400`); every op
-0x0b starts a material **entry** [C code, C data; 2026-11-28, corrected: "consecutive material entries terminated by a word that
+0x0b (or 0x0a, "An entry's own lighting constants" below) starts a material **entry** [C code, C data; 2026-11-28, corrected: "consecutive material entries terminated by a word that
 is not `xx xx xx 0b`", read as the fixed layout below]. Over the 555 models the lists hold 23,414 entries: op 0x0b, 3 and 1 once
 each, then either op 5 (22,814: the DMA chain of the entry's packets) or one op 2 per packet (600 entries, 1,875 packets: the
 section-2 layers, "Section 2: the EE's triangles" below), and 117 op 8 (UV animation, `stage-geometry.md` 4.1) between op 3 and
@@ -103,6 +103,14 @@ w9   0x00000805                 op 5: the entry's DMA chain follows
 chain u32                       offset of the DMA chain of the entry
 ```
 (or in section 2, in place of op 5: one op 2 `{0x02, 0x18, u16 qwc; f32 x, y, z, r (all 0); u32 packet}` per skinned packet).
+
+**An entry's own lighting constants** [C code, C data; 2026-12-25, corrected: ops 7 and 0x0a "not decoded"]: op 0x0a `{u8 0x0a, u8 size,
+u8 flags, u8 mode; u32 ptr}` starts an entry as op 0x0b does, with a blob offset where 0x0b has its indices: at `ptr` the constants
+themselves lie one after another in the flags' order, ambient 0x10 bytes, diffuse 0x10, specular 0x20, env 0x10 (B03 FUN_001088e0 case
+10 -> DAT_70001c0c = FUN_001098a8 / FUN_001098f0 -> FUN_00108dd0; the mode bits as FUN_00109100's).  Op 7 is the same with the constants
+inline from the next 16-byte boundary, `(p + 0x13) & ~0xf`; no file read so far has one.  No model of the arcade has either; the
+console's weapon 1267 (`a3-scene-package.md` 3.3) has 5 entries with op 0x0a of 21, whose textures and chains the parser had given to the
+entry before them (`a5_parse.parse_drawlist` `own`, `light_op`; `test_a5_parse.py`).
 
 **UV scale** [C code, C data; 2026-11-29, corrected: "applied by the VU program [L]", and the port left it out]: op 3 with arg byte
 2 != 0 writes its floats to the scratchpad's 0x700002a0 / a4 (FUN_001088e0 case 3; FUN_0010a710 sets them to 1.0 at the frame's
@@ -533,7 +541,7 @@ before the nodes, as a stage's (`stage-geometry.md` 3.2; `a5_parse.model_anim`) 
 | program | draws | files | in the remake |
 |---|---:|---|---|
 | `(0xc0)` | 48 | Inferno 0104 (10, on bones 3 / 6 / 10 / 14 / 18), Abyss 0170 / 0171 / 0173 (2 each) and 0172 (1), their other-language copies 0350..0353, Night Terror's wings 0593 / 0595 / 0597 (8 each) | ported |
-| `(3, ptr)`, 24 of them with `(0xc0)` | 36 | Night Terror's wings 0592 .. 0597 | the billboard ported; the weight `min= *ptr` is 1: the word (file +0x100, 1.0) is entry 1 of the file's table +0x44, which only command 4050 writes, and no script but Lizardman's calls it (`motion-commands.md` 4050) [C code + data] |
+| `(3, ptr)`, 24 of them with `(0xc0)` | 36 | Night Terror's wings 0592 .. 0597 | the billboard ported; the weight `min= *ptr` is 1: the word (file +0x100, 1.0) is entry 1 of the file's table +0x44, which only command 4050 writes, and no script but Lizardman's calls it (`motion-commands.md` 4050; his four tails on the console, `a3-scene-package.md` 3.3) [C code + data] |
 | `(0x41, k)` | 48 | Yoshimitsu's gears: 0086, 0088, 0090 and their other-language copies 0266, 0268, 0270 | ported: record type 4 on the channels 0 .. 3, a turn about the node's y by 0.35 / 0.3 / -0.3 / -0.4 a second; the export draws such a part on a joint of its own under the bone (`sc3_gltf.spin_joints`, `extras.sc3_spin`) and `FighterRig` turns it every drawn frame |
 | `(3, k)` | 38 | 0098, 0100, 0102 and 0278, 0280, 0282 (4 each), the weapons 0573 and 0584 .. 0589 (1 each); Ivy's weapons 0440 .. 0442, 0445, 0447 (7) | ported: record type 6, the flicker max(0, a sin(10 t) + 1 + b sin(t)) (a, b = 0.1, 0.1 for the fighters, 0.2, 0 for the weapons), scales the draws' vertex alphas (`extras.sc3_light` `flicker`, `FighterLight.step_flicker`); Ivy's is type 0xd, the fade under the instance flags 0x16, 1 while they are clear, left out |
 
@@ -861,8 +869,11 @@ kind 12 = ellipsoid with inverse radii `|1 / +0x30..+0x38|`, kind 13 = half spac
 to it (`+0x30`) and is anchored at that spring's particle; otherwise the anchor is `parent * t`.
 
 **Driver** `sc3_collision_pass` (0x1cb1e8, context = fighter + 0xbc0, bone matrices `*(fighter + 0xb94) + 0x80`), once per frame from
-`sc3_fighter_task_2nd_hitreact`; after a reset (`fighter + 0x22a0`: FUN_001cfe08 zeroes the states of every spring, the word is
-cleared) 10 passes in a row [C code]. The request (FUN_001e8f60) comes from the fighter's reset FUN_001d6918 (every round start, the
+`sc3_fighter_task_2nd_hitreact`; after a reset (`fighter + 0x22a0`: FUN_001cfe08 zeroes the states of the springs of the fighter's own
+chains, context + 0xc, the word is cleared) 10 passes in a row [C code].  **The weapon's chains (context + 0x14) are not reset**: they get
+the ten passes and swing on, initialised once, on the first pass after their load [C code, B03 0x1daca0; C capture 2026-12-25,
+`console_tail_swing1.json`: the severed tail's springs keep their states through the camera's cuts; corrected: "every spring", the port's
+`SwingSystem.reset` too]. The request (FUN_001e8f60) comes from the fighter's reset FUN_001d6918 (every round start, the
 K.O. replay's start, an a3 scene's start motion) and from the event scene's camera cuts (FUN_0028efb8 [B03], `03` 2.4.1); the
 remake takes it in the viewer's spring frame (`FighterMotion.take_spring_reset`, during the K.O. replay's copy mode only the
 states are zeroed) [corrected 2026-11-26: the port never set it].
@@ -1131,7 +1142,10 @@ turns).
   block** besides the kind-1 slots: a nested bone with a WEAP index of 9 or more stays at 1 (weapon 0402's ten mechanisms, Yoshimitsu's 0472..0479).
   In mode 1, the K.O. replay's pass, only the kind-1 slots get it back and every nested bone stays at 1.  The scales (+0x1660, FUN_001e8d70 sets them
   **after** the pass, so the next tick's pose takes them): 1.05 on Voldo's arms, 0.931 on group 11, 1 elsewhere [C code + C capture, 2026-12-25;
-  corrected: the port stretched the nested offsets and axes by the scale and took it one frame early].  Port: `FighterRig._scale_weapon`,
+  corrected: the port stretched the nested offsets and axes by the scale and took it one frame early].  The scaled axes stay in the matrix
+  array, and the pass three frames later reads them there as the stale matrices of the follow and rest springs (modes 2, 4, 5) [C capture,
+  2026-12-25: `console_tail_swing1.json`, 4,900 one-step samples of the tail's springs, median 0.7 um, 13 over 0.1 mm; with unit axes in the
+  port's ring, as before, a free run left the console from its fourth frame on].  Port: `FighterRig._scale_weapon`,
   `Spring.late` / `WeaponMech` `late`, `recorded`; `test_weapon_mech.gd` `_scaled`, `test_swing.gd` `_nested_scale`.
   The weapon chain loop is the CHAR loop without the `+0x4b` (flags `& 3`) branch (no weapon spring of the archive has flags);
   a weapon spring's parent is `buki_N` (index 21..29, not < 0x15), so it never gets the centrifugal term.

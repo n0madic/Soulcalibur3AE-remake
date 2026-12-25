@@ -337,8 +337,8 @@ func swing_frame(wind: Vector3, floor_y: Callable, settle := false, recorded := 
 		mech_settled = false                         # the request is taken: the next one is another
 		swing.settle(swing_mats, wind, fy)
 	else:
-		swing.frame(swing_mats, wind, fy)
-	swing.write_back(skeleton, swing_bones, swing_mats, g, recorded)
+		swing.frame(swing_mats, wind, fy, 1, recorded)
+	swing.write_back(skeleton, swing_bones, swing_mats, g)
 
 
 ## The fighter's and weapon's lit materials (extras.sc3_light.materials, the weapon's merged by WeaponAttach): FighterLight's ops.

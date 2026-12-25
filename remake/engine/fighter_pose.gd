@@ -30,6 +30,8 @@ const BANK_IVY := FighterMotion.BANK_IVY  # bank 4 = a5/0003, IVY COMMON MOTION 
 const BANK_NONE := -1                     # a pack slot the game leaves empty (5 .. 7, 13 .. 15): no clips
 const EVAL_ROOT_KEPT := 0                 # `eval_flags`: the root slot keeps its translation (flag 8 set: an a3 scene's fighters)
 const EVAL_ROOT_GROUND := 1               # ... its x / z zeroed, root motion has them (every other evaluation)
+const EVAL_ROOT_UNSCALED := 0x10          # ... kept, without the hip scale (the event word 2 of the scenes' phases)
+const EVAL_ROOT_HEIGHT := 0x20            # ... kept, the hip scale on its height alone (the event word 1)
 const LOCAL_SUFFIX := "_local"            # motions glb nodes '<bone>_local': a weapon's local in its clip byte's frame (_weapon_source)
 ## Import options of the motions glb files: the clips' keys are stored frames at FPS (every frame, or every 2nd / 4th on the
 ## reduced-rate clips), which the engine blends linearly (animation.md 2).  Godot's defaults resample every track at 30 fps
@@ -57,8 +59,10 @@ const ALL_SLOTS := 0x7ffffe               # slots 1 .. 22
 ## rotation is that matrix's (its translation stays the layers'), FUN_001c5f00 after the layers.  Null = none.
 var root_basis = null
 ## FUN_001c5f00's flags (FighterMotion.eval_flags, set by the host with `root_basis`): EVAL_ROOT_GROUND zeroes the root slot's x / z
-## after the layers (B03 FUN_001c5ed8: the entry of slot 1 +0x10 / +0x18), EVAL_ROOT_KEPT keeps them.  [C code; C capture
-## ending_standard1.json: in the ending the slot-1 matrices hold the clips' x / z, the fighters' positions 0]
+## after the layers (B03 FUN_001c5ed8: the entry of slot 1 +0x10 / +0x18), the others keep them.  EVAL_ROOT_UNSCALED leaves out
+## the hip scale on the slot's translation, EVAL_ROOT_HEIGHT scales only its y (0x1c6420 ..).  [C code; C capture
+## ending_standard1.json: in the ending the slot-1 matrices hold the clips' x / z, the fighters' positions 0; the console's scene
+## 0xa0: its x / z without the scale 1.05, its y with it]
 var eval_flags := EVAL_ROOT_GROUND
 
 
@@ -385,7 +389,7 @@ func apply(layers: Array) -> bool:
 		skeleton.set_bone_pose_position(b, pos[b] if pos.has(b) else skeleton.get_bone_rest(b).origin)   # without a
 	# translation key stands at its rest offset, not where last frame's smoothing / world step left it
 	if root_node:
-		root_node.position = Vector3(0, height, 0) + (ground if eval_flags == EVAL_ROOT_KEPT else Vector3.ZERO)
+		root_node.position = Vector3(0, height, 0) + (Vector3.ZERO if eval_flags & EVAL_ROOT_GROUND else ground)
 		root_node.basis = root_basis if root_basis is Basis else Basis.IDENTITY
 	_hold_weapons(parent_of)
 	return true
@@ -665,17 +669,27 @@ func _placement_local(L: Dictionary, a: Animation, t: float, tracks: Dictionary,
 ## `_root_height` computes the height.
 func _root_offset(L: Dictionary, t: Vector3) -> Vector3:
 	var axes := L.get("axes", Vector3.ONE) as Vector3
-	return Vector3(t.x * float(axes.x) * hip_scale, _axis_height(L, t.y), t.z * float(axes.z) * hip_scale)
+	return Vector3(t.x * float(axes.x) * _ground_scale(), _axis_height(L, t.y), t.z * float(axes.z) * _ground_scale())
 
 
 ## The root slot's ground translation from layer `L`'s root sample `s` (y 0): turned by the clip's base turn `base` plus the
 ## layer's +0x98 (FUN_001c39c8, as MotionVM.layer_root), x the layer's axes x the hip scale (FUN_001c5f00); the part of the slot
-## an evaluation with EVAL_ROOT_KEPT keeps.
+## an evaluation without EVAL_ROOT_GROUND keeps.
 func _root_ground(L: Dictionary, s: Vector3, base: float) -> Vector3:
 	var yaw := (base + float(L.get("turn", 0.0))) * TAU
 	var axes := L.get("axes", Vector3.ONE) as Vector3
-	return Vector3((s.x * cos(yaw) + s.z * sin(yaw)) * axes.x * hip_scale, 0.0,
-			(-s.x * sin(yaw) + s.z * cos(yaw)) * axes.z * hip_scale)
+	return Vector3((s.x * cos(yaw) + s.z * sin(yaw)) * axes.x * _ground_scale(), 0.0,
+			(-s.x * sin(yaw) + s.z * cos(yaw)) * axes.z * _ground_scale())
+
+
+## The hip scale the evaluator's flags leave on the root slot's x / z ...
+func _ground_scale() -> float:
+	return 1.0 if eval_flags & (EVAL_ROOT_UNSCALED | EVAL_ROOT_HEIGHT) else hip_scale
+
+
+## ... and on its height.
+func _height_scale() -> float:
+	return 1.0 if eval_flags & EVAL_ROOT_UNSCALED else hip_scale
 
 
 ## The root node's height from layer `L`'s clip `a`, the part of the root slot's translation the root node takes: the stored shorts in
@@ -687,7 +701,7 @@ func _root_height(L: Dictionary, a: Animation, y: float, base: float) -> float:
 
 ## A root sample's height `y` x the layer's axis scale (FUN_00102f90) x the hip scale (FUN_00102ed0), on the VU.
 func _axis_height(L: Dictionary, y: float) -> float:
-	return StageAnim.chop(StageAnim.chop(EeMem.f(y) * EeMem.f((L.get("axes", Vector3.ONE) as Vector3).y)) * EeMem.f(hip_scale))
+	return StageAnim.chop(StageAnim.chop(EeMem.f(y) * EeMem.f((L.get("axes", Vector3.ONE) as Vector3).y)) * EeMem.f(_height_scale()))
 
 
 ## The shoulder slot (7 / 0xb) a walk from bone `b` up passes, through the weapon joints by their bytes (`_joints`) and the body

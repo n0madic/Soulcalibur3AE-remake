@@ -7,6 +7,7 @@ import os
 import struct
 import sys
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -129,6 +130,33 @@ def world(pine=None):
     pine.put(COL, col)
     plain_committed(pine)
     return pine
+
+
+class ConsoleTests(unittest.TestCase):
+    """The console's build: the fighter's fields 0x200 lower, the frame named by the battle phase's time."""
+
+    PHASE = 0x00700000
+
+    def test_scene_through_the_shifted_fields(self):
+        class Scene(FakePine):
+            """Every request that holds the phase sees the next (phase, time): the end of a scene under way, the start of the
+            next one, two samples of it and its end."""
+            steps = [(0x16, 9), (1, 0), (0x16, 1), (0x16, 2), (0x16, 3), (0x16, 4), (2, 0)]
+
+            def call(self, payload):
+                if struct.pack('<I', ConsoleTests.PHASE) in {payload[i + 1:i + 5] for i in range(0, len(payload), 5)}:
+                    self.put(ConsoleTests.PHASE, struct.pack('<ii', *self.steps.pop(0)))
+                return super().call(payload)
+        pine = Scene()
+        build = dict(B, fighters=(FIGHTER + 0x200, FIGHTER), fields=-0x200, phase=self.PHASE, clock=self.PHASE + 4)
+        with mock.patch.dict(C.BUILDS, {'SLUS': build}):
+            cap = C.scene(world(pine), 'SLUS', 1, 5.0)
+        self.assertEqual((cap['layout']['fighter'], cap['layout']['ctx']), (FIGHTER + 0x200, FIGHTER + C.F_CTX))
+        self.assertEqual(cap['layout']['springs'], [SP1, SP2])
+        self.assertEqual([f['counter'] for f in cap['frames']], [3, 4])
+
+    def test_arcade_builds_unshifted(self):
+        self.assertEqual([C.fields_of(b, 1) for b in ('A10', 'B03')], [C.BUILDS[b]['fighters'][0] for b in ('A10', 'B03')])
 
 
 class CaptureTests(unittest.TestCase):

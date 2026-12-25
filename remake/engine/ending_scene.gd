@@ -28,11 +28,13 @@ extends RefCounted
 ## two Lizardman-type fighters on one spot: Lizardman's pack 0631 routes fighter id 56 to scripts without sounds, effect lights or
 ## dust and every other id to those with them, both on the same clips, and the script shows side 1 to frame 536, then side 0,
 ## side 1's weapon still drawn (4008's third argument).  The console's scene viewer has a record of both scenes (its a2/0530, chunk
-## 1; no cell of the viewer shows them): 0xa0 with Lizardman on side 1 and id 56 (info 0x38: Lizardman's motions and body, a CHAR
-## of its own that the arcade's DVD lacks) on side 0, stage 12 [C data + code].  The port draws id 56 with Lizardman's second
-## costume [H] (EXHIBITION_SIDES).
+## 1; no cell of the viewer shows them): 0xa0 with Lizardman on side 1 and id 56 on side 0, stage 12 [C data + code].  Id 56 is
+## Lizardman after his tail came off [C console files + capture]: his body has a stump, his weapon file the severed tail as a third
+## part on buki_3, which the clips throw from the hip to the floor.  The arcade's DVD lacks both files: they come from the console's
+## disc (CONSOLE_SIDE, `make console-assets`), and without them the port draws him in Lizardman's second costume (EXHIBITION_SIDES).
 
 const PHASE := 0x19
+const EVENT_WORD_PHASES := [0x16, 0x17]    # `event_words`
 const SCENE_ABYSS := 0x4b                  # DAT_0041a0a0 for the final opponent Abyss (and any but Night Terror)
 const SCENE_NIGHT_TERROR := 0x4c
 const MAGIC := 0x74564587                  # the script file's id word ("\x87EVt")
@@ -56,13 +58,16 @@ const DEMO_LIZARD_ID := 0x38               # the fighter id 0xa0's silent routin
 ## The martial-arts demos' sides, P1 / P2: [the fighter id the scene's routing (query 4006) reads, the id and variant k of the
 ## model the side is drawn with, its weapon index w (-1: the costume's)].  0xa0's as the console's scene viewer has them (its record
 ## 26: the human, scene side 0, id 56, the other 14, both in variant 0) [C data + code, docs/formats/a3-scene-package.md 3.3], the
-## sounding set's sounds one part late in the data, also on the console; id 56 is drawn as Lizardman in his
-## second costume with the first costume's weapon, side 1's,
-## so that the two weapons drawn after the swap are one [H: its own CHAR and weapon files are not on the arcade's DVD].
+## sounding set's sounds one part late in the data, also on the console.  Id 56's model here is the port's stand-in for the files
+## the arcade's DVD lacks (CONSOLE_SIDE): Lizardman in his second costume, tail and all, with the first costume's weapon, side 1's,
+## so that the two weapons drawn after the swap are one.
 const EXHIBITION_SIDES := {
 	SCENE_DEMO_LIZARDMAN: [[DEMO_LIZARD_ID, LIZARDMAN, 1, 0], [LIZARDMAN, LIZARDMAN, 0, -1]],
 	SCENE_DEMO_VERSUS: [[12, 12, 0, -1], [13, 13, 0, -1]],
 }
+## The files of side 0 from the console's disc, its CHAR slot 672 (Lizardman without his tail) and WEAP slot 1267 (his axe, his
+## shield and the tail), the console roster's row of the id 56 [C data] (tools/console_assets.py; ViewerCatalog.CONSOLE_FILES).
+const CONSOLE_SIDE := {SCENE_DEMO_LIZARDMAN: ["console_fighter_0672.glb", "console_weapon_1267.glb"]}
 ## Their stages, layout 0: 0xa0's of the scene viewer's record 26, 0xa1's an immediate of the attract's FUN_0019c2f0(1) (the scene
 ## viewer's record 27 has 22) [C data + code, the console's].
 const EXHIBITION_STAGES := {SCENE_DEMO_LIZARDMAN: 12, SCENE_DEMO_VERSUS: 15}
@@ -146,15 +151,20 @@ static func asset_path(scene_id: int) -> String:
 
 ## The files a martial-arts demo `scene_id` plays with in `dir`: {fighter, p2} the glb files of its sides' models
 ## (EXHIBITION_SIDES), {weapon, p2_weapon} their weapons' ("" the costume's), {stage} the scene's (EXHIBITION_STAGES); {} for a
-## scene without known fighters, "" for a missing file.
+## scene without known fighters, "" for a missing file.  Side 0 takes the console's own files (CONSOLE_SIDE) when `dir` has them.
 static func exhibition_files(scene_id: int, dir := "res://assets") -> Dictionary:
 	var sides: Array = EXHIBITION_SIDES.get(scene_id, [])
 	if sides.is_empty():
 		return {}
 	var sm := SelectModel.new(dir)
 	var weapon := func(side: Array) -> String: return WeaponAttach.path_of(side[1], side[3], dir) if side[3] >= 0 else ""
-	return {"fighter": sm.fighter_path(sides[0][1], sides[0][2]), "p2": sm.fighter_path(sides[1][1], sides[1][2]),
+	var out := {"fighter": sm.fighter_path(sides[0][1], sides[0][2]), "p2": sm.fighter_path(sides[1][1], sides[1][2]),
 		"weapon": weapon.call(sides[0]), "p2_weapon": weapon.call(sides[1]), "stage": sm.stage_path(Vector2i(EXHIBITION_STAGES[scene_id], 0))}
+	var own: Array = CONSOLE_SIDE.get(scene_id, []).map(func(f: String) -> String: return "%s/%s" % [dir, f])
+	if not own.is_empty() and own.all(func(p: String) -> bool: return ResourceLoader.exists(p)):
+		out.fighter = own[0]
+		out.weapon = own[1]
+	return out
 
 
 ## The fighter id side `i` of the scene runs its routing with: a stand-in's (EXHIBITION_SIDES: drawn with another id's model) when
@@ -167,6 +177,12 @@ func routing_id(i: int, own: int) -> int:
 ## The scene of a Standard run's final opponent (FUN_001a7e10: Night Terror 0x27 -> a3 0x4c, else 0x4b).
 static func scene_of(final_id: int) -> int:
 	return SCENE_NIGHT_TERROR if final_id == StandardRun.NIGHT_TERROR else SCENE_ABYSS
+
+
+## Whether the running scene's pose step reads the event block's side words (FighterMotion.eval_flags): the battle phases 0x16 /
+## 0x17 do [C code, B03 FUN_001df440].  The console plays the martial-arts demos in 0x16 [C capture], the port in PHASE.
+static func event_words(m: EeMem) -> bool:
+	return m.s32(MotionVM.g(RoundFlow.G_PHASE)) in EVENT_WORD_PHASES or EXHIBITION_SIDES.has(m.s16(MotionVM.g(SCENE_ID)))
 
 
 func _ev(off := 0) -> int:

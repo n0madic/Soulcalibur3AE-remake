@@ -302,8 +302,9 @@ static func _s(a: PackedInt32Array, i: int) -> int:
 
 
 ## Command 4023 (SET_EVENT_WORD, B03 sc3_cmd_exec case 0xfb7): the event block's word +0x28 + 2 x the fighter's side (+0x22c0)
-## := v.  Its reader, the pose step (A10 FUN_001df448), takes it only in the battle phases 0x16 / 0x17 (an a3 scene before the
-## fight, the demo), which the arcade never enters, so nothing in a bout reads the word; all 27 KH11 packs call it.
+## := v.  Its reader, the pose step (A10 FUN_001df448, FighterMotion.eval_flags), takes it only in the battle phases 0x16 / 0x17,
+## which the arcade never enters (the console's scenes 0xa0 / 0xa1 run there), so nothing in a bout reads the word; all 27 KH11
+## packs call it.
 static func event_word(vm: MotionVM, f: int, v: int) -> void:
 	vm.m.w16(MotionVM.g(MotionQuery.EVENT + EVENT_WORDS) + 2 * vm.m.s8(f + MotionVM.F_SLOT), v)
 

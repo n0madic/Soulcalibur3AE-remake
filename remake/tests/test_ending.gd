@@ -57,6 +57,7 @@ func _initialize() -> void:
 	_phase()
 	_spring_resets()
 	_exhibition_commands()
+	_event_word_flags()
 	var paths := OS.get_environment("SC3_ENDING_CAPTURE").split(",", false)
 	if paths.is_empty():
 		print("ending capture test skipped (set SC3_ENDING_CAPTURE)")
@@ -300,20 +301,55 @@ func _last_win(b: Bout) -> void:
 	r.step()
 
 
+## FighterMotion.eval_flags (FUN_001df440): the ground flag outside the scenes, none in the arcade's ending (phase 0x19); in the
+## battle phases 0x16 / 0x17 and the console's scenes the event block's word of the side picks the hip scale's reach.
+func _event_word_flags() -> void:
+	var b := _pair()
+	var fm: FighterMotion = b.sides[1]
+	var word := MotionVM.g(MotionQuery.EVENT + MotionCmd.EVENT_WORDS)
+	b.m.w16(word, 2)                                      # the other side's word plays no part
+	b.m.w16(word + 2, 1)
+	check(fm.eval_flags() == FighterPose.EVAL_ROOT_GROUND, "no scene: the root's x / z to the root motion")
+	b.vm.set_flag(fm.f, EndingScene.FLAG_SCENE, 1, 3)
+	b.m.w16(MotionVM.g(EndingScene.SCENE_ID), EndingScene.SCENE_ABYSS)
+	b.m.w32(MotionVM.g(RoundFlow.G_PHASE), EndingScene.PHASE)
+	check(fm.eval_flags() == FighterPose.EVAL_ROOT_KEPT, "the ending's phase 0x19 reads no word")
+	for want in [[1, FighterPose.EVAL_ROOT_HEIGHT], [2, FighterPose.EVAL_ROOT_UNSCALED], [0, FighterPose.EVAL_ROOT_KEPT], [0x11, FighterPose.EVAL_ROOT_HEIGHT]]:
+		b.m.w16(word + 2, want[0])
+		b.m.w16(MotionVM.g(EndingScene.SCENE_ID), EndingScene.SCENE_DEMO_LIZARDMAN)
+		check(fm.eval_flags() == want[1], "0xa0: word 0x%x gives the flags 0x%x" % want)
+		b.m.w16(MotionVM.g(EndingScene.SCENE_ID), -1)
+		b.m.w32(MotionVM.g(RoundFlow.G_PHASE), 0x16)
+		check(fm.eval_flags() == want[1], "phase 0x16: word 0x%x gives the flags 0x%x" % want)
+		b.m.w32(MotionVM.g(RoundFlow.G_PHASE), EndingScene.PHASE)
+	b.dispose()
+
+
 ## The martial-arts demos' commands on a bare bout (formats/a3-scene-package.md 3.3; the command interpreter sc3_cmd_exec [B03 0x174e18]
 ## checks each command's argument count argc, the id included): 4042 (id) starts the event track (Bgm.play_event, FUN_0027cb38: no
 ## CHALLENGER line) and sets the level 0.7 (FUN_0027d4f0(0x3f333333)), at another argc nothing; 5003 runs FUN_002e97b8 at argc 3
 ## (not ported: logged), the scripts' argc 4 makes it a no-op.  The scenes' glb and files: 0xa0 / 0xa1 the exhibition's, 0xa1's
-## fighters Kilik / Xianghua, 0xa0's Lizardman's costumes B / A, side 0 routing as fighter id 56 (EXHIBITION_SIDES), on the stages 12 / 15.
+## fighters Kilik / Xianghua, 0xa0's Lizardman's first costume and, routing as fighter id 56 on side 0, the console disc's files
+## where there are any, else his second costume (EXHIBITION_SIDES), on the stages 12 / 15.
 ## Regression: 0xa0 had the sides the other way round and Lizardman's home stage 10, before the console's scene viewer's record.
 func _exhibition_commands() -> void:
 	check(EndingScene.asset_path(0xa1) == "res://assets/exhibition_0161.glb" and EndingScene.asset_path(0xa0) == "res://assets/exhibition_0160.glb"
 			and EndingScene.asset_path(0x4b) == "res://assets/ending_0075.glb", "the scenes' glb: the demos' exhibition_NNNN, the endings' ending_NNNN")
 	check(EndingScene.exhibition_files(0x4b).is_empty(), "no demo files for the ending")
 	var lz := EndingScene.exhibition_files(0xa0)
-	check(lz.fighter in ["", ASSETS + "fighter_0081.glb"] and lz.p2 in ["", ASSETS + "fighter_0080.glb"] and lz.stage in ["", ASSETS + "stage_0216.glb"]
-			and lz.weapon == WeaponAttach.path_of(14, 0) and lz.p2_weapon == "",
-			"0xa0's files: Lizardman's costumes B / A, side 0 with costume A's weapon, stage 12 (%s)" % [lz])
+	var own: Array = EndingScene.CONSOLE_SIDE[0xa0].map(func(f: String) -> String: return ASSETS + f)
+	var console := own.all(func(p: String) -> bool: return ResourceLoader.exists(p))
+	print("0xa0's side 0 from ", "the console's files" if console else "the arcade's (no `make console-assets`)")
+	check([lz.fighter, lz.weapon] == own if console else lz.fighter in ["", ASSETS + "fighter_0081.glb"] and lz.weapon == WeaponAttach.path_of(14, 0),
+			"0xa0's side 0 (%s)" % [lz])
+	check(lz.p2 in ["", ASSETS + "fighter_0080.glb"] and lz.stage in ["", ASSETS + "stage_0216.glb"] and lz.p2_weapon == "",
+			"0xa0's side 1 and stage 12 (%s)" % [lz])
+	# a console file plays as the arcade file of its roster row: Lizardman's pack, variant and weapon index
+	check(ViewerCatalog.slot_of(own[0], "fighter_") == 80 and ViewerCatalog.slot_of(own[1], "weapon_") == 456
+			and ViewerCatalog.slot_of(ASSETS + "fighter_0081.glb", "fighter_") == 81 and ViewerCatalog.slot_of(own[0], "weapon_") == -1,
+			"the console files' slots")
+	check(ViewerCatalog.motions_of(own[0], "res://assets") == ViewerCatalog.motions_of(ASSETS + "fighter_0080.glb", "res://assets"),
+			"the console's body plays Lizardman's pack")
 	check(EndingScene.exhibition_files(0xa1).stage in ["", ASSETS + "stage_0270.glb"], "0xa1's stage 15")
 	check(EndingScene.exhibition_files(0xa1).weapon == "" and EndingScene.exhibition_files(0xa1).p2_weapon == "", "0xa1: the costumes' weapons")
 	var pair := _pair()

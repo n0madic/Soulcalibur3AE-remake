@@ -94,7 +94,7 @@ id,hex,category,name,args,meaning,confidence,argc_seen,uses,packages,example_arg
 133,0x85,state,CLASS_IS,v,"the class byte +7 of the fighter's info record (+0x234c, `04` 2.3; FUN_001b1bf8 = B03 0x1b1c38: lw / jr / lb 7) == v; every one of the scripts' uses asks 8 (a console-mode class), false for every arcade fighter (2, the bosses too) [corrected 2026-12-11: earlier ""0x1b1bf8() == v (battle sub-phase)"", L]",C,1,488,29,8
 134,0x86,state,OPP_CLASS_IS,v,same for the opponent; no script uses it,C,,0,0,
 135,0x87,misc,WORD_2348_IS,v,fighter+0x2348 == v,H,1,351,27,0 ; 1 ; 2
-142,0x8e,state,SECONDARY_STATE_IS,id,fighter+0x232e == id (a stance/sub-state word; its role is unresolved),L,1,4,1,0 ; 1 ; 8
+142,0x8e,state,SECONDARY_STATE_IS,id,"fighter+0x232e == id: the costume and colour number k the fighter was loaded with (`04-content-tables.md` 2.2.1); 4 calls, all in script 0 of Lizardman's pack 0632, before command 4050 [C code + data; corrected 2026-12-25: ""a stance/sub-state word; its role is unresolved""]",C,1,4,1,0 ; 1 ; 8
 143,0x8f,anim,NEXT_MOTION_QUEUED,[mask],channel(s) in mask have +0x52 != -1 (queued next motion),C,0,31,4,
 145,0x91,input,OPP_PATTERN_ALL_PRESSED,"p1, ...",query 37 on the opponent,C,1,1,1,4106
 147,0x93,input,OPP_BUTTONS_PRESSED_WITHIN,"pattern, frames",query 6 on the opponent,C,1,1,1,-32767
