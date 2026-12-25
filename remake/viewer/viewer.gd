@@ -353,13 +353,16 @@ func _ready() -> void:
 	p2_point = other.pos
 	p2_yaw = other.yaw
 	ruler.position = fighter_pos + Basis(Vector3.UP, fighter_yaw).x * 0.9
-	rig = FighterRig.new(fighter_path, motions_path, self, ik_off, weapon_path)
+	var unarmed := demo_id >= 0 and weapon_path == "" and EnbuDemo.weapon_of(demo_id) == EnbuDemo.UNARMED      # Olcadan's kata
+	rig = FighterRig.new(fighter_path, motions_path, self, ik_off, weapon_path, not unarmed)
 	rig.node.position = fighter_pos
 	rig.node.rotation.y = fighter_yaw
 	rig.side = side
 	rig.eyes_off = eyes_off
 	rig.face_layers_off = face_off
-	if weapon_words.size() == 2 and not rig.kh11.is_empty():
+	if unarmed and not rig.kh11.is_empty():
+		rig.kh11["weapon_words"] = EnbuDemo.UNARMED_WORDS
+	elif weapon_words.size() == 2 and not rig.kh11.is_empty():
 		rig.kh11["weapon_words"] = weapon_words[side]
 	player = AnimationPlayer.new()
 	rig.node.add_child(player)

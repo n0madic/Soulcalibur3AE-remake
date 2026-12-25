@@ -18,8 +18,11 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import a5_parse as a5  # noqa: E402
 import console_assets as C  # noqa: E402
+import edit_color  # noqa: E402
 import gltf  # noqa: E402
+from chunks import split  # noqa: E402
 from iso_list import SEC  # noqa: E402
 
 ISO = os.environ.get('SC3_CONSOLE_ISO')
@@ -114,6 +117,29 @@ class Silent(unittest.TestCase):
 
 @unittest.skipUnless(ISO, 'SC3_CONSOLE_ISO not set')
 class RealImage(unittest.TestCase):
+    def test_recoloured(self):
+        """Only the files of the edit colours change: the two bodies whole, in each weapon the tails of the weight words 3 and 4."""
+        with open(str(ISO), 'rb') as f:
+            files, elf = C.tail_files(C.Window(f, C.find_file(f, C.ROOT_OLK))), C.executable(f)
+        for slot, data in files.items():
+            out = C.recoloured(data, slot, elf)
+            self.assertEqual(len(out), len(data))
+            with self.subTest(slot=slot):
+                if slot in C.BODY_SLOTS:
+                    self.assertEqual(out != data, slot >= C.BODY_SLOT + edit_color.FIRST_K)
+                    continue
+                a, b = split(data, strict=False)[0], split(out, strict=False)[0]
+                model = a5.Model(a)
+                places = {w: C.drawn_places(model, w) for w in range(1, 5)}
+                changed = {w: {p for p in places[w] if a[p:p + 64] != b[p:p + 64]} for w in places}
+                self.assertEqual([len(changed[w]) for w in (1, 2)], [0, 0])
+                for w, k in C.COLOUR_TAILS.items():
+                    own = [p for p in edit_color.patches(a, edit_color.default_colours(elf, C.COLOUR_FIGHTER, k)) if p.at in places[w]]
+                    self.assertFalse({p.at for p in own} & places[7 - w])          # the other tail reads none of them
+                    self.assertGreaterEqual(len(own), 4)
+                    for p in own:
+                        self.assertEqual(b[p.at:p.at + len(p.data)], p.data)
+
     def test_converts(self):
         with tempfile.TemporaryDirectory() as out:
             paths = C.convert(str(ISO), out)
@@ -123,9 +149,10 @@ class RealImage(unittest.TestCase):
                 with open(p, 'rb') as f:
                     docs.append(gltf.read_glb(f.read())[0])
         names = [{n.get('name') for n in j['nodes']} for j in docs]
-        for i in (0, 1):
-            self.assertIn('koshi', names[i])
-        for j, own in zip(docs[2:], names[2:]):
+        bodies = len(C.BODY_SLOTS)
+        for own in names[:bodies]:
+            self.assertIn('koshi', own)
+        for j, own in zip(docs[bodies:], names[bodies:]):
             self.assertEqual(sum('_SHIPPO' in (n or '') and (n or '').endswith('__SWING') for n in own), TAIL_BONES)
             # one tail per weight word, each a node of its own (regression: all four in one mesh, the blue over the others)
             ex = next(n['extras']['sc3_weapon'] for n in j['nodes'] if 'sc3_weapon' in n.get('extras', {}))

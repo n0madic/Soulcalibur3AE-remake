@@ -17,10 +17,14 @@ static func block_of(slot: int) -> int:
 
 
 ## The console disc's files (`make console-assets`, tools/console_assets.py) and the arcade file each plays as: the console's
-## roster gives the fighter id 56 Lizardman's resource id 14, so his pack, his variants 0 / 1 and weapon indices 0 / 1.  `list`
+## roster gives the fighter id 56 Lizardman's resource id 14, so his pack, his costumes 0 / 1 and weapon indices 0 / 1.  `list`
 ## leaves them out.
 const CONSOLE_FILES := {"console_fighter_0672": "fighter_0080", "console_fighter_0673": "fighter_0081",
+	"console_fighter_0680": "fighter_0080", "console_fighter_0681": "fighter_0081",
 	"console_weapon_1267": "weapon_0456", "console_weapon_1268": "weapon_0457"}
+## The colour numbers k of those bodies that no arcade file has: the console's EDIT COLOR 1 / 2 (its CHAR slot is the row's
+## + 8 + (k & 1) for k above 7, FUN_001d3dc0 [console]) [C code + C capture, console_theatre2_ref.json].
+const CONSOLE_VARIANTS := {"console_fighter_0680": 8, "console_fighter_0681": 9}
 
 
 ## The slot number of a `prefix`NNNN.glb path (a console file's: the arcade file's it plays as), -1 for another name.
@@ -28,6 +32,11 @@ static func slot_of(path: String, prefix: String) -> int:
 	var file := path.get_file().get_basename()
 	var s := String(CONSOLE_FILES.get(file, file)).trim_prefix(prefix)
 	return s.to_int() if s.is_valid_int() else -1
+
+
+## The costume and colour number k (+0x232e) of a fighter glb path: a console body's own (CONSOLE_VARIANTS), else its CHAR slot's.
+static func variant_of(path: String) -> int:
+	return CONSOLE_VARIANTS.get(path.get_file().get_basename(), Roster.variant_of_slot(slot_of(path, "fighter_")))
 
 
 ## "<NAME> (0042, costume 1, colour 2)" of a fighter glb path.

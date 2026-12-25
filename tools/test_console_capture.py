@@ -22,7 +22,7 @@ def elf_image() -> bytes:
     struct.pack_into('<I', elf, 0x1c, 0x34)                     # e_phoff
     struct.pack_into('<HH', elf, 0x2a, 0x20, 1)                 # e_phentsize, e_phnum
     struct.pack_into('<5I', elf, 0x34, 1, TEXT_OFF, C.ELF_BASE, C.ELF_BASE, TEXT_SIZE)
-    for addr, shipped, _ in C.patch_words(0xa1, 12, 13) + [(C.DEMO_TABLE, C.DEMO_TABLE_SHIPPED, 0)]:
+    for addr, shipped, _ in C.patch_words(0xa1, 12, 13) + [(C.DEMO_TABLE, C.DEMO_TABLE_SHIPPED, 0)] + C.DEMO_COLOURS:
         struct.pack_into('<I', elf, TEXT_OFF + addr - C.ELF_BASE, shipped)
     elf[0x40:0x48] = b'SLUS-ID!'                                # unique bytes in the first sector
     return bytes(elf)
@@ -117,6 +117,7 @@ def demo_row(mode, phase, frame, fid, x, z, facing=0.0, eye=(1.0, 2.0, 3.0), len
     struct.pack_into('<i', st, 8, stage)
     d, c, pl = bytearray(0x100), bytearray(0x60), bytearray(0x60)
     struct.pack_into('<h', d, 0x20, fid)
+    struct.pack_into('<h', d, 0x56, 1)          # +0x2156 (+0x215a next to it holds something else: 14 in the theatre)
     struct.pack_into('<H', c, 2, record)
     struct.pack_into('<f', c, 8, float(frame))
     struct.pack_into('<f', pl, 4, facing)
@@ -157,6 +158,29 @@ class Step2Test(unittest.TestCase):
         self.assertEqual(w[C.DEMO_TABLE], (0x2223240c, 0x3838380c))
         self.assertEqual({a: (old, new) for a, old, new in C.step2_words()}[C.DEMO_TABLE], (0x2223240c, 0x2223240c))
 
+    def test_edit_colours(self):
+        """`--edit-colours`: k = 8 + (the loops' count & 1) in s0, which the call takes; without it the shipped division again."""
+        w = {a: new for a, _, new in C.step2_words(56, True)}
+        self.assertEqual((w[0x19c544], w[0x19c548]), (0x30700001, 0x26100008))       # andi s0, v1, 1 / addiu s0, s0, 8
+        w = {a: new for a, _, new in C.step2_words(56)}
+        self.assertEqual((w[0x19c544], w[0x19c548]), (0x0062001a, 0x00008010))       # div v1, v0 / mfhi s0
+
+    def test_mixed_colours(self):
+        """The places a loaded model's colour table names: one palette of 16 colours, a block of all three constants at two."""
+        mem = bytearray(0x400)
+        struct.pack_into('<I', mem, 0x38, 0x1300)
+        struct.pack_into('<4B2I', mem, 0x300, 1, 1, 0, 0, 0x1340, 0x1350)
+        struct.pack_into('<4B2I', mem, 0x340, 0, 4, 5, 0, 0x1080, 0)
+        struct.pack_into('<4B2I', mem, 0x350, 0, 7, 2, 5, 0x10c0, 0x1100)
+        mem[0x80] = mem[0xc0] = mem[0x100] = 0xab
+
+        def read(addr, size):
+            return bytes(mem[addr - 0x1000:addr - 0x1000 + size])
+        got = C.mixed_colours(read, 0x1000)
+        self.assertEqual([(a, len(d) // 2, d[:2]) for a, d in got], [(0x80, 64, 'ab'), (0xc0, 44, 'ab'), (0x100, 44, 'ab')])
+        struct.pack_into('<I', mem, 0x38, 0)
+        self.assertEqual(C.mixed_colours(read, 0x1000), [])
+
     def test_weight_words(self):
         """The weapon file's table +0x44 behind the fighter's weapon object: {count, word pointers}, the first null."""
         mem = {C.FIGHTERS[0] + 0x20d4: 0x200000, 0x200050: 0x300000, 0x300044: 0x300154, 0x300154: 5, 0x300158: 0,
@@ -190,6 +214,28 @@ class Step2Test(unittest.TestCase):
             self.assertEqual(word(C.DEMO_TABLE), C.DEMO_TABLE_SHIPPED)
 
 
+class PadTest(unittest.TestCase):
+    def test_script(self):
+        self.assertEqual(C.pad_script('CROSS w1.5\n@5fc6c8=640064 UP+CROSS'), [
+            (C.PAD_AT, 0x40, C.PRESS_SECONDS), (C.PAD_AT, 0, C.RELEASE_SECONDS), (C.PAD_AT, 0, 1.5), (0x5fc6c8, 0x640064, 0.0),
+            (C.PAD_AT, 0x2040, C.PRESS_SECONDS), (C.PAD_AT, 0, C.RELEASE_SECONDS)])
+        self.assertEqual(C.pad_script(''), [])
+        with self.assertRaises(KeyError):
+            C.pad_script('JUMP')
+
+    def test_words(self):
+        """lui v0, HI / jr ra / lw v0, LO(v0): the word PAD_AT."""
+        lui, ret, load = (new for _, _, new in C.PAD_WORDS)
+        self.assertEqual((lui >> 16, ret, load >> 16), (0x3c02, 0x03e00008, 0x8c42))
+        low = load & 0xffff
+        self.assertEqual(((lui & 0xffff) << 16) + (low - 0x10000 if low & 0x8000 else low), C.PAD_AT)
+        self.assertEqual([a for a, _, _ in C.PAD_WORDS], [0x1305f8, 0x1305fc, 0x130600])
+
+    def test_owned(self):
+        self.assertEqual(C.owned(bytes([0x11, 0x55, 0x00]), (1, 2)), bytes([0x61, 0x56, 0x00]))   # the other half kept
+        self.assertEqual(C.owned(b'\x05\x05', ()), b'\x05\x05')
+
+
 class DemoTest(unittest.TestCase):
     def test_record(self):
         raw = struct.pack('<4i3f3f', 1720, 4, -2, 1, -5.4, -3.9, -0.11, 0, 0, 0)
@@ -203,16 +249,19 @@ class DemoTest(unittest.TestCase):
                 demo_row(10, 0x14, 0, 0x23, -5.4, -3.9, length=1660, stage=2),  # a stale first read
                 demo_row(10, 0x14, 1, 0x23, -5.4, -3.9, length=1720, stage=4),
                 demo_row(10, 0x14, 2, 0x23, -5.3, -3.9, length=1720, stage=4, ctx=False),
+                demo_row(10, 0x14, 1720, 0x23, 0.0, 0.0, length=1720, stage=4),
                 demo_row(10, 0x14, 0, 0x22, 0.7, -5.8, length=1820, stage=20),  # the next fighter: a new run
-                demo_row(10, 0x14, 1, 0x22, 0.7, -5.8, length=1820, stage=20),
-                demo_row(10, 0x14, 1, 0x24, 0.0, -3.7),                          # the id changes with no other row between
-                demo_row(10, 0x14, 0, 0x24, 0.0, -3.7)]                          # the frame goes back
+                demo_row(10, 0x14, 1820, 0x22, 0.7, -5.8, length=1820, stage=20),
+                demo_row(10, 0x14, 1820, 0x24, 0.0, -3.7),                       # the next id in the last frame: no run
+                demo_row(10, 0x14, 900, 0x24, 0.0, -3.7),                        # the frame goes back: a run joined in its middle
+                demo_row(10, 0x14, 899, 0x24, 0.0, -3.7),                        # a torn read, the same run
+                demo_row(10, 0x14, 0, 0x24, 0.0, -3.7)]                          # the same fighter again
         rec = struct.pack('<4i3f3f', 1660, 2, -2, 1, 0.0, -3.7, 0.0, 0, 0, 0)
         ref = C.demo_reference({'rows': rows, 'records': [{'raw': {'r24': rec.hex(), 'head': '00' * 8}}]})
         runs = ref['runs']
         self.assertEqual([(r['id'], r['stage'], r['length'], len(r['frames'])) for r in runs],
-                         [(0x23, 4, 1720, 3), (0x22, 20, 1820, 2), (0x24, 2, 1660, 1), (0x24, 2, 1660, 1)])
-        self.assertEqual([(r['k'], r['words']) for r in runs], [(0, [])] * 4)          # no weapon with weight words read
+                         [(0x23, 4, 1720, 4), (0x22, 20, 1820, 2), (0x24, 2, 1660, 2), (0x24, 2, 1660, 1)])
+        self.assertEqual([(r['k'], r['w'], r['words']) for r in runs], [(0, 1, [])] * 4)          # no weapon with weight words read
         rows[0]['w1'], rows[1]['w1'], rows[2]['w1'] = (struct.pack('<f', x).hex() for x in (1.0, 0.0, 0.0))
         rows[0]['w3'], rows[1]['w3'], rows[2]['w3'] = (struct.pack('<f', 1.0).hex(),) * 3
         self.assertEqual(C.demo_reference({'rows': rows})['runs'][0]['words'], [0.0, 0.0, 0.0, 1.0])   # after the kata's script

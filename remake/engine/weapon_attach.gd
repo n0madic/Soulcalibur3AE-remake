@@ -48,7 +48,7 @@ static func loadout_of(fighter_path: String, weapon_path := "") -> Array:
 	var row := ViewerCatalog.block_of(slot)
 	if slot < Roster.CHAR_FIRST or row < 0 or row >= Roster.count():
 		return [0, 0]
-	var k := Roster.variant_of_slot(slot)
+	var k := ViewerCatalog.variant_of(fighter_path)
 	var w := index_of(weapon_path) if weapon_path != "" else -1
 	if weapon_path != "" and w < 0:
 		push_warning("WeaponAttach: %s is not a roster weapon file; the scripts see the costume's weapon" % weapon_path)

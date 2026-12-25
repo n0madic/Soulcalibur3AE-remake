@@ -229,11 +229,7 @@ five calls of `FUN_001afa00`: the attract's two, two of mode 0xf in `FUN_002b4ea
 MODE DATA has demonstration records (`+0xc` 1) for 25 fighters (ids 1 .. 8, 0xb .. 0xf, 0x11, 0x12, 0x14 .. 0x17, 0x1a, 0x22 .. 0x26)
 and the arcade DVD has the kata of each of them (the small KH11 file after the fighter's pack; Olcadan's 659 after his 658, Abyss
 Zasalamel's 657 through the remap) [C data]: no other kata is reached by the attract [C code].  The others belong to the console's
-theatre [C code, `FUN_001a86a8`, phase 0x14's step; not captured, its menu's start not traced; corrected 2026-12-25: "L: by the console
-at all"]: with the battle kind 0 the end of a demonstration starts the next one by the playback word `DAT_004ed9aa` (0 leaves, 1 the
-same fighter again, 2 the next of the list `DAT_004ed9ab`), in the costume chosen for the fighter % its count (`FUN_001a8658`), + 8 half
-the time (the second colours), with a random weapon of his (`FUN_0019eb20`; Olcadan none).  There a next fighter 0xe becomes **0x38**,
-the Lizardman without a tail, whose weapon holds the severed one (`formats/a3-scene-package.md` 3.3 "The tail comes off").  The step's
+theatre (below) [C capture; corrected 2026-12-25: "L: by the console at all", then "not captured, its menu's start not traced"].  The step's
 costume count `FUN_001e74b0` is min(the fighter's variants, 2), so the attract's laps show the first two costumes in turn [C code + C
 capture: k 0, 1, 0, 1, 0, 1, 0; corrected 2026-12-25: the port took the arcade's count of up to 6, `GameFlow.console_costumes`].  The remake
 plays every one of them with `--console-attract=all`, the release build's default (`EnbuDemo.all_fighters`, `GameFlow.demo_fighters`: after the exhibition the
@@ -244,17 +240,17 @@ end the playing piece for the one before or after it, wrapping both ways, `GameF
 `BattleLoad.quick`, below; the credit overlay's lines, which the game
 shows over a demonstration, not drawn over the reel's pieces, `GameFlow.overlay`, its starts still taken): each runs to its record's length
 with nothing unported and P1 at its record's place (`test_enbu_demo.gd`, `SC3_ENBU_ALL=1` to the end), drawn as the
-console's three are (renders of Mitsurugi, Kilik, Abyss and Olcadan, 2026-12-10); besides the console's three only Lizardman's, as
-0x38 on the console's files (`make console-assets`; without them his own, tail and all), is checked against the console [C capture
-2026-12-25, `console_enbu_tail1.json`, both costumes].  Olcadan keeps his id in mode 10 (`FUN_001a1568`: no random pick), so his 858 frames play his own kata 659 with his
-weapon 1, WEAP 577 (`04` 2.2.1): a wooden box with an owl painted on it, 12 triangles of 0.42 x 0.48 x 0.43 m, the same box in
-all eight files of his group 576 .. 583 [C data, 2026-12-11]: a stand-in, since a bout never draws his own group (the pick's group,
-w 7, `04` 2.2.1) and only mode 10, which skips the pick, reaches it [C code; L that the console's theatre shows the box too]; Abyss plays Zasalamel's kata on his own model (`formats/animation.md` 2.4).  Each step advances the index (`FUN_0019c4d8`: past 3 back to 0, `DAT_004ed9a4` counts
+console's three are (renders of Mitsurugi, Kilik, Abyss and Olcadan, 2026-12-10); all 25 are checked against the console's theatre (below;
+Lizardman's as 0x38 on the console's files, `make console-assets`; without them his own, tail and all).  Olcadan keeps his id in mode 10 (`FUN_001a1568`: no random pick), so his 858 frames play his own kata 659, **with no
+weapon**: the theatre gives him the weapon word -1 and its shots show him sitting empty-handed [C code + capture + shots; corrected 2026-12-25: the port
+gave him the attract's weapon 1, WEAP 577, "L that the console's theatre shows the box too"].  That file is a wooden box with an owl
+painted on it, 12 triangles of 0.42 x 0.48 x 0.43 m, the same box in all eight files of his group 576 .. 583 [C data, 2026-12-11]: a
+stand-in no mode shows, since a bout draws the pick's group (w 7, `04` 2.2.1); Abyss plays Zasalamel's kata on his own model (`formats/animation.md` 2.4).  Each step advances the index (`FUN_0019c4d8`: past 3 back to 0, `DAT_004ed9a4` counts
 the laps); `FUN_0019c480` starts it at 0 and advances it `rand % 100` times.  `FUN_001afa00` writes the set-up block `0x5fccf0`: per side
 the fighter id, the costume and a weapon word `max(w, -1)` (the demonstration's P1 1, the exhibition's -1: the costume's), and in mode 10
 the sides' `+0x20c6` (the arcade's `+0x22c6`) 0 and 2: P1 a human, P2 none.  The demonstration's fighter wears weapon 1 whatever its
-costume: the console's weapon words and last WEAP index read 1 in every demonstration, 0 in the exhibitions [C capture; the console's
-fighter words from `+0x2150` lie 4 bytes before the arcade's, L], and the shots show Zasalamel's second weapon.  The battle start
+costume: the console's weapon words `+0x2156` / `+0x2158` and last WEAP index read 1 in every demonstration, 0 in the exhibitions [C capture; the console's
+fighter words from `+0x2150` lie 4 bytes before the arcade's: C code, the set-up `FUN_001dda68` writes the weapon there], and the shots show Zasalamel's second weapon.  The battle start
 `FUN_001a4bb0` skips the load-time shows of the modes 7 / 10 / 0xf / 0x10 / 0x13 and sends the kinds 0 / 4 by mode: 8 to phase
 1, 10 to 0x14, 0x10 to 0x15, 7 to 0x1b, the rest to phase 6; the exhibition (kind 1) goes to its event phase (the console's 0x16, B03's
 0x19), which the capture shows on the first frame after the load: the kinds but 0 / 4 leave the load by phase 1 and the match reset
@@ -302,6 +298,23 @@ credit overlay", text 0x148), which the port draws under `--console-attract` and
 theatre's camera choice and dies at once outside the director's mode 0x11, `DAT_00443418` staying 0; `FUN_0027d8b0` asks the sound driver
 for an effect (`FUN_00353200(2)`) only with `DAT_00437954` at 1; `+0x158` = 1 is the render context's switch of the shadow volumes, on in
 every bout.  None of them changes a demonstration on the arcade's code path.
+
+**The console's theatre** [C code + capture, 2026-12-25; `console_theatre1.json` .. `console_theatre3.json`, `tools/console_capture.py patch --pad`,
+`demo --pads --unlock`].  The museum's Exhibition Theater plays the demonstration of a fighter the player picks: the character select
+(L1 / R1 the costume), the weapon select, the load, the kata, the select again (`FUN_00315468`'s item 2 -> `FUN_00311358(menu, 0xb, 10, 0)`
+-> `FUN_0019c980(10, 0)`: game mode 10 with the battle kind 0, where the attract's is 1).  What may be picked is in the unlockables' states
+(4 bits each at `*0x5045d0`, 5 new, 6 owned): the museum's halls 0x53 .. 0x57, the fighters' katas 0x2cc .. 0x2f0.  START opens its menu:
+LOOP, CHARACTER, CAMERA (NORMAL / FREE / AUTO), OPTIONS, CHARACTER SELECT, RETURN TO TITLE.
+* **At a kata's end** phase 0x14's step `FUN_001a86a8` goes by LOOP `DAT_004ed9aa`: 0 NO leaves; 1 TYPE A plays the same fighter again; 2 TYPE B
+  draws one of the list CHARACTER `DAT_004ed9ab` (ALL, TYPE A .. D), the counters s16[128] at 0x5fc6c8 holding back the last ones (a
+  pick sets his to 10, each draw takes 1 off).  There a fighter 0xe becomes **0x38**, the Lizardman without a tail, whose weapon
+  holds the severed one (`formats/a3-scene-package.md` 3.3 "The tail comes off").
+* **The costume and colour**: a counter per fighter % min(his variants, 2) (`FUN_001a8610` / `FUN_001a8658`), then + 8 half the time, the
+  colours of EDIT COLOR 1 / 2 (`formats/model.md` 1.2).  **The weapon** is a random one he owns (`FUN_0019eb20`), Olcadan's -1: none.
+* **All 25 fighters with a record were captured** (46 runs, Lizardman in all four k) and the port's demonstrations equal them: the stage, the
+  length, P1's place, the drawn eye with its shakes and the weight words (`test_enbu_demo.gd`, `SC3_ENBU_CAPTURE`).  Only P1's height is off, by 2 .. 39 mm in
+  the runs of 0x04, 0x08, 0x0c, 0x0d, 0x0f and 0x24: the modified image wears other bodies there, and with the console's own the
+  heights are equal too [C data + check].  The select's and the theatre's own screens are the console's and not ported.
 Other values seen in the code: **0x0d (13) = Versus** (HUD `CHAMPION %d WIN(S)`, `CHALLENGER`, `VERSUS CONTINUE? %d`); the values 3, 0x04, 7, 8, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x16, 0x18 that the code compares against are **never stored** in the A10 build, nor in B03 (its 15 stores of `0x41971e` read 2026-11-24: the same constants and copies; FUN_0019f6a0 [B03] gets 1 or `DAT_0041a0c8` in a mode-6 branch, FUN_001b1700 [B03] the current mode, 9 or 10) [corrected: 3, 7 and 8 were not listed] (see above:
 `sc3_start_battle` 0x19d720 and the other mode setters only re-store the current mode), so their branches (0x12/0x13 memory profiles 3/4 in `0x1a7138`,
 0x18 -> scene 0x29, 0x14 -> scene 0x30, which are not in the arcade scene table, the 0x11 "press start to join" test) are dead code inherited from

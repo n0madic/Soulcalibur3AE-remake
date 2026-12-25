@@ -12,7 +12,7 @@
 #   make import                     copy the converted files to remake/assets and import them in Godot: every stage, fighter (its
 #                                   costumes, colours, weapons, motion pack), the select's files, the SE / voice banks, the roster's
 #                                   AI command files (a1, raw); links the streamed audio of `make audio` as remake/assets/audio
-#   make console-assets CONSOLE=<image>   the four files Lizardman's demonstration and the scene 0xa0 need and the arcade's DVD lacks
+#   make console-assets CONSOLE=<image>   the six files Lizardman's demonstration and the scene 0xa0 need and the arcade's DVD lacks
 #                                   (his body without a tail, the severed tail) from an image of the console disc -> $(CONSOLE_OUT); then `make import`
 #   make run-release                the game on Godot's release export template (remake/README.md "Speed": less time a game frame
 #                                   than on the editor binary), of this machine (macOS, Linux, Windows; TEMPLATES=<the export
@@ -177,8 +177,8 @@ import:
 	$(PY) tools/import_pins.py remake/assets
 	$(GODOT) --headless --path remake --import
 
-# the files Lizardman's demonstration and the a3 scene 0xa0 take from the console game's disc: his two costumes without a tail, and his
-# weapons with the severed one (tools/console_assets.py; without them he keeps his tail); then `make import`
+# the files Lizardman's demonstration and the a3 scene 0xa0 take from the console game's disc: his two costumes without a tail, each in
+# its own colours and in an edit colour, and his weapons with the severed one (tools/console_assets.py; without them he keeps his tail); then `make import`
 console-assets:
 	@test -n "$(CONSOLE)" || (echo "usage: make console-assets CONSOLE=<image of the console disc>"; exit 2)
 	$(PY) tools/console_assets.py "$(CONSOLE)" $(CONSOLE_OUT)

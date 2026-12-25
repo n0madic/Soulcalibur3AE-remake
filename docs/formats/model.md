@@ -37,6 +37,7 @@ w13        footer: u8[8] build time, NUL-terminated ASCII author tag, bone-name 
 | w10 | 0x28 | `0x100` / `0x80` | start of the node table [C] |
 | w11, w12 | 0x2c,0x30 | `0xbc0`, `0x390` | the **transform stream** (w11) and the **draw stream** (w12, up to w11) of the node table, the two tuple streams of the stages (`stage-geometry.md` 3.2); the draw stream's section tuples (0xd, a, b) split a model's draws into sections (2.2 "Draw sections") [C data: all 555 models walk from w12 to w11 in the stages' tuple sizes; corrected: "start of attribute / draw-list area" H] |
 | w13 | 0x34 | `0x138bf0` | footer offset [C] |
+| w14 | 0x38 | 0 (all 555) | offset of the **colour table** of the select's EDIT COLOR (1.2); set in 49 of the console disc's 789 models, in none of the arcade's [C data] |
 | w15 | 0x3c | `0x4c` (all 555) | constant [C] |
 | w16, w17 | 0x40,0x44 | `0x380`, `0x38c` | offsets inside the node table (first node records) [H] |
 | w18 | 0x48 | `0x3298` | draw-data start (= w10 + w3) [C] |
@@ -46,6 +47,43 @@ w13        footer: u8[8] build time, NUL-terminated ASCII author tag, bone-name 
 The footer (`parse_footer` in `a3_parse.py` is the same): build time `day, month, u16 year, sec, min, hour` (2005-05 .. 2005-12 for the models) and
 an artist tag (12 different tags in a5; the names are not repeated here).
 The tag is the modeller, **not** the character.
+
+### 1.2 The colour table (w14): EDIT COLOR [C code + capture, console]
+
+The console's select offers each fighter two more colours, EDIT COLOR 1 / 2: the colour numbers k = 8 and 9 (`FUN_001d3dc0` takes the
+CHAR slot s0 + 8 + (k & 1) for them).  Their files hold palettes to mix, not colours: shown as they are, Lizardman's bodies 680 / 681 are
+red, green and blue in patches.  The body's loader (its call at 0x1df288) and, for the id 0x38 alone, the weapon's (0x1de1a0) hand
+the loaded model to `FUN_002dac30(model, id, k)`, which mixes them once [C code].  No arcade file has the table, so all of this is the
+console's; the port does it when it converts the files of `make console-assets` (`tools/edit_color.py`).
+
+The table lies at w14: `u8 rows, u8 blocks, u16 size / 16, u32 offset of the rows, u32 offset[blocks]`, every offset in the blob.
+* **A row** (12 bytes) is a palette: `u8 part, u8 bits (8 = 256 colours, 4 = 16), u8 copies (5), u8 0, u32 the palette the texture pack
+  uploads, u32 the copies`.  The five copies follow one another: **red, green, blue, white, black**.
+* **A block** is a set of lighting constants: `u8 part, u8 flags (1 ambient, 2 diffuse, 4 specular), u8 n, u8 copies (5), u32 place[n]`,
+  then from the next 16 bytes five vec4 per flag.  The places are the own constants of the material entries of op 0x0a (2.2): 16 bytes of
+  ambient, 16 of diffuse, the specular's first 12.
+
+`part` picks one of the fighter's colours (1 or more, the first one past their number).  The default colours are the executable's
+(SLUS-21216, the pointers at 0x53f800, the first table for k = 8 .. 11): 25 fighters x 4 columns; `FUN_002d8188` finds the row by the id, the
+id 0x38 asking for 14's.  A colour word is 14 bits of hue (/ 2730, so 0 .. 6), 9 of saturation and 9 of brightness (/ 511) (`FUN_0011b638`).
+The remake holds none of them: `tools/edit_color.py` reads them from the player's image.
+
+The mixing (`FUN_002da828`; palettes `FUN_002d83b0`, constants `FUN_002d8d28`):
+1. the hue lies between two copies: 0 .. 2 red to green, 2 .. 4 green to blue, 4 .. 6 blue to red, at `t` = its place between them;
+2. both copies' colours go to HSV (`FUN_0011b328`), the hue is mixed the shorter way round, saturation and value straight, and the result
+   goes back to RGB (`FUN_0011af98`);
+3. it moves to the white copy by 1 - saturation, then to the black one by 1 - brightness;
+4. a palette's bytes are cut, not rounded; the alpha (a constant's w) is the first copy's.
+
+**The constants carry a slip of the game** [C code + capture]: `FUN_002d8d28` turns only the first copy into HSV; the second call is missing, and
+the three words it mixes with are whatever the stack holds, the red, green and blue of the last palette colour made.  They are
+mixed as a hue, a saturation and a value, so the constants depend on the palettes' order.  The port does the same.
+
+**Checked on the console** [C capture 2026-12-25, `console_colours1.json`, `tools/console_capture.py patch --step2 --demos 56 --edit-colours`
+and `colours`]: every palette and constant the console held for k = 8 and 9, 98 places in the bodies 680 / 681 and 20 in the weapon
+1268, equals the port's to the byte (`tools/test_edit_color.py`, `SC3_COLOUR_CAPTURE` with `SC3_CONSOLE_ISO`).  It takes the EE's
+arithmetic: products and sums cut, `add.s` with the smaller operand's low bits dropped, and the hue's scale 1 / 2730 cut as the executable
+has it (the nearest float32 left 167 bytes of k = 8 off by one).
 
 ## 2. Node table [C for what the parser uses, L for the rest]
 

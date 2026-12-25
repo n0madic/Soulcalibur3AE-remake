@@ -223,11 +223,16 @@ image is a modified one, but the files are Namco's own [L; no unmodified disc to
 * the next seven slots, 1268 .. 1274, hold the same tail (3,871 .. 3,934 of the 4,327 pieces of 64 bytes the arcade's Lizardman files lack), so all
   eight weapons of the id have it, not the one the scene shows [C data];
 * script 0 of the arcade's own pack 0632 addresses this file's weight words, 1 .. 4 of a table of five, by command 4050, which no
-  weapon on the arcade's DVD has [C data].
+  weapon on the arcade's DVD has [C data];
+* the files' own build stamps are Namco's: the bodies 672 / 673 / 680 / 681 of 2005-07-21, 08-21, 07-27 and 08-21, the weapons 1267 .. 1274
+  of 2005-08-12 from 17:14 to 17:20, all before the archive's build [C data, 2026-12-25];
+* two players' texts on the game as sold, neither about the modification, know the scene: a quiz asks whose weapon demonstration ends
+  with his tail cut off by his own axe (FunTrivia 251041, "Soul Calibur III Warriors"), and the Soulcalibur Wiki lists a Lizardman with a
+  cut tail for his exhibition ("Non-Playable Characters") [C text: that the console shows it; not that the bytes are the same].
 
 What they hold:
 * CHAR 672 (9 chunks: no weapon package) is the body of Lizardman's first costume with a black stump where the tail was, 673 his
-  second costume's, 674 and 675 are empty;
+  second costume's, 680 and 681 the same two for EDIT COLOR 1 / 2 (`model.md` 1.2), 674 .. 679 are empty;
 * WEAP 1267 holds the axe on `buki_1`, the shield on `buki_2` (4 cm off weapon 0456's) and **the severed tail on `buki_3`**, skinned
   on ten nested springs `LIZ1p_SHIPPO01 .. 10__SWING` (`model.md` 5.6).  The clips 0x3002 / 0x3003 move `buki_3` themselves: at the hip
   to 545, up in the air (560 .. 600), on the floor from about 700 to the end, in front of the camera, while he looks round; the springs
@@ -243,17 +248,23 @@ the phase frames 0, 500 and 1110) on stage 24 with the weapon 1, WEAP 1268, and 
 2.3 "The demonstration on the console").  Captured with the id 56 patched into the attract's table [C capture 2026-12-25,
 `console_enbu_tail1.json` / `console_enbu_tail2.json`, `tools/console_capture.py patch --step2 --demos 56`, twelve runs]: all four words
 1.0 while it loads, then (1, 0, 0, 0) for k = 0 and (0, 1, 0, 0) for k = 1 to the end, and the shots show one tail in the body's
-colours.  k = 8 and 9 were not captured.  Five of the file's 21 entries start with the draw-list op 0x0a (`model.md` 2.2), which no arcade file has.
+colours.  The theatre itself [C capture 2026-12-25, `console_theatre1.json` .. `console_theatre3.json`, fourteen runs of his]: (0, 0, 1, 0) for k = 8 and
+(0, 0, 0, 1) for k = 9 as well, on the bodies 680 / 681, in the edit colours.  Those two tails are recoloured with the body: the weapon's colour table
+(`model.md` 1.2) holds the palettes and constants of the words 3 and 4 alone.  The console mixes the weapon anew for each k; the port's one
+file per weapon has the third tail in the colour of k = 8 and the fourth in that of k = 9, the only ones that ever show them
+(`console_assets.COLOUR_TAILS`).  Five of the file's 21 entries start with the draw-list op 0x0a (`model.md` 2.2), which no arcade file has:
+the constants the recolouring writes.
 
 The scene 0xa0 does not run that script: started by the patched image, it leaves the four words at 1.0, the four tails lie one over
 another and the blue one shows with green patches [C capture + shots].  Neither a menu nor the attract of the console starts it [C code, above], so
 this is the look of a path nobody finished, not of the game [L]; the port leaves the costume's tail alone there too (`EndingScene._one_tail`,
 the remake's own step) [corrected 2026-12-25: "the blue one with green patches is what the console shows", which the port copied].
 
-`tools/console_assets.py` (`make console-assets CONSOLE=<image>`, then `make import`) takes four files from an image of the console's
-disc, CHAR 672 / 673 and WEAP 1267 / 1268, each tail a node of its own (`extras.sc3_weapon.weights`; `WeaponAttach.WORD`,
+`tools/console_assets.py` (`make console-assets CONSOLE=<image>`, then `make import`) takes six files from an image of the console's
+disc, CHAR 672 / 673 / 680 / 681 and WEAP 1267 / 1268, the last two bodies and tails recoloured, each tail a node of its own (`extras.sc3_weapon.weights`; `WeaponAttach.WORD`,
 `FighterRig.show_drawn`); `EndingScene.CONSOLE_SIDE` and Lizardman's demonstration (`EnbuDemo.files`: `--demo=14`, `--demo-reel`,
-`--console-attract=all`) use them when they are there.  The demonstration equals the twelve captured runs: P1's place within 0.4 mm
+`--console-attract=all`) use them when they are there; the attract shows the costumes 0 and 1 as the console's does, `--fighter=res://assets/console_fighter_0680.glb`
+or `_0681` with `--demo=14` the edit colours.  The demonstration equals the twelve captured runs of the attract and the theatre's fourteen: P1's place within 0.4 mm
 (99th percentile), the drawn eye within 2 um, the words, the stage and the length (`test_enbu_demo.gd` with `SC3_ENBU_CAPTURE`).  The scene's run against the console's [C capture,
 `console_tail_swing1.json` and `console_tail_swing2.json`: two runs of one motion, 750 of the 761 frames read after the same pass equal to the
 byte; `test_ending_viewer.gd` with `SC3_TAIL_CAPTURE`]:

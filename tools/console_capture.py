@@ -26,7 +26,17 @@ records (`*0x4ee43c`: the console's a2/0531, the arcade's a2/0534) and the windo
 theatre's demonstrations show, whose kata cuts his tail off (docs/formats/a3-scene-package.md 3.3 "The tail comes off"); each frame
 holds the weight words of P1's weapon file (`w`, the table command 4050 writes) and his costume and colour number k (+0x212e).
 `demo-ref` reduces such a capture to what remake/tests/test_enbu_demo.gd compares (SC3_ENBU_CAPTURE): per demonstration run the
-fighter, stage and length, per phase frame P1's place and facing, the eye, the record and its frame.
+fighter, his weapon, stage and length, per phase frame P1's place and facing, the eye, the record and its frame.
+
+The museum's Exhibition Theater (docs/03 2.3) plays the other fighters' demonstrations.  `patch --pad` makes the pads read a word
+of data, `demo --unlock` owns the theatres and the fighters' exhibitions in RAM alone, `demo --pads FILE` presses the buttons of
+FILE whenever it appears ('CROSS', 'UP+CROSS', 'w1.5' waits, '@5fc6c8=640064' writes data) and deletes it: MUSEUM, Exhibition
+Theater, a fighter, his weapon; START opens the theatre's menu, whose LOOP plays him again (TYPE A) or a random fighter (TYPE B:
+the one with the lowest count of the 128 shorts at 0x5fc6c8).  PINE serves one client at a time, so the capture presses them itself.
+
+`patch --step2 --demos 56 --edit-colours` shows the attract's fighter in the colour numbers k = 8 and 9 in turn (EDIT COLOR 1 / 2,
+docs/formats/model.md 1.2); `colours` reads the palettes and lighting constants the console mixed for them out of P1's body and
+weapon model (what tools/edit_color.py makes, SC3_COLOUR_CAPTURE of tools/test_edit_color.py).
 
     python3 -I tools/console_capture.py patch IMAGE.iso --elf work/console_deluxe/ex/SLUS_212.16 --scene 0xa0 --fighters 14,56
     python3 -I tools/console_capture.py capture --out work/captures/console_a0_1.json [--shots DIR --at 0x11d2:204,...]
@@ -35,6 +45,10 @@ fighter, stage and length, per phase frame P1's place and facing, the eye, the r
     python3 -I tools/console_capture.py patch IMAGE.iso --elf work/console_deluxe/ex/SLUS_212.16 --step2 --demos 56
     python3 -I tools/console_capture.py demo --out work/captures/console_enbu_2.json [--shots DIR] [--seconds 1500]
     python3 -I tools/console_capture.py demo-ref work/captures/console_enbu_2.json work/captures/console_enbu_2_ref.json
+    python3 -I tools/console_capture.py patch IMAGE.iso --elf work/console_deluxe/ex/SLUS_212.16 --pad
+    python3 -I tools/console_capture.py demo --out work/captures/console_theatre3.json --pads FILE --unlock [--shots DIR]
+    python3 -I tools/console_capture.py patch IMAGE.iso --elf work/console_deluxe/ex/SLUS_212.16 --step2 --demos 56 --edit-colours
+    python3 -I tools/console_capture.py colours --out work/captures/console_colours1.json
 """
 from __future__ import annotations
 
@@ -59,7 +73,10 @@ CHOOSER = [(0x19a5a0, 0x3c02004f, 0x03e00008),   # FUN_0019a5a0: jr ra
            (0x19a680, 0x14600005, 0x00000000)]   # FUN_0019a5b8: the DAT_004ed9a0 test (bne v1, zero) gone
 SCENE_AT, FIGHTER0_AT, FIGHTER1_AT = 0x19c39c, 0x19c3ac, 0x19c3b4   # li a0, 0xa1 / li s3, 12 / li s2, 13 in FUN_0019c2f0
 DEMO_TABLE, DEMO_TABLE_SHIPPED = 0x4eeaf8, 0x2223240c   # the attract's step 2 by its index: Kilik (the exhibition), 0x24, 0x23, 0x22 (bytes)
-WEAPON_OBJECT, MODEL_FILE, MODEL_TABLE = 0x20d4, 0x50, 0x44    # fighter -> its weapon object -> the model file -> {count, word pointers}
+# `patch --edit-colours`: FUN_0019c510's k = (its count of the loops) % (the costumes): div / mfhi s0 -> andi s0, v1, 1 / addiu s0, s0, 8
+DEMO_COLOURS = [(0x19c544, 0x0062001a, 0x30700001), (0x19c548, 0x00008010, 0x26100008)]
+EDIT_COLOURS = (8, 9)
+BODY_OBJECT, WEAPON_OBJECT, MODEL_FILE, MODEL_TABLE = 0x20d0, 0x20d4, 0x50, 0x44    # fighter -> its body / weapon object -> the model file -> {count, word pointers}
 SHIPPED = {SCENE_AT: 0x240400a1, FIGHTER0_AT: 0x2413000c, FIGHTER1_AT: 0x2412000d}
 
 FIGHTERS = (0x4b2740, 0x4cfec0)
@@ -77,7 +94,20 @@ DEMO_READS = {'g': (G, 0x80), 'st': (STAGE, 0x10), 'scene': (0x4ee000, 0x20), 'a
               'pool': (POOL_PTR, 4), 'ctxp': (CTX_PTR, 4), 'views': (0x516a10, 0x80)}
 DEMO_FIGHTER_READS = {'c': (CHANNEL, 0x60), 'p': (PLAYERS, 0x160), 'd': (WORDS, 0x100), 'pl': (PLACE, 0x60)}
 SHOT_EVERY, SAVE_EVERY = 60, 30.0
-VARIANT = 0x2e                            # in WORDS: +0x212e, the costume and colour number k (the arcade's +0x232e)
+TORN_FRAMES = 2                           # how far a torn read may take the phase frame back inside one run
+# `patch --pad`: FUN_001305f8, which turns a pad's raw buttons into the game's bits, returns the word PAD_AT instead (a zero word
+# between two strings of libpad); the bits are those of its table 0x46e6d0
+PAD_AT = 0x5bc90c
+PAD_WORDS = [(0x1305f8, 0x3c020047, 0x3c02005c),   # lui v0, 0x5c
+             (0x1305fc, 0x0000302d, 0x03e00008),   # jr ra
+             (0x130600, 0x2445e6d0, 0x8c42c90c)]   # its delay slot: lw v0, -0x36f4(v0)
+BUTTONS = {'SELECT': 0x4000, 'START': 0x8000, 'UP': 0x2000, 'RIGHT': 0x400, 'DOWN': 0x1000, 'LEFT': 0x800, 'L1': 4, 'R1': 0x80,
+           'L2': 2, 'R2': 0x10, 'TRIANGLE': 0x100, 'CIRCLE': 0x20, 'CROSS': 0x40, 'SQUARE': 0x200}
+PRESS_SECONDS, RELEASE_SECONDS = 0.12, 0.25
+# the unlockables' states, four bits each (FUN_001ff0b8), 6 = owned: the museum's two theatres, the fighters' exhibitions
+ITEMS_PTR, ITEM_OWNED = 0x5045d0, 6
+THEATRE_ITEMS = (0x54, 0x55, *range(0x2cc, 0x2f1))
+VARIANT, WEAPON = 0x2e, 0x56              # in WORDS: +0x212e, the costume and colour number k, +0x2156, the weapon (the arcade's +0x232e, +0x235a)
 
 
 def patch_words(scene: int, fighter0: int, fighter1: int) -> list[tuple[int, int, int]]:
@@ -90,13 +120,38 @@ def patch_words(scene: int, fighter0: int, fighter1: int) -> list[tuple[int, int
                       (FIGHTER1_AT, SHIPPED[FIGHTER1_AT], 0x24120000 | fighter1)]
 
 
-def step2_words(demo: int = 0) -> list[tuple[int, int, int]]:
+def step2_words(demo: int = 0, colours: bool = False) -> list[tuple[int, int, int]]:
     """The words `patch --step2` writes: the chooser returns 2 and the rest is put back as shipped (the exhibition's index test
-    and immediates an earlier `patch` changed); `demo`: that fighter's demonstration in place of all three."""
+    and immediates an earlier `patch` changed); `demo`: that fighter's demonstration in place of all three; `colours`: in the
+    colour numbers 8 and 9 in turn."""
     test = CHOOSER[2]
     table = DEMO_TABLE_SHIPPED & 0xff | demo * 0x01010100 if demo else DEMO_TABLE_SHIPPED
     return CHOOSER[:2] + [(test[0], test[2], test[1]), (DEMO_TABLE, DEMO_TABLE_SHIPPED, table)] + [
-        (a, SHIPPED[a], SHIPPED[a]) for a in (SCENE_AT, FIGHTER0_AT, FIGHTER1_AT)]
+        (a, SHIPPED[a], SHIPPED[a]) for a in (SCENE_AT, FIGHTER0_AT, FIGHTER1_AT)] + [
+        (a, old, new) if colours else (a, new, old) for a, old, new in DEMO_COLOURS]
+
+
+def pad_script(text: str) -> list[tuple[int, int, float]]:
+    """The (address, word, seconds) steps of a line of buttons: 'CROSS' and 'UP+CROSS' press and release, 'w1.5' waits,
+    '@5fc6c8=640064' writes a word of data (hex)."""
+    steps = []
+    for c in text.split():
+        if c[0] == 'w':
+            steps.append((PAD_AT, 0, float(c[1:])))
+        elif c[0] == '@':
+            addr, word = (int(x, 16) for x in c[1:].split('='))
+            steps.append((addr, word, 0.0))
+        else:
+            steps += [(PAD_AT, sum(BUTTONS[b] for b in c.split('+')), PRESS_SECONDS), (PAD_AT, 0, RELEASE_SECONDS)]
+    return steps
+
+
+def owned(states: bytes, items: Any) -> bytes:
+    """The unlockables' state bytes with `items` owned: item i is the low (even) or high (odd) half of byte i / 2."""
+    out = bytearray(states)
+    for i in items:
+        out[i >> 1] = out[i >> 1] & 0x0f | ITEM_OWNED << 4 if i & 1 else out[i >> 1] & 0xf0 | ITEM_OWNED
+    return bytes(out)
 
 
 def weight_words(run: Any, fighter: int) -> list[int]:
@@ -111,6 +166,59 @@ def weight_words(run: Any, fighter: int) -> list[int]:
     table = word(word(word(fighter + WEAPON_OBJECT) + MODEL_FILE) + MODEL_TABLE)
     count = word(table)
     return [word(table + 4 + 4 * i) for i in range(count)] if 0 < count <= 16 else []
+
+
+def mixed_colours(read: Any, model: int) -> list[list[Any]]:
+    """[offset in the model, bytes (hex)] of every palette and block of lighting constants the colour table of the loaded `model`
+    names (tools/edit_color.py), [] without one; `read(addr, size)` -> bytes."""
+    def word(addr: int) -> int:
+        return struct.unpack('<I', read(addr, 4))[0]
+    table = word(model + 0x38)
+    if not table:
+        return []
+    rows, blocks = read(table, 2)
+    first, out = word(table + 4), []
+    for i in range(rows):
+        _, bits, _, _, at = struct.unpack('<4BI', read(first + 12 * i, 8))
+        out.append((at, 4 << bits))
+    for i in range(blocks):
+        block = word(table + 8 + 4 * i)
+        _, flags, pointers, _ = read(block, 4)
+        size = 16 * (flags & 1) + 8 * (flags & 2) + 3 * (flags & 4)      # ambient, diffuse, the specular's colour
+        out += [(word(block + 4 + 4 * p), size) for p in range(pointers)]
+    return [[at - model, read(at, size).hex()] for at, size in out]
+
+
+def colour_capture(out: str, seconds: float) -> dict[str, Any]:
+    """`colours`: the mixed colours of P1's body and weapon at each colour number of EDIT_COLOURS, read in the demonstration."""
+    from pine_dump import Pine
+
+    pine = Pine()
+
+    def read(addr: int, size: int) -> bytes:
+        first = addr & ~7
+        return pine.read64s(first, (addr + size - first + 7) // 8)[addr - first:addr - first + size]
+
+    found: dict[str, Any] = {}
+    t0 = time.time()
+    while len(found) < len(EDIT_COLOURS) and time.time() - t0 < seconds:
+        time.sleep(0.2)
+        try:
+            mode, phase, frame = (struct.unpack(f, read(G + at, struct.calcsize(f)))[0] for f, at in (('<h', 0x1e), ('<i', 0x28), ('<i', 0x2c)))
+            words = read(FIGHTERS[0] + WORDS, 0x60)
+            k = struct.unpack_from('<h', words, VARIANT)[0]
+            if mode != DEMO_MODE or phase != DEMO_PHASE or frame < 30 or k not in EDIT_COLOURS or str(k) in found:
+                continue
+            row: dict[str, Any] = {'id': struct.unpack_from('<h', words, 0x20)[0], 'weapon_index': struct.unpack_from('<h', words, WEAPON)[0]}
+            for name, obj in (('body', BODY_OBJECT), ('weapon', WEAPON_OBJECT)):
+                model = struct.unpack('<I', read(struct.unpack('<I', read(FIGHTERS[0] + obj, 4))[0] + MODEL_FILE, 4))[0]
+                row[name] = mixed_colours(read, model)
+            found[str(k)] = row
+        except RuntimeError:                                # the emulator not running a game yet
+            continue
+    with open(out, 'w') as f:
+        json.dump(found, f)
+    return found
 
 
 def file_offset(elf: bytes, addr: int) -> int:
@@ -245,35 +353,40 @@ def demo_record(raw: bytes) -> dict:
 
 
 def demo_reference(cap: dict) -> dict:
-    """The demonstration runs of a `demo` capture: {'runs': [{id, k, words, stage, length, frames: [[phase frame, x, y, z, facing, eye x,
+    """The demonstration runs of a `demo` capture: {'runs': [{id, k, w, words, stage, length, frames: [[phase frame, x, y, z, facing, eye x,
     eye y, eye z, record, record frame]]}], 'records': {id: demo_record}} (the pool's records, every capture's the same).  A run
-    ends where the phase, the mode or the fighter changes or the phase frame goes back; its stage and length, the costume and
-    colour number k and the weight words of the weapon file (`words`, 0 for a null entry, [] without a table) are its rows' most
-    common."""
-    runs, cur = [], None
+    ends where the phase, the mode or the fighter changes or the phase frame goes back (by a frame or two: a torn read); the
+    theatre writes the next fighter's id in the last frame of a kata, whose rows belong to no run.  Its stage and length, the
+    costume and colour number k, the weapon index w and the weight words of the weapon file (`words`, 0 for a null entry, []
+    without a table) are its rows' most common."""
+    runs, cur, at = [], None, -1
     for r in cap['rows']:
         g = bytes.fromhex(r['g'])
         mode = struct.unpack_from('<h', g, 0x1e)[0]
         ph, pf = struct.unpack_from('<ii', g, 0x28)
         if mode != DEMO_MODE or ph != DEMO_PHASE:
-            cur = None
+            cur, at = None, -1
             continue
         d, pl, c = (bytes.fromhex(r[k]) for k in ('d0', 'pl0', 'c0'))
         fid = struct.unpack_from('<h', d, 0x20)[0]
-        if cur is None or fid != cur['id'] or pf < cur['frames'][-1][0]:     # a new run: the id changes or the frame goes back
-            cur = {'id': fid, 'k': collections.Counter(), 'words': collections.Counter(), 'stage': collections.Counter(),
+        back, at = pf < at - TORN_FRAMES, pf
+        if cur is not None and fid != cur['id'] and not back:
+            continue
+        if cur is None or back:
+            cur = {'id': fid, 'k': collections.Counter(), 'w': collections.Counter(), 'words': collections.Counter(), 'stage': collections.Counter(),
                    'length': collections.Counter(), 'frames': []}
             runs.append(cur)
         cur['stage'][struct.unpack_from('<i', bytes.fromhex(r['st']), 8)[0]] += 1
         cur['length'][struct.unpack_from('<i', g, LENGTH)[0]] += 1
         cur['k'][struct.unpack_from('<h', d, VARIANT)[0]] += 1
+        cur['w'][struct.unpack_from('<h', d, WEAPON)[0]] += 1
         own = {int(k[1:]): struct.unpack('<f', bytes.fromhex(v))[0] for k, v in r.items() if k[0] == 'w' and k[1:].isdigit()}
         cur['words'][tuple(own.get(i, 0.0) for i in range(max(own, default=-1) + 1))] += 1
         eye = struct.unpack_from('<3f', bytes.fromhex(r['ctx']), EYE) if 'ctx' in r else (0.0, 0.0, 0.0)
         cur['frames'].append([pf, *struct.unpack_from('<3f', pl, 0x50), struct.unpack_from('<f', pl, 4)[0], *eye,
                               struct.unpack_from('<H', c, 2)[0], struct.unpack_from('<f', c, 8)[0]])
     for run in runs:                    # a run's first read may hold the frame before's words: each run's most common
-        for key in ('k', 'words', 'stage', 'length'):
+        for key in ('k', 'w', 'words', 'stage', 'length'):
             run[key] = run[key].most_common(1)[0][0]
         run['words'] = list(run['words'])
     records = {}
@@ -284,7 +397,7 @@ def demo_reference(cap: dict) -> dict:
     return {'runs': runs, 'records': records}
 
 
-def demo_capture(out: str, shots: str | None, seconds: float) -> int:
+def demo_capture(out: str, shots: str | None, seconds: float, pads: str | None = None, unlock: bool = False) -> int:
     """`demo`: the step 2's frames of modes 10 / 0x13 (see the module's text); returns the rows written."""
     from pine_dump import Pine
     from swing_capture import Batch
@@ -327,43 +440,71 @@ def demo_capture(out: str, shots: str | None, seconds: float) -> int:
             json.dump({'rows': rows, 'records': records}, f)
         os.replace(out + '.tmp', out)
 
+    def own_theatre():
+        ptr = struct.unpack('<I', pine.read64s(ITEMS_PTR, 1)[:4])[0]
+        first, last = min(THEATRE_ITEMS) >> 4 << 3, (max(THEATRE_ITEMS) >> 4) + 1 << 3
+        states = owned(bytes(first) + pine.read64s(ptr + first, last - first >> 3), THEATRE_ITEMS)
+        for at in range(first, last, 4):
+            pine.write32(ptr + at, struct.unpack_from('<I', states, at)[0])
+
+    def press(now):
+        """The pad script: `pads` is taken as soon as the file appears, and deleted; its steps go out one after another."""
+        nonlocal until
+        if not steps and pads and os.path.exists(pads):
+            with open(pads) as f:
+                steps.extend(pad_script(f.read()))
+            os.remove(pads)
+        if steps and now >= until:
+            addr, word, wait = steps.pop(0)
+            pine.write32(addr, word)
+            until = now + wait
+
     rows, records, shot_at, t0, saved, last, ctx, key = [], [], set(), time.time(), time.time(), None, 0, None
     weights: list[int] = []
-    while time.time() - t0 < seconds:
-        r = read(ctx)
-        if r is None:
-            time.sleep(0.2)
-            continue
-        ctx = struct.unpack_from('<I', r['ctxp'], 0)[0] & 0x1ffffff
-        g = r['g']
-        mode = struct.unpack_from('<h', g, 0x1e)[0]
-        ph, pf = struct.unpack_from('<ii', g, 0x28)
-        fid, k = struct.unpack_from('<h', r['d0'], 0x20)[0], struct.unpack_from('<h', r['d0'], VARIANT)[0]
-        if mode in (DEMO_MODE, EXHIBITION_MODE):
-            step = (mode, fid, struct.unpack_from('<I', r['att'], 0x10)[0])
-            if ph in (DEMO_PHASE, PHASE_SCENE) and step != key and pf >= 2:
-                key = step                              # the pool's records once per step, filled by then
-                weights = weight_words(run, FIGHTERS[0])
-                ptr = struct.unpack_from('<I', r['pool'], 0)[0]
-                b = Batch()
-                for i in sorted(set(RECORD_IDS) | {fid}) if ptr else []:
-                    b.add('r%02x' % i, ptr + i * RECORD, RECORD)
-                pr = run(b) if ptr else None
-                records.append({'t': round(time.time() - t0, 3), 'mode': mode, 'id': fid, 'frame': pf, 'ptr': ptr,
-                                'raw': {k: v.hex() for k, v in (pr or {}).items()}})
-            tick = (r['c0'][4:12], g[0x28:0x30])
-            if tick != last:
-                last = tick
-                rows.append({k: v.hex() for k, v in r.items()} | {'t': round(time.time() - t0, 4)})
-                if shots and window and ph in (DEMO_PHASE, PHASE_SCENE) and pf % SHOT_EVERY == 0 and (mode, fid, k, pf) not in shot_at:
-                    shot_at.add((mode, fid, k, pf))
-                    subprocess.Popen(['screencapture', '-x', '-o', '-l', str(window),
-                                      os.path.join(shots, 'm%x_id%d_k%d_%d_ph%x_%04d.png' % (mode, fid, k, len(records), ph, pf))])
-        if time.time() - saved > SAVE_EVERY:
-            save()
-            saved = time.time()
-        time.sleep(0.002)
-    save()
+    steps: list[tuple[int, int, float]] = []
+    until = 0.0
+    if unlock:
+        own_theatre()
+    try:
+        while time.time() - t0 < seconds:
+            press(time.time())
+            r = read(ctx)
+            if r is None:
+                time.sleep(0.2)
+                continue
+            ctx = struct.unpack_from('<I', r['ctxp'], 0)[0] & 0x1ffffff
+            g = r['g']
+            mode = struct.unpack_from('<h', g, 0x1e)[0]
+            ph, pf = struct.unpack_from('<ii', g, 0x28)
+            fid, k = struct.unpack_from('<h', r['d0'], 0x20)[0], struct.unpack_from('<h', r['d0'], VARIANT)[0]
+            if mode in (DEMO_MODE, EXHIBITION_MODE):
+                step = (mode, fid, k, struct.unpack_from('<I', r['att'], 0x10)[0])
+                if ph not in (DEMO_PHASE, PHASE_SCENE):
+                    key = None                              # the theatre plays one fighter again and again: each run anew
+                if ph in (DEMO_PHASE, PHASE_SCENE) and step != key and pf >= 2:
+                    key = step                              # the pool's records once per step, filled by then
+                    weights = weight_words(run, FIGHTERS[0])
+                    ptr = struct.unpack_from('<I', r['pool'], 0)[0]
+                    b = Batch()
+                    for i in sorted(set(RECORD_IDS) | {fid}) if ptr else []:
+                        b.add('r%02x' % i, ptr + i * RECORD, RECORD)
+                    pr = run(b) if ptr else None
+                    records.append({'t': round(time.time() - t0, 3), 'mode': mode, 'id': fid, 'frame': pf, 'ptr': ptr,
+                                    'raw': {k: v.hex() for k, v in (pr or {}).items()}})
+                tick = (r['c0'][4:12], g[0x28:0x30])
+                if tick != last:
+                    last = tick
+                    rows.append({k: v.hex() for k, v in r.items()} | {'t': round(time.time() - t0, 4)})
+                    if shots and window and ph in (DEMO_PHASE, PHASE_SCENE) and pf % SHOT_EVERY == 0 and (mode, fid, k, pf) not in shot_at:
+                        shot_at.add((mode, fid, k, pf))
+                        subprocess.Popen(['screencapture', '-x', '-o', '-l', str(window),
+                                          os.path.join(shots, 'm%x_id%d_k%d_%d_ph%x_%04d.png' % (mode, fid, k, len(records), ph, pf))])
+            if time.time() - saved > SAVE_EVERY and not (mode in (DEMO_MODE, EXHIBITION_MODE) and ph in (DEMO_PHASE, PHASE_SCENE)):
+                save()                                      # between the pieces: writing the file takes longer than a frame
+                saved = time.time()
+            time.sleep(0.002)
+    finally:                                            # a stopped capture keeps its rows
+        save()
     return len(rows)
 
 
@@ -376,7 +517,9 @@ def main(argv: list[str]) -> int:
     p.add_argument('--scene', type=lambda x: int(x, 0))
     p.add_argument('--fighters')
     p.add_argument('--step2', action='store_true')
+    p.add_argument('--pad', action='store_true', help='the pads read the word PAD_AT (alone or with another patch)')
     p.add_argument('--demos', type=lambda x: int(x, 0), default=0, help="with --step2: this fighter's demonstration, thrice")
+    p.add_argument('--edit-colours', action='store_true', help='with --step2: the demonstrations in the colour numbers 8 and 9 in turn')
     c = sub.add_parser('capture')
     c.add_argument('--out', required=True)
     c.add_argument('--shots')
@@ -388,22 +531,32 @@ def main(argv: list[str]) -> int:
     d.add_argument('--out', required=True)
     d.add_argument('--shots')
     d.add_argument('--seconds', type=float, default=1500.0)
+    d.add_argument('--pads', help='a file of buttons to press, read whenever it appears (an image patched with --pad)')
+    d.add_argument('--unlock', action='store_true', help="own the museum's theatres and every exhibition (in RAM alone)")
+    m = sub.add_parser('colours')
+    m.add_argument('--out', required=True)
+    m.add_argument('--seconds', type=float, default=1200.0)
     r = sub.add_parser('demo-ref')
     r.add_argument('capture')
     r.add_argument('out')
     a = ap.parse_args(argv)
     if a.cmd == 'patch':
         if a.step2:
-            words = step2_words(a.demos)
-        elif a.scene is None or not a.fighters:
-            ap.error('patch needs --scene and --fighters, or --step2')
-        else:
+            words = step2_words(a.demos, a.edit_colours)
+        elif a.scene is not None and a.fighters:
             words = patch_words(a.scene, *(int(x, 0) for x in a.fighters.split(',')))
+        elif a.pad:
+            words = []
+        else:
+            ap.error('patch needs --scene and --fighters, --step2 or --pad')
+        words = words + (PAD_WORDS if a.pad else [])
         with open(a.elf, 'rb') as f:
             elf = f.read()
         print('ELF at %#x in the image, %d words written' % (patch_image(a.image, elf, words), len(words)))
     elif a.cmd == 'demo':
-        print('frames', demo_capture(a.out, a.shots, a.seconds))
+        print('frames', demo_capture(a.out, a.shots, a.seconds, a.pads, a.unlock))
+    elif a.cmd == 'colours':
+        print({k: (hex(v['id']), len(v['body']), len(v['weapon'])) for k, v in colour_capture(a.out, a.seconds).items()})
     elif a.cmd == 'demo-ref':
         with open(a.capture) as f:
             ref = demo_reference(json.load(f))

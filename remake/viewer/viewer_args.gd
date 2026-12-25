@@ -365,7 +365,7 @@ static func default_files(s: BoutSetup) -> void:
 				s.fighter = fs.fighter
 				if not named.weapon:
 					s.weapon = fs.weapon
-			elif not named.weapon and EnbuDemo.LIZARD_BODIES.has(s.fighter.get_file()):   # the other tailless costume: with its tail
+			elif not named.weapon and EnbuDemo.LIZARD_BODIES.values().has(s.fighter.get_file()):   # another tailless body: with its tail
 				s.weapon = fs.weapon
 			if not named.motions:
 				s.motions = fs.motions

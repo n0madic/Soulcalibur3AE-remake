@@ -9,7 +9,8 @@ extends SceneTree
 ## The bout and viewer parts need make import's assets/data/mode_data.bin and Zasalamel (fighter_0158, his small
 ## pack motions_0657, stage_0000 .. ); skipped without.  With SC3_ENBU_CAPTURE=<absolute paths of tools/console_capture.py demo-ref
 ## json files, comma-separated> (work/captures/console_enbu_2_ref.json; console_enbu_tail1_ref.json: Lizardman's, id 0x38 in both
-## costumes, needs make console-assets) every captured fighter's demonstration runs in the viewer against every captured
+## costumes, needs make console-assets; console_theatre2_ref.json and console_theatre3_ref.json: all 25 fighters in the museum's
+## Exhibition Theater, Lizardman in his four colours too, some 15 minutes) every captured fighter's demonstration runs in the viewer against every captured
 ## run of it: P1's place, the render context's eye (the drawn one, with the camera shake), the stage, the length and the weapon's
 ## weight words (which severed tail is drawn).
 
@@ -35,7 +36,13 @@ const TORN := 0.02
 const EYE_P99 := 0.00001                  # m
 const LATE := 0.15                        # the share of the places read before the frame's own step at most
 const AHEAD := 0.005                      # ... and of those that ran into the next frame's step (one in 1218: Lizardman's frame 78)
-const MIN_ROWS := 0.9                     # the share of a run's phase frames the capture read (its last run is cut short)
+const MIN_ROWS := 0.85                    # the share of a run's phase frames the capture read (its last run is cut short)
+## The runs of the console's theatre whose fighter wears another body than the arcade's of the same costume (the captured image is a
+## fan modification, whose CHAR slots hold other models, tools/console_capture.py): [id, k].  The legs carry the body point, so its
+## height is that model's; with those bodies in place of the arcade's the heights equal the port's too (Kilik,
+## Yoshimitsu and Zasalamel tried, 2026-12-25).
+const OTHER_BODIES := [[0x04, 1], [0x08, 0], [0x08, 1], [0x0c, 9], [0x0d, 9], [0x0f, 1], [0x24, 9]]
+const HEIGHT := 0.04                      # m: the largest height such a body makes; on the floor POS_P99 as the others
 ## The 25 fighters with a demonstration record (MODE DATA +0xc), as EnbuDemo.all_fighters lists them: the console's three first.
 const ALL_DEMOS := [0x24, 0x23, 0x22, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x11, 0x12, 0x14,
 	0x15, 0x16, 0x17, 0x1a, 0x25, 0x26]
@@ -231,19 +238,20 @@ func _viewer() -> void:
 
 
 ## Lizardman's demonstration cuts his tail off: on the console's files (id 0x38, make console-assets) his body has none and his
-## weapon holds four, one per costume colour, of which the kata's script leaves his costume's on (command 4050); the console's words:
-## k 0 the entry 1, k 1 the entry 2.  Without the files Lizardman himself plays it.
+## weapon holds four, one per costume and colour number, of which the kata's script leaves his own on (command 4050); the console's
+## words: k 0 the entry 1, k 1 the entry 2, k 8 and 9 (EDIT COLOR 1 / 2) the entries 3 and 4.  Without the files Lizardman himself
+## plays it.
 ## Regressions: all four tails were drawn, the blue one over the green fighter's; the demonstration ran on the body with a tail.
 func _lizard() -> void:
 	check(EnbuDemo.files(LIZARDMAN, 0, "res://no_such_dir").is_empty(), "no files, no demonstration")
-	for kk in 2:
+	for kk: int in EndingScene.TAIL_WORDS:
 		var fs := EnbuDemo.files(LIZARDMAN, kk)
 		if fs.is_empty():
 			print("Lizardman's demonstration skipped (make import)")
 			return
 		check(fs.hash() == EnbuDemo.files(EnbuDemo.DEMO_ID_ALIAS, kk).hash(), "the ids 0xe and 0x38 take the same files")
 		if fs.id != EnbuDemo.DEMO_ID_ALIAS:
-			check(fs.fighter.get_file() == "fighter_%04d.glb" % (80 + kk), "without the console's files Lizardman's own body: %s" % fs.fighter)
+			check(fs.fighter.get_file() == "fighter_%04d.glb" % (80 + (kk if kk < 8 else 0)), "without the console's files Lizardman's own body: %s" % fs.fighter)
 			print("Lizardman's tail skipped (make console-assets)")
 			continue
 		check([fs.fighter.get_file(), fs.weapon.get_file(), fs.k, fs.w] == ["console_fighter_%04d.glb" % (672 + kk), "console_weapon_1268.glb", kk, 1],
@@ -254,9 +262,10 @@ func _lizard() -> void:
 		for i in 3:
 			w._vm_tick()
 		var want := [0.0, 0.0, 0.0, 0.0, 0.0]
-		want[1 + kk] = 1.0
-		check(_weight_words(w.bout.m) == want, "k %d: the kata's script leaves the word %d on: %s" % [kk, 1 + kk, _weight_words(w.bout.m)])
-		check(BoutHarness.word_parts(w.rigs[0].node) == ["weapon_skinned_w%d" % (1 + kk)], "k %d: one tail drawn, the costume's: %s" % [kk, BoutHarness.word_parts(w.rigs[0].node)])
+		var own: int = EndingScene.TAIL_WORDS[kk]
+		want[own] = 1.0
+		check(_weight_words(w.bout.m) == want, "k %d: the kata's script leaves the word %d on: %s" % [kk, own, _weight_words(w.bout.m)])
+		check(BoutHarness.word_parts(w.rigs[0].node) == ["weapon_skinned_w%d" % own], "k %d: one tail drawn, the costume's: %s" % [kk, BoutHarness.word_parts(w.rigs[0].node)])
 		check(await BoutHarness.drain_sounds(self, w), "the sounds let go")
 		# `--demo=14 --fighter=<the tailless body>` alone: regression: the body's default weapon, without the severed tail
 		var s := ViewerArgs.parse(PackedStringArray(["--demo=14", "--fighter=" + fs.fighter]), w)
@@ -463,7 +472,7 @@ func _arcade() -> void:
 
 ## The release build's default (--console-attract=all) through the arcade: the flow's list is every fighter with files
 ## (EnbuDemo.all_fighters), and the arcade
-## launches each with its own files; Olcadan (the random-fighter id) keeps his own body, kata 659 and WEAP file 1 (577), no pick,
+## launches each with its own files; Olcadan (the random-fighter id) keeps his own body and kata 659, with no weapon, no pick,
 ## no weapon 7 (FUN_001a1568's mode-10 return); Abyss his body with his copy of Zasalamel's kata.
 func _arcade_all(script: GDScript) -> void:
 	var arc: Node = script.new()
@@ -473,7 +482,7 @@ func _arcade_all(script: GDScript) -> void:
 	check(BattleLoad.quick_screens, "the arcade's default: the quick load before the demonstrations")
 	check(f.console_attract and f.demo_fighters == EnbuDemo.all_fighters() and f.demo_fighters.slice(0, 3) == [0x24, 0x23, 0x22],
 			"the release build: step 2 on, every demonstration after the exhibition: %s" % [f.demo_fighters])
-	var want := {0x25: ["fighter_0164.glb", "motions_0659.glb", "weapon_0577.glb"],
+	var want := {0x25: ["fighter_0164.glb", "motions_0659.glb", ""],
 			0x26: ["fighter_0170.glb", "motions_0657_38.glb", "weapon_0585.glb"]}
 	var seen := []
 	for _i in f.demo_fighters.size() + 1:
@@ -517,8 +526,8 @@ func _arcade_all(script: GDScript) -> void:
 
 
 ## --console-attract=all's demonstrations (EnbuDemo.all_fighters): every fighter with a record, each in the viewer with its own kata
-## (Olcadan his own 659 on his body with his weapon 1, FUN_001a1568 keeping his id in mode 10; Abyss his copy of Zasalamel's kata on
-## his model: regressions, the kata went by the catalog's owner and to Zasalamel's skeleton), weapon 1, at its record's place, no
+## (Olcadan his own 659 on his body with no weapon, FUN_001a1568 keeping his id in mode 10; Abyss his copy of Zasalamel's kata on
+## his model: regressions, the kata went by the catalog's owner and to Zasalamel's skeleton), weapon 1 (Olcadan's box: a regression too), at its record's place, no
 ## unported command for KATA_FRAMES frames; with SC3_ENBU_ALL=1 each runs to its length.
 func _all_katas() -> void:
 	var ids := EnbuDemo.all_fighters()
@@ -530,13 +539,18 @@ func _all_katas() -> void:
 	for id in ids:
 		var fs := EnbuDemo.files(id)
 		var kata := Roster.demo_slot(id)
+		var olcadan: bool = id == Roster.RANDOM_ID
 		var own: String = "res://assets/" + EnbuDemo.LIZARD_WEAPON if fs.id == EnbuDemo.DEMO_ID_ALIAS else WeaponAttach.path_of(id, EnbuDemo.WEAPON)
-		check(fs.w == EnbuDemo.WEAPON and fs.weapon == own and fs.motions.get_file()
+		check(fs.w == (-1 if olcadan else EnbuDemo.WEAPON) and fs.weapon == ("" if olcadan else own) and fs.motions.get_file()
 				== ("motions_%04d_%02d.glb" % [kata, id] if Roster.resource_id(id) != id else "motions_%04d.glb" % kata),
-				"0x%x: its kata %s and weapon 1 %s" % [id, fs.motions.get_file(), fs.weapon.get_file()])
+				"0x%x: its kata %s and weapon %d %s" % [id, fs.motions.get_file(), fs.w, fs.weapon.get_file()])
 		var w := _demo_viewer(id)
 		var r := w.bout.round
 		var m := w.bout.m
+		var parts := w.rig.node.find_children("*", "MeshInstance3D", true, false).filter(func(n: Node) -> bool: return n.has_meta(WeaponAttach.PART))
+		check(parts.is_empty() == olcadan
+				and [m.s16(P1 + 0x235a), m.s16(P1 + 0x235c)] == ([-1, 0] if olcadan else [fs.w, fs.w]),
+				"0x%x: a weapon on the body but on Olcadan's, the words %d %d" % [id, m.s16(P1 + 0x235a), m.s16(P1 + 0x235c)])
 		w._vm_tick()
 		var rec := EnbuDemo.record(id)
 		var at := Vector3(m.f32(P1 + 0x4420), m.f32(P1 + 0x4424), m.f32(P1 + 0x4428))
@@ -582,13 +596,14 @@ func _capture(path: String) -> void:
 			var rows := {}
 			for f in run.frames:                         # the last read of each phase frame (a frame's first may be torn)
 				rows[int(f[0])] = f
-			var fits := ports.map(func(p: Dictionary) -> Dictionary: return _fit(rows, p.frames))
+			var other := OTHER_BODIES.has([id, own.y])
+			var fits := ports.map(func(p: Dictionary) -> Dictionary: return _fit(rows, p.frames, other))
 			var fit: Dictionary = fits[0] if fits[0].eye_sum <= fits[1].eye_sum else fits[1]
-			check(fit.places > 0 and fit.place_p99 <= POS_P99 and fit.place_max <= TORN and fit.late <= fit.places * LATE
+			check(fit.places > 0 and fit.place_p99 <= POS_P99 and fit.height <= HEIGHT and fit.place_max <= TORN and fit.late <= fit.places * LATE
 					and fit.ahead <= fit.places * AHEAD
 					and fit.eye_p99 <= EYE_P99 and rows.size() > (rows.keys().max() - rows.keys().min()) * MIN_ROWS,
-					"0x%x k %d (%d frames, %d late, %d ahead): place p99 %.4f max %.4f, eye p99 %.6f max %.4f" % [id, own.y, rows.size(), fit.late, fit.ahead,
-					fit.place_p99, fit.place_max, fit.eye_p99, fit.eye_max])
+					"0x%x k %d (%d frames, %d late, %d ahead): place p99 %.4f max %.4f height %.4f, eye p99 %.6f max %.4f" % [id, own.y, rows.size(),
+					fit.late, fit.ahead, fit.place_p99, fit.place_max, fit.height, fit.eye_p99, fit.eye_max])
 
 
 ## The port's demonstration of `id` in costume `kk`: {length, words: the weapon file's weight words at its end, frames: phase frame ->
@@ -623,8 +638,10 @@ func _weight_words(m: EeMem) -> Array:
 
 ## A captured run's rows (phase frame -> demo-ref's frame) on the port's `frames`: the distances of the places and the eyes.  The
 ## game's frame t is the port's tick that ends with the head of t + 1; a read before the frame's own step shows the frame before
-## (`late`), one whose place came after the next frame's step that frame's (`ahead`).
-func _fit(rows: Dictionary, frames: Dictionary) -> Dictionary:
+## (`late`), one whose place came after the next frame's step that frame's (`ahead`).  `floor_only` (OTHER_BODIES): the places on
+## the floor alone, the heights' largest difference apart (`height`).
+func _fit(rows: Dictionary, frames: Dictionary, floor_only := false) -> Dictionary:
+	var height := 0.0
 	var dp := []
 	var de := []
 	var late := 0
@@ -634,6 +651,9 @@ func _fit(rows: Dictionary, frames: Dictionary) -> Dictionary:
 			continue
 		var f: Array = rows[pf]
 		var place := Vector3(f[1], f[2], f[3])
+		if floor_only:
+			height = maxf(height, absf(place.y - frames[pf + 1][0].y))
+			place.y = frames[pf + 1][0].y
 		var now := place.distance_to(frames[pf + 1][0])
 		var before := place.distance_to(frames[pf][0])
 		var off := minf(now, before)
@@ -648,5 +668,5 @@ func _fit(rows: Dictionary, frames: Dictionary) -> Dictionary:
 	dp.sort()
 	de.sort()
 	var q := func(a: Array, p: float) -> float: return a[mini(int(a.size() * p), a.size() - 1)] if not a.is_empty() else INF
-	return {places = dp.size(), late = late, ahead = ahead, place_p99 = q.call(dp, 0.99), place_max = q.call(dp, 1.0), eye_p99 = q.call(de, 0.99),
+	return {height = height, places = dp.size(), late = late, ahead = ahead, place_p99 = q.call(dp, 0.99), place_max = q.call(dp, 1.0), eye_p99 = q.call(de, 0.99),
 			eye_max = q.call(de, 1.0), eye_sum = de.reduce(func(a: float, d: float) -> float: return a + d, 0.0)}

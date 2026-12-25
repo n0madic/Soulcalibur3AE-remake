@@ -26,10 +26,12 @@ const DEMO_ID_ALIAS := 0x38                # FUN_001d4540: id 0x38 reads 0xe's r
 const DEMO_ID_ALIAS_OF := 0xe
 ## Lizardman's demonstration is the one whose last swing cuts his tail off, and the console shows it with the fighter id 0x38, not 0xe: its
 ## theatre's demonstrations replace him (FUN_001a86a8 [console]: `if (next == 0xe) next = 0x38`) [C code].  His files are the console
-## disc's: the costumes k = 0, 1 without the tail and the weapon WEAPON with the severed one, of which the kata's script leaves the
-## costume's on (command 4050) [C capture: console_enbu_tail1.json, the attract's table patched to 0x38].  Without them (`make
-## console-assets`, ViewerCatalog.CONSOLE_FILES) the demonstration is Lizardman's own, tail and all.
-const LIZARD_BODIES := ["console_fighter_0672.glb", "console_fighter_0673.glb"]
+## disc's, by the costume and colour number k: the costumes 0, 1 without the tail and the same two in the select's EDIT COLOR 1 / 2,
+## 8 and 9, and the weapon WEAPON with the severed one, of which the kata's script leaves the k's on (command 4050) [C capture:
+## console_enbu_tail1.json, the attract's table patched to 0x38; the theatre itself, console_theatre2_ref.json].  Without them
+## (`make console-assets`, ViewerCatalog.CONSOLE_FILES) the demonstration is Lizardman's own, tail and all.
+const LIZARD_BODIES := {0: "console_fighter_0672.glb", 1: "console_fighter_0673.glb", 8: "console_fighter_0680.glb",
+	9: "console_fighter_0681.glb"}
 const LIZARD_WEAPON := "console_weapon_1268.glb"
 const DATA := "res://assets/data/mode_data.bin"   # a2/0534 raw (tools/viewer_assets.py --mode-data, make import)
 ## The console's attract table of step 2 (SLUS 0x4eeaf8; B03 holds it too, 0x421a98): index 0 plays the exhibition a3 0xa1
@@ -42,6 +44,11 @@ const ATTRACT_FIGHTERS := [0x0c, 0x24, 0x23, 0x22]
 ## capture; the console's words from +0x2150 lie 4 bytes before the arcade's: L]; its window shots show Zasalamel's second
 ## weapon in his first costume.
 const WEAPON := 1
+## Olcadan, whom the attract never shows, has none: the console's theatre gives a next fighter 0x25 the weapon word -1 (FUN_001a86a8
+## [console]: `if (next == 0x25) w = 0xffff`), +0x2156 / +0x2158 read -1 and 0 all through his kata and its shots show him
+## empty-handed [C code + capture console_theatre3.json]; regression: he sat with WEAP 577, a box with an owl painted on it.
+const UNARMED := -1
+const UNARMED_WORDS := [UNARMED, 0]        # his +0x235a / +0x235c
 
 const BGM_STAGE := -2
 const BGM_FADE_OUT := -1
@@ -120,10 +127,10 @@ static func pack_path(id: int, dir := "res://assets") -> String:
 	return p if ResourceLoader.exists(p) else ""
 
 
-## The files of fighter `id`'s demonstration in costume `kk` (a missing variant plays the first): {fighter, motions (the small pack,
-## `pack_path`), weapon (WEAPON's; the costume's without its file), stage (`stage_of`, layout 0), k, w}; {} without the fighter,
-## its pack or the records.  Olcadan, the random-fighter id, keeps his id in mode 10 (FUN_001a1568 [B03]: FUN_001d5fa8(f, +0x2320),
-## no pick, no weapon 7): his body, his own kata (658 + 1) and his own weapon WEAPON (WEAP 577) [C code].
+## The files of fighter `id`'s demonstration in costume `kk` (a missing variant, the console's 8 and 9 too, plays its costume):
+## {fighter, motions (the small pack, `pack_path`), weapon (`weapon_of`'s; the costume's without its file), stage (`stage_of`, layout 0),
+## k, w}; {} without the fighter, its pack or the records.  Olcadan, the random-fighter id, keeps his id in mode 10 (FUN_001a1568 [B03]: FUN_001d5fa8(f, +0x2320),
+## no pick, no weapon 7): his body, his own kata (658 + 1) and no weapon [C code + capture].
 ## `sm`: a SelectModel of `dir` to use (`all_fighters` shares one), else a new one.
 ## Lizardman (0xe, or 0x38 itself) takes the console's files of 0x38 when `dir` has them (LIZARD_BODIES), {id: 0x38} then.
 static func files(id: int, kk := 0, dir := "res://assets", sm: SelectModel = null) -> Dictionary:
@@ -134,21 +141,22 @@ static func files(id: int, kk := 0, dir := "res://assets", sm: SelectModel = nul
 	var v := sm.variants_of(id)
 	if v.is_empty() or not available():
 		return {}
+	var k_console := kk if ResourceLoader.exists("%s/%s" % [dir, LIZARD_BODIES.get(kk, "none")]) else Roster.costume_of(kk)
 	if not v.has(kk):
-		kk = v[0]
+		kk = Roster.costume_of(kk) if v.has(Roster.costume_of(kk)) else v[0]
 	var out := sm.files_of(id, kk)
-	out.w = WEAPON                                       # (files_of leaves the random id's to the battle load's pick)
-	out.weapon = WeaponAttach.path_of(id, WEAPON, dir)
-	if out.weapon == "":
+	out.w = weapon_of(id)                                # (files_of leaves the random id's to the battle load's pick)
+	out.weapon = WeaponAttach.path_of(id, WEAPON, dir) if out.w == WEAPON else ""
+	if out.weapon == "" and out.w == WEAPON:
 		out.w = Roster.costume_of(kk)
 		out.weapon = WeaponAttach.path_of(id, out.w, dir)
 	out.motions = pack_path(id, dir)
 	out.stage = sm.stage_path(Vector2i(stage_of(id), 0))
 	if id == DEMO_ID_ALIAS_OF:
-		var body := "%s/%s" % [dir, LIZARD_BODIES[Roster.costume_of(kk)]]
+		var body := "%s/%s" % [dir, LIZARD_BODIES[k_console]]
 		var tail := "%s/%s" % [dir, LIZARD_WEAPON]
 		if ResourceLoader.exists(body) and ResourceLoader.exists(tail):
-			out.merge({"id": DEMO_ID_ALIAS, "k": Roster.costume_of(kk), "w": WEAPON, "fighter": body, "weapon": tail}, true)
+			out.merge({"id": DEMO_ID_ALIAS, "k": k_console, "w": WEAPON, "fighter": body, "weapon": tail}, true)
 	return {} if out.motions == "" or out.stage == "" else out
 
 
@@ -165,9 +173,14 @@ static func all_fighters(dir := "res://assets") -> Array:
 	return out
 
 
+## The weapon index of fighter `id`'s demonstration: WEAPON, Olcadan's UNARMED.
+static func weapon_of(id: int) -> int:
+	return UNARMED if Roster.is_random(id) else WEAPON
+
+
 ## The fighter id a demonstration on the body `fighter_path` runs with: 0x38 on the console's bodies, else its own `id`.
 static func id_on(id: int, fighter_path: String) -> int:
-	return DEMO_ID_ALIAS if LIZARD_BODIES.has(fighter_path.get_file()) else id
+	return DEMO_ID_ALIAS if LIZARD_BODIES.values().has(fighter_path.get_file()) else id
 
 
 ## The phase's frames for `rec`: its length over the frame step (FUN_001d4758: (int)(length / DAT_00398f70)).

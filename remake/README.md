@@ -171,10 +171,10 @@ way to the first's at frame 537, whose tail he has just cut off: the fighter id 
 tail and all; the cut tail is the one in his costume's colours, where the console's file leaves four on; `engine/ending_scene.gd`,
 `docs/formats/a3-scene-package.md` 3.3 "The martial-arts demos"); `--demo[=ID]` plays the console's demonstration (演武, game mode 10,
 battle phase 0x14; `engine/enbu_demo.gd`): fighter ID (default Zasalamel 0x24; Tira 0x23 and Setsuka 0x22 are the console attract's
-others; any of the 25 fighters with a MODE DATA record plays, Olcadan 0x25 his own kata, Abyss 0x26 Zasalamel's on his model) alone runs its kata, the small KH11 file after its pack, under that file's camera track, with weapon 1 and EnbuWind, on the
+others; any of the 25 fighters with a MODE DATA record plays, Olcadan 0x25 his own kata with no weapon, as the console's theatre shows him, Abyss 0x26 Zasalamel's on his model) alone runs its kata, the small KH11 file after its pack, under that file's camera track, with weapon 1 and EnbuWind, on the
 stage, at the place and for the length of its MODE DATA record (`assets/data/mode_data.bin`, a2/0534, which `make import` copies), then
 again from its start; `--fighter` / `--weapon` / `--stage` replace its files; Lizardman (`--demo=14`) cuts his tail off in it on the console disc's
-files (`make console-assets`, below; without them he keeps it); no text is drawn over it (docs/03 2.3 "The demonstration on the console"); `--screenshot` renders, saves the image and quits, no key or joypad playing (`Pad.unplug`); used for the checks
+files (`make console-assets`, below; without them he keeps it), in the console's edit colours with `--fighter=res://assets/console_fighter_0680.glb` or `_0681`; no text is drawn over it (docs/03 2.3 "The demonstration on the console"); `--screenshot` renders, saves the image and quits, no key or joypad playing (`Pad.unplug`); used for the checks
 in `docs/samples/remake/`; `--fighter` / `--motions` need the files copied from `work/dvd/assets/` to `remake/assets/` and imported
 (`Godot --headless --path remake --import`); a fighter's pack is the large KH11 file of its roster entry (0074 = Xianghua -> 0629; `convert.py` pairs
 files and fighters wrongly after Hwang, see the corrections register), which `--fighter` without `--motions` plays (`ViewerArgs.cli_motions`); `make import` copies every stage and each roster entry's costumes and colours with its pack and its weapons
