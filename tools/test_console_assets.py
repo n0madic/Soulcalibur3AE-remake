@@ -121,6 +121,7 @@ class RealImage(unittest.TestCase):
         """Only the files of the edit colours change: the two bodies whole, in each weapon the tails of the weight words 3 and 4."""
         with open(str(ISO), 'rb') as f:
             files, elf = C.tail_files(C.Window(f, C.find_file(f, C.ROOT_OLK))), C.executable(f)
+        mixed = []
         for slot, data in files.items():
             out = C.recoloured(data, slot, elf)
             self.assertEqual(len(out), len(data))
@@ -133,12 +134,18 @@ class RealImage(unittest.TestCase):
                 places = {w: C.drawn_places(model, w) for w in range(1, 5)}
                 changed = {w: {p for p in places[w] if a[p:p + 64] != b[p:p + 64]} for w in places}
                 self.assertEqual([len(changed[w]) for w in (1, 2)], [0, 0])
+                tails = []
                 for w, k in C.COLOUR_TAILS.items():
-                    own = [p for p in edit_color.patches(a, edit_color.default_colours(elf, C.COLOUR_FIGHTER, k)) if p.at in places[w]]
+                    table = edit_color.patches(a, edit_color.default_colours(elf, C.COLOUR_FIGHTER, k))
+                    own = [p for p in table if p.at in places[w]]
                     self.assertFalse({p.at for p in own} & places[7 - w])          # the other tail reads none of them
-                    self.assertGreaterEqual(len(own), 4)
+                    tails += [p.at for p in own]
+                    mixed.append([p.data for p in table])
                     for p in own:
                         self.assertEqual(b[p.at:p.at + len(p.data)], p.data)
+                # the two tails take the whole table: none keeps a palette of the raw copies
+                self.assertEqual((len(tails), sorted(tails)), (10, sorted(p.at for p in table)))
+        self.assertEqual(mixed[:2], mixed[2:])                                     # 1267's colours are 1268's, which the capture read
 
     def test_converts(self):
         with tempfile.TemporaryDirectory() as out:

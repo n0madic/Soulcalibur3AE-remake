@@ -870,6 +870,7 @@ Inputs used (not included in the docs): MAME CHD of the DVD (`sc31001-na-dvd0-b.
 | `03-engine-and-game-flow.md` 2.3, `04-content-tables.md` 2.2.1 (Olcadan's demonstration with his weapon 1, the box with an owl; "L that the console's theatre shows the box too"), `remake/engine/enbu_demo.gd` | he plays it with no weapon | `FUN_001a86a8` (the weapon word -1 for 0x25), `console_theatre3.json` and its shots, 2026-12-25 |
 | `formats/model.md` 1.1 (header word 14 not listed) | the colour table of the select's EDIT COLOR, in 49 models of the console, 0 in all of the arcade's | `FUN_002dac30`, `console_colours1.json` byte for byte (`tools/test_edit_color.py`, 2026-12-25) |
 | `formats/a3-scene-package.md` 3.3 ("k = 8 and 9 were not captured"; four files taken from the console's disc) | captured: the bodies 680 / 681 and the third and fourth tail, recoloured at load; six files | `console_theatre2.json`, `console_colours1.json`, 2026-12-25 |
+| `05-rendering-audio-ui.md` 3 "Shadows" (the port: "the modes 10 / 0x10 or phase 0x17, none of the arcade's") | the console's demonstrations run in game mode 10, so their volumes take the meshes 3 / 4 for 2 / 1; the port gave them a bout's and the shadows bulged at the joints | `FUN_001fc448`, `console_theatre2.json`'s shots, 2026-12-25 |
 
 ## Key results at a glance
 

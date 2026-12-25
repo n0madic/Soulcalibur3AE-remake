@@ -37,7 +37,7 @@ w13        footer: u8[8] build time, NUL-terminated ASCII author tag, bone-name 
 | w10 | 0x28 | `0x100` / `0x80` | start of the node table [C] |
 | w11, w12 | 0x2c,0x30 | `0xbc0`, `0x390` | the **transform stream** (w11) and the **draw stream** (w12, up to w11) of the node table, the two tuple streams of the stages (`stage-geometry.md` 3.2); the draw stream's section tuples (0xd, a, b) split a model's draws into sections (2.2 "Draw sections") [C data: all 555 models walk from w12 to w11 in the stages' tuple sizes; corrected: "start of attribute / draw-list area" H] |
 | w13 | 0x34 | `0x138bf0` | footer offset [C] |
-| w14 | 0x38 | 0 (all 555) | offset of the **colour table** of the select's EDIT COLOR (1.2); set in 49 of the console disc's 789 models, in none of the arcade's [C data] |
+| w14 | 0x38 | 0 (all 555) | offset of the **colour table** of the select's EDIT COLOR (1.2); set in 49 of the 789 files of the console's archive that start with a model, in the modified "Deluxe" image [C data], in none of the arcade's |
 | w15 | 0x3c | `0x4c` (all 555) | constant [C] |
 | w16, w17 | 0x40,0x44 | `0x380`, `0x38c` | offsets inside the node table (first node records) [H] |
 | w18 | 0x48 | `0x3298` | draw-data start (= w10 + w3) [C] |

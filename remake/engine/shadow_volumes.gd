@@ -54,7 +54,7 @@ const EDGE_SIZE := 0.049999997            # + 0.05 size y for a volume not on a 
 const ROW0_EASE := 0.75                   # FUN_00103050(0.75): the long axis eases to its new value
 const C := Vector3(1, 0, 0)               # DAT_004c7600
 const REMAP_MODES := [10, 0x10]           # FUN_001fc448: in these modes (DAT_0041971e) or phase 0x17 kinds 2 / 1 take 3 / 4
-const REMAP_PHASE := 0x17
+const REMAP_PHASE := 0x17                  # (mode 10, the demonstration, is the one the port runs)
 const MIX_LOW := -1.0                     # FUN_001f9200: a fighter below this height takes the other's colour (+0x4454)
 const MIX_FAINT := 0.0078125              # (DAT_00398f60 >= 2) a colour this faint gives way to the other
 const VIDEO_MODE := 1                     # DAT_00398f60: every writer stores 1 (B03 0x19a140 / 0x13cab8 / 0x13cbc0)
@@ -187,6 +187,11 @@ static func records(t: Dictionary, char_id: int, res_id: int, k: int) -> Array:
 	return out
 
 
+## Whether the volumes built in game mode `mode`, battle phase `phase` take the finer meshes (`mesh_kind`'s `remap`).
+static func remaps(mode: int, phase: int) -> bool:
+	return mode in REMAP_MODES or phase == REMAP_PHASE
+
+
 ## FUN_001fc448's mesh of a record kind (kinds outside 0 .. 4 take the box).
 static func mesh_kind(kind: int, remap: bool) -> int:
 	if remap:
@@ -261,8 +266,8 @@ static func volumes_of(recs: Array, side: int, remap := false) -> Array:
 	return out
 
 
-## ShadowRS's build of a side (FUN_001fc9a0 -> FUN_001fc448): ChkLand's floors and every record's volume.  `remap`: the modes
-## 10 / 0x10 or phase 0x17 (none of the arcade's).
+## ShadowRS's build of a side (FUN_001fc9a0 -> FUN_001fc448): ChkLand's floors and every record's volume.  `remap`: `remaps` of the
+## running mode and phase.
 func build(side: int, char_id: int, res_id: int, k: int, remap := false) -> void:
 	var t := tables()
 	objs[side] = []

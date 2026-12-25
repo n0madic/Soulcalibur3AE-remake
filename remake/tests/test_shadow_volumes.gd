@@ -89,6 +89,9 @@ func _make() -> void:
 	check(ShadowVolumes.make([0.1, 0.1, 0.1, 0.0, 0, 0, 0, 0x14], 0).limb, "slot 0x14 a limb")
 	check(ShadowVolumes.mesh_kind(2, true) == 3 and ShadowVolumes.mesh_kind(1, true) == 4 and ShadowVolumes.mesh_kind(2, false) == 2
 			and ShadowVolumes.mesh_kind(7, false) == 0 and ShadowVolumes.mesh_kind(-1, false) == 0, "the meshes of the kinds")
+	check(ShadowVolumes.remaps(10, 0x14) and ShadowVolumes.remaps(0x10, 3) and ShadowVolumes.remaps(1, 0x17)
+			and not ShadowVolumes.remaps(1, 3) and not ShadowVolumes.remaps(0x13, 0x16) and not ShadowVolumes.remaps(-1, 0),
+			"the modes 10 / 0x10 and the phase 0x17 take the finer ones")
 
 
 func _lower() -> void:

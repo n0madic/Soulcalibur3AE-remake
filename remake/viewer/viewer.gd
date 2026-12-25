@@ -2026,7 +2026,7 @@ func _shadow_frame(present := true) -> void:
 		var built := [m.s16(f + MotionVM.F_ID), m.s16(f + MotionVM.F_RES_ID), m.u8(f + F_VARIANT)]
 		if built != shadow_built[s]:
 			shadow_built[s] = built
-			shadows.build(s, built[0], built[1], built[2])
+			shadows.build(s, built[0], built[1], built[2], ShadowVolumes.remaps(game_mode, bout.round.phase()))
 		low[s] = m.f32(f + AiEvents.F_HEIGHT) < ShadowVolumes.MIX_LOW
 		var ch := s + 1
 		vols += shadows.step(s, rigs[s].slot_world, StageLights.gv(lights.ev, StageLights.SHADOW_DIR + 0x10 * ch),

@@ -226,6 +226,9 @@ image is a modified one, but the files are Namco's own [L; no unmodified disc to
   weapon on the arcade's DVD has [C data];
 * the files' own build stamps are Namco's: the bodies 672 / 673 / 680 / 681 of 2005-07-21, 08-21, 07-27 and 08-21, the weapons 1267 .. 1274
   of 2005-08-12 from 17:14 to 17:20, all before the archive's build [C data, 2026-12-25];
+* the executable's weapon loader recolours a weapon for the id 0x38 alone, and the colour table of that weapon holds what the tails of the
+  words 3 and 4 read and nothing else (`model.md` 1.2): the game's code expects a part in the body's colours in this file [C code + data; the executable
+  is the same image's, so L for the disc as sold];
 * two players' texts on the game as sold, neither about the modification, know the scene: a quiz asks whose weapon demonstration ends
   with his tail cut off by his own axe (FunTrivia 251041, "Soul Calibur III Warriors"), and the Soulcalibur Wiki lists a Lizardman with a
   cut tail for his exhibition ("Non-Playable Characters") [C text: that the console shows it; not that the bytes are the same].
@@ -244,7 +247,8 @@ the pointer, `model.md` 3.2; the draws lie in the order of the entries 2, 1, 3, 
 spikes (the second costume's), 3 blue, 4 a purer green.  Script 0 of Lizardman's small pack 0632, his demonstration (game mode 10),
 clears the four words by command 4050 and sets the one of his costume and colour number k (query 142): k = 0 -> 1, 1 -> 2, 8 -> 3, 9 -> 4.
 **That demonstration is where the console cuts the tail off**: it plays the clips of this scene (records 0 .. 2 on 0x3001 .. 0x3003 from
-the phase frames 0, 500 and 1110) on stage 24 with the weapon 1, WEAP 1268, and its theatre gives it the id 56 for 14 (`../03-engine-and-game-flow.md`
+the phase frames 0, 500 and 1110) on stage 24, in the attract with the weapon 1, WEAP 1268 (what the port shows), and its theatre gives it the id 56 for 14 and a random
+weapon, 0 (WEAP 1267) in all the captured runs (`../03-engine-and-game-flow.md`
 2.3 "The demonstration on the console").  Captured with the id 56 patched into the attract's table [C capture 2026-12-25,
 `console_enbu_tail1.json` / `console_enbu_tail2.json`, `tools/console_capture.py patch --step2 --demos 56`, twelve runs]: all four words
 1.0 while it loads, then (1, 0, 0, 0) for k = 0 and (0, 1, 0, 0) for k = 1 to the end, and the shots show one tail in the body's

@@ -208,6 +208,10 @@ func _viewer() -> void:
 	var r := w.bout.round
 	check(r.demo != null and r.phase() == EnbuDemo.PHASE and w.bout.one_sided(), "the demonstration armed in phase 0x14")
 	check(w.cameras.bout_cam_on and not w.hud.visible and w.enbu_id == Roster.resource_id(ZASALAMEL), "the game's camera, EnbuWind on")
+	w._shadow_frame()                                    # regression: the meshes 1 / 2 of a bout, whose shadows bulged at the joints
+	var meshes: Array = w.shadows.objs[0].map(func(o: ShadowVolumes.Sdw) -> int: return o.kind)
+	check(meshes.has(3) and meshes.has(4) and not meshes.has(1) and not meshes.has(2) and w.shadows.objs[1].is_empty(),
+			"mode 10's shadow volumes on the finer meshes 3 / 4 for 2 / 1 (%s)" % [meshes])
 	# Regression: the set-up posed every side before the springs settled, the absent one too, whose pose step wrote its
 	# weapon table (+0x1d64 .. +0x1d6c); the bout's 1ST tasks pose only the loaded sides.
 	var table := PackedByteArray()

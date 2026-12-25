@@ -47,7 +47,8 @@ This document describes *what the engine does* so the remake can reproduce the l
   volumes (`FUN_001fc9a0(side)` -> `FUN_001fc448(fighter +0x22d0, +0x22c0)`).  `FUN_001fc448` makes a `DmyStopr` object and a
   `ChkLand` task (vtable 0x4b3080) on the fighter's model and copies the fighter's volume records (0x20 bytes each, from tables picked
   by the fighter `+0x2320` / `+0x2322` / `+0x232e`: `FUN_001fc1a8`, `FUN_001fc240`, `FUN_001fc2f8`) to 0x526c70 + 0x400 x side; per
-  record (its `+0xc` a kind 0 .. 4, the modes 10 / 0x10 and 0x17 swapping 2 / 1 for 3 / 4) `FUN_001fb3a8` makes one volume object
+  record (its `+0xc` a kind 0 .. 4, the game modes 10 / 0x10 and the battle phase 0x17 swapping 2 / 1 for the rounder 3 / 4: the demonstration's, mode 10 [C code +
+  the console's shots, 2026-12-25]) `FUN_001fb3a8` makes one volume object
   `Sdw<side + 1>` (class 0x8012, vtable 0x4b1190, draw callback `+0x1c` = `FUN_001f9eb0`).  The meshes are built once
   (`FUN_001f9110`): spheres by `FUN_001f8d90(radius, buffer, segments)` = (0.2, 0x523bf0, 6), (0.75, 0x524a70, 6), (0.7, 0x5258f0, 3),
   (0.5, 0x526170, 2) and a quad `FUN_001f8cc8(0x42e080, ..., 0x5267f0, 0x12, 4)`; kinds 0 .. 4 take 0x5267f0 / 0x526170 / 0x5258f0 /
