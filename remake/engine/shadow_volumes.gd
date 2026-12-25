@@ -340,8 +340,14 @@ func _slot(side: int, slot: Callable, i: int) -> Transform3D:
 	return anchors[side].get(i, slot.call(i))
 
 
+## `volume`'s `depth` that leaves every volume whole: every point far from the camera, so none is shortened or hidden for it.  The
+## remake's own: the arcade cuts a volume near the camera and drops it with a vertex off the GS's guard band (`gs_dropped`), and
+## a leg's shadow then breaks off at the foot under a low, near camera.
+const WHOLE := Vector4(0, 0, 0, 1e6)
+
+
 ## FUN_001f9eb0 (the ChkLand path): one frame of `o`; `e_view` the channel's +0x16ac + 0x20 ch, `depth` the column of the world
-## -> screen matrix whose product is the camera depth (render context +0x448's w).  Sets o.matrix and o.drawn.
+## -> screen matrix whose product is the camera depth (render context +0x448's w), or WHOLE.  Sets o.matrix and o.drawn.
 func volume(o: Sdw, slot: Callable, e_view: float, depth: Vector4, shown: bool) -> void:
 	o.drawn = shown
 	if o.owner and (not o.owner.drawn or o.owner.dropped):   # the owner's step ran before it this frame, its draw the frame before

@@ -126,6 +126,13 @@ func view_term(side: int) -> float:
 	return ev.decode_float(VIEW_TERM + 0x20 * (side + 1))
 
 
+## Whether the game drew the model the instance `g` goes with: the task's word and the fighter's (+0x2334 the body, +0x2338 the
+## weapon: a command may hide a fighter for a while, c_dome_0), where the extract holds them.
+func body_shown(g: Dictionary) -> bool:
+	var words: Array = data.fighters[g.side].get("shown", []) if data.has("fighters") else []
+	return g.shown and (words.is_empty() or int(words[1 if g.weapon else 0]) != 0)
+
+
 ## The pair's volume with the eased values (start, long axis, fade) and the saved instance's flip.
 func restore(p: Dictionary, s: float, row0: Vector3, fade: float) -> void:
 	var o: ShadowVolumes.Sdw = p.o
@@ -153,25 +160,28 @@ func step_to(p: Dictionary, slot: Callable, post: Dictionary) -> Dictionary:
 	var o: ShadowVolumes.Sdw = p.o
 	var e_view := view_term(g.side)
 	var fade: float = post.fade
-	var run := func(s: float, row0: Vector3) -> void:
-		restore(p, s, row0, fade)
-		sv.volume(o, slot, e_view, depth, g.shown)
-	run.call(post.s, post.row0)
+	var on := body_shown(g)
+	# `f` handed over: a lambda keeps the value a local had when it was made.  Regression: the fade before the step never reached
+	# it, and a far volume two frames old started 0.076 m off (c_star_1)
+	var run := func(s: float, row0: Vector3, f: float) -> void:
+		restore(p, s, row0, f)
+		sv.volume(o, slot, e_view, depth, on)
+	run.call(post.s, post.row0, fade)
 	if o.fade != post.fade:                          # stepped this frame: halved (a far volume, light on the view side) or
 		fade = post.fade * 2.0 if e_view > 0.0 else post.fade * 2.0 - 1.0   # half the way to 1
-		run.call(post.s, post.row0)
+		run.call(post.s, post.row0, fade)
 	var s1 := o.s
 	var s_in: float = post.s
 	var s_pre := -INF                                # a start that rose to its target leaves the one before unknown (at most
 	if s1 < post.s:                                  # it): the frame before takes its own target [L]; averaged: 2 s1 - s
 		s_in = post.s * 2.0 - (s1 * 2.0 - post.s)
 		s_pre = s_in
-	run.call(s_in, post.row0)
+	run.call(s_in, post.row0, fade)
 	var r_in: Vector3 = post.row0
 	if o.flipped == g.flipped:
 		var d0: Vector3 = (o.row0 - (post.row0 as Vector3) * (1.0 - ShadowVolumes.ROW0_EASE)) / ShadowVolumes.ROW0_EASE
 		r_in = ((post.row0 as Vector3) - d0 * ShadowVolumes.ROW0_EASE) / (1.0 - ShadowVolumes.ROW0_EASE)
-	run.call(s_in, r_in)
+	run.call(s_in, r_in, fade)
 	return {drawn = o.drawn, matrix = o.matrix, s_above = s1 > post.s + 1e-6 * maxf(1.0, absf(post.s)),
 			pre = {s = s_pre, row0 = r_in, fade = fade}}
 

@@ -36,7 +36,8 @@ class_name ViewerArgs
 ## (crack / break the stage's breakable walls of group G)  --breath=T (the fighter breathes T seconds on a stage with breath vapour)
 ## --splash (a water splash at the fighter)  --cascade=off (no falling-water streaks)  --grass=off (no drifting grass blades)
 ## --twister (command 5007 at the fighter)  --wall-hit (the wall-hit dust at the fighter)  --env=off (no gloss pass
-## on the fighters)  --light=off (the fighters under a plain white light and the stage on its vertex colours, not the stage's lights)
+## on the fighters)  --arcade-shadows (the fighters' shadows cut by the camera as in the arcade, whole without it)
+## --light=off (the fighters under a plain white light and the stage on its vertex colours, not the stage's lights)
 ## --ik=off (no hand IK)  --eyes=off (the face bones keep the clip pose, the eyes do not look)  --face=off (no expression layers /
 ## smoothing)  --hands=off (the fingers at rest)  --mech=off / --mech=S,P (the weapon mechanisms at rest / script values 35, 36 = S
 ## and 37, 38 = P)  --glare=off (no weapon glare)  --value=I,V (status value I held at V)  --sound=off (no sound effects)
@@ -72,7 +73,7 @@ const FLAGS := {
 	"--cascade": Form.OFF, "--hands": Form.OFF, "--sound": Form.OFF, "--glare": Form.OFF, "--face": Form.OFF,
 	"--eyes": Form.OFF, "--ik": Form.OFF, "--filter": Form.OFF, "--stage-anim": Form.OFF, "--attacks": Form.OFF,
 	"--vm": Form.OFF, "--fx": Form.OFF, "--look": Form.OFF, "--push": Form.OFF, "--legs": Form.OFF,
-	"--splash": Form.BARE, "--wall-hit": Form.BARE, "--twister": Form.BARE,
+	"--splash": Form.BARE, "--wall-hit": Form.BARE, "--twister": Form.BARE, "--arcade-shadows": Form.BARE,
 	"--enbu": Form.OPTIONAL, "--expression": Form.OPTIONAL,
 }
 ## The flags only the other scenes on the same command line read (--legend, --lang, --screenshot and --shot-frames they share
@@ -257,6 +258,8 @@ static func parse(args: PackedStringArray, v: BoutViewer, problems: Array = []) 
 				v.wall_hit_at = true
 			"--twister":
 				v.twister_at = true
+			"--arcade-shadows":
+				v.arcade_shadows = true
 			"--enbu":
 				v.enbu_id = _int(value) if has_value else 0
 			"--expression":

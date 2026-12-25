@@ -1839,7 +1839,8 @@ Ported: `sc3_gltf.stage_under` lists for each such layer the draws that can lie 
 (`remake/engine/stage_under.gd`) draws those again, before the frame, into a picture of the view's size that the layer's shader reads: the
 last As for a `C = Ad` layer (with its view distance, against which the layer tests whether the opaque scene hides that draw: a half
 float keeps a distance to 1 / 1024, but not the depth buffer's value of a sky 3 000 m off), the blends' sum over the opaque scene for a
-subtracting one, which it clamps. Mean difference from the
+subtracting one, which it clamps. A third picture of its holds the view distance of the stage's draws that write their z among the
+blended ones, the point at which the shadows' End finds the layers over them (`05` 3 "Shadows"). Mean difference from the
 game's picture of save states without the port's effects: 0291 116 -> 2.5 and 103.7 -> 2.3 levels, 0310 10.8 -> 8.3 and 5.6 -> 5.4 (its haze and
 flames apart), 0792 5.8 -> 3.6.  0750's clouds in view (state `s0750_192`, an attract bout forced to it) [C state, 2026-12-22]: the
 stage's pixels within 1 level at the median; the hard edges around its near clouds are the game's: nodes 1 .. 3, additive sheets of

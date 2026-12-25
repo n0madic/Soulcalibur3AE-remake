@@ -32,6 +32,7 @@ func _initialize() -> void:
 	_outline()
 	_chk_land()
 	_flat_floor()
+	_whole()
 	_step_back()
 	_gs_drop()
 	_owner()
@@ -182,6 +183,29 @@ func _flat_floor() -> void:
 	check(not o.drawn and o.row0 == axis, "a collapsed slot: not drawn, the axis kept")
 
 
+## The camera's cuts of a volume (`volume`'s `depth`) and WHOLE, which leaves them out: with the light toward the camera the far end
+## stops short of it, with the light away a volume whose slot stands at the camera is not drawn; both are whole under WHOLE.
+func _whole() -> void:
+	var sv := ShadowVolumes.new()
+	sv.floors[0] = PackedFloat32Array()
+	sv.floors[0].resize(ShadowVolumes.FLOORS)
+	var slot := func(_i: int) -> Transform3D: return Transform3D(Basis(), Vector3(0, 1, 0))
+	var made := func(e_view: float, depth: Vector4) -> ShadowVolumes.Sdw:
+		var o := ShadowVolumes.make([0.2, 0.2, 0.2, 0.0, 0, 0, 0, 2.0], 0)
+		sv.objs[0] = [o]
+		sv.volume(o, slot, e_view, depth, true)
+		return o
+	var down := Vector4(0, 1, 0, 0.5)                # looking up from half a metre under the floor
+	var cut: ShadowVolumes.Sdw = made.call(1.0, down)
+	var whole: ShadowVolumes.Sdw = made.call(1.0, ShadowVolumes.WHOLE)
+	check(cut.drawn and whole.drawn and cut.matrix.basis.y.length() < whole.matrix.basis.y.length() - 0.1,
+			"the arcade's volume stops before the camera (%f m of %f)" % [cut.matrix.basis.y.length(), whole.matrix.basis.y.length()])
+	check(whole.matrix.origin.y + whole.matrix.basis.y.y < 0.0, "the whole one passes the floor")
+	var behind := Vector4(0, 0, 0, -3.0)             # every point 3 m behind the camera
+	check(not (made.call(-1.0, behind) as ShadowVolumes.Sdw).drawn and (made.call(-1.0, ShadowVolumes.WHOLE) as ShadowVolumes.Sdw).drawn,
+			"a slot behind the camera: hidden in the arcade, drawn whole")
+
+
 ## ShadowState.step_to takes a frame's step back from the eased values it ended with (regression: render_state.gd drew the
 ## picture's frame with one more step on the newest frame's eased values): two frames of a box under a slot that turns and
 ## sinks (its axis eased, its start averaged down, its fade stepped), then the newest frame's matrix from its saved values and
@@ -220,6 +244,29 @@ func _step_back() -> void:
 	var v1 := st.volumes(1)
 	check(v0.size() == 1 and _mdiff(v0[0].matrix, newest) < 1e-5, "volumes(0): the saved frame's volume")
 	check(v1.size() == 1 and _mdiff(v1[0].matrix, a.matrix) < 1e-5, "volumes(1): the frame before's volume, not one more step")
+	# a fighter whose body the game does not draw has no volumes, its weapon's stay
+	p.g.weapon = false
+	st.data.fighters[0].shown = [0, 1]
+	check(not st.body_shown(p.g) and not st.step_to(p, frame_b, ShadowState.saved(p)).drawn, "a hidden body's volume is hidden")
+	p.g.weapon = true
+	check(st.body_shown(p.g), "the weapon goes by its own word")
+	_step_back_far(st, frame_a, frame_b)
+
+
+## The same step back for a far volume, whose start goes by the fade its step began with (regression: the fade before the step was
+## not handed on, c_star_1's sword stood 0.06 m off).
+func _step_back_far(st: ShadowState, frame_a: Callable, frame_b: Callable) -> void:
+	var o := ShadowVolumes.make([0.2, 0.2, 0.2, 0.0, 0, 0, 0, 2.0], 0)
+	o.far = true
+	st.sv.objs[0] = [o]
+	st.sv.volume(o, frame_a, 0.0, st.depth, true)
+	st.sv.volume(o, frame_b, 0.0, st.depth, true)
+	var p := {g = {s = o.s, row0 = o.row0, fade = o.fade, flipped = o.flipped, side = 0, shown = true, weapon = true},
+			o = o}
+	var newest := o.matrix
+	check(o.fade == 0.75, "a far volume's fade after two steps (%f)" % o.fade)
+	var r := st.step_to(p, frame_b, ShadowState.saved(p))
+	check(r.drawn and _mdiff(r.matrix, newest) < 1e-5, "a far volume's matrix from its saved values, %f off" % _mdiff(r.matrix, newest))
 
 
 ## An extract's view / projection of a camera that gives every point the depth `w`.
@@ -462,8 +509,11 @@ func _state(path: String) -> void:
 		chk.chk_land(side, st.slots(side, ARRAY_AGE), StageLights.gv(st.ev, o), func(_x: float, _z: float) -> float: return fl[0])
 		check((chk.dirs[side] as Vector4).is_equal_approx(st.sv.dirs[side]),
 				"%s side %d: ChkLand's direction %s, the game's %s" % [name, side, chk.dirs[side], st.sv.dirs[side]])
-	var view := Marshalls.base64_to_raw(data.view).to_float32_array()
-	var fy := -Marshalls.base64_to_raw(data.proj).decode_float(20)
+	# FUN_001fabc0 projects by the camera the newest volumes were built on.  Regression: the picture's, a frame older, gave another
+	# drop on 5 of 3674 volumes
+	var cam: Dictionary = data.get("fx_camera", data)
+	var view := Marshalls.base64_to_raw(cam.view).to_float32_array()
+	var fy := -Marshalls.base64_to_raw(cam.proj).decode_float(20)
 	for g in st.unmatched:
 		check(false, "%s: side %d slot %d kind %d sign %d: no volume of the port's build" % [name, g.side, g.slot, g.kind, g.sign])
 	var fields_ok := 0

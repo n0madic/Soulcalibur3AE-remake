@@ -75,6 +75,7 @@ STRONG_HUE = 0.015                       # HitSparks.LIGHT_STRONG (0x5284b0)
 WATCHED = (1, 2)                         # the fighters' light channels
 GAP = 120                                # frames between two saves
 F_ID, F_RES, F_SLOT_ID, F_VARIANT, F_WEAPON = 0x2320, 0x2322, 0x232c, 0x232e, 0x235a   # docs/04 2.2.1
+F_SHOWN = 0x2334                       # the body drawn, the weapon drawn (+0x2338): FUN_001e1c20's words
 ARRAYS = (0x54d0, 0x94d0, 0xd4d0)        # the fighter's three matrix arrays (test_fighter_pose.gd)
 AGES = len(ARRAYS)                       # render_state.gd's pictures: each fighter's current array, its previous one, the one before
 DRAWN_AGE = 1                            # the saved picture shows each fighter on its previous array (+0xb98): it fits best on every
@@ -300,6 +301,7 @@ def extract(path: str, build: str = 'B03', a4dir: str | None = None, a5dir: str 
     for f in FIGHTERS[build]['fighters']:
         fighters.append(dict(base=f, id=struct.unpack_from('<h', ee, f + F_ID)[0], res=struct.unpack_from('<h', ee, f + F_RES)[0],
                              slot_id=struct.unpack_from('<h', ee, f + F_SLOT_ID)[0], k=ee[f + F_VARIANT], w=ee[f + F_WEAPON],
+                             shown=list(struct.unpack_from('<2i', ee, f + F_SHOWN)),
                              counter=u32(ee, f + F_COUNTER), cur=u32(ee, f + F_CUR) - f, prev=u32(ee, f + F_PREV) - f,
                              arrays=list(ARRAYS), matrices=[b64(ee[f + a:f + a + ARRAY_BYTES]) for a in ARRAYS]))
     ctx = u32(ee, A['ctx_ptr'])

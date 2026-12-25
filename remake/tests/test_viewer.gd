@@ -1080,8 +1080,28 @@ func _present_checks() -> void:
 	w._shadow_frame(true)
 	check(int(ShadowPass.globals[&"sdw_count"]) > 0 and sp.visible,
 			"the frame's last step feeds it (%d volumes, shown %s)" % [ShadowPass.globals[&"sdw_count"], sp.visible])
+	_whole_shadow_checks(w)
 	BoutHarness.stop_sounds(w)
 	w.queue_free()
+
+
+## The shadows stay whole under a camera close to a fighter, where the arcade's rules drop volumes (`arcade_shadows`).  Regression:
+## a low, near camera broke the shadow of the leg before it off at the foot.
+func _whole_shadow_checks(w: BoutViewer) -> void:
+	var count := func(arcade: bool) -> int:
+		w.arcade_shadows = arcade
+		w._shadow_frame(true)
+		return int(ShadowPass.globals[&"sdw_count"])
+	var body: Vector3 = w.bout.m.v3(MotionVM.P1 + 0x4450)
+	var cam := w.camera.global_transform
+	w.camera.look_at_from_position(body + Vector3(0, 0, 30.0), body)
+	var far: Array = [count.call(false), count.call(true)]
+	w.camera.look_at_from_position(body + Vector3(0, 0, 0.7), body)
+	var near: Array = [count.call(false), count.call(true)]
+	check(far[0] == far[1] and near[0] == far[0] and near[1] < near[0],
+			"volumes whole / as the arcade's: from 30 m %s, from 0.7 m %s" % [far, near])
+	w.arcade_shadows = false
+	w.camera.global_transform = cam
 
 
 ## The K.O. replay's end (RoundFlow.stop_system, stop_sides; regression: the viewer stopped only the SE pool and the narrator's channel): the

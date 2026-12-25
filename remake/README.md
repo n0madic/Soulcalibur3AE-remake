@@ -160,7 +160,7 @@ The fighter starts where the game puts P1 in round 1 of a bout (`engine/start.gd
 on the highest floor of three probes 0.1 m around the point (each the first floor polygon of the collision table's cell, not ring-out or water, like the game's
 FUN_001c2980), facing the opponent; `--yaw` is measured from that facing.
 Command line (after `--`; read by `viewer/viewer_args.gd`, which warns about a flag no scene reads or a viewer flag in another form, such as `--swing=on` or a bare `--stage`, and leaves it out): `--clip=clip_006 --time=0.5 --yaw=0.6 --pitch=0.1 --dist=3.4 --height=1.0 --stage=res://assets/stage_0000.glb --side=2 --pos=x,z|x,y,z
---swing=off --wind=off --attacks=off --break=0 --wall=1 --wall-break=1 --breath=2 --splash --cascade=off --grass=off --twister --wall-hit --phase=1 --track=res://assets/track_0103.csv --camera=bout --camera=showcase[=N] --camera=intro=/abs/a4/0103.bin --camera=panorama=/abs/a4/0105.bin --env=off --light=off --ik=off --eyes=off --face=off --expression=5 --hands=off --filter=off --stage-anim=off --stage-time=3 --enbu[=0xc] --vm=off --fx=off --look=off --push=off --legs=off --motion=0x1c --pad=right,a --pad-frames=20 --p2=res://assets/fighter_0014.glb --p2-motions=res://assets/motions_0610.glb --weapon=res://assets/weapon_0371.glb --p2-weapon=res://assets/weapon_0377.glb --p2-pad=0x400 --p2-pad=pads.txt --record-pads=pads.txt --legend=100,100,100,100:17,16,16,16 --training[=300] --exhibition[=0xa1] --demo[=0x24] --screenshot=out.png --shot-frames=30 --fighter=res://assets/fighter_0074.glb --motions=res://assets/motions_0629.glb` (`--time` plays the
+--swing=off --wind=off --attacks=off --break=0 --wall=1 --wall-break=1 --breath=2 --splash --cascade=off --grass=off --twister --wall-hit --arcade-shadows --phase=1 --track=res://assets/track_0103.csv --camera=bout --camera=showcase[=N] --camera=intro=/abs/a4/0103.bin --camera=panorama=/abs/a4/0105.bin --env=off --light=off --ik=off --eyes=off --face=off --expression=5 --hands=off --filter=off --stage-anim=off --stage-time=3 --enbu[=0xc] --vm=off --fx=off --look=off --push=off --legs=off --motion=0x1c --pad=right,a --pad-frames=20 --p2=res://assets/fighter_0014.glb --p2-motions=res://assets/motions_0610.glb --weapon=res://assets/weapon_0371.glb --p2-weapon=res://assets/weapon_0377.glb --p2-pad=0x400 --p2-pad=pads.txt --record-pads=pads.txt --legend=100,100,100,100:17,16,16,16 --training[=300] --exhibition[=0xa1] --demo[=0x24] --screenshot=out.png --shot-frames=30 --fighter=res://assets/fighter_0074.glb --motions=res://assets/motions_0629.glb` (`--time` plays the
 clip from its start to t with the physics running, then pauses; `--training` plays the training's bout, this fighter the human and the other
 the computer, for SECONDS (default 300) over the rounds, Start (1 / 2) held with left / right changes the computer's mode; `--exhibition` plays the
 console's martial-arts demo (the a3 scene 0xa1 対戦演武, `select/exhibition_0161.glb` of `make assets` / `make import`: Kilik and Xianghua by
@@ -599,9 +599,10 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   `EeMem`; 13.3 - 13.5 ms in training on 0102, 13.0 - 13.1 ms on 0216, 13.9 - 14.1 ms on 0428).  On the release template a drawn frame with one tick (median, training, 2026-12-22, `--fixed-fps 60`, below) takes 14.7 ms on
   0102 (90th percentile 16.2), 13.1 on 0216 (14.2), 14.2 on 0310 (15.4) and 11.9 on 0291 (13.3).  The parts that came last cost 0.45 ms on
   0102 for the stage's own springs (the sails and their skinned meshes; those out of the view are not rebuilt, `StageAnim.skin_unseen`),
-  0.5 on 0216 and 0.2 on 0102 for the second pictures of the layers that read the frame (`StageUnder`), 0.5 - 0.8 of the GPU at
-  1920 x 1440 on the 20 stages whose half-transparent floors and fences the shadows fall on (its depth picture, while a shadow is
-  cast; 0414 and 0028 on an M4 Max, 2026-12-25), and 0.1 - 0.15 for the
+  0.5 on 0216 and 0.2 on 0102 for the second pictures of the layers that read the frame (`StageUnder`), 0.1 - 0.2 for its depth
+  picture on the 20 stages whose half-transparent floors and fences the shadows fall on (while a shadow is cast; 0414, 0344 and
+  0028 at 1920 x 1440 on an M4 Max, the release template with and without it, 2026-12-25; a GPU at its limit pays more: 2.2 ms on
+  0414 and 3.0 on 0028 at 3840 x 2880; not measured on a phone), and 0.1 - 0.15 for the
   triangles sorted in the ordering table's order (`TableSort`).  The viewer runs at most `MAX_TICKS` (2) VM ticks a drawn
   frame; the springs, the stage animation and the lights step once a VM tick (`BoutViewer.frame_steps`), and what only the picture
   shows (the stage nodes' matrices and fades, the materials' copies, the effects' meshes, the shadow volumes, the fighters' light
@@ -728,7 +729,9 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   the env shader of `engine/stage_tex.gd`, their `Cs*Ad+Cd` blend taking Ad from the pass under them [L]; the other 393
   destination-alpha draws (0291's floor, 0310's sheets over the lava) and the subtracting layers read what the draws under them left,
   drawn once more into a picture of their own (`engine/stage_under.gd`, `formats/stage-geometry.md` 4.1 "Layers that read the frame"), and so do
-  the shadows, which fall on the half-transparent floors too (`05-rendering-audio-ui.md` 3 "Shadows"); the
+  the shadows, which fall on the half-transparent floors too (`05-rendering-audio-ui.md` 3 "Shadows"); the shadows are drawn whole,
+  the remake's own: under a low, near camera the arcade drops a leg's shadow and keeps the foot's spot (`--arcade-shadows` does as
+  it does); the
   blocks on a stage's UV table step every frame.  The stage export places every packet by its node's **rest** matrix (`formats/stage-geometry.md`
   3.2; before, local objects piled up around the origin: `docs/samples/remake/viewer_0008_stage0102_node_matrices_before_after.png`,
   `viewer_0008_stage0040_0428_node_matrices_before_after.png`); every draw node is its own MeshInstance3D (`node_NNNN`), drawn in the

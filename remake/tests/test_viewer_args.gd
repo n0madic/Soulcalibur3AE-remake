@@ -30,6 +30,7 @@ const SAMPLES := {
 	"--stage-anim": "--stage-anim=off", "--attacks": "--attacks=off", "--vm": "--vm=off", "--fx": "--fx=off",
 	"--look": "--look=off", "--push": "--push=off", "--legs": "--legs=off",
 	"--splash": "--splash", "--wall-hit": "--wall-hit", "--twister": "--twister", "--enbu": "--enbu", "--expression": "--expression",
+	"--arcade-shadows": "--arcade-shadows",
 }
 
 var failures := 0

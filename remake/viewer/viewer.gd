@@ -124,6 +124,7 @@ var effect_lights: EffectLights     # the effect lights on that list and the fig
 var stage_shade: StageShade         # the stage's VU1 vertex lighting (extras.sc3_light, stage-geometry.md 4.2)
 var shadows := ShadowVolumes.new()  # the fighters' shadow volumes (ShadowRS, docs/05 3 "Shadows")
 var shadow_pass: ShadowPass         # their screen pass (made with the world: a viewer freed before it leaks no node)
+var arcade_shadows := false        # --arcade-shadows: the camera cuts the volumes as the arcade's hardware does (_shadow_frame)
 var shadow_built := [[], []]        # each volume side's (fighter id, resource id, variant) of its build
 var light_acc := 0.0
 var track_path := ""               # --track=res://assets/track_NNNN.csv: a stage camera track (tools/a4_parse.py track)
@@ -1999,8 +2000,10 @@ func _light_frame(present := true) -> void:
 ## the save states' volumes equal them [C]) under its light channel's shadow direction (+0x710) and view term (+0x16ac), the
 ## camera depth (the view's z: the projection +0x454 makes w = z), then the pass's colour of channels 1 / 2.  A fighter's
 ## volume side is its light channel - 1, its bout side; a side whose shadow word +0x233c
-## is 0 takes the other's colour (FUN_001f9698's copy modes), none drawn hides the pass; a volume with a vertex nearer than
-## 0.08 or off the GS's guard band is not drawn (ShadowVolumes.gs_dropped).  The fighters' blended materials, the additive env
+## is 0 takes the other's colour (FUN_001f9698's copy modes), none drawn hides the pass.  The volumes stay whole
+## (ShadowVolumes.WHOLE), the remake's own; with `arcade_shadows` the camera cuts them as in the game: shortened near it, and one
+## with a vertex nearer than 0.08 or off the GS's guard band not drawn (ShadowVolumes.gs_dropped), which breaks a near leg's
+## shadow off at the foot.  The fighters' blended materials, the additive env
 ## passes and the stage's transparent surfaces shade themselves under the same mask, and the glow mask marks nothing under it
 ## (every shader that holds ShadowPass.mask_glsl reads the volumes the pass sets).  `present`: the frame's last tick, whose
 ## volumes the pass shows; the ticks before it step ChkLand and the volumes alone (their floors' smoothing and fades run every
@@ -2014,7 +2017,7 @@ func _shadow_frame(present := true) -> void:
 		return
 	var m := bout.m
 	var view := engine_view(camera.global_transform)
-	var depth := Vector4(view[2], view[6], view[10], view[14])
+	var depth := Vector4(view[2], view[6], view[10], view[14]) if arcade_shadows else ShadowVolumes.WHOLE
 	var vols := []
 	var shown := [false, false]
 	var low := [false, false]
@@ -2034,13 +2037,15 @@ func _shadow_frame(present := true) -> void:
 				m.s32(f + RoundFlow.F_SHOWN) != 0, m.s32(f + RoundFlow.F_WEAPON_SHOWN) != 0)
 	var fy := ShadowVolumes.focal_y(camera.fov)
 	if not present:
-		ShadowVolumes.gs_kept(shadows.owners(vols), view, fy)   # a dropped volume hides the one that goes with it next frame
+		if arcade_shadows:                                # a dropped volume hides the one that goes with it next frame
+			ShadowVolumes.gs_kept(shadows.owners(vols), view, fy)
 		return
 	if not shown[0] and not shown[1]:
 		shadow_pass.hide_volumes()                        # (show_volumes hides the pass itself when it draws nothing)
 		return
 	var col := func(ch: int) -> Vector4: return StageLights.gv(lights.ev, StageLights.SHADOW_COL + 0x10 * ch)
-	vols = ShadowVolumes.gs_kept(vols, view, fy)
+	if arcade_shadows:
+		vols = ShadowVolumes.gs_kept(vols, view, fy)
 	shadow_pass.show_volumes(vols, ShadowVolumes.colour(col.call(1), col.call(2), 0 if shown[0] and shown[1] else
 			(2 if shown[0] else 3), low[0], low[1]))
 

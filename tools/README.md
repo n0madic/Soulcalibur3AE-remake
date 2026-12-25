@@ -97,6 +97,10 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     makes dust and smokes); restart the emulator after it;
 #                                                     replay: SC3_COMMAND_CAPTURE on tests/test_command_capture.gd; a save state
 #                                                     taken meanwhile, state_capture.py extract: SC3_COMMAND_STATES on the same)
+#   (work/captures/states_shadow/t0414_300 / _380, SC3_SHADOW_STATES: save states of a Standard run's first bout, intro_capture's
+#                                                     Driver.standard, its stage id written to 24 as the select's leaves, both
+#                                                     fighters put on (3.17, 1.29) / (1.04, 0.98) by pad_script.place_fighters 45
+#                                                     frames before each: the arcade's shadows broken off at the foot, docs/05 3)
 #   tools/sprite_capture.py commands --force work/dvd/ex/a5 --kinds impact --out work/captures/commands_impact1.json
 #                                                     (the body impacts' bursts of 2018 / 2019 with the MT19937 state: 06 8.0.2)
 #   tools/sprite_capture.py capture --charge --frames 900 --out work/captures/aura_training1.json   (joins a training bout and holds

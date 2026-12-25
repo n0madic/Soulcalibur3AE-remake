@@ -416,7 +416,7 @@ z everywhere, TEST_1 0x50000 with no alpha test; Rock's draw 25 (0051, 0053, 005
 alone tests alpha > 2 / 128, 0x5002d, its op's `above`, so its transparent texels write none; the layer covers about 50 pixels
 of a view, the test moves at most one of them [C data + C render; corrected 2026-12-21: "0x5002d, the material's cutoff", which
 a glTF `BLEND` material does not hold: the port left the test out]), its
-shadow mask taken at its own point (it wrote its z; a late blend takes the opaque scene's behind it) [C code; corrected:
+shadow mask taken at its own point (it wrote its z; a late blend takes the z buffer's behind it: the opaque scene's or a stage's section-0 blend's, `05` 3 "Shadows") [C code; corrected:
 "with the depth pre-pass (its opaque texels write depth)", the fragments below alpha 1 wrote none], and a late one without
 depth, and gives the layers the render priority `FighterLight.priority`: -7 .. -1 for
 section 0 (the models in set 0's order, before the stage's blended layers, 0; "SET0 redraw" below), 1 .. 4 for section 1 (P1's weapon, P2's weapon, P1's body, P2's body),

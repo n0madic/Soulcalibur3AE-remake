@@ -110,7 +110,15 @@ This document describes *what the engine does* so the remake can reproduce the l
   (Cd - Cs As), the other with 0x48 (Cs As + Cd), the two swapped for a subtracting volume (its `+0x0` 0x42); the packets go
   straight to the frame's chain (`+0xa` 0) or into the ordering table (FUN_0010d868, key 0.1).  **A vertex whose clip w is
   below 0.08, or whose `ftoi4` x / y leaves 16 bits (the GS's guard band: x / y outside 0 .. 4095.9 about the frame's centre
-  2048), drops the whole volume** (`+0x2c` -1, else 1).  **The mask's level** [C code]: the mask starts white (5 bits a
+  2048), drops the whole volume** (`+0x2c` -1, else 1).  **So a leg's shadow breaks off at the foot in the arcade** [C code +
+  C state, 2026-12-25]: under a low, near camera with the shadow falling toward it (a player's bout on 0414) the thigh's and the
+  shin's volumes reach past the camera's bounds and go as a whole, while the foot's short one stays, a round spot under the
+  shoe: P1's in the game's own picture `states_shadow/t0414_380` (his shin's volume, slot 20, dropped).  In 147 save states
+  the game dropped 249 of 5131 drawn volumes, 33 of them of thighs and shins, and `ShadowVolumes.gs_dropped` drops the same ones
+  on the camera the newest volumes were built on (the picture's, a frame older, differs on 5).  **The remake leaves the volumes
+  whole**, its own choice: no drop, and no shortening or hiding near the camera (`ShadowVolumes.WHOLE`);
+  `--arcade-shadows` brings the arcade's cuts back.  No pixel then turns white by the mask's wrap below: at most 12 volumes lie
+  over a floor point of those states, of 16 [C state].  **The mask's level** [C code]: the mask starts white (5 bits a
   channel, 248) and each drawn face in front of the scene's point adds or subtracts 16 with COLCLAMP off, so it holds 248 +
   16 n modulo 256; a volume whose front faces add and back faces subtract (seen from outside) changes n by +1 where it holds
   the point and leaves it where the point lies in front of or behind it, a subtracting volume by -1; a kept volume never holds
@@ -149,8 +157,8 @@ This document describes *what the engine does* so the remake can reproduce the l
   its own point lies in a volume overshoots on state 750 (the fit 11.9 -> 12.3, the red share 0.99 -> 0.91)", measured while
   Godot stacked Rock's layers in no fixed order, `formats/model.md` 2.2 "Draw order"]: with the layers in the draw order,
   darkening each blended fragment where its own point lies in a volume gives 750 P2 the fit 11.89 and the red share 0.987,
-  darkening it where the opaque scene behind it is 11.88 and 0.987, 532 P2 6.12 and 6.11.  The port darkens where the opaque
-  scene is: End comes after every fighter draw and its mask is the z buffer's, which the fighters' blended draws do not change
+  darkening it where the opaque scene behind it is 11.88 and 0.987, 532 P2 6.12 and 6.11.  The port darkens where the z buffer's
+  point is: End comes after every fighter draw and its mask is the z buffer's, which the fighters' late blended draws do not change
   [C state, the twelve save states, 2026-11-27, `tools/model_list.py`; corrected: "the fighters' ZBUF for these draws is not
   decoded", L]: the blended materials of the fighters' draw section 1 are drawn in buffer set 1, after the stage, under
   ZBUF_1 with ZMSK 1, and End, in the last piece of the GIF list, follows set 1 [C code + C state, 2026-12-22]; **section 2 and the effects
@@ -159,7 +167,9 @@ This document describes *what the engine does* so the remake can reproduce the l
   with the opaque scene, so its own point decides, which the port's depth pre-pass gives it (`FighterLight.shader`); a stage's
   section-0 blend the same (`stage-geometry.md` 3.2 "Draw sections") [2026-12-22], and with it **every layer drawn over it**: the
   mask is one for the pixel, taken on the z buffer End finds [C code + C picture, 2026-12-25; corrected: the port tested a stage's
-  layers without z at the opaque scene behind them, which on a half-transparent floor is the ground below it].
+  layers without z at the opaque scene behind them, which on a half-transparent floor is the ground below it].  Left open: a
+  fighter's own section-0 blends are not in the port's depth picture, so a late layer of the fighters over such an edge (Rock's
+  face, about 50 pixels of a view) still takes the opaque point behind it [L: no picture shows a difference].
   **Port**: `engine/shadow_volumes.gd` (`ShadowVolumes`: the records `extras.sc3_shadow_volumes` of `tools/shadow_volumes.py`,
   ChkLand, the volumes, the colour) and `engine/shadow_pass.gd` (`ShadowPass`: one screen pass after the opaque scene, a pixel's
   depth point tested against the volumes' prisms, darkened by (S - D) A / 128 + D in the frame buffer's gamma values); the
