@@ -476,7 +476,10 @@ func step(held: PackedInt32Array, coins := PackedInt32Array([0, 0])) -> void:
 	scene_draws = []
 	_words()
 	_overlay_runs = overlay()                      # FUN_00192768: the overlay FUN_0019e5e8 first, before the scene's start / update
+	var asked := next_scene
 	_overlay_starts()
+	if next_scene != asked:                        # its goto runs in the scene manager's own task: FUN_00199dc0 ends every task of
+		key_on = 0                                 # the list there and then, and the next scene starts in this frame
 	screen.step()                                  # the scene manager's FUN_001a5ec0, before the scene's update
 	var waits := next_scene >= 0 and fade_frame == 0 and key_on > 0     # `goto`
 	key_on = maxi(key_on - 1, 0)
@@ -612,9 +615,9 @@ func _sound_reset() -> void:
 	bgm.buses.reset()
 
 
-## The task of a system sound that the scene's own update keys on, behind the sound's gate and the result lock (FUN_0027c480): a
-## goto waits for it (`key_on`).  FUN_0027ce18's 0x35 behind its stops, a dummy, is only this here.  A sound keyed on by one of the
-## scene's tasks (the letters', the fighters') has its task under the scene's, which ends with it: no goto waits for that.
+## The task of FUN_0027ce18's system sound 0x35, a dummy behind its stops, which the scene's own update keys on, behind the sound's
+## gate and the result lock (FUN_0027c480): the scene's goto waits for it (`key_on`).  The other system sounds have such tasks too,
+## but no goto of their scenes comes that close behind them.
 func _key_on_task() -> void:
 	if bgm.allowed() and not bgm.locked():
 		key_on = KEY_ON_FRAMES
@@ -659,7 +662,9 @@ func step_offer(s: int) -> bool:
 ## its task list is empty (FUN_00192768: its +0x30 below 1), and a system sound the last scene's own update keyed on has a task in
 ## that list too (FUN_002752a8 makes it a sibling of the running task): while it lives (`key_on`) the display holds the picture,
 ## still bright.  [C code B03; C capture music_scenes2.json: the title -> an attract bout and a training game -> its results take
-## 6 frames, each with the list at 1 task for 5; that this task is the dummy 0x35's: L]
+## 6 frames, each with the list at 1 task for 5; that this task is the dummy 0x35's: L]  A goto from the credit overlay or a
+## challenger's window waits for none (`step`) [C code; C capture music_continue1.json: starts 1, 3 and 5 frames after a number of
+## the continue's count change the scene in their own frame].
 func goto(id: int, delay := FADE, dim := true) -> void:
 	next_scene = id
 	fade = maxi(delay, 0)
@@ -835,7 +840,7 @@ func _overlay_starts() -> void:
 		for s in 2:
 			if not pressed[s] & PAD_START:
 				continue
-			if s == player and scene == BATTLE and phase == PHASE_CONTINUE and has_credit(s, continue_cost):
+			if s == player and scene == BATTLE and phase == PHASE_CONTINUE and has_credit(s, continue_cost) and CreditPrompts.joinable(self, s):
 				_continue_start()
 				return
 			if s != player and has_credit(s) and can_challenge(s):
@@ -1008,7 +1013,6 @@ func _scene_runs(runs: Array) -> void:
 ## FUN_0019d2e0 / FUN_0019d310 [B03]: the narrator's line `line` in the language of the voices (+ 1 in English), streamed; its
 ## FUN_00276d60 stops the system's sounds first (FUN_0027ce18).
 func _stream_voice(line: int) -> void:
-	_key_on_task()
 	_stream_line(line + (1 if settings.english() else 0))
 
 
@@ -1416,7 +1420,6 @@ func _continue() -> void:
 	var over := cont.step(pressed[player], _coined[player])
 	if cont.called >= 0:                               # FUN_001ae260 in phase 8: the number called (the system sound count + 1)
 		_system_sound(cont.called)
-		_key_on_task()
 	if over:
 		_set_phase(PHASE_GAME_OVER)
 

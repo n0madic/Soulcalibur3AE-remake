@@ -97,6 +97,9 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #   tools/sound_capture.py music --out work/captures/music_scenes2.json   (the music's stream over the scene changes, 05 5.1 "When a
 #                                                     scene's music starts": the attract, a training game to the ranking screen, a
 #                                                     challenger's window; replay: SC3_MUSIC_CAPTURE on tests/test_music_scenes.gd)
+#   tools/sound_capture.py music --continues --out work/captures/music_continue1.json   (a Standard run lost again and again with
+#                                                     CHARACTER CHANGE AT CONTINUE on, starts on CONTINUE? into the select; replay:
+#                                                     SC3_CONTINUE_CAPTURE on the same test)
 #   tools/legend_rules_capture.py capture --out work/captures/legend_rules1.json   (a Legend bout's masks, battle rules, ability
 #                                                     blocks and lives on given stats, 04 2.2.2; replay: SC3_LEGEND_CAPTURE on
 #                                                     tests/test_legend.gd)

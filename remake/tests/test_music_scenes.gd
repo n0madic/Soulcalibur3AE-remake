@@ -10,30 +10,36 @@ extends SceneTree
 ## the stop, the track, the stream's status and the read of the track in memory.  The frames from a change's request (the scene
 ## manager's next word) to the scene's first are compared too (`_wait`).  Without the capture nothing is checked here: the
 ## same rules on made-up scenes are test_game_flow.gd's `_music` .. `_music_scenes` and test_bgm.gd's `_prepare`.
+##
+##   SC3_CONTINUE_CAPTURE=<absolute path of work/captures/music_continue1.json> ...
+##
+## A Standard run with CHARACTER CHANGE AT CONTINUE on, lost again and again (`tools/sound_capture.py music --continues`): every
+## CONTINUE? with its captured starts, into the select (`_continues`).
 
 const FRAMES := 40                         # compared after a scene's first frame
 const IDLE := [0, 0]
+const TORN := 2                            # a CONTINUE?'s rows read before the frame's sound step, at most
+const READ_EARLY := 2                      # the disc's read of the select's track ends up to this many frames before Bgm.LOAD_FRAMES'
 
 var failures := 0
 var frames: Array = []
 
 
 func _initialize() -> void:
-	var path := OS.get_environment("SC3_MUSIC_CAPTURE")
-	if path == "":
-		print("OK (no SC3_MUSIC_CAPTURE)")
-		quit()
-		return
-	frames = JSON.parse_string(FileAccess.get_file_as_string(path))
-	check(frames.size() > 0 and frames[0].has("hold"), "the capture is read, with the held picture's words (not in music_scenes1.json)")
-	if failures:
-		quit(1)
-		return
-	_attract()
-	_menus()
-	_results()
-	_challenge()
-	print("FAILED (%d)" % failures if failures else "OK")
+	var ran := false
+	for c in [["SC3_MUSIC_CAPTURE", "hold", [_attract, _menus, _results, _challenge]], ["SC3_CONTINUE_CAPTURE", "offer", [_continues]]]:
+		var path := OS.get_environment(c[0])
+		if path == "":
+			continue
+		ran = true
+		var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+		frames = data if data is Array else []
+		if frames.is_empty() or not frames[0].has(c[1]):
+			check(false, "%s: a capture with the word %s (%s)" % [c[0], c[1], path])
+			continue
+		for part: Callable in c[2]:
+			part.call()
+	print("FAILED (%d)" % failures if failures else "OK" if ran else "OK (no SC3_MUSIC_CAPTURE, no SC3_CONTINUE_CAPTURE)")
 	quit(1 if failures else 0)
 
 
@@ -222,3 +228,87 @@ func _challenge() -> void:
 		f.challenge_frame = 0
 		check(i - w == GameFlow.CHALLENGE_FRAMES, "the window's %d frames" % (i - w))
 		_compare(f, w, i - w + FRAMES, "a challenger's window -> select", false)
+
+
+## CONTINUE? from its phase's change on (the jingle's end has just given the track back, RoundFlow._jingle_step) to the select's dim:
+## the phase's frame, the count, the offer's start and the music on every frame.  A start up to the phase's frame 10 does nothing; a
+## later one changes the scene in its own frame, the frames just after a number's call too (regressions: a start taken at once; a
+## wait for the number's task).
+func _continues() -> void:
+	var taken := []
+	var ignored := []
+	for i in _changes(GameFlow.BATTLE, GameFlow.LOAD):
+		var a: int = i
+		while int(frames[a - 1].scene) == GameFlow.BATTLE and int(frames[a - 1].phase) == GameFlow.PHASE_CONTINUE:
+			a -= 1
+		check(a < i and int(frames[a].timer) == -1, "CONTINUE? from its phase's change on")
+		var f := _flow(GameFlow.BATTLE, a, Bgm.JINGLE_FILE)
+		f.mode = GameFlow.MODE_STANDARD
+		f.player = 0
+		f.in_game = true
+		f.free_play = true
+		f.character_change = true
+		f.run = StandardRun.new(func() -> float: return 0.0)
+		f._set_phase(GameFlow.PHASE_CONTINUE)
+		f.bgm.restart(RoundFlow.JINGLE_BACK)
+		f._sound_frame()                               # the change's own frame
+		check(f.bgm.step_size == EeMem.f(frames[a].level[3]) and f.bgm.status == int(frames[a].status), "the track comes back after the jingle")
+		var off := 0
+		var torn := 0                                  # rows read before the frame's sound step: the level of the frame before
+		var level := f.bgm.volume
+		var first := ""
+		for k in range(a + 1, i + 1):
+			var r: Dictionary = frames[k]
+			check(int(r.frame) == int(frames[k - 1].frame) + 1, "the capture has every frame (%d)" % r.frame)
+			var start: int = r.press if r.get("press") else 0
+			f.step(PackedInt32Array([start, 0]))
+			if k == i:
+				check(f.next_scene == GameFlow.LOAD and f.fade_frame == 1 and f.screen.hold and f.screen.brightness < 1.0,
+						"a start past the phase's frame %d: the select's dim begins in its frame" % frames[k - 1].timer)
+				check([f.cont.count, f.cont.frames] == [int(r.count[0]), int(r.count[1])], "... and the count is not stepped")
+				taken.append(int(frames[k - 1].timer))
+				continue
+			if start:
+				ignored.append(int(frames[k - 1].timer))
+			var port := [f.phase, f.next_scene, f.phase_frame - 1, f.cont.count, f.cont.frames, f.bgm.volume, f.bgm.step_size, f.bgm.status, f.bgm.track]
+			var game := [int(r.phase), int(r.next), int(r.timer), int(r.count[0]), int(r.count[1]), EeMem.f(r.level[0]), EeMem.f(r.level[3]),
+					int(r.status), int(r.track)]
+			if port != game:
+				port[5] = level
+				if port == game:
+					torn += 1
+				else:
+					off += 1
+					if first == "":
+						first = "frame %d: %s / %s" % [r.frame, port, game]
+			level = f.bgm.volume
+		check(off == 0 and torn <= TORN, "CONTINUE? %d: %d of %d frames off, %d torn (%s)" % [frames[a].frame, off, i - a, torn, first])
+		print("CONTINUE? %d: %d frames equal but %d, %d read before their sound step" % [frames[a].frame, i - a, off, torn])
+		_select_music(f, i, "CONTINUE? %d -> select" % frames[a].frame)
+	check(taken == [93, 11, 91, 95] and ignored == [2, 9, 10], "the starts taken after the phase's frames %s, ignored %s" % [taken, ignored])
+
+
+## The select's music from the frame after the request `i` on: the level, its step, the stop and the track of every frame, the stream's
+## statuses in the game's order.  How long the disc reads the track is the emulated drive's (3 .. 5 frames here, 5 in
+## music_scenes2.json), so the statuses may come up to READ_EARLY frames before the port's.
+func _select_music(f: GameFlow, i: int, what: String) -> void:
+	var off := 0
+	var port := [f.bgm.status]
+	var game := [int(frames[i].status)]
+	var port_at := 0
+	var game_at := 0
+	for k in range(1, FRAMES):
+		f.step(PackedInt32Array(IDLE))
+		var r: Dictionary = frames[i + k]
+		if f.bgm.volume != EeMem.f(r.level[0]) or f.bgm.step_size != EeMem.f(r.level[3]) or int(f.bgm.stop_at_end) != int(r.stop) \
+				or f.bgm.track != int(r.track):
+			off += 1
+		if port[-1] != f.bgm.status:
+			port.append(f.bgm.status)
+			port_at = k
+		if game[-1] != int(r.status):
+			game.append(int(r.status))
+			game_at = k
+	check(off == 0 and port == game and port_at >= game_at and port_at - game_at <= READ_EARLY,
+			"%s: %d of %d frames off, the statuses %s / %s, playing in frame %d / %d" % [what, off, FRAMES, port, game, port_at, game_at])
+	print("%s: %d frames equal but %d, playing in frame %d, the game's %d" % [what, FRAMES, off, port_at, game_at])

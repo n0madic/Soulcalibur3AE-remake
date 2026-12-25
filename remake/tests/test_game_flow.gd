@@ -847,7 +847,7 @@ func _music_continue() -> void:
 ## title's line waits what is left of that line's (C code).  Regression: the port dimmed at once.
 func _start_waits() -> void:
 	for c in [["title", true, GameFlow.KEY_ON_FRAMES], ["title", false, 0], ["training", true, GameFlow.KEY_ON_FRAMES],
-			["ranking", true, 0], ["reel", true, 0], ["join", true, GameFlow.KEY_ON_FRAMES - 1], ["join", false, -1]]:   # the overlay's goto comes before the scene in its frame
+			["ranking", true, 0], ["reel", true, 0], ["join", true, -1], ["join", false, -1]]:   # the overlay's goto comes before the scene in its frame
 		var f := _flow()
 		f.settings.attract_sound = c[1]
 		match c[0]:
@@ -870,10 +870,12 @@ func _start_waits() -> void:
 			"join":
 				_until(f, GameFlow.TITLE)
 				var line := 0                                # its line's frame (none with the sound off)
-				while line < 2 * GameFlow.TITLE_VOICE and (f.key_on < GameFlow.KEY_ON_FRAMES or not c[1]):
+				while line < 2 * GameFlow.TITLE_VOICE:
 					f.step(PackedInt32Array(IDLE))
 					line += 1
 				f.free_play = true
+				if c[1]:
+					f._key_on_task()                         # a sound of the scene's own, whose task the start's goto ends
 				f.step(PackedInt32Array([GameFlow.PAD_START, 0]))
 				check(f.next_scene == GameFlow.MODE_SELECT, "%s: the start joins" % [c])
 		var status := f.bgm.status

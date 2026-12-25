@@ -42,7 +42,7 @@ const ANCHORS := [Vector2(140, 16), Vector2(500, 16)]   # +0x2350 / +0x2354 (sc3
 const BLINK_MASK := 0x3f                   # shown while (count & 0x3f) < 0x30
 const BLINK_ON := 0x30
 const STEP_SHIFT := 6                      # the 64-frame steps: (count >> 6) & 3, the turns (count >> 6) & 1
-const CONTINUE_PLAYS := 10                 # phase 8: the continuing side plays (+0x22c6 0) for its first 10 frames
+const CONTINUE_PLAYS := 10                 # phase 8: the continuing side plays (+0x22c6 0) up to the phase's frame 10
 const LINE_X := 320.0
 const LINE_Y := 340.0                      # the attract line's y: 400 in scene 8, 334 in the title, 408 in the ranking
 const LINE_Y_BATTLE := 400.0
@@ -257,15 +257,16 @@ static func phase_of(f: GameFlow) -> int:
 	return f.phase if f.phase != GameFlow.PHASE_BOUT else int(f.battle_words.get("phase", 0))
 
 
-## Whether side `s` plays (+0x22c6 0): in a game the player's side (phase 8's continuing side only for its first 10 frames: then
-## it takes the prompts' branch, cVar23 2), both sides in the versus select and bout (FUN_001af708); the versus loser at the
+## Whether side `s` plays (+0x22c6 0): in a game the player's side (phase 8's continuing side only up to the phase's frame 10,
+## DAT_0041972c, which is the last update's as the overlay comes first: then it takes the prompts' branch, cVar23 2, and its start),
+## both sides in the versus select and bout (FUN_001af708); the versus loser at the
 ## champion's mode select is the computer's (FUN_001ad1b8).
 static func plays(f: GameFlow, s: int) -> bool:
 	if not f.in_game:
 		return false
 	if s == f.player:
 		return not (f.scene == GameFlow.BATTLE and f.kind == 0 and phase_of(f) == GameFlow.PHASE_CONTINUE
-				and f.phase_frame > CONTINUE_PLAYS)
+				and f.phase_frame - 1 > CONTINUE_PLAYS)
 	return f.mode == GameFlow.MODE_VERSUS and f.scene != GameFlow.MODE_SELECT
 
 

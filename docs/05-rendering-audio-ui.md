@@ -1963,18 +1963,22 @@ Diagram there is the same class at the scale 1 at (496 + the slide, 212).
   list holds a second task for the same 5 frames wherever else the scene's update keys 0x35 on: the title's reset and its line
   (897 .. 901, 988 .. 992), the ranking screen's reset (2868 .. 2872, 12783 .. 12787) [C capture].  The sound's gate and the result
   lock (FUN_0027c480) keep the task out too: with SOUND IN ATTRACT MODE off the title waits for nothing [C code].
-  * The third goto that can wait is a start on CONTINUE? with CHARACTER CHANGE AT CONTINUE on: phase 8's own update calls the numbers
-    (FUN_001ae260), and a start in the 5 frames after one waits for what is left of it.  The overlay takes the start before the
-    scene's update, so without a number the select's dim begins in the start's own frame [C code; regression: the port began it a
-    frame later, and never waited].  Likewise a start just after the title's line.
-  * No other goto of the arcade has such a sound close before it.  An attract bout's list never holds a second task, up to its end
-    and for a join in it, and the four captured Legend runs change from each battle to BATTLE RESULT in 1 frame [C capture].  The
+  * A start in the credit overlay never waits: a join on the title, and a start on CONTINUE? with CHARACTER CHANGE AT CONTINUE on.  The
+    scene manager calls the overlay itself, before its own check, so the start's goto finds the manager as the running task, and
+    FUN_00199dc0 then ends every task under it there and then (FUN_00129118), the scene's and a sound's key-on alike: the next
+    scene's task is created in the start's own frame [C code; C capture, 2026-12-25, `music_continue1.json` of
+    `tools/sound_capture.py music --continues`: starts 1, 3 and 5 frames after a number of the count, whose key-on task still
+    stood in the list, change the scene in their frame, as one 12 frames after a number does; corrected: "waits for what is
+    left of it"].  A goto of the scene's own task only marks that task (`+0x25`), and the manager waits for the list.
+  * No other goto of the arcade has such a sound close before it.  An attract bout's list never holds a second task up to its end,
+    and the four captured Legend runs change from each battle to BATTLE RESULT in 1 frame [C capture].  The
     challenger's window runs under the result lock; the game over's goto stands 30 frames after its phase's start; the staff roll
     and the results key none on; a versus' end comes with the victory's, long after the round call, whose delayed sounds hold tasks
     for up to 87 frames; the letters', numbers' and fighters' sounds belong to tasks of the scene's own and end with them; the
     ending's scene asks for none, neither its task (sc3_eventctrl_task_update) nor any shipped script: the commands that do, 70 and
     2003, appear in no a5 or a3 script [C code].  FUN_0027c708 is no reason: it silences the waiting requests (FUN_00275668), but
-    their tasks sleep on to their end.  FUN_0019fcc0's countdown (3, 2, 1) is `ARENAMAN`'s, the console's arena.
+    their tasks sleep on to their end.  FUN_0019fcc0's countdown (3, 2, 1) is `ARENAMAN`'s, which only a list of battle rules
+    creates (FUN_00304520, from the setter FUN_003045f8); the arcade sets rules one at a time (FUN_00301b98) and has none [C code].
   * Ported: `GameFlow.key_on`.
 
   Hence, all under the old scene's held picture:
@@ -1992,6 +1996,9 @@ Diagram there is the same class at the scale 1 at (496 + the slide, 212).
   Ported: `GameFlow._scene_sounds`, `select_done`, `Bgm.play_memory` / `load_step` / `drop_load`; every captured change played again
   on the port gives the same level, step, stop, track, status and read on every frame (`tests/test_music_scenes.gd`,
   `SC3_MUSIC_CAPTURE`), and the same frames from the request to the scene.  The level steps with the EE's add.s (`SoundBus.add`).
+  `SC3_CONTINUE_CAPTURE` plays four CONTINUE?s again: the music from the jingle's end on (given back rising in 180 frames, at the
+  phase's frame 0 in 30), the count and the starts on every frame, and the select's music behind them, whose read took the
+  emulated drive 3 .. 5 frames.
 
 ### 5.2 BGM titles known to the code [C names]
 

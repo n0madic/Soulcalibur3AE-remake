@@ -156,6 +156,7 @@ func _select_join() -> void:
 	var g := _standard()
 	g.character_change = true
 	g.bout_done({"winner": 1, "run": {}})
+	_step(g, IDLE, CreditPrompts.CONTINUE_PLAYS + 2)
 	_step(g, [GameFlow.PAD_START, 0])
 	_step(g, IDLE, GameFlow.FADE + ScreenFade.DIM_TAIL + 1)
 	check(g.scene == GameFlow.LOAD and g.mode == GameFlow.MODE_STANDARD, "the continue's select")
@@ -400,6 +401,7 @@ func _vs_entry() -> void:
 	g.versus[0].wins = 3
 	g.cont.arm()
 	g.phase = GameFlow.PHASE_CONTINUE
+	g.phase_frame = CreditPrompts.CONTINUE_PLAYS + 2
 	_step(g, [GameFlow.PAD_START, 0])
 	check(g.versus[0].wins == 0, "a continue clears the record")
 

@@ -199,10 +199,10 @@ func _continue() -> void:
 	var f := _game(GameFlow.MODE_STANDARD)
 	f.phase = GameFlow.PHASE_CONTINUE
 	f.battle_words.hud = false
-	f.phase_frame = 5
+	f.phase_frame = CreditPrompts.CONTINUE_PLAYS + 1       # the overlay sees the last update's frame, 10
 	var at := Vector2(CreditPrompts.LINE_X, CreditPrompts.CONTINUE_Y)
 	check(_at(_items(f), at) == "-" and f.prompts.mode == CreditPrompts.BATTLE, "phase 8's first frames: the side still plays")
-	f.phase_frame = 11
+	f.phase_frame = CreditPrompts.CONTINUE_PLAYS + 2
 	var t := TextBank.shared().text(BattleText.TEXT + CreditPrompts.T_CONTINUE, "")
 	var it := _items(f)
 	check(_at(it, at) == t and _bottom(it) == "-", "past 10 frames: PRESS START BUTTON at (320, 400) (%s)" % [it])

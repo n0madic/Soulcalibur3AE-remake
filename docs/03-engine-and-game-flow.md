@@ -691,7 +691,7 @@ join `FUN_0019ea20`, which with the offer set and phase 8 running counts the con
 CHARACTER CHANGE AT CONTINUE off (`DAT_00437908` = the setting `DAT_0055b761`, the default) it marks the fighter for an entrance
 (`+0x231c` = -1) and calls `sc3_battle_set_phase(10, 7, 1)`: the reload phase, then phase 7, then the round intro, against the same
 opponent with the same stage (the course caches, `04` 2.2.3); with the setting on it calls `sc3_start_battle(2, -1, 0)`, so the player
-picks a fighter again in the select of scene 0x0b.  The join clears the offer either way.  An offer outside phase 8 is the versus
+picks a fighter again in the select of scene 0x0b, whose dim begins in the start's own frame (`05` 5.1 "When a scene's music starts").  The join clears the offer either way.  An offer outside phase 8 is the versus
 loser's `VERSUS CONTINUE?`: its start is a new challenge (`FUN_0019e7f8`).
 **The picture behind it is the bout, which goes on** [C code; C capture, 2026-12-24, `camera_scenes1.json`: both fighters' matrix arrays
 change on every frame of the count]: phase 8's frame 0 turns both fighters' drawing on, places them again when the loser hangs over a
@@ -749,8 +749,8 @@ tasks.  Its layout word `DAT_00522af0` (the match reset `sc3_match_state_reset` 
 * the blink: a line is shown while the vsync count `DAT_00398f88 & 0x3f` < 0x30; the texts step every 64 frames
   (`(count >> 6) & 3`, the turns `(count >> 6) & 1`); the count is the vblank handler's (`FUN_0012cfd0` [B03], an interrupt
   handler: it reads `GS_CSR` and ends with `EI`), so it goes on while a load stalls the main loop [C code, 2026-11-24];
-* a side that plays (`+0x22c6` 0: the player's side, both in a versus select and bout; phase 8's continuing side only for its first
-  10 frames) draws its status while the HUD flag `DAT_00419818` is set: `STAGE %d %s` with the run time (mode 1, `FUN_001ea228`:
+* a side that plays (`+0x22c6` 0: the player's side, both in a versus select and bout; phase 8's continuing side only up to the
+  phase's frame 10, `DAT_0041972c`, which the overlay, called before the update, reads as the last update's) draws its status while the HUD flag `DAT_00419818` is set: `STAGE %d %s` with the run time (mode 1, `FUN_001ea228`:
   format 0x4c4728 `%2d'%02d"%02d`, minutes, seconds, ticks x 100 / the ticks a second, `99'59"99` on overflow), in mode 0xd by its
   versus record's wins `+0x51e8` (0: a space, or `CHALLENGER` when the other side has won; 1: `CHAMPION 1 WIN`; more:
   `CHAMPION %d WINS`, at most 999), training's hints 0x600006b / 0x6000056 in turn in the blink (`" $P1%s$P0"`), Legend's
@@ -768,7 +768,9 @@ tasks.  Its layout word `DAT_00522af0` (the match reset `sc3_match_state_reset` 
   count `$s$P0#X#Y#CVERSUS CONTINUE? %d` (0x4c0ed0) at x 20 / 368, y 82 (48 in a Legend select), which `FUN_001ae260` steps here;
   no credit line;
 * layout 3 (phase 8, `DAT_0041a0f8`): the continuing side, once it stops playing, shows text 0x147 (`PRESS START BUTTON`; the start
-  prompt without a credit) centred at (320, 400);
+  prompt without a credit) centred at (320, 400), and only then takes its start: one up to the phase's frame 10 does nothing [C
+  code; C capture `music_continue1.json`: starts after the frames 2, 9 and 10 ignored, after 11, 91, 93 and 95 taken; corrected:
+  the port took one from the first frame on];
 * layout 1: P1's call alone draws the start line `PRESS P1 START` / `PRESS P2 START` / `PRESS P1/P2 START` (PTR 0x421a80 by who has
   a credit), in turn with `DEMONSTRATION` (text 0x148) in an attract bout, centred at x 320, y 400 in scene 8, 334 in the title,
   408 in the ranking, 340 elsewhere; P2's call draws the credit line `#X#Y#C%s` at (640 - w - 16, 448 - h - 16).

@@ -20,12 +20,15 @@ challenger stops, to the versus' select.  Every frame: the scene, the one asked 
 (level, target, the level before, step, stop at the end), the track 0x464858, the file loaded into memory 0x528eb0 (address, file, 1
 once it is in), the first bytes of the stream's ADXT handle 0x45f3c0 (+1 its status), and the change itself: the scene manager's steps in
 the scene 0x41a714, its tasks (+0x30 of the task 0x41a720), the list of file reads 0x39ba24 (the next scene waits for both to be empty,
-FUN_00192768), the held picture 0x398f5c and the brightness 0x41a75c.
+FUN_00192768), the held picture 0x398f5c and the brightness 0x41a75c; for CONTINUE? the phase's frame 0x41972c, player 1's offer +0x39b4
+and his count +0x39c0 / +0x39c4.  With `--continues` (SC3_CONTINUE_CAPTURE) it plays a Standard run instead, whose word CHARACTER CHANGE
+AT CONTINUE 0x437908 is held at 1 in RAM: the human loses, starts on CONTINUE? at the phase frames CONTINUE_PRESSES and picks again.
 
     python3 -I tools/sound_capture.py capture --out work/captures/sound_state1.json
     python3 -I tools/sound_capture.py voices --seconds 330 --out work/captures/voices_attract1.json
     python3 -I tools/sound_capture.py voices --play --seconds 90 --out work/captures/voices_standard1.json
     python3 -I tools/sound_capture.py music --out work/captures/music_scenes2.json
+    python3 -I tools/sound_capture.py music --continues --out work/captures/music_continue1.json
     python3 -I tools/sound_capture.py summary work/captures/sound_state1.json
 """
 from __future__ import annotations
@@ -65,6 +68,11 @@ MANAGER, CHILDREN = 0x41a720, 0x30         # its task; the tasks under it (s16)
 READS = 0x39ba24                           # the list of the file reads under way, 0 without one
 HOLD, BRIGHT = 0x398f5c, 0x41a75c          # the picture held on the display (u8); the picture's brightness
 CLOCK = 0x419794                           # the fight clock's seconds
+TIMER = 0x41972c                           # the battle phase's frame, stepped before its handler; -1 at a phase change
+CONTINUE = 8                               # the battle phase of CONTINUE?
+CHARACTER_CHANGE = 0x437908                # CHARACTER CHANGE AT CONTINUE as the join reads it (the setting itself is not written)
+F_OFFER, F_COUNT = 0x39b4, 0x39c0          # a fighter's continue offer; its count and the frames left of the number
+CONTINUE_PRESSES = ((2, 9, 10, 93), (11,), (91,), (95,), (96,), (40,))   # `--continues`: the phase frames of each CONTINUE?'s starts
 FIGHT, FIGHT_START = 2, 60
 SCENE_RANKING = 10
 
@@ -217,7 +225,8 @@ class MusicPoll:
         b = Batch()
         for key, at, size in (('fr', L.FRAMES, 4), ('scene', L.SCENE, 4), ('next', NEXT_SCENE, 4), ('phase', PHASE, 4),
                               ('level', LEVEL_AT, LEVEL_READ), ('memory', MEMORY_AT, 12), ('stream', STREAM, 4), ('steps', STEPS, 4),
-                              ('manager', MANAGER, 4), ('reads', READS, 4), ('hold', HOLD, 1), ('bright', BRIGHT, 4)):
+                              ('manager', MANAGER, 4), ('reads', READS, 4), ('hold', HOLD, 1), ('bright', BRIGHT, 4), ('timer', TIMER, 4),
+                              ('offer', L.FIGHTERS[0] + F_OFFER, 4), ('count', L.FIGHTERS[0] + F_COUNT, 8)):
             b.add(key, at, size)
         if self.handle:
             b.add('handle', self.handle, STREAM_READ)
@@ -233,7 +242,8 @@ class MusicPoll:
                'level': list(struct.unpack_from('<4f', r1['level'])), 'stop': L.s32(r1['level'], 0x10), 'track': L.s32(r1['level'], 0x18),
                'memory': list(struct.unpack('<3i', r1['memory'])), 'status': r1['handle'][1] if read_handle else None,
                'steps': L.s32(r1['steps']), 'reads': int(L.u32(r1['reads']) != 0), 'hold': r1['hold'][0], 'bright': L.f32(r1['bright']),
-               'children': struct.unpack('<h', r1['children'])[0] if 'children' in r1 else None}
+               'children': struct.unpack('<h', r1['children'])[0] if 'children' in r1 else None, 'timer': L.s32(r1['timer']),
+               'offer': L.s32(r1['offer']), 'count': list(struct.unpack('<2i', r1['count']))}
         if self.frames and self.frames[-1]['frame'] == row['frame']:
             self.frames[-1] = row
         else:
@@ -292,6 +302,58 @@ class MusicDriver(R.TrainingDriver):
         return self.music.frames
 
 
+class ContinueDriver(MusicDriver):
+    """A Standard run with CHARACTER CHANGE AT CONTINUE on: the human loses, starts on CONTINUE? and picks again, once for each entry of
+    CONTINUE_PRESSES.  The rows of the frames whose logic had a start pressed carry `press`."""
+
+    def lose(self) -> tuple[int, int]:
+        self._write([(CHARACTER_CHANGE, 1)])
+        phase = L.s32(self.read(PHASE, 4))
+        if self.scene() == L.SCENE_BATTLE and phase in (FIGHT, FIGHT + 1) and L.f32(self.read(L.FIGHTERS[0] + L.F_LIFE, 4)) > 1.0:
+            self._write([(L.FIGHTERS[0] + L.F_LIFE, L.ONE)])
+        return 0, 0
+
+    def to_continue(self, seconds: float) -> bool:
+        t0 = time.time()
+        while time.time() - t0 < seconds:
+            self.pads(*self.lose())
+            self.sample('run')
+            if self.music.frames and self.music.frames[-1]['scene'] == L.SCENE_BATTLE and self.music.frames[-1]['phase'] == CONTINUE:
+                return True
+        return False
+
+    def start_at(self, timers: tuple[int, ...], seconds: float) -> bool:
+        """A start in the frame after each phase frame of `timers`, until the select's request; True once it runs."""
+        left = list(timers)
+        t0 = time.time()
+        while time.time() - t0 < seconds:
+            self.sample('continue')
+            row = self.music.frames[-1]
+            if row['scene'] == L.SCENE_SELECT:
+                return True
+            if left and row['next'] < 0 and row['phase'] == CONTINUE and row['timer'] >= left[0]:
+                left.pop(0)
+                self.one_frame(L.PAD_START)
+            else:
+                self._write([(CHARACTER_CHANGE, 1)])
+                self.pads(0, 0)
+        return False
+
+    def run(self, seconds: float, attract: float = 0.0) -> list[dict[str, Any]]:   # noqa: ARG002 (the base's signature)
+        self.ENTRY, self.MODE, self.NAME = L.MENU_STANDARD, L.MODE_STANDARD, 'Standard'
+        self.start()
+        for timers in CONTINUE_PRESSES:
+            log.info('continue %s', self.to_continue(seconds))
+            log.info('starts at %s: select %s', timers, self.start_at(timers, 30.0))
+            self.hold(0, 2.0, 'select')
+            log.info('battle %s', self.until_scene(L.SCENE_BATTLE, L.PAD_A, 90, 'select', 1.2))
+        pressed = dict(self.presses)
+        for row in self.music.frames:
+            if row['frame'] in pressed:
+                row['press'] = pressed[row['frame']]
+        return self.music.frames
+
+
 def music_summary(frames: list[dict[str, Any]]) -> list[str]:
     """A line for each change of the scene, the track, the stream's status or the memory file's state."""
     out, last = [], None
@@ -319,6 +381,7 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser('music')
     s.add_argument('--attract', type=float, default=100.0, help='seconds of the attract before the join')
     s.add_argument('--seconds', type=float, default=240.0, help='the longest wait for a scene')
+    s.add_argument('--continues', action='store_true', help='a Standard run lost again and again: starts on CONTINUE? into the select')
     s.add_argument('--out', required=True)
     m = sub.add_parser('summary')
     m.add_argument('capture')
@@ -339,7 +402,7 @@ def main(argv: list[str] | None = None) -> int:
             json.dump(data, fh)
         log.info('%d frames, %d entries -> %s', len(data['frames']), len(data['entries']), a.out)
         return 0
-    d = MusicDriver(p) if a.cmd == 'music' else Driver(p)
+    d = Driver(p) if a.cmd != 'music' else ContinueDriver(p) if a.continues else MusicDriver(p)
     try:
         frames = d.run(a.seconds, a.attract)
     except (OSError, KeyError, struct.error, SystemExit):

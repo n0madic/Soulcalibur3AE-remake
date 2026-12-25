@@ -361,6 +361,7 @@ func _flow_continue() -> void:
 	f.free_play = false
 	f.take_launch()
 	f.bout_done({"winner": 1, "run": {}})
+	_past_status(f)
 	f.step(PackedInt32Array([GameFlow.PAD_START, 0]))
 	check(f.phase == GameFlow.PHASE_CONTINUE, "no credit: no continue")
 	f.step(PackedInt32Array([0, 0]), PackedInt32Array([1, 0]))
@@ -373,6 +374,7 @@ func _flow_continue() -> void:
 	f.continue_cost = 1
 	f.take_launch()
 	f.bout_done({"winner": 1, "run": {}})
+	_past_status(f)
 	f.step(PackedInt32Array([0, 0]), PackedInt32Array([1, 0]))
 	f.step(PackedInt32Array([GameFlow.PAD_START, 0]))
 	check(f.phase == GameFlow.PHASE_BOUT and f.credits[0] == 0, "start cost 2, continue cost 1: one coin continues and is taken")
@@ -382,35 +384,45 @@ func _flow_continue() -> void:
 	f.continue_cost = 2
 	f.take_launch()
 	f.bout_done({"winner": 1, "run": {}})
+	_past_status(f)
 	f.step(PackedInt32Array([0, 0]), PackedInt32Array([1, 0]))
 	f.step(PackedInt32Array([GameFlow.PAD_START, 0]))
 	check(f.phase == GameFlow.PHASE_CONTINUE and f.credits[0] == 1, "continue cost 2: one coin does not continue")
-	# CHARACTER CHANGE AT CONTINUE: the select again.
-	f = _standard_flow()
-	f.character_change = true
-	f.take_launch()
-	f.bout_done({"winner": 1, "run": {}})
-	f.step(PackedInt32Array([GameFlow.PAD_START, 0]))
-	check(f.next_scene == GameFlow.LOAD and f.launch.kind == "select", "character change: the select")
-	# FUN_00192768: the overlay takes the start before the scene, so the change begins in its frame; a number called just before
-	# stands in the manager's list till its key-on's end and holds it (regressions: a frame late; no wait)
-	check(f.fade_frame == 1 and f.cont.count == GameFlow.CONTINUE_COUNT, "... in the start's own frame, the count not stepped (%d, %d)"
-			% [f.fade_frame, f.cont.count])
+	# CHARACTER CHANGE AT CONTINUE: the select again.  FUN_00192768: the overlay takes the start before the scene, so the change
+	# begins in its frame, and its goto ends the task of a number called just before with the scene's (regressions: a frame late; a
+	# wait for the number's task; C capture music_continue1.json, test_music_scenes.gd's `_continues`).
 	for late in [0, 1, GameFlow.KEY_ON_FRAMES - 1, GameFlow.KEY_ON_FRAMES]:
 		f = _standard_flow()
 		f.character_change = true
 		f.take_launch()
 		f.bout_done({"winner": 1, "run": {}})
-		f.step(PackedInt32Array([0, 0]))
-		check(f.cont.count == GameFlow.CONTINUE_COUNT - 1, "the first number is called")
+		var count := GameFlow.CONTINUE_COUNT
+		for _i in GameFlow.CONTINUE_STEP + 2:
+			f.step(PackedInt32Array([0, 0]))
+		count = f.cont.count
+		check(count == GameFlow.CONTINUE_COUNT - 2, "the second number is called (%d)" % count)
 		for _i in late:
 			f.step(PackedInt32Array([0, 0]))
 		f.step(PackedInt32Array([GameFlow.PAD_START, 0]))
-		var held := 0
-		while f.next_scene >= 0 and f.fade_frame == 0 and held < 20:
-			held += 1
-			f.step(PackedInt32Array([0, 0]))
-		check(held == maxi(GameFlow.KEY_ON_FRAMES - late, 0) and f.fade_frame == 1, "a start %d frames after the number: held %d frames" % [late + 1, held])
+		check(f.next_scene == GameFlow.LOAD and f.launch.kind == "select" and f.cont.count == count, "character change: the select")
+		check(f.fade_frame == 1 and f.screen.brightness < 1.0, "a start %d frames after the number: the change begins in its frame" % (late + 1))
+	# sc3_hud_credit_prompts: up to the phase's frame 10 the side still plays, its start does nothing (regression: it continued)
+	f = _standard_flow()
+	f.take_launch()
+	f.bout_done({"winner": 1, "run": {}})
+	for k in CreditPrompts.CONTINUE_PLAYS + 2:             # the overlay before the updates of the frames 0 .. 11 sees -1 .. 10
+		f._held[0] = 0
+		f.step(PackedInt32Array([GameFlow.PAD_START, 0]))
+		check(f.phase == GameFlow.PHASE_CONTINUE and f.run.continues == 0, "a start before phase 8's frame %d does nothing" % k)
+	f._held[0] = 0
+	f.step(PackedInt32Array([GameFlow.PAD_START, 0]))
+	check(f.phase == GameFlow.PHASE_BOUT and f.run.continues == 1, "past frame 10 it continues")
+
+
+## Phase 8's first frames, in which the player's side still plays and takes no start.
+func _past_status(f: GameFlow) -> void:
+	while f.phase_frame < CreditPrompts.CONTINUE_PLAYS + 2:
+		f.step(PackedInt32Array([0, 0]))
 
 
 func _flow_ending() -> void:

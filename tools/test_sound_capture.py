@@ -70,6 +70,9 @@ class SoundCaptureTests(unittest.TestCase):
         p.put(S.READS, struct.pack('<I', 0x3a0000))
         p.put(S.HOLD, b'\x01')
         p.put(S.BRIGHT, struct.pack('<f', 0.75))
+        p.put(S.TIMER, struct.pack('<i', 91))
+        p.put(L.FIGHTERS[0] + S.F_OFFER, struct.pack('<i', 1))
+        p.put(L.FIGHTERS[0] + S.F_COUNT, struct.pack('<2i', 8, 0x5a))
         m = S.MusicPoll(p)
         m.poll('training')                                  # the first poll finds the stream's handle
         self.assertIsNone(m.frames[0]['status'])
@@ -80,8 +83,22 @@ class SoundCaptureTests(unittest.TestCase):
         self.assertEqual([f['frame'] for f in m.frames], [7, 8])
         self.assertEqual(m.frames[0], {'frame': 7, 'part': 'training', 'scene': 8, 'next': 54, 'phase': 2, 'level': [0.5, 0.25, 1.0, -0.125],
                                        'stop': 1, 'track': 0x158, 'memory': [0x110c000, 0x62, 0], 'status': 3, 'steps': 12, 'reads': 1,
-                                       'hold': 1, 'bright': 0.75, 'children': 2})
+                                       'hold': 1, 'bright': 0.75, 'children': 2, 'timer': 91, 'offer': 1, 'count': [8, 0x5a]})
         self.assertEqual(m.frames[1]['memory'][2], 1)
+
+    def test_continue_driver_starts_after_each_phase_frame(self):
+        d = S.ContinueDriver.__new__(S.ContinueDriver)
+        rows = [{'scene': L.SCENE_BATTLE, 'next': -1, 'phase': S.CONTINUE, 'timer': t} for t in range(-1, 13)]
+        rows.append({'scene': L.SCENE_SELECT, 'next': -1, 'phase': 0, 'timer': -1})
+        d.music = S.MusicPoll(FakePine())
+        starts, writes = [], []
+        d.sample = lambda part: d.music.frames.append(rows[len(d.music.frames)])
+        d.one_frame = lambda bits: starts.append((d.music.frames[-1]['timer'], bits))
+        d._write = writes.extend
+        d.pads = lambda a, b: self.assertEqual((a, b), (0, 0))
+        self.assertTrue(d.start_at((2, 9, 11), 5.0))
+        self.assertEqual(starts, [(t, L.PAD_START) for t in (2, 9, 11)])
+        self.assertEqual(set(writes), {(S.CHARACTER_CHANGE, 1)})
 
     def test_music_summary_has_a_line_a_change(self):
         row = {'frame': 1, 'part': 'attract', 'scene': 8, 'next': 8, 'phase': 2, 'level': [1.0, 1.0, 1.0, 0.0], 'stop': 0, 'track': 3,
