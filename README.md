@@ -168,7 +168,7 @@ each followed by the NAMCO logo. The editor's binary leaves them out; add an opt
 | `--console-attract` | The console's set: the exhibition, then Zasalamel, Tira and Setsuka. |
 | `--console-attract=all` | The exhibition and all 25 solo demos (the release build's default). |
 | `--console-attract=off` | None of them. |
-| `--demo-reel` | Only these scenes, back to back (about 16 minutes a lap). **Left** / **Right** skip to the previous / next one. |
+| `--demo-reel` | Only these scenes, back to back (about 16 minutes a lap) and without on-screen text. **Left** / **Right** skip to the previous / next one. |
 
 ## Building packages
 

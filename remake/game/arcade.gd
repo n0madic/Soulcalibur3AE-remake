@@ -30,7 +30,8 @@ extends CanvasLayer
 ## --console-attract=off leaves it out; without any the release build plays all of them and a debug build none
 ## (console_attract_of); --demo-reel plays the exhibition and the 25 demonstrations one after the other from the start, with no
 ## other attract bout and no logo, title or ranking screen between them (GameFlow.demo_reel; Left / Right end the piece for the
-## one before / after it, GameFlow.reel_step; a join plays a game as ever); --now-loading keeps the console's load
+## one before / after it, GameFlow.reel_step; no PRESS START, DEMONSTRATION or credit line over them, GameFlow.overlay, and no
+## start-up hint; a join plays a game as ever); --now-loading keeps the console's load
 ## screen (the VS picture with NOW LOADING, about 2.9 s) before them, which the remake skips (BattleLoad.quick_screens);
 ## --arcade-shot saves the window after N frames and quits.
 ## The mode select draws its stage (a TitleView of ModeSelectView.STAGE) and its sprites and windows (ModeSelectView), the
@@ -84,7 +85,7 @@ var _curtain: CurtainView                  # the flow's curtain (GameFlow.curtai
 var _xfade: CrossFadeView                  # the flow's cross-fade (GameFlow.xfade), over the curtain, under the fades
 var _sound: ArcadeSound
 var _menu: SettingsMenu                    # the game options while open (F2)
-var _hint: SettingsHint                    # "PRESS F2 FOR GAME OPTIONS" for a few seconds from the start, over everything (desktops)
+var _hint: SettingsHint                    # "PRESS F2 FOR GAME OPTIONS" for a few seconds from the start, over everything (desktops; not the reel's)
 var device := DeviceSettings.new()         # the device's own settings (the touch controls')
 var touch: TouchView                       # the touch controls on a touch screen, else null
 var _pause: PauseMenu                      # the pause menu while open (Esc)
@@ -204,7 +205,7 @@ func start(args := OS.get_cmdline_user_args(), debug := OS.is_debug_build()) -> 
 		move_child(_xfade, _fade.get_index())
 	move_child(_held, _fade.get_index())
 	_bind_views()
-	if _hint == null and DeviceSettings.keyboard:         # it names a key: the desktops' only
+	if _hint == null and DeviceSettings.keyboard and not flow.demo_reel:   # it names a key: the desktops' only; the reel shows no text
 		_hint = SettingsHint.new()
 		add_child(_hint)                                  # last: over the fades, the screens' own fade-ins leave it alone
 	device.load_from()

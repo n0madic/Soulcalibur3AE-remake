@@ -506,6 +506,7 @@ func _console_attract() -> void:
 			and h.fade == GameFlow.FADE and h.launch.get("demo", -1) == 0x01 and h.demo_laps == 2,
 			"the reel: the exhibition, each demonstration, a lap, every end straight into the next bout (the sixth, 0x01, waiting): %s %s"
 			% [reel, between])
+	_reel_overlay()
 	var b := _flow()                                    # the reel's browse (Left / Right): the piece before or after the playing one
 	b.console_attract = true
 	b.demo_reel = true
@@ -537,6 +538,53 @@ func _console_attract() -> void:
 		check(f.next_scene == GameFlow.NAMCO and f.mode == GameFlow.MODE_NONE
 				and f.fade == (0 if m == GameFlow.MODE_DEMO else GameFlow.EXHIBITION_FADE),
 				"mode 0x%x ends in the NAMCO logo (%x after %d)" % [m, f.next_scene, f.fade])
+
+
+## The reel's pieces carry none of the credit overlay's lines (regression: PRESS P1/P2 START in turn with DEMONSTRATION, and under
+## --coins CREDIT(S) n, lay over the demonstrations; the exhibition's scene has the overlay's gate off but for its load); the same
+## pieces of the console's attract keep them, a start joins from the reel, and the game after it has its prompts.
+func _reel_overlay() -> void:
+	var texts := func(f: GameFlow) -> Array:                # the overlay's lines a frame draws, over both turns of its 64 frames
+		var out := []
+		for _i in 2 * (CreditPrompts.BLINK_MASK + 1):
+			f.step(PackedInt32Array(IDLE))
+			if not f._overlay_runs.is_empty():
+				for it in f.prompts.items:
+					if not out.has(it.text):
+						out.append(it.text)
+		return out
+	var demo := TextBank.shared().text(BattleText.TEXT + CreditPrompts.T_DEMO, "")
+	for free in [true, false]:
+		for reel in [true, false]:
+			var f := _flow()
+			f.free_play = free
+			f.console_attract = true
+			f.demo_reel = reel
+			f.demo_fighters = [0x24]
+			for m in [GameFlow.MODE_EXHIBITION, GameFlow.MODE_DEMO]:
+				f.attract_count = 2                             # the console's step 2, with the reel or without
+				f.attract_bout()
+				_until(f, GameFlow.BATTLE)
+				f.take_launch()
+				check(f.mode == m and f.reel_piece() == reel, "mode 0x%x: a piece of the reel: %s" % [m, reel])
+				var seen: Array = texts.call(f)
+				if reel:
+					check(seen.is_empty(), "the reel's mode 0x%x, free play %s: no line of the overlay (%s)" % [m, free, seen])
+				elif f.text.font.ok:
+					check(seen.has(demo) and seen.has("PRESS P1/P2 START" if free else CreditPrompts.INSERT)
+							and seen.has("CREDIT(S) 0") != free, "the console's attract, mode 0x%x, free play %s: its lines (%s)" % [m, free, seen])
+			if not reel:
+				continue
+			f.bout_done({})
+			f.step(PackedInt32Array(IDLE))
+			check(f.screen.dimming and f._overlay_runs.is_empty(), "none under the dim into the next piece")
+			_until(f, GameFlow.BATTLE)
+			f.free_play = true
+			_press(f, 0, GameFlow.PAD_START)
+			check(f.in_game and f.next_scene == GameFlow.MODE_SELECT and not f.reel_piece(), "a start joins from the reel")
+			_until(f, GameFlow.MODE_SELECT)
+			if f.text.font.ok:
+				check(not texts.call(f).is_empty(), "the joined game has its prompts")
 
 
 func _join() -> void:

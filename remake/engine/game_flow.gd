@@ -305,7 +305,8 @@ var demo_laps := 0                         # DAT_004ed9a4
 ## The remake's demonstration reel (game/arcade.gd --demo-reel) [H: no game path plays it]: every attract bout is step 2's next
 ## piece (`console_step`: the exhibition, then each of `demo_fighters`), and each piece's end starts the next at once, without the
 ## arcade's bouts and the scenes between them (the NAMCO logo, the logos, the title, the ranking screen); a joined game leaves it
-## as ever, and the attract after the game goes on with the reel.  Left / Right browse it (`reel_step`).
+## as ever, and the attract after the game goes on with the reel.  Left / Right browse it (`reel_step`).  Its pieces show no
+## credit overlay (`overlay`: the start line, DEMONSTRATION, the credit); a start joins all the same.
 var demo_reel := false
 var rotation := 0                          # DAT_0041a1b8
 var laps := 0                              # DAT_0041a1bc
@@ -652,9 +653,11 @@ func _overlays() -> void:
 		scene_draws.append({text = r})
 
 
-## The credit overlay's frame (sc3_hud_credit_prompts for both sides, CreditPrompts) on the letters' font and text state: its runs.
+## The credit overlay's frame (sc3_hud_credit_prompts for both sides, CreditPrompts) on the letters' font and text state: its runs,
+## none over a piece of the remake's reel (`reel_piece`), where it steps all the same.
 func overlay() -> Array:
-	return prompts.frame(self, text.font, text.st)
+	var runs := prompts.frame(self, text.font, text.st)
+	return [] if reel_piece() else runs
 
 
 ## FUN_001ae260 for side `s`'s VERSUS CONTINUE? count with its pad and coins (the credit overlay's call); true once it ran out.
@@ -1180,13 +1183,19 @@ func console_step() -> Dictionary:
 	return b
 
 
+## Whether scene 8 plays a piece of the demonstration reel (`demo_reel`): its exhibition or a demonstration, the dim into the next
+## one too; not a joined game, whose mode is another from the join's frame on.
+func reel_piece() -> bool:
+	return demo_reel and scene == BATTLE and (mode == MODE_DEMO or mode == MODE_EXHIBITION)
+
+
 ## The demonstration reel's browse (game/arcade.gd's Left / Right while one of its pieces plays): the piece `by` from the playing
 ## one (the exhibition piece 0, the demonstrations 1 .., each lap after the last; back from lap 0's exhibition: that lap's last)
 ## becomes the one `console_step` takes next, and the host ends the playing piece as its own end does (`bout_done` starts the
 ## next).  The playing piece is the one before the index and lap `console_step` left.  False, and nothing changed, outside a
 ## piece of the reel or while the scene changes.
 func reel_step(by: int) -> bool:
-	if not demo_reel or scene != BATTLE or next_scene >= 0 or not (mode == MODE_DEMO or mode == MODE_EXHIBITION):
+	if not reel_piece() or next_scene >= 0:
 		return false
 	var n := demo_fighters.size() + 1
 	var at := demo_laps * n + demo_index - 1 + by

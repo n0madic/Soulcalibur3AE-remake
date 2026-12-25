@@ -234,7 +234,8 @@ console's three, then the other 22 in id order), an option beyond the console, w
 the exhibition and the 25 back to back from the start, each end starting the next piece after the scene change's 30-frame dim,
 with no other attract bout and no NAMCO logo, title or ranking screen between them (`GameFlow.demo_reel`, a remake option; Left / Right
 end the playing piece for the one before or after it, wrapping both ways, `GameFlow.reel_step`; the load before each skipped,
-`BattleLoad.quick`, below): each runs to its record's length
+`BattleLoad.quick`, below; the credit overlay's lines, which the game
+shows over a demonstration, not drawn over the reel's pieces, `GameFlow.overlay`, its starts still taken): each runs to its record's length
 with nothing unported and P1 at its record's place (`test_enbu_demo.gd`, `SC3_ENBU_ALL=1` to the end), drawn as the
 console's three are (renders of Mitsurugi, Kilik, Abyss and Olcadan, 2026-12-10); none but the console's three is checked against
 the console.  Olcadan keeps his id in mode 10 (`FUN_001a1568`: no random pick), so his 858 frames play his own kata 659 with his
@@ -835,7 +836,7 @@ copy, shows the bottom line faint, mirrored and blurred in the top band", docs/0
 leaves FREE PLAY out** (2026-12-12, a choice of the port, not the game's): it is always free to play, so under free play
 `CreditPrompts.credit_text` is a blank, the bottom-right credit line is not drawn and the side lines' credit step shows blank;
 with `--coins` the CREDIT(S) n texts stay as the game draws them.  The bottom of the frame shows instead, for about 6 s from the
-start, the remake's own "PRESS F2 FOR GAME OPTIONS" (`game/settings_hint.gd`, the small system font at (320, 424)).
+start, the remake's own "PRESS F2 FOR GAME OPTIONS" (`game/settings_hint.gd`, the small system font at (320, 424); not under `--demo-reel`).
 
 **The attract loop**: the title (scene 6, 660 frames) calls `FUN_0019d150`, which counts `DAT_0041a71c` and starts an attract
 bout in scene 8, mode 9: on an even count `FUN_0019ef88(0)`, the fighter of the rotation table 0x4c2680 at `DAT_0041a1b8`

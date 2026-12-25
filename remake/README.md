@@ -99,7 +99,8 @@ arcade's own attract has no such step, so its place, every third attract bout, i
 does not, `Arcade.console_attract_of`), `--demo-reel` (the exhibition and the 25 demonstrations back to back from the start, about
 16 minutes a lap, with no other attract bout and no logo, title or ranking screen between them, `GameFlow.demo_reel`; a remake option,
 no game path plays them so; Left / Right end the playing piece for the one before / after it, wrapping both ways,
-`GameFlow.reel_step`; a join plays a game as ever), `--now-loading` (keep the console's load screen before the
+`GameFlow.reel_step`; the pieces run without text: no PRESS START, DEMONSTRATION or credit line, `GameFlow.overlay`, and no
+"PRESS F2 FOR GAME OPTIONS" at the start, F2 opening them all the same; a join plays a game as ever), `--now-loading` (keep the console's load screen before the
 exhibition and the demonstrations, the VS picture with NOW LOADING for 173 frames; by default the remake skips it, its files being
 in before the bout, `BattleLoad.quick_screens`),
 `--touch` (the touch controls on a desktop, played with the mouse's touches: below, "Touch controls"),

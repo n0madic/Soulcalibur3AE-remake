@@ -459,6 +459,7 @@ func _arcade_all(script: GDScript) -> void:
 	check(f.demo_reel and f.console_attract and f.demo_fighters == EnbuDemo.all_fighters() and f.next_scene == GameFlow.BATTLE
 			and f.launch.get("mode", -1) == GameFlow.MODE_EXHIBITION and f.demo_index == 1,
 			"--demo-reel: the exhibition launched from the start, every demonstration after it")
+	check(arc._hint == null, "--demo-reel: no PRESS F2 FOR GAME OPTIONS over the reel")
 	for _i in 40:
 		f.step(PackedInt32Array([0, 0]))
 	arc._render()
