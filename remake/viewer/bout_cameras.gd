@@ -149,7 +149,7 @@ func step() -> void:
 ## show with the fighters' last step of the phase before; from the second tick on the camera's step t meets the fighters'
 ## step t, as in the game's frame (the phase machine, the fighters, the cameras).  Not the K.O. replay's and Night Terror's
 ## return's cameras, whose phases place the fighters themselves, nor the ending's: its frame 1 steps them (RoundFlow.ending_step),
-## nor a challenger's window's: GameFlow's step comes before the bout's tick, so its frame 0 is that tick's (camera_scenes2.json).
+## nor a challenger's window's: GameFlow's step comes before the bout's tick, so its frame 0 is that tick's (camera_window1.json).
 ## [C capture: console_enbu_2.json; regression: the camera ran a frame ahead of the fighters]
 func _stands() -> bool:
 	if stands == 0:

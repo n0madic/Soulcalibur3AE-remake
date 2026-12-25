@@ -154,6 +154,20 @@ class SceneHook(unittest.TestCase):
         frames, _, _ = self.run_frames([(C.FIGHT, 5), (C.FIGHT, 6), (C.DRAW_PHASE, 0, -1), (C.FIGHT, 7), (C.FIGHT, 8)])
         self.assertEqual([bool(f) for f in frames], [False, True, True, False, True])          # the last one may be the next scene's
 
+    def test_the_challenge_alone_keeps_the_last_fight_frame_and_the_whole_window_frames(self):
+        def frame(timer, window, count, mode, ok=True):
+            slots = bytearray(C.WATCH_COUNT + 4)
+            struct.pack_into('<i', slots, C.WATCH_COUNT, count)
+            return {**self.frame(C.FIGHT, timer, 0, window), 'ok': ok, 'slots': bytes(slots).hex(), 'dir': struct.pack('<i', mode).hex(),
+                    'g41a6d': struct.pack('<3i', 0, 0, window).hex()}
+
+        hook = C.Join(self.Driver())
+        rows = [(70, 0, 9, 4), (71, 0, 9, 4), (71, 0, 9, 4, False), (71, 0, 0, C.WATCH_MODE), (72, 1, 0, C.WATCH_MODE),
+                (72, 1, 1, C.WATCH_MODE, False), (72, 1, 1, C.WATCH_MODE), (73, 2, 2, C.WATCH_MODE), (90, C.JOIN_FRAMES, C.JOIN_FRAMES, C.WATCH_MODE)]
+        frames = [frame(*row) for row in rows]
+        self.assertEqual([hook(f) for f in frames], [False] * 8 + [True])
+        self.assertEqual([bool(f) for f in frames], [False, True, False, False, False, False, True, True, True])
+
     def test_the_run_is_driven_from_the_draw_to_the_challenger(self):
         start, late = C.FIGHT_START, C.CONTINUE_FRAMES
         rows = [(C.FIGHT, start), (C.DRAW_PHASE, 0, -1), (C.DRAW_PHASE + 1, 0, -1), (C.FIGHT, start), (C.CONTINUE, 0, 1), (C.CONTINUE, late - late % 8, 1),

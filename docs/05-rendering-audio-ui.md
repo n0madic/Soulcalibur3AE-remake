@@ -507,7 +507,10 @@ speed growing 0.005 a frame to 0.05 (0.25 with button 4)); synthetic tests in `t
 entrances (mode 2, variant 0, P1 then P2, and P1 alone after a continue), a drawn round's phase 5 (mode 0xb), CONTINUE? (mode 6, phase 8)
 and a challenger's window (mode 8); `test_camera_director.gd` (`SC3_SCENES_CAPTURE`) steps every frame to the next.  All starts and
 steps are equal: mode 2 3 starts and 689 steps, mode 6 1 and 425, mode 8 1 and 314, mode 0xb 1 and 158 (seven steps over torn frames
-left out).  The window's start ran between two reads, so its line, height and side are taken from the captured slot [L for those three].
+left out).  The window's start ran between two reads there, so its line and height are taken from the captured slot; `camera_window1.json`
+(`scenes --join`, 2026-12-25: the challenge alone, stepped on P1's counter and the camera's own count, each frame read until it is
+whole) holds that first frame: the start on the captured line DAT_00419dd8 and head equals the game's, and so do the 56 steps
+after it [C capture].  The side alone is always the captured one, since the game draws it by libc's rand [C code].
 What the entrance showed: the StareCamera starts from the base's values, not the AttentionCamera's, so its **smoothed distance +0x110
 starts at 0** and the first frames ease out from the fighter to the 3 m; the pitch's bounds are +0x1d0 = +0x1d4 and +0x1e0 =
 +0x1e4; and it alone keeps the eye 0.3 above the stage's floor (its vtable calls FUN_00133090 with 1 [B03 0x37c680]).  Still from
@@ -567,8 +570,8 @@ in the frame of phase 7's time t for the first entrant, t - 240 for the second, 
 `camera_scenes1.json` / `camera_scenes2.json`, the other seven read before the camera's update [C capture, 2026-12-25; corrected: "those two follow the
 code alone"].  **The challenger's window is not such a phase**: the flow opens it before the bout's step, so its camera's count equals the
 window's own frame counter DAT_0041a0d8 (A10 0x41a6d8) on all 274 whole frames of `camera_scenes2.json`, from its frame 2 on (its frame 1 fell
-between two reads), and both equal the phase's time since the fight's last frame, there and on the 315 of `camera_scenes1.json`: the camera's first step
-is on the fighters' next one [C capture, 2026-12-25; corrected: the port held that camera for a tick too, a frame behind; `BoutCameras._stop_camera`, `test_live_bout.gd` `_window`].
+between two reads), and on the 58 of `camera_window1.json`, from its frame 1 on; both equal the phase's time since the fight's last frame, there and
+on the 315 of `camera_scenes1.json`: the camera's first step is on the fighters' next one [C capture, 2026-12-25; corrected: the port held that camera for a tick too, a frame behind; `BoutCameras._stop_camera`, `test_live_bout.gd` `_window`].
 The stage goes with them: its tasks (its lights and its wind record too) start in the battle load's frame of the stage load [C code], which the port runs
 at a tick's end as well, so they too start in the next tick, the fighters' step of that frame (`BoutViewer.stage_due` / `stream_due`); before, the
 scenery ran a frame ahead of the fighters through the bout: 0074's mover is on the game's update at every phase time of `load_tasks0074.json`,

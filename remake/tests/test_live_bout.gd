@@ -350,7 +350,7 @@ func _window() -> void:
 		ticks += 1
 	# regression: its camera stood a frame, as those the phase machine starts; the game's counts are equal on every frame read, and its
 	# fighters' step is the fight's last one plus the count (test_camera_director.gd `_entrance_clock`)
-	check(behind == {[0, 0]: ticks - 1}, "the window's camera on the window's and the bout's frame [C capture camera_scenes2.json] (%s)" % behind)
+	check(behind == {[0, 0]: ticks - 1}, "the window's camera on the window's and the bout's frame [C capture camera_window1.json] (%s)" % behind)
 	check(ticks == GameFlow.CHALLENGE_FRAMES + 1, "the window's length: its frames 0 .. 0x14a, the last the versus' start (%d ticks)" % ticks)
 	var stood := bout.vm.gs32(ThrowCamera.FRAME_COUNT)
 	check(viewer() == v and stood == frame + ticks - 2, "the bout ran under all of it, to the scene's end (%d of %d)" % [stood - frame, ticks])

@@ -28,7 +28,9 @@ the reads is marked `ok = false`.  Blocks are stored as hex.
          and 5, to phase 5's `REPLAY_AFTER` frames, as --director --vsync --settle, every frame; the replay's pad: `REPLAY_PADS`)
     python3 -I tools/camera_capture.py scenes --out work/captures/camera_scenes1.json   (right after the emulator)
         (a Standard bout's other cameras, read the same way: the entrances (phase 7), a round drawn at time up (phase 5 without a winner),
-         CONTINUE? (phase 8) after the lost match, the continue's entrance and a second player's challenge in the fight: `Scenes`)
+         CONTINUE? (phase 8) after the lost match, the continue's entrance and a second player's challenge in the fight: `Scenes`;
+         --join: the challenge alone, in the first fight, stepped on P1's counter: the game runs the window's first two ticks between
+         two VSyncs, so the other steps lose its first frame, `Join`)
 """
 import argparse
 import json
@@ -82,7 +84,9 @@ INTRO_PHASE = 1
 FIGHT, DRAW_PHASE, ENTRANCES, CONTINUE, GAME_OVER = 2, 5, 7, 8, 9
 WINNER_OFF, WINDOW_OFF, SECONDS = 0x1a, 0x4c, 0x419d94
 START, FULL_LIFE = 0x8000, 240.0
-FIGHT_START, CONTINUE_FRAMES, WINDOW_FRAMES = 60, 420, 0x140
+FIGHT_START, CONTINUE_FRAMES, WINDOW_FRAMES, JOIN_FRAMES, JOIN_DELAY = 60, 420, 0x140, 60, 0.0005
+WATCH_MODE = 8                                               # the director's mode of the window
+WATCH_COUNT = 3 * SLOT_STRIDE + SLOT_OBJ                    # in the slot table: the updates of slot 3's camera
 
 
 def u32(b, o=0):
@@ -90,10 +94,11 @@ def u32(b, o=0):
 
 
 def capture(pine, build, frames, timeout, only_game=False, director=False, throw=False, hook=None, keep_all=False, vsync=False,
-            delay=STEP_DELAY, settle=False):
+            delay=STEP_DELAY, settle=False, mark=0):
     """The frames of the capture; `hook(rec)` (optional) sees each kept record once it is stored and ends the capture by True, `keep_all` keeps the frames of a
     director capture where no other sub-camera has weight yet (tools/ending_capture.py), `vsync` steps on the VSync count,
-    `settle` reads what the cameras step on twice (`ok` only without a change)."""
+    `settle` reads what the cameras step on twice (`ok` only without a change), `mark` (an address) steps on a change of that word too
+    and reads a frame again until it is whole."""
     sh = A10_SHIFT[build]
     p1, p2 = (f + sh for f in FIGHTERS)
     clock = VSYNCS + sh if vsync else p1 + F_COUNTER
@@ -102,13 +107,14 @@ def capture(pine, build, frames, timeout, only_game=False, director=False, throw
         b = Batch()
         b.add('c', p1 + F_COUNTER, 4)
         b.add('t', clock, 4)
+        b.add('mark', mark or clock, 4)
         b.add('views', VIEWS + sh, 0x80)
         b.add('ctxp', CTX_PTR + sh, 4)
         r = b.run(pine)
         c, t = u32(r['c']), u32(r['t'])
-        if t == last:
+        if (t, r['mark']) == last:
             continue
-        last = t
+        last = (t, r['mark'])
         time.sleep(delay)
         root = u32(r['views'], 0x10)
         ctx = u32(r['ctxp']) + CTX_OFF
@@ -148,10 +154,11 @@ def capture(pine, build, frames, timeout, only_game=False, director=False, throw
             for k, f in enumerate((p1, p2)):
                 b.add(('fo', k), f + F_OBJ, 4)
         b.add('t2', clock, 4)
+        b.add('mark2', mark or clock, 4)
         r3 = b.run(pine)
         settled = True
         if settle:
-            again.ranges += [x for x in b.ranges if x[0] == 't2' or x[0][0] == 'sub']
+            again.ranges += [x for x in b.ranges if x[0] in ('t2', 'mark2') or x[0][0] == 'sub']
             first = {**r2, **r3}
             settled = all(first[key] == v for key, v in again.run(pine).items())
         r4 = {}
@@ -162,9 +169,11 @@ def capture(pine, build, frames, timeout, only_game=False, director=False, throw
                 if 0x100000 <= obj < 0x2000000:
                     b2.add(k, obj, F_OBJ_BYTES)
             r4 = b2.run(pine)
-        rec: dict[str, Any] = {'c': c, 'ok': u32(r3['t2']) == t and settled, 'root_at': root, 'subs': subs}
+        rec: dict[str, Any] = {'c': c, 'ok': (u32(r3['t2']), r3['mark2']) == last and settled, 'root_at': root, 'subs': subs}
         if vsync:
             rec['v'] = t
+        if mark and not rec['ok']:
+            last = None
         for key in ('views', 'ctxp'):
             rec[key] = r[key].hex()
         for key in ('root', 'ctx', 'dir', 'shake', *G_BLOCKS):
@@ -459,14 +468,44 @@ class Scenes:
         return self.stop >= WINDOW_FRAMES or phase == GAME_OVER
 
 
-def scenes(pine, build: str, timeout: float) -> list[dict[str, Any]]:
-    """`Scenes` of a Standard run, from its first battle's load on."""
+class Join(Scenes):
+    """`Scenes` of the challenge alone: the second player's start in the first fight, the window's `JOIN_FRAMES` frames, each read
+    after its camera's update alone (`WATCH_COUNT` the window's own count): the emulator waits at each VSync wherever the EE stands,
+    and the window's first tick runs over one, in the middle of the camera's set-up.  The frame before the first one is the last of the
+    fight's own cameras, not the start's."""
+
+    def __init__(self, driver):
+        super().__init__(driver)
+        self.continued = True
+
+    @staticmethod
+    def wanted(phase: int, timer: int, winner: int, window: int) -> bool:
+        return window != 0
+
+    def __call__(self, rec: dict[str, Any]) -> bool:
+        window = struct.unpack_from('<i', bytes.fromhex(rec['g41a6d']), 8)[0]
+        count = struct.unpack_from('<i', bytes.fromhex(rec['slots']), WATCH_COUNT)[0]
+        mode = struct.unpack_from('<i', bytes.fromhex(rec['dir']), 0)[0]
+        fight, self.before = self.before, None
+        done = super().__call__(rec) or window >= JOIN_FRAMES
+        if not rec['ok'] or (count != window if window else mode == WATCH_MODE):
+            rec.clear()
+            self.before = None if window else fight
+        elif not window and fight is not None:
+            fight.clear()
+        return done
+
+
+def scenes(pine, build: str, timeout: float, join: bool = False) -> list[dict[str, Any]]:
+    """`Scenes` of a Standard run, from its first battle's load on; `join`: `Join` on P1's counter (the frames' `v`) and the
+    window camera's count."""
     from results_capture import Driver
     d = Driver(pine)
     d.start()
     d.pad(0)
-    frames = capture(pine, build, 1 << 30, timeout, director=True, keep_all=True, vsync=True, delay=REPLAY_DELAY, settle=True, hook=Scenes(d))
-    return [f for f in frames if f]
+    frames = capture(pine, build, 1 << 30, timeout, director=True, keep_all=True, vsync=not join, delay=JOIN_DELAY if join else REPLAY_DELAY,
+                     settle=True, hook=Join(d) if join else Scenes(d), mark=SLOTS + A10_SHIFT[build] + WATCH_COUNT if join else 0)
+    return [{'v': f['c'], **f} for f in frames if f]
 
 
 def main(argv):
@@ -497,6 +536,7 @@ def main(argv):
     n.add_argument('--timeout', type=float, default=600.0)
     n.add_argument('--build', default='B03', choices=['B03'])
     n.add_argument('--out', required=True)
+    n.add_argument('--join', action='store_true', help='the challenge alone, in the first fight, from the window\'s first frame on')
     e = sub.add_parser('eyes', help="the root's eye against the drawn one, once a frame of a scripted bout")
     e.add_argument('--pads', metavar='FILE:NAME', required=True)
     e.add_argument('--timeout', type=float, default=600.0)
@@ -509,7 +549,7 @@ def main(argv):
         if pine is None:
             print('no PINE', file=sys.stderr)
             return 1
-        return save((replay if a.cmd == 'replay' else scenes)(pine, a.build, a.timeout), a.out)
+        return save(replay(pine, a.build, a.timeout) if a.cmd == 'replay' else scenes(pine, a.build, a.timeout, a.join), a.out)
     pine = Pine()
     if a.cmd == 'eyes':
         import motion_capture as M

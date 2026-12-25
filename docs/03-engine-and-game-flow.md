@@ -629,9 +629,9 @@ A10 or B03 stores, 2.3 [C code]).
   1 STANDARD MODE (0x6000001) over STAGE %d (0x60000b4, the battle `DAT_00419d20`) or FINAL STAGE (0x60000bd) at battle 9, 0xd VERSUS,
   0x1a TRAINING MODE, 0x1b LEGEND MODE (0x6000003) over FINAL BATTLE (0x60000a5) when FUN_001a1e18(1) (battle > 7) or BATTLE %d
   (0x60000c2); 7 / 10 / 0x10 / 0x13 nothing and no names; 3 / 8 / 0xb / 0x12 / 0x15 / 0x16 / 0x19 text 0 (bank 0's string 0: the console's
-  modes, whose titles its own `FUN_0019d220` takes from its text bank 4: 3 / 0xd VS STANDARD, 8 FREE TRAINING, 0xb BATTLE THEATER, 0x12
-  TALES OF SOULS, 0x15 VS COMPETITION, 0x16 WORLD COMPETITION, 0x19 VS SPECIAL, 1 CREATION BATTLE, 0x14 SOUL ARENA, and 7, without
-  names, Tutorial [C code, SLUS_212.16; C live, the strings read from its memory, 2026-12-25]); 0x14 text 0 (with `DAT_00419d24` = 1 the STAGE %d line and the names too); any other mode `$m#z#C` (1, 1, white) and
+  modes, whose titles its own `FUN_0019d220` takes from its text bank 4: 3 / 0xd the plain versus, 8 the free training, 0xb the
+  theatre's fights, 0x12 the story, 0x15 / 0x16 the two competitions, 0x19 the special versus, 1 the created fighters' battle, 0x14 the
+  arena, and 7, without names, the tutorial [C code, SLUS_212.16; C live, the strings read from its memory, 2026-12-25]); 0x14 text 0 (with `DAT_00419d24` = 1 the STAGE %d line and the names too); any other mode `$m#z#C` (1, 1, white) and
   STAGE %d centred on (320, 30), without shadows. A line is the medium font centred on x 320 (title y 30, subtitle y 60): white at priority
   3, then under `$b1` three black copies at priority 2 scaled 1.01 / 1.03 / 1.05, 2 / 4 / 7 px lower, the colour words 0xd8000000 /
   0x80000000 / 0x20000000.

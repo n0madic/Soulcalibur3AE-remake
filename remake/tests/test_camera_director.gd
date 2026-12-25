@@ -16,9 +16,9 @@ extends SceneTree
 ## gives the next frame's slot, fader, weights and cameras; SC3_THROW_VERBOSE=N lists the first N differences.
 ## With SC3_SCENES_CAPTURE (tools/camera_capture.py scenes): a Standard bout's entrances (mode 2), a drawn round's phase 5 (0xb),
 ## CONTINUE? (6) and a challenger's window (8): each start and step gives the next frame's slot 3, sub-camera 3 and weights.
-## The window's start alone is held to less: it ran in the join's long frame, between two reads, so the line of the fighters,
-## the head's height and the side drawn by libc rand come from the captured slot itself (+0x9c, +0x24, +0xc4) and only what the
-## start makes of them is checked; its steps run on captured worlds as the others'.
+## The window's start ran in the join's long frame, between two reads, so the line of the fighters and the head's height come from
+## the captured slot itself (+0x9c, +0x24) and only what the start makes of them is checked, but on a capture of --join, which holds
+## that frame: there the start runs on the captured world too.  The side, drawn by libc rand, is always the captured one (+0xc4).
 
 const TOL := 1e-4
 const SHOWCASE_SLOT := 3
@@ -60,6 +60,7 @@ const STARE_UPDATES := 0x230             # the StareCamera's updates (ThrowCamer
 ## read whole.
 const SCENE_KNOWN := {"camera_scenes1.json": [7, 1, 4, {}], "camera_scenes2.json": [22, 0, 3, {2: [1, 0], 6: [1, 1], 8: [1, 0]}]}
 const SCENE_ALL := [0, 0, 0, {}]
+const SCENE_HELD := {"camera_window1.json": [8]}   # the modes a capture holds, else all of SCENE_MODES (`camera_capture.py scenes --join`)
 const SCENE_ANGLES := [0x40, 0x44, 0x48, 0x120, 0x124, 0x128]
 const REPLAY_PHASE := 4
 const REPLAY_FIELDS := {0: [0x10, 0x14, 0x18], ThrowCamera.STILL_VIEW: [0x10, 0x14, 0x18, 0x278, 0x27c, 0x284], ThrowCamera.REPLAY_VIEW: [0x10, 0x14, 0x18, 0x148, 0x180, 0x190, 0x1b0]}
@@ -928,7 +929,7 @@ func _scenes_capture(path: String) -> void:
 	var known: Array = SCENE_KNOWN.get(path.get_file(), SCENE_ALL)
 	var unread := 0                                              # steps over a frame whose fighters were not read whole
 	_unclamped = 0
-	for mode: int in SCENE_MODES:
+	for mode: int in SCENE_HELD.get(path.get_file(), SCENE_MODES):
 		stats[mode] = {starts = 0, starts_equal = 0, steps = 0, equal = 0}
 	var last := -1
 	var view := ThrowCamera.ORBIT_VIEW
@@ -1020,7 +1021,7 @@ func _entrance_clock(path: String, frames: Array) -> void:
 	stare.erase(1)
 	var late_keys := stare.keys()
 	late_keys.sort()
-	check(late_keys == [0, RoundFlow.ENTRANCE] and early <= int(SCENE_KNOWN.get(path.get_file(), SCENE_ALL)[2]),
+	check(path.get_file() in SCENE_HELD or late_keys == [0, RoundFlow.ENTRANCE] and early <= int(SCENE_KNOWN.get(path.get_file(), SCENE_ALL)[2]),
 			"the entrances' cameras on the phase's step (%s, %d read before it)" % [stare, early])
 	check(window.is_empty() or window.keys() == [0], "the window's camera on the window's frame (%s)" % window)
 	check(since.keys() == [0], "the window's camera on the bout's step since the fight's last frame (%s)" % since)
@@ -1047,9 +1048,10 @@ func _scene_steps(a: Dictionary, worlds: Array, b: Dictionary, mode: int, from: 
 				6:
 					t.spin_start(want.decode_u32(0x18))
 				8:
-					var fi := want.decode_u32(0xc0)             # what the start read: the fighters' line, the head's height
-					m.wf(BoutCamera.g(0x419dd8), want.decode_float(0x9c) - (0.5 if m.s8(fi + BoutCamera.F_SIDE) == 0 else 0.0))
-					m.wf(fi + 0x4000 * m.s32(fi + 0xb90) + ThrowCamera.F_HEAD + 4, want.decode_float(0x24) - 0.1)
+					var fi := want.decode_u32(0xc0)
+					if want.decode_s32(0) != 1:                 # its first frame not read: the fighters' line and the head's height it used
+						m.wf(BoutCamera.g(0x419dd8), want.decode_float(0x9c) - (0.5 if m.s8(fi + BoutCamera.F_SIDE) == 0 else 0.0))
+						m.wf(fi + 0x4000 * m.s32(fi + 0xb90) + ThrowCamera.F_HEAD + 4, want.decode_float(0x24) - 0.1)
 					t.watch_start(fi)
 				0xb:
 					t.drift_start()

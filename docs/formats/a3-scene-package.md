@@ -211,8 +211,18 @@ below.]
 **The tail comes off** [C data + code + capture, 2026-12-25; corrected: the port drew the second fighter with his tail on, "its own CHAR
 and weapon files are not on the arcade's DVD" [H]].  This is what the second fighter is for: Lizardman swings his axe through his own
 tail, and from the swap at 537 on the scene shows a body without one.  The console's roster gives the id 56 the CHAR slot 672 and the
-WEAP slot 1267 of the sixth archive of its ROOT.OLK (1413 slots; the arcade's a5 ends long before) [C data, the "Deluxe" image; L: both
-files are Namco's own, by their place among the neighbours' time stamps]:
+WEAP slot 1267 of the sixth archive of its ROOT.OLK (1413 slots; the arcade's a5 ends long before) [C data, the "Deluxe" image].  The
+image is a modified one, but both files are Namco's own [L; no unmodified disc to compare with]:
+* the archive is one build of 2005-09-16: its 1,078 stamped slots rise from 13:39:11 to 13:41:16 UTC without a step back, 672 (13:39:51)
+  and 1267 (13:41:04) in their places [C data];
+* 33 of the body's 34 textures are those of the arcade's `fighter_0080`, 14 of the weapon's 19 are in the arcade's Lizardman files (the
+  axe's and the shield's seven in weapon 0464, seven of the tail's in bodies 0080 / 0081) and two of the tail's in bodies 0170 .. 0173 [C data];
+* the next seven slots, 1268 .. 1274, hold the same tail (3,871 .. 3,934 of the 4,327 pieces of 64 bytes the arcade's Lizardman files lack), so all
+  eight weapons of the id have it, not the one the scene shows [C data];
+* the arcade's own pack 0632 addresses this file's weight words, 1 .. 4 of a table of five, by command 4050, which no weapon on the
+  arcade's DVD has [C data].
+
+What they hold:
 * CHAR 672 (9 chunks: no weapon package) is the body of Lizardman's first costume with a black stump where the tail was;
 * WEAP 1267 holds the axe on `buki_1`, the shield on `buki_2` (4 cm off weapon 0456's) and **the severed tail on `buki_3`**, skinned
   on ten nested springs `LIZ1p_SHIPPO01 .. 10__SWING` (`model.md` 5.6).  The clips 0x3002 / 0x3003 move `buki_3` themselves: at the hip
