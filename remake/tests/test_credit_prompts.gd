@@ -274,6 +274,8 @@ func _flow_join() -> void:
 	# the title's PRESS P1/P2 START (the join's own frame draws nothing since FREE PLAY is left out: the mode select's lines
 	# for the player are blank, P2's first step is the blank credit)
 	check(drawn or not f.text.font.ok, "the overlay's runs are the flow's letters")
+	while f.key_on > 0:                                # the title's line, just keyed: a goto waits for it (test_game_flow.gd)
+		f.step(PackedInt32Array([0, 0]))
 	f.step(PackedInt32Array([GameFlow.PAD_START, 0]))
 	check(f.in_game and f.player == 0 and f.next_scene == GameFlow.MODE_SELECT and f.kind == 0, "then a start joins")
 	# FUN_00192768 runs the overlay (its join's sc3_scene_goto: the dim FUN_001a6028) before the scene's task, whose update

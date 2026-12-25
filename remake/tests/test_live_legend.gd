@@ -147,6 +147,8 @@ func _legend_result(player := 0, battle := 1, won := true) -> BoutViewer:
 	LegendFlow.save_path = LEGEND_SAVE
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(LEGEND_SAVE))
 	var f: GameFlow = arc.flow
+	while f.key_on > 0:                                # the boot's sound reset, long over when a player joins
+		f.step(PackedInt32Array([0, 0]))
 	f.player = player
 	f.in_game = true
 	f.start_mode(GameFlow.MODE_LEGEND)

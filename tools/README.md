@@ -41,6 +41,8 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 # (optional cross-check from a running emulator: EnablePINE = true, then tools/pine_dump.py dump 100000 4e5080 ram.bin)
 # the emulator's paths: PINE's socket $TMPDIR/pcsx2.sock (pine_dump.sock_path); the save states that state_capture.py /
 # glow_capture.py take from a slot in PCSX2x6's ~/Library/Application Support/PCSX2x6/sstates, SC3_SSTATES=<folder> elsewhere
+# (a capture writes over its slot, slot 1 unless --slot says otherwise, and the emulator keeps only the state before as .backup:
+# copy the slot's files aside first and put them back after)
 # spring physics ground truth (back up pcsx2x6/NM00031.ps2 first; attract mode is enough):
 #   tools/swing_capture.py capture --player 1 --frames 900 --out work/captures/swing_p1.json [--fighter-struct]
 #   tools/swing_capture.py summary work/captures/swing_p1.json --char work/dvd/ex/a5/0158.bin

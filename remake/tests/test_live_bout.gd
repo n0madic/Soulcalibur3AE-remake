@@ -254,6 +254,8 @@ func _until(done: Callable, limit: int) -> bool:
 func _battle() -> BoutViewer:
 	var f: GameFlow = arc.flow
 	f.player = 0
+	while f.key_on > 0:                                # the boot's sound reset, long over when a player joins
+		f.step(PackedInt32Array([0, 0]))
 	f.in_game = true
 	f.start_mode(GameFlow.MODE_STANDARD)
 	for _i in GameFlow.FADE + ScreenFade.DIM_TAIL + 1:

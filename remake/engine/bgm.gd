@@ -49,7 +49,7 @@ const PREP_READ := 4                      # the frames a start of bgm.afs reads 
 const PREP_DECODE := 3                    # ... then decodes (status 2)
 const PREP_MEMORY := 1                    # ... the same of a file in memory: PREP_MEMORY frames in status 1, PREP_DECODE in 2
 const PREP_DECODE_OVER := 1               # ... and in 2 when it cuts off a playing stream (the select's track over a challenger's
-                                          # window's) [C capture music_scenes2.json, twice; why: H]
+                                          # window's) [C capture music_scenes1.json, music_scenes2.json; why: H]
 const LOAD_FRAMES := 5                    # the frames the task loadbgm reads track 0x62 (`play_memory`) [C capture, the board's L]
 const RESTART_FRAMES := 0xb4              # FUN_001a6a80: the restarted track rises from 0 in 180 frames
 
@@ -71,7 +71,7 @@ var file := NONE                          # what the stream plays: a bgm.afs ind
 var status := STOPPED
 var prepare := 0                          # the frames the stream has been in the status READING / DECODING
 var memory := false                       # the file plays from memory (no read)
-var over := false                         # its start cut off a playing stream
+var over := false                         # `play_memory`'s start cut off a playing stream
 var loading := NONE                       # the file the task loadbgm reads into memory for `play_memory`, NONE without one
 var load_frame := 0                       # ... its frames gone
 var serial := 0                           # +1 at each start: the host restarts its player
@@ -221,7 +221,9 @@ func load_step() -> void:
 		return
 	load_frame += 1
 	if load_frame > LOAD_FRAMES:
+		var cuts := status == PLAYING
 		_start(loading, true)
+		over = cuts
 		loading = NONE
 
 
@@ -234,7 +236,7 @@ func prepare_step() -> void:
 	if status == READING and prepare > (PREP_MEMORY if memory else PREP_READ):
 		status = DECODING
 		prepare = 1
-	elif status == DECODING and prepare > (PREP_DECODE_OVER if memory and over else PREP_DECODE):
+	elif status == DECODING and prepare > (PREP_DECODE_OVER if over else PREP_DECODE):
 		status = PLAYING
 
 
@@ -280,7 +282,7 @@ func out_vol() -> int:
 func _start(f: int, mem := false) -> void:
 	file = f
 	memory = mem
-	over = status == PLAYING
+	over = false
 	status = READING
 	prepare = 0
 	serial += 1

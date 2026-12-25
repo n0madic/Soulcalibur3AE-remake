@@ -474,7 +474,6 @@ func _prepare() -> void:
 	for i in 11:
 		g.step()
 	check(g.file == 4 and g.status == Bgm.PLAYING, "a read ends with its scene")
-	g.stop()
 	g.jingle(Bgm.JINGLE)
 	seen = []
 	for i in 5:

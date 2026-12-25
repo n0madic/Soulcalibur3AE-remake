@@ -843,10 +843,11 @@ func _music_continue() -> void:
 
 ## A system sound keyed on in the goto's frame keeps the next scene waiting for its task (FUN_00192768; C capture
 ## music_scenes2.json): the title's match reset before an attract bout, unless SOUND IN ATTRACT MODE is off (its gate), and phase
-## 3's end of a training game; the picture stays bright on the display meanwhile, the music goes on.  Regression: the port dimmed
-## at once.
+## 3's end of a training game; the picture stays bright on the display meanwhile, the music goes on.  A start just after the
+## title's line waits what is left of that line's (C code).  Regression: the port dimmed at once.
 func _start_waits() -> void:
-	for c in [["title", true, GameFlow.KEY_ON_FRAMES], ["title", false, 0], ["training", true, GameFlow.KEY_ON_FRAMES], ["ranking", true, 0]]:
+	for c in [["title", true, GameFlow.KEY_ON_FRAMES], ["title", false, 0], ["training", true, GameFlow.KEY_ON_FRAMES],
+			["ranking", true, 0], ["join", true, GameFlow.KEY_ON_FRAMES - 1], ["join", false, -1]]:   # the overlay's goto comes before the scene in its frame
 		var f := _flow()
 		f.settings.attract_sound = c[1]
 		match c[0]:
@@ -862,6 +863,15 @@ func _start_waits() -> void:
 				f.bout_done({"winner": -1})
 			"ranking":
 				f.goto(GameFlow.RANKING)
+			"join":
+				_until(f, GameFlow.TITLE)
+				var line := 0                                # its line's frame (none with the sound off)
+				while line < 2 * GameFlow.TITLE_VOICE and (f.key_on < GameFlow.KEY_ON_FRAMES or not c[1]):
+					f.step(PackedInt32Array(IDLE))
+					line += 1
+				f.free_play = true
+				f.step(PackedInt32Array([GameFlow.PAD_START, 0]))
+				check(f.next_scene == GameFlow.MODE_SELECT, "%s: the start joins" % [c])
 		var status := f.bgm.status
 		var n := 0
 		while f.screen.brightness == 1.0 and n < 20:

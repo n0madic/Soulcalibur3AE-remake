@@ -25,7 +25,10 @@ func _initialize() -> void:
 		quit()
 		return
 	frames = JSON.parse_string(FileAccess.get_file_as_string(path))
-	check(frames.size() > 0, "the capture is read")
+	check(frames.size() > 0 and frames[0].has("hold"), "the capture is read, with the held picture's words (not in music_scenes1.json)")
+	if failures:
+		quit(1)
+		return
 	_attract()
 	_menus()
 	_results()
@@ -81,7 +84,7 @@ func _wait(f: GameFlow, i: int, what: String) -> void:
 	var asked := _asked(i)
 	var was := f.scene
 	var n := 0
-	while f.start_wait > 0 and n < 100:
+	while f.key_on > 0 and f.fade_frame == 0 and n < 100:
 		f.step(PackedInt32Array(IDLE))
 		n += 1
 		var r: Dictionary = frames[asked + n]

@@ -1941,7 +1941,7 @@ Diagram there is the same class at the scale 1 at (496 + the slide, 212).
   the challenger's music and line, the continue's music and numbers, scene 0x10's track, time and letters (`GameFlow.text`), the
   results' and the staff roll's music, the sliders (above). The stream's preparing frames: after a start CRI's ADXT status is 1
   (reading) then 2 (decoding the header), and the level ramps only in 3: live, a file of bgm.afs 4 frames in 1 and 3 in 2, a file
-  in memory 1 and 3, or 1 and 1 where it cuts off a playing stream (both captured challenger's windows; why: H) (music_scenes2.json) [C capture; the read's time on the board's DVD L; corrected: "in memory 4 in 2"]; ported
+  in memory 1 and 3, or 1 and 1 where it cuts off a playing stream (both captured challenger's windows, `music_scenes1.json` and `music_scenes2.json`; why: H) [C capture; the read's time on the board's DVD L; corrected: "in memory 4 in 2"]; ported
   with those counts (`Bgm.prepare_step`, the player starts the file at 3). The frame-skip factor DAT_0039955a + 1 is 1: the word was 0 throughout the capture [C].
   Not ported, as the arcade never reaches them [C code]: FUN_00304108 (the Legend codes 0x15 / 0x16 play 0x14d) and
   FUN_00197520 (mode 0x12): B03 stores the match code DAT_0041970e only as 0 .. 5, 0xe and 0x10 (`remake/engine/round.gd`
@@ -1952,12 +1952,20 @@ Diagram there is the same class at the scale 1 at (496 + the slide, 212).
   frames of the attract, a training game to its results and the ranking screen and a Standard bout which a challenger stops].  The
   scene manager FUN_00192768 creates the next scene's task on the frame after its goto, so its init runs on the dim's first frame;
   only the update waits for the dim (FUN_001a60c8).  It does so only when its list holds no task any more (`+0x30` below 1) and no
-  file read is under way (FUN_00150a98); a system sound's key-on task (FUN_002752a8, FUN_00274df0) stands in that list next to the
-  scene's own and lives 5 frames.  So the two gotos in whose frame the dummy 0x35 is keyed on (FUN_0027c860) wait for it: the title
-  -> an attract bout (its match reset; with SOUND IN ATTRACT MODE off the gate keeps the sound out) and a training game -> its
-  results (phase 3's end).  Their next scene starts 6 frames after the goto, every other change 1; the display holds the picture at
-  full brightness meanwhile and the music goes on [C capture: the manager's step count, its list, the reads, the hold and the
-  brightness on every frame; ported: `GameFlow.start_wait`].  Hence, all under the old scene's held picture:
+  file read is under way (FUN_00150a98) [C code].  Two changes take longer: the title -> an attract bout and a training game -> its
+  results start their scene 6 steps of the manager after the goto, every other change 1 (over 6 or 5 VBlanks, as one step may miss
+  its own: `xfade_attract1.json` holds 6, 5 and 6); the display holds the picture at full brightness meanwhile and the music goes
+  on [C capture `music_scenes2.json`: the manager's steps and list, the reads, the hold and the brightness on every frame].  The
+  list holds one task for 5 of these frames, no read is under way.  It is the key-on task of the dummy system sound 0x35 [L]:
+  FUN_0027c860 keys that on in both frames (the title's match reset; phase 3's end), a sound whose samples are first sent to the
+  sound chip gets a task (sc3_se_keyon_iop, FUN_00274660) which sleeps 2 frames and lives until they are there (FUN_002741a0), made
+  a sibling of the running task, so of the scene's when its own update asks [C code]; and the list holds a second task for the same
+  5 frames wherever else the scene's update keys 0x35 on: the title's reset and its line (897 .. 902, 988 .. 993), the ranking
+  screen's reset (2868 .. 2873, 12783 .. 12788) [C capture].  With SOUND IN ATTRACT MODE off the gate keeps the title's sound out
+  [C code].  The other gotos of the arcade have no system sound that close before them: the game over's stands 30 frames after its
+  phase's start, the staff roll and the results key none on, a versus' and a Legend battle's ends drop the waiting ones
+  (FUN_0027c708), and the ending's scene asks for none: neither its task (sc3_eventctrl_task_update) nor any shipped script (the
+  script commands that do, 70 and one of 2002 .. 2006, are never used) [C code].  Ported: `GameFlow.key_on`.  Hence, all under the old scene's held picture:
   * The inits of NAMCO (FUN_0019b618), the title (FUN_0019bad8) and the ranking screen (FUN_0019b9e8), and the start of an attract
     bout (FUN_0019d150, from the title's own update), stop the stream and the voices, set the level 1.0 and reset the sliders
     (FUN_0019a860).
