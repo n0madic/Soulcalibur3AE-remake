@@ -61,6 +61,7 @@ func _run() -> void:
 				await _mover_capture(path)
 		else:
 			print("mover check skipped (run make import)")
+		await _showcase_clock()
 		await _wind_root()
 		for stage in INTRO_EYES:
 			if FileAccess.file_exists(stage):
@@ -226,12 +227,18 @@ func _mover_clock() -> void:
 
 
 ## SC3_LOAD_CAPTURE's load on 0074 (load_tasks0074.json): the mover's t and target place on every captured frame from the stage
-## load's on, by the updates it has had: t = (k + 2) / 240 after the k-th.
+## load's on, by the updates it has had: t = (k + 2) / 240 after the k-th.  And by the phase's time: in the frame of (phase, time)
+## the mover is on the same update as the game's.  The port's tick that runs that frame's fighters and stage is the one after the
+## tick whose end set the words.
 func _mover_capture(path: String) -> void:
 	var game := {}
+	var timed := {}                                         # [phase, time] -> the updates the mover has had
 	for fr in JSON.parse_string(FileAccess.get_file_as_string(path)):
 		if fr.has("movers") and fr.movers.size() == 1 and int(fr.movers[0][1]) == 0:
-			game[roundi(float(fr.movers[0][0]) * 240.0) - 2] = fr.movers[0]
+			var k := roundi(float(fr.movers[0][0]) * 240.0) - 2
+			game[k] = fr.movers[0]
+			if int(fr.phase) > 0 and int(fr.time) >= 0:
+				timed[[int(fr.phase), int(fr.time)]] = k
 	if game.is_empty():
 		return
 	var w := _viewer(STAGE_MOVER)
@@ -241,9 +248,14 @@ func _mover_capture(path: String) -> void:
 		n += 1
 	_frame(w)                                               # the stage's step of the load's frame
 	var off := []
+	var ahead := {}                                         # the port's updates less the game's -> frames
 	for k in int(game.keys().max()) + 1:
 		if k > 0:
+			var at := [w.bout.round.phase(), w.bout.vm.gs32(RoundFlow.G_PHASE_TIME)]
 			_frame(w)
+			if timed.has(at) and not w.stage_anim.movers.is_empty():
+				var by: int = roundi(float(w.stage_anim.movers[0].t) * 240.0) - 2 - timed[at]
+				ahead[by] = int(ahead.get(by, 0)) + 1
 		if not game.has(k) or w.stage_anim.movers.is_empty():
 			continue
 		var mv: Dictionary = w.stage_anim.movers[0]
@@ -252,7 +264,30 @@ func _mover_capture(path: String) -> void:
 			off.append([k, mv.t, pos, game[k]])
 	print("%s: the mover on %d frames, off %d %s" % [path.get_file(), game.size(), off.size(), off.slice(0, 3)])
 	check(w.stage_anim.movers.size() == 1 and game.size() > 100 and off.is_empty(), "%s: 0074's mover equals the game's" % path.get_file())
+	check(ahead.keys() == [0] and ahead[0] > 100, "%s: the mover on the game's update at every phase time (the port ahead by %s)" % [
+			path.get_file(), ahead])
 	check(await BoutHarness.drain_sounds(self, w), "%s: the bout's sounds let go" % path.get_file())
+	w.queue_free()
+	await process_frame
+
+
+## The attract's showcase camera is on the phase's step through the phases 1 and 2: in the frame of time t its slot has had t + 1
+## updates, as in the game [C captures camera_director3.json, camera_director4.json].  Regression: one ahead.
+func _showcase_clock() -> void:
+	var w := _viewer(STAGE)
+	var n := 0
+	var by := {}                                            # [phase, updates - time] -> frames
+	while w.bout.round.phase() != 2 or w.bout.vm.gs32(RoundFlow.G_PHASE_TIME) < 60:
+		var at := [w.bout.round.phase(), w.bout.vm.gs32(RoundFlow.G_PHASE_TIME)]
+		_frame(w)
+		n += 1
+		if n > 2 * LOAD_FRAMES:
+			break
+		if at[0] in [1, 2] and at[1] >= 0 and w.cameras.start_slot != 0:
+			var k := [at[0], w.bout.m.s32(w.cameras.start_slot) - at[1]]
+			by[k] = int(by.get(k, 0)) + 1
+	check(by.keys() == [[1, 1], [2, 1]] and by[[1, 1]] > 100 and by[[2, 1]] >= 55, "the showcase on the phases' steps (%s)" % by)
+	check(await BoutHarness.drain_sounds(self, w), "the showcase: the bout's sounds let go")
 	w.queue_free()
 	await process_frame
 

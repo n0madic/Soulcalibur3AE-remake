@@ -351,7 +351,8 @@ class _Writer:
 
 	## FUN_002d8fa0 with its slide `dx`: the rule (FUN_002d8e58: the rect, then its outline 1 pixel wider each side) and the same
 	## black 3 pixels lower right; the packets are prepended, so drawn back to front: the shadow's outline and rect, the outline,
-	## the rect.  [H: their layer against the texts']
+	## the rect.  All of it under the texts (entries 0x1ff3 .. 0x1ff6), as `BattleText.order` draws triangles: FUN_00120990 links
+	## RankStan's by the depth 1 in the table's far part (mode 1, 0.12 of it) and RankKarm's by 0.4 at 0x1ff0 (mode 2) [C code].
 	func line(r: Rect2, dx: float) -> void:
 		var at := r.position + Vector2(dx, 0)
 		var main := Rect2(at, r.size)

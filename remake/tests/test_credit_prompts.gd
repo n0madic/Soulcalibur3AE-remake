@@ -323,7 +323,13 @@ func _gate() -> void:
 	g.step(none)
 	check(g.scene == GameFlow.BATTLE and g.challenger < 0 and g.battle_words.phase == 0, "scene 8 starts in phase 0")
 	g.step(none)
+	check(g.challenger < 0 and g._overlay_runs.is_empty(), "its first frame: the overlay runs before the init, still off")
+	g.step(none)
 	check(g.challenger == 1, "... and takes the start kept from the select's exit")
+	for t in _select_gates():
+		var want: Array = [[GameFlow.MODE_SELECT, 0, 1], [GameFlow.LOAD, 0, 31]] if t[0] == GameFlow.MODE_SELECT \
+				else [[GameFlow.LOAD, 0, 32], [GameFlow.BATTLE, 0, 1]]
+		check(t[1] == want, "the gate around the select, from scene 0x%x: %s (the game %s, credit_gate1.json)" % [t[0], t[1], want])
 	g = _game(GameFlow.MODE_STANDARD)
 	g.scene = GameFlow.MODE_SELECT
 	g.goto(GameFlow.LOAD)
@@ -359,6 +365,38 @@ func _gates(special: bool) -> Array:
 		if b.round.phase() == 2 and b.vm.gs32(RoundFlow.G_PHASE_TIME) > 0:
 			break
 	b.dispose()
+	return out
+
+
+## The gate at the ends of the frames around the select, as `[scene it is left from, [[scene word, gate, frames] ...]]` while it is
+## off: the mode select's start with its dim, and the select's exit into scene 8.
+func _select_gates() -> Array:
+	var none := PackedInt32Array([0, 0])
+	var out := []
+	for from in [GameFlow.MODE_SELECT, GameFlow.LOAD]:
+		var f := _game(GameFlow.MODE_VERSUS)
+		f.scene = from
+		f.step(none)
+		if from == GameFlow.MODE_SELECT:
+			f.goto(GameFlow.LOAD)
+		else:
+			f.select_done({"stage": 6})
+		var words := []
+		while not f.gate() and words.size() < 100:
+			words.append([f.bgm.scene, 0])
+			f.step(none)
+		out.append([from, _runs(words)])
+	return out
+
+
+## [word, gate] pairs as runs [word, gate, frames].
+static func _runs(words: Array) -> Array:
+	var out := []
+	for w: Array in words:
+		if not out.is_empty() and out[-1][0] == w[0] and out[-1][1] == w[1]:
+			out[-1][2] += 1
+		else:
+			out.append([w[0], w[1], 1])
 	return out
 
 
@@ -432,6 +470,21 @@ func _gate_capture(frames: Array) -> void:
 				break
 	print("the overlay's gate: %d bouts, %d rounds, a kept start %s, off %s" % [bouts, rounds, kept >= 0, bad.slice(0, 3)])
 	check(bouts >= 5 and rounds >= 4 and kept >= 0 and bad.is_empty(), "the gate equals the game's in every bout")
+	# around the select: off from the start's frame (sc3_start_battle) to the select's set-up, and in its exit to scene 8's init
+	for t in _select_gates():
+		var seen := 0
+		for i in range(1, frames.size()):
+			if int(frames[i].gate) or not int(frames[i - 1].gate) or int(frames[i].scene) != t[0]:
+				continue
+			var words := []
+			var j := i
+			while j < frames.size() and int(frames[j].gate) == 0:
+				check(int(frames[j].frame) - int(frames[j - 1].frame) == 1, "no frame missed around the select")
+				words.append([int(frames[j].scene), 0])
+				j += 1
+			seen += 1
+			check(_runs(words) == t[1], "the gate off around the select, from scene 0x%x: game %s, port %s" % [t[0], _runs(words), t[1]])
+		check(seen == 1, "scene 0x%x left once (%d)" % [t[0], seen])
 
 
 ## The layout word DAT_00522af0 against `credit_standard1.json` frame by frame.  The overlay runs first in the game's frame

@@ -418,7 +418,7 @@ func _training(side := 0) -> GameFlow:
 	var l := f.take_launch()
 	check(l.kind == "select" and l.mode == GameFlow.MODE_TRAINING and l.side == side, "the training's select")
 	f.select_done({"picked": BoutSetup.files("s", "", ""), "sides": [{"id": 1, "k": 0}, {"id": 6, "k": 2}]})
-	_fstep(f, IDLE, Curtain.CLOSE_STEPS + 2)   # the select's exit closes the curtain
+	_fstep(f, IDLE, GameFlow.SELECT_EXIT_FRAMES + 1)   # the select's exit closes the curtain
 	return f
 
 
@@ -464,7 +464,7 @@ func _flow_challenge() -> void:
 	check(f.mode == GameFlow.MODE_VERSUS and f.saved.mode == GameFlow.MODE_TRAINING and f.saved.training != null, "the game kept")
 	check(f.picks[0].id == 1, "the player keeps its fighter")
 	f.select_done({"picked": BoutSetup.files("x", "", ""), "humans": [true, true], "sides": [{"id": 1, "k": 0}, {"id": 9, "k": 0}]})
-	_fstep(f, IDLE, Curtain.CLOSE_STEPS + 2)   # the select's exit closes the curtain
+	_fstep(f, IDLE, GameFlow.SELECT_EXIT_FRAMES + 1)   # the select's exit closes the curtain
 	f.take_launch()
 	f.bout_done({"winner": 0})
 	check(f.mode == GameFlow.MODE_TRAINING and f.training != null and f.training.seconds == 60, "resumed with 60 s at least")

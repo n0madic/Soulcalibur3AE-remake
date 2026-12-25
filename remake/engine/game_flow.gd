@@ -194,6 +194,7 @@ const CONTINUE_LEVEL := 0.342999965        # FUN_001ae338 [0x1ae378]: phase 8 gi
 const MUSIC_FADE := 0x1e                   # phase 8's fade when the track still plays, phase 9's and the next battle's fade out
 const START_FADE := 0x14                   # sc3_start_battle [0x19d728]: the fade out on the way to the select (not from scene 7)
 const SELECT_OUT_FRAMES := 0x14            # FUN_00264ac8 [B03]: the select's exit takes the slider 4 to 0 in 20 frames
+const SELECT_EXIT_FRAMES := Curtain.CLOSE_STEPS + 3   # the exit's frames (`_select_out`), the one scene 8 starts in the last [C capture]
 const COUNT_CALLS := 10                    # FUN_001ae260: a count below 10 is called (the system sound count + 1) in phase 8
 
 # The attract loop (docs/03 2.4.1 "The attract loop").
@@ -249,6 +250,7 @@ var battle_words := {}                     # the running or last bout's words th
                                            # after the bout, as the game's globals do, until the match reset (the ranking)
 var kept_starts := [false, false]          # DAT_00522af8 / fc: the starts pressed while the overlay's gate was off (`gate`)
 var select_exit := {}                      # the select's choices while its exit closes the curtain (FUN_00264ac8), {} none
+var select_exit_state := 0                 # the exit's state (its object's +0x51), stepped by `_select_out`
 var select_join := -1                      # a challenger's side the running select has yet to take (FUN_00261418), -1 none
 var legend_words := {}                     # the Legend battle's words the credit overlay reads (`legend_intro`)
 var legend_result := {}                    # the last Legend bout's result for game/legend_flow.gd (`take_legend_result`)
@@ -694,6 +696,7 @@ func _start(id: int) -> void:
 	fade = 0
 	frame = 0
 	select_exit = {}
+	select_exit_state = 0
 	select_join = -1
 	text.clear()                                   # the scene's tasks end with it
 	results_title = null
@@ -798,10 +801,8 @@ func _update() -> void:
 			else:
 				_menu()
 		LOAD:
-			if select_closed() and not select_exit.has("legend"):
-				var bout := select_exit
-				select_exit = {}
-				_select_launch(bout)
+			if not select_exit.is_empty():
+				_select_out()
 		PASSWORD:
 			if frame == PASSWORD_SETUP:
 				_password_setup()
@@ -833,9 +834,9 @@ func _update() -> void:
 
 
 ## DAT_00421a90, the credit overlay's gate: off, FUN_0019e5e8 draws neither side's lines and takes no start.  sc3_start_battle turns
-## it off (FUN_0019e560) and the select's set-up on again (FUN_0019e550 in FUN_0025fdd8); the select's exit turns it off until
-## scene 8's init; in a battle it is the bout's word (RoundFlow.gate); it is on in every other scene.  [C code, B03; C capture
-## credit_gate1.json]
+## it off (FUN_0019e560; every way into the select goes through it) and the select's set-up on again (FUN_0019e550 in
+## FUN_0025fdd8); the select's exit turns it off until scene 8's init (its `frame` 0), whose overlay still runs before it; in a
+## battle it is the bout's word (RoundFlow.gate); it is on in every other scene.  [C code, B03; C capture credit_gate1.json]
 func gate() -> bool:
 	if next_scene == LOAD:
 		return false
@@ -843,7 +844,7 @@ func gate() -> bool:
 		LOAD:
 			return select_exit.is_empty() and next_scene < 0
 		BATTLE:
-			return bool(battle_words.get("gate", true))
+			return bool(battle_words.get("gate", true)) and not (frame == 0 and previous == LOAD)
 	return true
 
 
@@ -1244,24 +1245,42 @@ func take_launch() -> Dictionary:
 ## The select's choices (scene 0x0b): the bout of the mode.  The Standard mode takes the player's pick (`bout.human`: {id, k, w,
 ## fighter, motions, weapon}) and starts its run (FUN_00264ac8 -> FUN_002fd9b8, the opponent, its costume and stage); the
 ## training takes both picks (`bout.sides`, the player's and the computer's that the player chose) and the stage, the player
-## against the computer with the game's Training object.  `bout.starts`: where the cursors stood (`cursors`).  The select's exit
-## (FUN_00264ac8) takes the slider 4 to 0 in 20 frames and closes the curtain (FUN_001f1b20); the choices wait in
-## `select_exit` until it is closed (`_select_launch`).  The music stops with the exit's first frame (FUN_0027da88 [B03 0x27d4d0];
-## regression: it played on until the battle load's jingle) [C code; C capture music_scenes2.json: 31 frames before scene 8].
+## against the computer with the game's Training object.  `bout.starts`: where the cursors stood (`cursors`).  The choices wait in
+## `select_exit` while the select's exit runs, from the next frame on (sc3_charselect_main sets its state 0xb): `_select_out`.
 func select_done(bout: Dictionary) -> void:
 	if scene != LOAD or not select_exit.is_empty():
 		return
-	bgm.stop()
-	bgm.buses.set_slider(0.0, SoundBus.SLIDERS - 1, SELECT_OUT_FRAMES, bgm.locked())
-	curtain.start(0)                                   # DAT_0041a760 = 0, FUN_001f1b20(0x3934e0, &DAT_0041a760)
 	select_exit = bout
+	select_exit_state = 0
 	if bout.has("starts"):
 		cursors = bout.starts
 
 
-## FUN_00264ac8's state 2: the curtain closed (FUN_001f1068() == 2, or none left).
+## A frame of the select's exit (FUN_00264ac8, state +0x51).  0: the music stops (FUN_0027da88 [B03 0x27d4d0]) and the select's
+## picture is asked for; 1, the next frame, the picture copied: the slider 4 to 0 in 20 frames and the curtain closes over it
+## (DAT_0041a760 = 0, FUN_001f1b20(0x3934e0, &DAT_0041a760)); 2: once it is closed, the bout (`_select_launch`; the Legend's
+## select goes on itself, LegendFlow.begin).  Regressions: the music played on until the battle load's jingle; the exit began in the
+## frame of the last choice, scene 8 and the credit overlay's gate a frame early [C code; C captures music_scenes2.json: the music
+## stops 31 frames before scene 8, credit_gate1.json: the gate off in the 33 frames 12644 .. 12676, the last scene 8's first].
+func _select_out() -> void:
+	match select_exit_state:
+		0:
+			bgm.stop()
+			select_exit_state = 1
+		1:
+			bgm.buses.set_slider(0.0, SoundBus.SLIDERS - 1, SELECT_OUT_FRAMES, bgm.locked())
+			curtain.start(0)
+			select_exit_state = 2
+		2:
+			if select_closed() and not select_exit.has("legend"):
+				var bout := select_exit
+				select_exit = {}
+				_select_launch(bout)
+
+
+## The exit's state 2 with the curtain closed (FUN_001f1068() == 2, or none left).
 func select_closed() -> bool:
-	return not select_exit.is_empty() and curtain.state() != Curtain.State.CLOSING
+	return not select_exit.is_empty() and select_exit_state == 2 and curtain.state() != Curtain.State.CLOSING
 
 
 ## ... then the select ends and the battle starts at once (sc3_scene0b_update_battle_load: sc3_scene_start(8, 0), no dim; its

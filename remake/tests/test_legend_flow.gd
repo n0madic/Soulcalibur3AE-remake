@@ -237,6 +237,7 @@ func _challenge() -> void:
 	check(CreditPrompts.rule(gf, 1) == CreditPrompts.Rule.CANNOT and not gf.can_challenge(1), "CHALLENGER AT LEGEND off: CANNOT JOIN")
 	gf.settings.challenger_legend = true
 	check(CreditPrompts.rule(gf, 1) == CreditPrompts.Rule.OPEN and gf.can_challenge(1), "on: the start joins")
+	gf.step(_pads())                                       # scene 8's init: the credit overlay's gate is on after it (GameFlow.gate)
 	gf.step(PackedInt32Array([0, GameFlow.PAD_START]))
 	check(gf.challenger == 1 and gf.scene == GameFlow.BATTLE, "a challenger stops scene 8")
 	var fr := f.frame
@@ -282,7 +283,7 @@ func _resume() -> void:
 		gf.step(_pads())
 	gf.take_launch()
 	gf.select_done({"picked": BoutSetup.files("x", "", ""), "humans": [true, true], "sides": [{"id": 1, "k": 0}, {"id": 6, "k": 2}]})
-	for _i in Curtain.CLOSE_STEPS + 2:
+	for _i in GameFlow.SELECT_EXIT_FRAMES + 1:
 		gf.step(_pads())
 	gf.take_launch()
 	gf.bout_done({"winner": 0})
@@ -302,7 +303,7 @@ func _resume() -> void:
 		h.step(_pads())
 	h.take_launch()
 	h.select_done({"picked": BoutSetup.files("x", "", ""), "humans": [true, true], "sides": [{"id": 1, "k": 0}, {"id": 6, "k": 2}]})
-	for _i in Curtain.CLOSE_STEPS + 2:
+	for _i in GameFlow.SELECT_EXIT_FRAMES + 1:
 		h.step(_pads())
 	h.take_launch()
 	h.bout_done({"winner": 1})

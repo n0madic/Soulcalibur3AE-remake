@@ -219,7 +219,9 @@ func _menus() -> void:
 		var f := _flow(GameFlow.LOAD, stop - 1, GameFlow.SELECT_TRACK)
 		f.mode = GameFlow.MODE_VERSUS
 		f.select_done({"stage": 6})
-		f._sound_frame()                               # the select's own frame, whose exit the scene's step sees next
+		f._sound_frame()                               # the select's own frame, the last choice's
+		check(f.bgm.status != Bgm.STOPPED, "the choice's own frame: the music goes on")
+		f.step(PackedInt32Array(IDLE))                 # the exit's first
 		var n := 0
 		while f.scene == GameFlow.LOAD and n < 100:
 			check(f.bgm.status == Bgm.STOPPED, "the exit keeps the music stopped")

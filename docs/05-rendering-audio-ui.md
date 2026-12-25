@@ -552,17 +552,21 @@ at -10000 and the drawn blend at -9999.  Ported: `BoutCameras.begin` / `step` / 
 the port stepped the GameCamera first and drew a fade's weight a frame early.  Each effect takes the eye or view of the list above
 (`CameraBlend.weighted_eye` / `task_view`, `BoutCameras`) [corrected 2026-12-25: the port gave all of them the drawn view].
 *A phase's camera and the fighters* (2026-12-25): the phase machine runs at the head of the frame (`FUN_001a73f8`), so in the frame a phase
-sets its camera the fighters take their first step of that phase before the camera takes its own [C code; C capture `console_enbu_2.json`:
-at every demonstration's phase frame t the kata, its shake and its camera track are on their step t].  The port runs that head at the
+sets its camera the fighters take their first step of that phase before the camera takes its own [C code; C captures: at every
+demonstration's phase frame t the kata, its shake and its camera track are on their step t, `console_enbu_2.json`; in the frame of a phase's time t
+the slot of its camera has had t + 1 updates, `camera_director3.json` / `camera_director4.json` in the phases 1, 2 and 5, `camera_scenes1.json` in a drawn
+round's phase 5 and in phase 8].  The port runs that head at the
 tick's end (`06` 12 "Order in a frame"), with the cut and the draw flags, and stepped the new camera there and then, so it stayed a frame ahead of the
 fighters through the phase; now a camera started so stands on its frame 0 for one more tick (`BoutCameras._stands`): the demonstration's,
 phase 5's, a challenger's window's, CONTINUE?'s and the game over's, the stage intro's, the entrances', the round intro's and the
 attract's showcase.  The K.O. replay and Night Terror's return place the fighters in the phase itself and the ending steps them at its
-frame 1, so theirs were right (`test_enbu_demo.gd` `_viewer`, `test_viewer.gd`).
+frame 1, so theirs were right.  The port's slots count as the game's (`test_stage_clock.gd` `_showcase_clock`, `test_live_bout.gd` `_on_step`,
+`test_enbu_demo.gd` `_viewer`); the entrances', the round intro's and the window's cameras follow the code alone.
 The stage goes with them: its tasks (its lights and its wind record too) start in the battle load's frame of the stage load [C code], which the port runs
 at a tick's end as well, so they too start in the next tick, the fighters' step of that frame (`BoutViewer.stage_due` / `stream_due`); before, the
-scenery ran a frame ahead of the fighters through the bout, and with the camera alone held the intros of 0040 and 0250, whose tracks turn with the
-stage, were a frame off the game's (`track_intro1.json`, `test_stage_clock.gd`).
+scenery ran a frame ahead of the fighters through the bout: 0074's mover is on the game's update at every phase time of `load_tasks0074.json`,
+and was one ahead [C capture], and with the camera alone held the intros of 0040 and 0250, whose tracks turn with the stage, were a frame off
+the game's (`track_intro1.json`; `test_stage_clock.gd`).
 
 **The shake** (2026-12-23) [C code, A10 addresses (B03 in brackets); C capture where marked]: one shake for the whole bout.  Its state lies in the views object
 (A10 0x445820 [0x445220], `+0x10` = the camera root = the render context + 0x470), a vec4 per word group, x = across the view, y = up, z = along it: the
@@ -847,15 +851,16 @@ which they set to 0 first.
   the copy word DAT_0041a774 armed, else past 180.
 * FUN_001f1028 answers 0 none, 1 closing, 2 closed, 3 holding, 4 opening.
 
-The callers: the select's exit FUN_00264ac8 (all modes, the Legend mode's too) takes slider 4 to 0 in 20 frames, starts a sprite of
-the select's last frame and the curtain, waits until it is closed (state 2), then starts the battle at once
-(`sc3_scene_start(8, 0)`: no dim); the battle load (FUN_001a7e70 before FUN_001a7d08) stops it, so it opens over the VS picture.
+The callers: the select's exit FUN_00264ac8 (all modes, the Legend mode's too), from the frame after the last choice on: its state 0
+stops the music and asks for the select's picture; state 1, a frame later, takes slider 4 to 0 in 20 frames and starts a sprite of that
+picture and the curtain; state 2 waits until it is closed, then starts the battle at once
+(`sc3_scene_start(8, 0)`: no dim) (`GameFlow._select_out`; the port began all of it in the choice's own frame until 2026-12-25); the battle load (FUN_001a7e70 before FUN_001a7d08) stops it, so it opens over the VS picture.
 ARENASEL's pick FUN_00306cc8 would start it (its state 3 waiting for the word -1, its set-up stopping it), but that class has no
 caller in B03 (above); the Legend run's battles take the select's curtain and the battle load's, as the Standard mode's do.
 Phase 0xa's reload starts it when the colour's share is 0, with the word -1 when nothing loads ("Phase 0xa" below).
 
 Ported: `remake/engine/curtain.gd` (`Curtain`), `GameFlow.curtain` stepped after the scene's update (the select's exit
-`select_done` / `select_closed`, the Legend battle load `legend_intro`),
+`_select_out` / `select_closed`, the Legend battle load `legend_intro`),
 `ScreenFade.stop_curtain` from the battle load, `game/curtain_view.gd` draws it in the arcade's layer under the fades; in a
 window wider than 4:3 (the remake's own) each row beside the frame takes the cover of the frame's column on its side, so the
 closed curtain hides the whole picture (`CurtainView.quads`; a port fix of 2026-12-17: it covered the 4:3 frame alone, and the

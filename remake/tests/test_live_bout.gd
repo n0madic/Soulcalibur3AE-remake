@@ -292,6 +292,14 @@ func _lose(v: BoutViewer) -> void:
 	m.w32(P1 + RoundFlow.RESULT, 1)
 
 
+## A phase's camera is on the phase's step: the game's slot counts time + 1 updates in the frame of the phase's time [C captures
+## camera_scenes1.json, camera_director3.json, camera_director4.json: the phases 1, 2, 5 and 8].  At rest the port's words are the
+## next frame's already, so its slot counts the time itself.  Regression: the port's cameras were one ahead.
+func _on_step(v: BoutViewer, slot: int, what: String) -> void:
+	var t := v.bout.vm.gs32(RoundFlow.G_PHASE_TIME)
+	check(t > 0 and v.bout.m.s32(slot) == t, "%s's camera on the phase's step (%d updates before frame %d)" % [what, v.bout.m.s32(slot), t])
+
+
 func _slot_type(v: BoutViewer) -> int:
 	return v.bout.m.s32(BoutCamera.g(CameraDirector.SLOTS) + 4 * ThrowCamera.THROW_SLOT)
 
@@ -405,6 +413,7 @@ func _continues() -> void:
 			await _tick()
 			moved = moved or v.rigs[1].fm.frame(0) != clip
 		check(moved and v.cameras.still_eye.distance_to(eye) > 0.05, "the winner moves, the camera turns")
+		_on_step(v, v.cameras.stop_slot, "CONTINUE?")
 		check(f.cont.count < 10 or f.phase_frame >= SPIN_TICKS, "the count runs")
 		check(is_same(f.last_result, finished) and BoutViewer.flow_result.is_empty(), "the flow had the result once")
 		if again == 0:                                     # a start with a credit
@@ -422,6 +431,7 @@ func _continues() -> void:
 	check(await _until(func() -> bool: return f.phase == GameFlow.PHASE_GAME_OVER, 200), "the count runs out")
 	await _tick()
 	check(viewer() == v and v.bout.round.phase() == RoundFlow.GAME_OVER and _slot_type(v) == SPIN, "the game over fades the same view")
+	print("game over: the camera's updates %d, the phase's time %d" % [v.bout.m.s32(v.cameras.stop_slot), v.bout.vm.gs32(RoundFlow.G_PHASE_TIME)])
 	check(await _until(func() -> bool: return f.scene == GameFlow.PASSWORD and viewer() == null, 200), "scene 0x10 without the bout")
 	check(f.live_bout == null, "the flow has no bout")
 
@@ -442,6 +452,7 @@ func _late_challenge() -> void:
 		ticks += 1
 	check(viewer() == v and r.phase() == 5 and r.victory_view == RoundFlow.VIEW_VICTORY and v.bout.vm.gs32(RoundFlow.G_PHASE_TIME) >= ticks - 3,
 			"the victory scene runs under the window (time %d of %d)" % [v.bout.vm.gs32(RoundFlow.G_PHASE_TIME), ticks])
+	_on_step(v, v.cameras.victory_slot, "the victory scene")
 	check(not r.match_over and f.saved.run.battle == 1 and f.next_scene == GameFlow.LOAD, "the match does not end, the versus select comes next")
 
 

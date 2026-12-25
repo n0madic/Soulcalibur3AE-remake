@@ -129,6 +129,8 @@ func _standard() -> void:
 			and tris[6].tri.colors[0] == ResultsScreen.LINE_COLOUR and tris[4].tri.points[0] == Vector2(87, 323)
 			and tris[0].tri.points[0] == Vector2(90, 326) and tris[0].tri.colors[0] == ResultsScreen.LINE_SHADOW,
 		"the rule 448 x 1 at (88, 324) last, its outline under it, the shadow's at + 3 first")
+	var drawn := BattleText.order(d).map(func(x: Dictionary) -> bool: return x.has("tri"))
+	check(drawn.count(true) == 8 and drawn.rfind(true) == 7, "the rule lies under every text (the ordering table's entries)")
 	var slid := _texts(ResultsScreen.standard(f, 1040.0, run, 0))
 	check(_at(slid[0]).x == 192 + 640 and _at(slid[2]).x == 208 + 1040 - 360 and _at(slid[2 + 6 * 8]).x == 96 + 1040,
 		"the slide: each row at its x + P - its offset")

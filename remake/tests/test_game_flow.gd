@@ -95,15 +95,19 @@ func _select_curtain() -> void:
 	_until(f, GameFlow.LOAD)
 	f.take_sounds()
 	f.select_done({"p1": 1, "k1": 0, "p2": 2, "k2": 0, "stage": 6})
-	check(f.next_scene < 0 and f.curtain.state() == Curtain.State.CLOSING and f.curtain.word == 0, "the choice closes the curtain first")
+	check(f.next_scene < 0 and f.curtain.state() != Curtain.State.CLOSING and f.bgm.status != Bgm.STOPPED,
+			"the choice itself changes nothing: the exit's first frame is the next (regression: the exit began at once)")
 	f.select_done({"p1": 3, "k1": 0, "p2": 4, "k2": 0, "stage": 7})
 	check(f.select_exit.get("p1") == 1, "a second choice while it closes is ignored")
 	f.step(PackedInt32Array(IDLE))
+	check(f.curtain.state() != Curtain.State.CLOSING and not f.select_closed(), "state 0: the select's picture is copied first")
+	f.step(PackedInt32Array(IDLE))
+	check(f.next_scene < 0 and f.curtain.state() == Curtain.State.CLOSING and not f.select_closed(), "state 1: the curtain closes")
 	check(f.take_sounds().has(Vector3i(BattleText.SOUND_SUB0, Curtain.LINE, 0)), "sub-bank 0's entry 13 (FUN_0027c8c8)")
-	var n := 1 + _until(f, GameFlow.BATTLE)
+	var n := 2 + _until(f, GameFlow.BATTLE)
 	# closed at its 29th step; the select (the scene's update, before the tasks in the port [L]) sees it the frame after and the
 	# battle starts the next (sc3_scene_start's delay 0)
-	check(n == 31 and f.curtain.state() == Curtain.State.CLOSED and f.curtain.word == Curtain.CLOSED_WORD,
+	check(n == GameFlow.SELECT_EXIT_FRAMES and n == 32 and f.curtain.state() == Curtain.State.CLOSED and f.curtain.word == Curtain.CLOSED_WORD,
 			"the battle two frames after the curtain closed (%d frames)" % n)
 	check(f.screen.brightness == 1.0 and not f.screen.dimming, "sc3_scene_start(8, 0): no dim")
 	check(f.take_launch().get("p2") == 2 and f.select_exit.is_empty(), "the first choice's bout")
@@ -751,6 +755,7 @@ func _music() -> void:
 	_until(f, GameFlow.LOAD)
 	check(g.serial == serial and g.busy(), "the select after the mode select keeps its music")
 	f.select_done({"p1": 1, "k1": 0, "p2": 2, "k2": 0, "stage": 6})
+	f.step(PackedInt32Array(IDLE))
 	check(not g.busy(), "the select's exit stops its music (regression: it played on under the curtain)")
 	_until(f, GameFlow.BATTLE)
 	f.take_launch()

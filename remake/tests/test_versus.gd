@@ -63,7 +63,7 @@ func _standard() -> GameFlow:
 	f.start_mode(GameFlow.MODE_STANDARD)
 	_step(f, IDLE, GameFlow.FADE + ScreenFade.DIM_TAIL + 1)
 	f.select_done({"human": {"id": 1, "k": 0, "w": 0}})
-	_step(f, IDLE, Curtain.CLOSE_STEPS + 2)   # the select's exit closes the curtain
+	_step(f, IDLE, GameFlow.SELECT_EXIT_FRAMES + 1)   # the select's exit closes the curtain
 	f.run.battle = 3
 	f.take_launch()
 	return f
@@ -74,7 +74,7 @@ func _into_versus(f: GameFlow) -> void:
 	_step(f, [0, GameFlow.PAD_START])
 	_step(f, IDLE, GameFlow.CHALLENGE_FRAMES + GameFlow.FADE + ScreenFade.DIM_TAIL + 3)
 	f.select_done({"picked": BoutSetup.files("x", "", ""), "humans": [true, true], "sides": [{"id": 1, "k": 0}, {"id": 6, "k": 2}]})
-	_step(f, IDLE, Curtain.CLOSE_STEPS + 2)   # the select's exit closes the curtain
+	_step(f, IDLE, GameFlow.SELECT_EXIT_FRAMES + 1)   # the select's exit closes the curtain
 
 
 func _challenge() -> void:
@@ -106,7 +106,7 @@ func _challenge() -> void:
 	var l := f.take_launch()
 	check(l.kind == "select" and l.mode == GameFlow.MODE_VERSUS, "the select of mode 0xd")
 	f.select_done({"picked": BoutSetup.files("x", "", ""), "humans": [true, true], "sides": [{"id": 1, "k": 0}, {"id": 6, "k": 2}]})
-	_step(f, IDLE, Curtain.CLOSE_STEPS + 2)   # the select's exit closes the curtain
+	_step(f, IDLE, GameFlow.SELECT_EXIT_FRAMES + 1)   # the select's exit closes the curtain
 	l = f.take_launch()
 	check(l.kind == "bout" and l.mode == GameFlow.MODE_VERSUS and l.humans == [true, true], "both humans fight")
 	check(f.picks[1].id == 6, "the picks kept")
@@ -149,7 +149,7 @@ func _select_join() -> void:
 	check(not f.can_challenge(1) and CreditPrompts.rule(f, 1) == CreditPrompts.Rule.PLAYS, "both sides play now")
 	f.select_join = -1
 	f.select_done({"picked": BoutSetup.files("x", "", ""), "humans": [true, true], "sides": [{"id": 1, "k": 0}, {"id": 6, "k": 2}]})
-	_step(f, IDLE, Curtain.CLOSE_STEPS + 2)
+	_step(f, IDLE, GameFlow.SELECT_EXIT_FRAMES + 1)
 	var l := f.take_launch()
 	check(l.kind == "bout" and l.mode == GameFlow.MODE_VERSUS and l.humans == [true, true], "the select's picks: a versus bout")
 	# a continue's select (CHARACTER CHANGE AT CONTINUE): the run has begun and is kept
@@ -330,7 +330,7 @@ func _cursors() -> void:
 	var left := [{"code": 1, "k": 4}, {"code": 6, "k": 2}]
 	f.select_done({"picked": BoutSetup.files("x", "", ""), "humans": [true, true], "starts": left,
 			"sides": [{"id": 1, "k": 4}, {"id": 6, "k": 2}]})
-	_step(f, IDLE, Curtain.CLOSE_STEPS + 2)
+	_step(f, IDLE, GameFlow.SELECT_EXIT_FRAMES + 1)
 	check(f.cursors == left, "the select's cells kept (%s)" % [f.cursors])
 	f.take_launch()
 	f.bout_done({"winner": 1})
@@ -471,7 +471,7 @@ func _texts() -> void:
 	check(arc.screen_text(f) == "", "the stop has no screen text: the flow's banner")
 	_step(f, IDLE, GameFlow.CHALLENGE_FRAMES + GameFlow.FADE + ScreenFade.DIM_TAIL + 3)
 	f.select_done({"picked": BoutSetup.files("x", "", ""), "humans": [true, true], "sides": [{"id": 1, "k": 0}, {"id": 6, "k": 2}]})
-	_step(f, IDLE, Curtain.CLOSE_STEPS + 2)   # the select's exit closes the curtain
+	_step(f, IDLE, GameFlow.SELECT_EXIT_FRAMES + 1)   # the select's exit closes the curtain
 	f.battle_words = {"phase": 2, "result": 0, "hud": true}
 	f.versus[0].wins = 2
 	_step(f)

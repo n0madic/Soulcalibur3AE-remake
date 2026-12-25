@@ -286,7 +286,7 @@ func _standard_flow() -> GameFlow:
 	for _i in GameFlow.FADE + ScreenFade.DIM_TAIL + 1:
 		f.step(PackedInt32Array([0, 0]))
 	f.select_done({"human": {"id": 1, "k": 0, "w": 0}})
-	for _i in Curtain.CLOSE_STEPS + 2:                  # the select's exit closes the curtain
+	for _i in GameFlow.SELECT_EXIT_FRAMES + 1:                  # the select's exit closes the curtain
 		f.step(PackedInt32Array([0, 0]))
 	return f
 

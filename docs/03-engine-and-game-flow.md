@@ -415,7 +415,7 @@ the fighters' step of frame 1 after the init through `Bout._step_fighters`), `Fi
 `GameFlow._ending_done` then goes to the staff roll.  Checked frame by frame against the capture (event clock and bytes, both fighters' five clip players, draw flags,
 position, the screen fade's mode, rate and level, the sub-camera's eye; `SC3_ENDING_CAPTURE`, `tests/test_ending.gd`): equal in every record but one block of four
 records of `ending_standard1.json` (61, 121, 201, 504), where the capture's reads straddle a frame (the PINE reads of a record are not one instant: the eye or the clock of the frame before, a clip or the
-fade one step on); in `ending_abyss2.json` and `ending_nightterror1.json` (2026-12-25) every word equals but the clock and the eye of three and four records, which hold the frame before's exact values.  Another human fighter's pack routes the event id 75 / 76 to its own motions (the port plays what the VM resolves): every roster fighter as the human plays the scene to its end
+fade one step on); in `ending_abyss2.json` and `ending_nightterror1.json` (2026-12-25) every word equals but the clock or the eye of three and four records, which hold the frame before's exact values and are right again in the next record: the reading, not the scene [L].  Six of the eight such records of the three captures fall on a cut of the camera track (61, 121; 181, 271, 401 in 0x4c), where the springs' reset makes the game's frame long, two (84, 126 of `ending_abyss2.json`) do not; the drawn view is read a frame early in 15, 11 and 71 records, scattered, never more than 4 in a row.  Another human fighter's pack routes the event id 75 / 76 to its own motions (the port plays what the VM resolves): every roster fighter as the human plays the scene to its end
 with the human on the scene's clip 0x3003 and the opponent on 0x3002 / 0x3004, no command or query unported (`tests/test_ending_fighters.gd`, `SC3_ENDING_ALL=1`, 2026-11-25) [C code]; the game routes the same in the three runs captured: Zasalamel (`ending_standard1.json`) and Taki (`ending_abyss2.json`) against Abyss in 0x4b, Mitsurugi against Night Terror in 0x4c (`ending_nightterror1.json`; the run's score is written before the last battle, so that its pick is Night Terror) [C capture, 2026-12-25; corrected: "[L] ... Zasalamel, whose run alone is captured"]; the springs' reset at the camera track's cuts is ported (2026-11-26, `EndingScene.spring_resets` / `cut_window`): the
 event update FUN_0028efb8 [B03] sets the reset request (fighter `+0x22a0`, FUN_001e8f60) of each side whose word `+0x20 + 2 i`
 has bit 0 and not bit 1 on a frame whose script set a track (`+0x14`) or whose time `+8` lies in a cut's window of the event
@@ -787,15 +787,18 @@ tasks.  Its layout word `DAT_00522af0` (the match reset `sc3_match_state_reset` 
 `DAT_00419700`) `FUN_0019e5e8` calls neither side's overlay, so no line is drawn and no start taken; it only keeps the starts pressed meanwhile
 (`DAT_00522af8` P1, `DAT_00522afc` P2, a coin in `DAT_00421a94`).  In the first frame with the gate on again it puts the kept starts back into
 the pads' pressed words (`0x398494` / `0x398564`), for the overlay and for every task after it.  `FUN_0019e550` turns it on, `FUN_0019e560` off:
-* off by `sc3_start_battle` (`FUN_0019d728`), on by the select's set-up (`FUN_0025fdd8`, at the end of the dim) and the mode select's (`FUN_00292fa8`);
-* off by the select's exit (its state 0xb), on by scene 8's init (`sc3_scene08_init_battle`);
+* off by `sc3_start_battle` (`FUN_0019d728`), on by the select's set-up (`FUN_0025fdd8`, at the end of the dim) and the mode select's (`FUN_00292fa8`).
+  Every way into the select of the arcade goes through it: the other gotos of scene 0xb are the a3 scenes' (`sc3_eventctrl_task_update`,
+  `FUN_0028df78`, mode 0x13) and ARENASEL's, which has no caller.  In the capture off for the frame of the mode's start and 31 of the dim;
+* off by the frame of the last choice, which sets the select's state 0xb, the exit `FUN_00264ac8` from the next frame on; on by scene 8's
+  init (`sc3_scene08_init_battle`), a frame after the scene word: 33 frames off in the capture, 32 of the select's and one of scene 8's;
 * off when the load's state word leaves 1 (`sc3_stage_load_task`'s state 3, frame 165 of the load) and again at a player's load end, on at
   frame 3 of phase 6 (a player's bout) or of phase 1 (an attract bout);
 * off in the last 5 frames of phase 1 (from frame 115, 150 in an attract bout), on at phase 2's frame 0;
 * off in phase 0xa (one frame between two rounds, Olcadan's whole reload), on as it ends; on by the match reset.
 In the capture P1's start, pressed during an attract bout's load, was kept for 8 frames and joined in the frame after the gate came on.
-In the remake `GameFlow.gate` / `_gate_frame` and `RoundFlow.gate` run it: all 7 bouts and 6 round changes of the capture equal the port's
-(`tests/test_credit_prompts.gd`).
+In the remake `GameFlow.gate` / `_gate_frame` and `RoundFlow.gate` run it: all 7 bouts and 6 round changes of the capture and the frames around
+the select equal the port's (`tests/test_credit_prompts.gd`).
 The game mode outside a game is the match reset's 1 (the boot, the ranking's set-up), so the title shows `CANNOT JOIN` for no side;
 the versus end (`FUN_001ad1b8`) keeps mode 0xd at the champion's mode select, where the other side may join again.  Not traced: the
 coin counter setting `FUN_00271698` (setting 4 of 0x45ef65; its 1 draws P1's credit bottom left and `sc3_format_join_prompt` as P1's
@@ -1126,7 +1129,8 @@ In the remake [2026-11-23]: `remake/engine/rankings.gd` (`Rankings`: STANDARD an
 `FUN_001a2750` / `FUN_001a3010`, its draw, lines and word filter: "Its draw and lines" above), `GameFlow` RankStan's states, lines and
 count-up and the entry in scene 0x36, `StandardRun.lap` (the stage records), `engine/results_screen.gd` (`ResultsScreen`: the
 parchment `parchment` = `FUN_001b1ac0` on the roster bytes 0x4c26a0, the draws of RankStan and RankTrai as the flow's texts, the rule
-as triangles [H: its layer against the texts'], 2026-11-24) and the parchment as the arcade's picture (`GameFlow.picture`)
+as triangles under the texts: `FUN_00120990` links RankStan's by the depth 1 at 0.12 of the ordering table and RankKarm's by 0.4 at the entry
+0x1ff0, the texts are at 0x1ff3 .. 0x1ff6 [C code, 2026-12-25], 2026-11-24) and the parchment as the arcade's picture (`GameFlow.picture`)
 (`remake/tests/test_rankings.gd`, `test_standard_run.gd`, `test_results_screen.gd`; the ranking screen's pages: "The ranking screen" above); since 2026-11-24 also LEGEND
 MODE (`Rankings.legend_place` / `insert_legend`), LEGEND CHARACTERS (`rebuild_characters` on `GameFlow`'s Legend table, at the mode
 select and the ranking screen), the usage counts (`book_usage` from the select's confirm through `GameFlow.book_pick`, `usage_row`)
