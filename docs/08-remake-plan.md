@@ -504,7 +504,7 @@ Open after phase 5's loop, by what takes it ("finishing N": the finishing stage 
   roles of the two area words (fixed, `07` 1.9) [C].
 * **Free runs** [C capture]: from the frame after the fight's first tick, set 5 keeps the game's AI pads for 29 frames, positions
   (1 cm) and motion ids for 30 and the hit log for 62; set 10 for 2 / 4 / 3 / 33; set 15 (24 frames, to the round's end) for all.
-  The floors are `FREE_AI_FLOORS`. The cause of both early leaves is the generators: the free run's differ from the captured ones
+  (That capture is gone, and its floors with it; the same start on `ai_attract4` is below.) The cause of both early leaves is the generators: the free run's differ from the captured ones
   from the first compared frame, since the game's idle wait draws them on between two ticks (`03` 4.1 "Between frames"). Set 10 parts at counter 158, where the single step from the captured states needs one more TT800 draw to pick the
   game's command: the states had been read before the wait was over (`07` 1.7).
 * **Whole bouts** (2026-12-23) [C capture]: with the generators' states captured at each AI step (`tools/motion_capture.py --exact`,
@@ -558,9 +558,10 @@ Open after phase 5's loop, by what takes it ("finishing N": the finishing stage 
   Since 2026-12-25 they do so with both sides driven by the port's computer players too: every pad, action, position (0.000 m), motion
   and hit of 972, 1,541 and 1,416 frames (21, 26 and 21 hits) [C capture]. The capture has no `--exact` snapshots, but every frame of it holds
   the generators as its read found them: each tick starts from the frame before's, and where the idle wait drew on behind that read and
-  the step needs it (81 ticks of the 3,929) from there moved on by a few draws, which the step checks find by the game's own words
-  (`SC3_AI_DRAWS=1` on `test_ai_vm.gd`, `AI_DRAWN` in `test_motion_vm.gd`; one set that gives the game's step, not the only one,
-  `07` 1.10). The VSync counter comes from the pads' stamps, and between them keeps its lead on the frame counter: read one too high it
+  the step needs it (81 ticks of the 3,929) from there moved on by draws fitted to the game's own words
+  (`AI_DRAWN` in `test_motion_vm.gd`: 80 ticks from the step checks, `SC3_AI_DRAWS=1` on `test_ai_vm.gd`, one, set 0's 166, whose frame was
+  read inside the AI's step, from free runs; one set that gives the game's step, not the only one, `07` 1.10). So it shows the
+  computer players' rules over whole bouts, not their draws; those the `--exact` captures show without any fit. The VSync counter comes from the pads' stamps, and between them keeps its lead on the frame counter: read one too high it
   turned the stage push's alternating probes (`StagePush.FRAME`) and moved both fighters 5.8 mm at a wall (set 0, frame 970).
 * The tactics 0x3e .. 0x40, 0x42 and 0x43 run on five scripted bouts (2026-12-23) and equal the game (`07` 1.14); three more captures
   (`ai_rare1`, `ai_rare2`, `ai_ability3`) run every other action the arcade can start, 62 of the 69 [C capture]; `ai_attract4` ran
@@ -589,7 +590,7 @@ the code [C code]; the stun aura equals a captured training Soul Charge
 `make test`; the AI captures (`SC3_AI_CAPTURE`, `SC3_STATS_CAPTURE`); the soul-point rows of Legend (`SC3_KARMA_CAPTURE`),
 the stun aura (`SC3_AURA_CAPTURE`) and the ability event words (`06` 12.1); `SC3_CONTENT=1` with its `ai` part (every
 command file's set-up, each fighter and Olcadan on both sides); `SC3_FREE` on sets 5 / 10 / 15 / 23 and `SC3_FREE_AI=1` on
-`ai_attract3.json` 5 / 10 / 15, all at their floors; `res://game/arcade.tscn` run headless through the logos, title, an
+`ai_attract3.json` 5 / 10 / 15 (gone since), all at their floors; `res://game/arcade.tscn` run headless through the logos, title, an
 attract bout of two computer players and the ranking screen, and through a Standard run (title, mode select, select,
 bouts against the computer with the lives falling on both sides), and in a window, with screenshots, for an attract bout
 and a Standard bout of 3600 frames each (no unported AI action).

@@ -6,7 +6,7 @@
 The frames' byte strings (the fighters, the globals, the chained weapons' objects: zlib + base64 in the json) hardly change from
 frame to frame: each is stored as its XOR with the bout's string of the frame before, the streams of a bout under one LZMA block.
 `--sets` writes the frames of some bouts alone (the numbers of the bouts stay, so do the tests' floors): a check of one bout then
-parses tens of megabytes, not hundreds.  Captures are game data: they stay in work/, never in git.
+parses tens of megabytes, not hundreds.  Not so test_ai_vm.gd, whose tables count the file's frames: give it the whole capture.  Captures are game data: they stay in work/, never in git.
 """
 from __future__ import annotations
 

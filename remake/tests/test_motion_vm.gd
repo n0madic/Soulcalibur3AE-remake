@@ -3777,7 +3777,10 @@ const FREE_AI_FLOORS := {"ai_attract4.json": {0: AI_WHOLE, 5: AI_WHOLE, 9: AI_WH
 		"ai_exact4.json": {4: AI_WHOLE, 9: AI_WHOLE, 13: AI_WHOLE},                 # the attract
 		"ai_exact6.json": {0: AI_WHOLE, 1: AI_WHOLE, 2: AI_WHOLE, 3: AI_WHOLE, 4: AI_WHOLE, 5: AI_WHOLE}}
 ## The draws sc3_frame's idle wait made behind a frame's read in a capture without the generators' snapshots: capture file -> set ->
-## tick -> [before P1's step, before P2's] {generator: draws}, as test_ai_vm.gd finds them step by step (SC3_AI_DRAWS=1).
+## tick -> [before P1's step, before P2's] {generator: draws}.  Fitted to the game's words: each is one number that gives the game's step,
+## not the only one.  test_ai_vm.gd finds them step by step (SC3_AI_DRAWS=1 on the whole capture: its DRAWN_KNOWN counts the
+## file's frames, set 9's 642 and 1341 among them), but for set 0's 166: that frame was read inside P1's step, and its one TT800 draw was
+## found by free runs (of 1 .. 6, 12, 17, 22 and 27 draws all but 27 give the game's pad).
 const AI_DRAWN := {"ai_attract4.json": {
 		0: {166: [{tt_int = 1}, {}], 201: [{tt_int = 2}, {}], 205: [{}, {tt_int = 22}], 217: [{}, {tt_int = 1}], 219: [{}, {tt_int = 3}],
 				250: [{}, {pm_int = 1}], 252: [{}, {tt_int = 27}], 253: [{tt_int = 6}, {}], 316: [{}, {tt_int = 1}],

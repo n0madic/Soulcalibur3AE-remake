@@ -1959,7 +1959,8 @@ Diagram there is the same class at the scale 1 at (496 + the slide, 212).
   list holds one task for 5 of these frames, no read is under way.  It is the key-on task of the dummy system sound 0x35 [C capture,
   2026-12-25, `music_scenes3.json`: the sleeping key-ons' tasks (0x528e28) under the manager with their update, sleep and request;
   on all 15,587 frames the list is the scene's own task and these, and on the 5 frames of both changes one alone, the update
-  0x2741a0 with the request (0, 4, 0x35), its sleep 3, 2, 1, 0, 0; corrected: [L], by inference]:
+  0x2741a0 with the request (0, 4, 0x35), its sleep 3, 2, 1, 0, 0; the boot's scene 1, which the port does not have, waits 2 frames for
+  a 0x35 still to be copied, the task 0x274df0; corrected: [L], by inference]:
   FUN_0027c860 keys that on in both frames (the title's match reset; phase 3's end), and a system sound (bank 0's sub-bank 4), whose
   sample is first copied to the sound chip, gets a task (FUN_00274660, update FUN_002741a0) that sleeps 4 frames and ends once the
   copy is done, 5 frames in all, made a sibling of the running task, so of the scene's when its own update asks [C code]; and the
