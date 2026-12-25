@@ -240,9 +240,29 @@ func _capture() -> void:
 	rb.tasks()
 	check(ramp.size() == SoundBus.LOOP_FRAMES and ramp_bad == 0 and rb.words[SoundBus.LOOPS] == f(SoundBus.WORDS[SoundBus.LOOPS]),
 			"the loops' ramp: %d steps of 0x78 equal, then the word (%d off)" % [ramp.size(), ramp_bad])
+	_select_exit(data)
 	print("  %d bus volumes, %d slider steps, %d read before their frame's step" % [checked, stepped, early])
 	check(checked > 10000 and bad == 0, "the slider buses = word x slider x slider (%d of %d off)" % [bad, checked])
 	check(stepped > 10000 and bad_steps == 0, "the sliders' steps (%d of %d off)" % [bad_steps, stepped])
+
+
+## The select's exit: its state 1 sets the slider 4 (0 -> 0 in 20 frames: only the step word changes) two frames after the last
+## choice, so GameFlow.SELECT_EXIT_FRAMES - 2 before scene 8, as `GameFlow._select_out` does (test_game_flow.gd).
+func _select_exit(data: Array) -> void:
+	var at := -1
+	var step := 3 * (SoundBus.SLIDERS - 1) + 1
+	for i in range(1, data.size()):
+		var smp: Dictionary = data[i]
+		var last: Dictionary = data[i - 1]
+		if not smp.has("sl") or not last.has("sl"):
+			continue
+		if int(smp.scene) == GameFlow.LOAD and float(last.sl[step]) != 0.0 and float(smp.sl[step]) == 0.0:
+			at = int(smp.frame)
+		elif int(smp.scene) == GameFlow.BATTLE and int(last.scene) == GameFlow.LOAD:
+			check(at >= 0 and int(smp.frame) - at == GameFlow.SELECT_EXIT_FRAMES - 2,
+					"the select's exit sets the slider 4 %d frames before scene 8" % (int(smp.frame) - at))
+			return
+	check(false, "no select's exit in the capture")
 
 
 ## The first frames of the sound engine after the power-on: every slider bus still at the reset's 1.0, the sliders not set up (0).

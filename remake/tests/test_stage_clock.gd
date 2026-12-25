@@ -25,6 +25,7 @@ const ABYSS := 0x26                      # a demonstration reel piece (game mode
 ## it in that frame and every frame on with dt 1 and the factor 1: its t and target position after the stage load's frame and
 ## after the fight's first frame (phase 1), 7 frames later; the positions as read, to 3 places.
 const STAGE_MOVER := "res://assets/stage_0074.glb"
+const INTRO_STAGE := "res://assets/stage_0400.glb"   # a player's bout from its load to the fight (_round_intro_clock)
 const MOVER_T := [0.008333333767950535, 0.03749999776482582]
 const MOVER_POS := [Vector3(0.119, 0.0, -0.026), Vector3(0.964, 0.0, -0.215)]
 const POS_EPS := 0.0006
@@ -62,6 +63,8 @@ func _run() -> void:
 		else:
 			print("mover check skipped (run make import)")
 		await _showcase_clock()
+		if FileAccess.file_exists(INTRO_STAGE):
+			await _round_intro_clock()
 		await _wind_root()
 		for stage in INTRO_EYES:
 			if FileAccess.file_exists(stage):
@@ -288,6 +291,51 @@ func _showcase_clock() -> void:
 			by[k] = int(by.get(k, 0)) + 1
 	check(by.keys() == [[1, 1], [2, 1]] and by[[1, 1]] > 100 and by[[2, 1]] >= 55, "the showcase on the phases' steps (%s)" % by)
 	check(await BoutHarness.drain_sounds(self, w), "the showcase: the bout's sounds let go")
+	w.queue_free()
+	await process_frame
+
+
+## The round intro's camera by phase 1's time in a player's bout, from its load through the stage intro and the entrances: the
+## weights of the sub-cameras 0 and 3 after the frame of each phase time.  By the code's own shares (the GameCamera's
+## (1 - cos(pi n / 60)) / 2 from the frame ThrowCamera.GREAT_BACK on, n = time - 59), and with SC3_INTRO_CAPTURE
+## (tools/intro_capture.py, intro_standard2.json) by the captured frames of the same phase time.
+func _round_intro_clock() -> void:
+	BoutViewer.next_bout = BoutHarness.flow_bout(INTRO_STAGE, GameFlow.MODE_STANDARD, 0, [true, false])
+	var w: BoutViewer = load("res://viewer/viewer.gd").new()
+	root.add_child(w)
+	w.set_process(false)
+	var got := {}                                           # phase 1's time -> the weights [0, 3]
+	var n := 0
+	while w.bout.round.phase() != 2 and n < 6 * LOAD_FRAMES:
+		var at := [w.bout.round.phase(), w.bout.vm.gs32(RoundFlow.G_PHASE_TIME)]
+		_frame(w)
+		n += 1
+		if at[0] == 1 and at[1] >= 0:
+			got[at[1]] = [w.cameras.throw_cam.weight(0), w.cameras.throw_cam.weight(ThrowCamera.ORBIT_VIEW)]
+	var bad := 0
+	for t in got:
+		var share := (1.0 - cos(PI * clampi(t - ThrowCamera.GREAT_BACK + 1, 0, ThrowCamera.GREAT_BACK - 1) / ThrowCamera.GREAT_BACK)) / 2.0
+		if absf(got[t][0] - share) > 1e-5 or absf(got[t][1] - (1.0 - share)) > 1e-5:
+			bad += 1
+			if bad <= 3:
+				print("  round intro at time %d: %s, want %f" % [t, got[t], share])
+	check(got.size() > 100 and bad == 0, "the round intro's shares by the phase's time (%d of %d off)" % [bad, got.size()])
+	var path := OS.get_environment("SC3_INTRO_CAPTURE")
+	if path != "":
+		var seen := 0
+		bad = 0
+		for fr in JSON.parse_string(FileAccess.get_file_as_string(path)):
+			if int(fr.phase) != 1 or not got.has(int(fr.time)):
+				continue
+			var subs := {}
+			for sub in fr.subs:
+				subs[int(sub[0])] = float(sub[3])
+			seen += 1
+			if absf(subs[0] - got[int(fr.time)][0]) > 1e-4 or absf(subs[3] - got[int(fr.time)][1]) > 1e-4:
+				bad += 1
+		print("round intro's clock vs %s: %d of %d frames off" % [path.get_file(), bad, seen])
+		check(seen > 100 and bad == 0, "the round intro's weights at each captured phase time")
+	check(await BoutHarness.drain_sounds(self, w), "the round intro: the bout's sounds let go")
 	w.queue_free()
 	await process_frame
 

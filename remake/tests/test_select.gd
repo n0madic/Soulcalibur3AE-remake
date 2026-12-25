@@ -161,6 +161,7 @@ func _flow_guards() -> void:
 		sc._input(_button(0, JOY_BUTTON_DPAD_LEFT))
 		check(sc.model.cursor[0] != at[0] and sc.model.cursor[1] == at[1], "the player's pad moves its own pick")
 	check(sc._flow() == gf and not sc._handed_off(gf), "the flow's select, not handed off")
+	_exit_stands(sc, gf)
 	gf.goto(GameFlow.BATTLE, 0)                           # select_done's hand-off
 	check(sc._flow() == gf and sc._handed_off(gf), "after the hand-off the select still belongs to the flow and starts nothing")
 	GameFlow.current = null
@@ -175,6 +176,24 @@ func _flow_guards() -> void:
 
 ## Regression: the stage cursor always read P1's keys outside training; in versus the challenger (the side other than the
 ## incumbent, GameFlow.player) picks the stage, in training the one human (select_b03.c 1094 .. 1098).
+## The select under its exit (FUN_00264ac8): it stands on the picture of the last choice's frame, no step and no input.
+## Regression: the timer, the cursors, the windows and the previews went on under the closing curtain.
+func _exit_stands(sc: Node, gf: GameFlow) -> void:
+	sc.model.timer_running = true
+	var first: int = sc.model.timer_frames
+	sc._tick()
+	check(sc.model.timer_frames != first, "the select runs before its exit")
+	gf.select_done({"p1": 1, "k1": 0, "p2": 2, "k2": 0, "stage": 6})
+	var was := [sc.model.timer_frames, sc.model.cursor.duplicate(), sc._wait]
+	for _i in 10:
+		sc._input(_button(0, JOY_BUTTON_DPAD_LEFT))
+		sc._input(_event(KEY_RIGHT))
+		sc._tick()
+	check([sc.model.timer_frames, sc.model.cursor, sc._wait] == was,
+			"under its exit the select stands still")
+	gf.select_exit = {}
+
+
 func _stage_side_checks(sc: Control, gf: GameFlow) -> void:
 	gf.scene = GameFlow.LOAD
 	gf.next_scene = -1
@@ -344,6 +363,15 @@ func _process(_d: float) -> bool:
 			first.model.cursor = cur
 			first.model.k = ks
 			first._refresh()
+			var gf := GameFlow.new()                             # the select's exit ends the previews' tasks
+			gf.scene = GameFlow.LOAD
+			gf.select_exit = {"p1": 1}
+			var was := GameFlow.current
+			GameFlow.current = gf
+			first._tick()
+			check(not first.view.is_processing(), "the previews stand still under the select's exit")
+			GameFlow.current = was
+			first.view.set_process(true)
 		# regression: a hidden hole let the GridContainer close the gap, so every later cell of the first row moved two columns left
 		check(first.cells[4].visible and first.stage_cells[4].visible and first.cells[4].modulate.a == 0.0, "the holes keep their place, unseen")
 		check(is_equal_approx(first.cells[Roster.GRID_COLUMNS].position.x, first.cells[0].position.x), "cell 10 starts the second row (x %.0f / %.0f)" % [first.cells[Roster.GRID_COLUMNS].position.x, first.cells[0].position.x])

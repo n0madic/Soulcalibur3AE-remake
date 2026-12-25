@@ -561,7 +561,9 @@ fighters through the phase; now a camera started so stands on its frame 0 for on
 phase 5's, a challenger's window's, CONTINUE?'s and the game over's, the stage intro's, the entrances', the round intro's and the
 attract's showcase.  The K.O. replay and Night Terror's return place the fighters in the phase itself and the ending steps them at its
 frame 1, so theirs were right.  The port's slots count as the game's (`test_stage_clock.gd` `_showcase_clock`, `test_live_bout.gd` `_on_step`,
-`test_enbu_demo.gd` `_viewer`); the entrances', the round intro's and the window's cameras follow the code alone.
+`test_enbu_demo.gd` `_viewer`); the round intro's weights equal the game's at each phase time of `intro_standard2.json` (121 frames,
+`test_stage_clock.gd` `_round_intro_clock`) [C capture]; the entrances' camera keeps no count in its slot and the window's first three frames are
+not in `camera_scenes1.json`, so those two follow the code alone.
 The stage goes with them: its tasks (its lights and its wind record too) start in the battle load's frame of the stage load [C code], which the port runs
 at a tick's end as well, so they too start in the next tick, the fighters' step of that frame (`BoutViewer.stage_due` / `stream_due`); before, the
 scenery ran a frame ahead of the fighters through the bout: 0074's mover is on the game's update at every phase time of `load_tasks0074.json`,
@@ -852,12 +854,19 @@ which they set to 0 first.
 * FUN_001f1028 answers 0 none, 1 closing, 2 closed, 3 holding, 4 opening.
 
 The callers: the select's exit FUN_00264ac8 (all modes, the Legend mode's too), from the frame after the last choice on: its state 0
-stops the music and asks for the select's picture; state 1, a frame later, takes slider 4 to 0 in 20 frames and starts a sprite of that
+stops the music and asks for the select's picture; state 1, a frame later [C capture: `sound_state1.json` has the slider's step word written 30
+frames before scene 8, the choice being 32 before it], takes slider 4 to 0 in 20 frames and starts a sprite of that
 picture and the curtain; state 2 waits until it is closed, then starts the battle at once
-(`sc3_scene_start(8, 0)`: no dim) (`GameFlow._select_out`; the port began all of it in the choice's own frame until 2026-12-25); the battle load (FUN_001a7e70 before FUN_001a7d08) stops it, so it opens over the VS picture.
+(`sc3_scene_start(8, 0)`: no dim) (`GameFlow._select_out`; the port began all of it in the choice's own frame until 2026-12-25, and the Legend's select, which starts its run itself, left a frame before the others); the battle load (FUN_001a7e70 before FUN_001a7d08) stops it, so it opens over the VS picture.
 ARENASEL's pick FUN_00306cc8 would start it (its state 3 waiting for the word -1, its set-up stopping it), but that class has no
 caller in B03 (above); the Legend run's battles take the select's curtain and the battle load's, as the Standard mode's do.
 Phase 0xa's reload starts it when the colour's share is 0, with the word -1 when nothing loads ("Phase 0xa" below).
+
+The select's picture under the curtain is a still one [C code]: state 0 sets the display's hold (`DAT_00398f5c`) and asks for the copy of the
+picture last shown (`+0xef` = 5, as the X-Fade does), state 1 ends the select's tasks (`FUN_00129118`) and both previews (`FUN_001e1c20`), lets
+the hold go and draws the copy 640 x 448 (`FUN_00268c38`), over which the bands close.  In the remake the select stands still from the frame
+after the last choice (`select.gd` `_left`: no step, no input, the 3D half too), which shows the same; until 2026-12-25 its previews, windows
+and cursors went on under the closing curtain (`tests/test_select.gd` `_exit_stands`).
 
 Ported: `remake/engine/curtain.gd` (`Curtain`), `GameFlow.curtain` stepped after the scene's update (the select's exit
 `_select_out` / `select_closed`, the Legend battle load `legend_intro`),
@@ -2017,7 +2026,7 @@ Diagram there is the same class at the scale 1 at (496 + the slide, 212).
   * Behind the dim, from the updates: Project Soul's jingle, scene 0x10's track, the staff roll's 0x67.
   * The select's exit FUN_00264ac8 stops the stream on its first frame (FUN_0027d4d0), 31 frames before scene 8.
 
-  Ported: `GameFlow._scene_sounds`, `select_done`, `Bgm.play_memory` / `load_step` / `drop_load`; every captured change played again
+  Ported: `GameFlow._scene_sounds`, `_select_out`, `Bgm.play_memory` / `load_step` / `drop_load`; every captured change played again
   on the port gives the same level, step, stop, track, status and read on every frame (`tests/test_music_scenes.gd`,
   `SC3_MUSIC_CAPTURE`), and the same frames from the request to the scene.  The level steps with the EE's add.s (`SoundBus.add`).
   `SC3_CONTINUE_CAPTURE` plays four CONTINUE?s again: the music from the jingle's end on (given back rising in 180 frames, at the

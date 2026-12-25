@@ -122,6 +122,7 @@ func _arcade() -> void:
 	check(gf.select_closed() and gf.scene == GameFlow.LOAD, "the select's exit closed the curtain (%d frames)" % n)
 	LegendFlow.begin(null, 1, 0, 36)
 	gf.step(_pads())
+	check(n + 1 == GameFlow.SELECT_EXIT_FRAMES, "the exit as long as the other modes' (%d frames)" % (n + 1))
 	check(gf.scene == GameFlow.BATTLE and gf.select_exit.is_empty() and gf.screen.brightness > 0.0,
 			"the run starts scene 8 at once, without a dim")
 	gf.battle_words = {"phase": 5, "result": 3, "hud": true}

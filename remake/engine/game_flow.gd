@@ -195,6 +195,7 @@ const MUSIC_FADE := 0x1e                   # phase 8's fade when the track still
 const START_FADE := 0x14                   # sc3_start_battle [0x19d728]: the fade out on the way to the select (not from scene 7)
 const SELECT_OUT_FRAMES := 0x14            # FUN_00264ac8 [B03]: the select's exit takes the slider 4 to 0 in 20 frames
 const SELECT_EXIT_FRAMES := Curtain.CLOSE_STEPS + 3   # the exit's frames (`_select_out`), the one scene 8 starts in the last [C capture]
+const SELECT_LEFT := 3                     # `select_exit_state` once the curtain is closed
 const COUNT_CALLS := 10                    # FUN_001ae260: a count below 10 is called (the system sound count + 1) in phase 8
 
 # The attract loop (docs/03 2.4.1 "The attract loop").
@@ -1272,15 +1273,18 @@ func _select_out() -> void:
 			curtain.start(0)
 			select_exit_state = 2
 		2:
-			if select_closed() and not select_exit.has("legend"):
-				var bout := select_exit
-				select_exit = {}
-				_select_launch(bout)
+			if curtain.state() != Curtain.State.CLOSING:       # FUN_001f1068() == 2, or none left
+				select_exit_state = SELECT_LEFT
+				if not select_exit.has("legend"):
+					var bout := select_exit
+					select_exit = {}
+					_select_launch(bout)
 
 
-## The exit's state 2 with the curtain closed (FUN_001f1068() == 2, or none left).
+## The exit's state 2 found the curtain closed, in this frame: the Legend's select starts its run (regression: it looked at the
+## curtain itself, a frame before the exit's update does).
 func select_closed() -> bool:
-	return not select_exit.is_empty() and select_exit_state == 2 and curtain.state() != Curtain.State.CLOSING
+	return not select_exit.is_empty() and select_exit_state == SELECT_LEFT
 
 
 ## ... then the select ends and the battle starts at once (sc3_scene0b_update_battle_load: sc3_scene_start(8, 0), no dim; its

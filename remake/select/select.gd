@@ -252,6 +252,14 @@ static func _handed_off(gf: GameFlow) -> bool:
 	return gf != null and (gf.next_scene >= 0 or not gf.select_exit.is_empty())
 
 
+## The select's exit runs (GameFlow._select_out, FUN_00264ac8): the display keeps the picture of the last choice's frame, then the
+## exit ends the select's tasks and both previews and draws a copy of that picture under the curtain [C code].  So the select stands
+## still on it: no step, no input.  Regression: the previews, the windows and the cursors went on under the closing curtain.
+static func _left() -> bool:
+	var gf := _flow()
+	return gf != null and not gf.select_exit.is_empty()
+
+
 ## --cursor=P1CELL,P2CELL puts the cursors on those grid cells, --pick confirms P1's, --confirm goes on to the stage select (both fighters chosen),
 ## --stage-cell=N (after --confirm) puts the stage cursor on stage cell N, --screenshot=PNG saves the window after --shot-frames=N
 ## frames and quits (renders for review).  `args`: the command line, the engine's flags too (a test's own).
@@ -336,6 +344,8 @@ func _grid(box: Container, label_of: Callable, panels: Array[PanelContainer], ta
 
 
 func _input(event: InputEvent) -> void:
+	if _left():
+		return
 	_press_event(event)
 	_sounds()
 
@@ -433,6 +443,12 @@ func _book(before: Array) -> void:
 ## One game frame: the timer (its run-out confirms the sides still choosing, or takes the stage cursor's stage), the wait of
 ## state 4 from both fighters chosen to the stage select, and the 2D half's animations; then the frame's sounds.
 func _tick() -> void:
+	if _left():
+		if view:
+			view.set_process(false)
+		if _flow().select_exit.has("legend"):
+			_legend_out(_flow())                       # the curtain still closing
+		return
 	_repeat_pads()
 	_frame()
 	if _bgm:                                           # on its own: sc3_sound_frame's step (the last frame's) and the player
@@ -510,8 +526,6 @@ func _frame() -> void:
 				else:                                  # the Legend mode has no stage select (FUN_0025b758)
 					_legend_out(gf)
 					return
-			elif _wait > SelectModel.STAGE_WAIT and not model.legend.is_empty():
-				_legend_out(_flow())                   # the curtain still closing
 		if model.confirmed != before:
 			_book(before)
 			_refresh()
