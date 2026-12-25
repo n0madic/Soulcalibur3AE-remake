@@ -402,7 +402,7 @@ static func instance_stage(scene: PackedScene, parent: Node, id := -1, wind_root
 	var ex: Dictionary = root.get_meta("extras", {}) if root else {}
 	BoutViewer.order_stage_nodes(root, ex.get("sc3_stage_anim", {}))
 	var st := {root = node, anim = StageAnim.new(ex.get("sc3_stage_anim", {})), tex = StageTex.new(ex.get("sc3_stage_tex", {})),
-			shade = StageShade.new(ex.get("sc3_light", {})), lights = null, bg = null, ex = ex}
+			shade = StageShade.of(ex), lights = null, bg = null, ex = ex}
 	(st.anim as StageAnim).bind(root)
 	(st.tex as StageTex).bind(root)
 	(st.tex as StageTex).link(st.anim)

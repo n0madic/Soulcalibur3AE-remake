@@ -218,8 +218,10 @@ func _env_test() -> void:
 	if msm:
 		check(msm.get_shader_parameter("alpha_scale") == 255.0 / 128.0 and msm.get_shader_parameter("plus_cs") == true,
 				"the GS's alpha byte and the added Cs")
-		check(msm.shader.code.contains(ShadowPass.mask_glsl()) and msm.shader.code.contains("sdw_masked(SCREEN_UV"),
-				"a Cd x As env pass is drawn before End: under the shadow mask")
+		var code := msm.shader.code
+		check(code.contains(ShadowPass.mask_glsl()) and code.count("sdw_masked(SCREEN_UV") == 1 and code.contains(StageTex.MUL_SHADE)
+				and code.find(StageTex.MUL_SHADE) > code.find(StageTex.MUL_ALPHA),
+				"a Cd x As env pass is drawn before End: under the shadow mask, the shade's colour whole after its scaling")
 	check(mul_tex.env[0].blend == StageTex.ENV_MUL, "blend ENV_MUL")
 	# section 2's passes go out with the effects' ordering table, after End
 	var table := StageTex.new({env = [{material = env_mat.resource_name, scale = [1.0, 1.0], dest_alpha = false, base = null,

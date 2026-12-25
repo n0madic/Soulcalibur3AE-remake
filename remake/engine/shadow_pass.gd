@@ -17,28 +17,34 @@ extends MeshInstance3D
 ## fighters and the stage (StageTex), the stage's transparent surfaces (StageShade) and the glow mask's section-0 writes
 ## (StageGlow).  Every shader that holds the mask (`mask_glsl`) reads the frame's volumes from global uniforms, which the pass
 ## sets once a frame (one texture upload and three values, not every shaded material's parameters).
+## The game's mask is taken on its z buffer, which the section-0 blends write too, while Godot's depth texture holds the opaque
+## scene alone: StageUnder draws the stage's such draws once more, as their distance, and `sdw_masked` takes the nearer of the two.
+## Regression: a layer over a half-transparent floor (0414's light and shade on its carpets) was tested at the ground below that
+## floor, which the volumes do not reach, and stood lit in the shadow.
 
 const MAX := 128                          # volumes a frame (two fighters: at most 2 x (fighter + weapon records) of the tables)
 const SUBTRACT := 8                       # kinds[i] + this: a subtracting volume
 const FLAT := 1e-12                       # a volume of no thickness (a zero length) holds no point
 const VOLUME_TEXELS := 5                  # sdw_vols: a volume's texels (RGBA32F): its bound, its inverse matrix's columns
 const BOUND_SLACK := 1e-3                 # the bound's radius x (1 + this) + this: float32 points on its sphere stay inside
-## MASK_GLSL's globals but sdw_vols, and their types.
+## MASK_GLSL's globals but the textures sdw_vols and sdw_blends, and their types.
 const GLOBALS := {&"sdw_count": RenderingServer.GLOBAL_VAR_TYPE_INT, &"sdw_colour": RenderingServer.GLOBAL_VAR_TYPE_VEC3,
-		&"sdw_alpha": RenderingServer.GLOBAL_VAR_TYPE_FLOAT}
+		&"sdw_alpha": RenderingServer.GLOBAL_VAR_TYPE_FLOAT, &"sdw_blended": RenderingServer.GLOBAL_VAR_TYPE_BOOL}
 
 ## The mask and the shade (`mask_glsl`), every name prefixed sdw_ (the shaders that hold it keep their own names): the
 ## global uniforms the pass sets (GLOBALS, sdw_vols: VOLUME_TEXELS texels a volume, a sphere around its prism (centre, squared
 ## radius), then the columns of its inverse matrix, the kind in the first one's w, which reaches the product's w alone), the
 ## meshes' outlines, sdw_level(p) = ShadowVolumes.mask_level at the world point p (a point outside a volume's sphere skips its
 ## four other texels and the test: a texture fetch costs every shaded pixel more than a uniform array's read did),
-## sdw_shade(d) = (S - D) A / 128 + D on gamma values, sdw_masked(uv, ...) = the level at the opaque scene's point of a screen
-## position not 0.
+## sdw_shade(d) = (S - D) A / 128 + D on gamma values, sdw_masked(uv, ...) = the level at the point of a screen position in the
+## game's z buffer not 0, sdw_own(uv, p, ...) = the same for a draw that wrote its own z there, its view point `p`.
 const MASK_GLSL := """
 global uniform sampler2D sdw_vols;
 global uniform int sdw_count;
 global uniform vec3 sdw_colour;           // S: 8-bit gamma values / 255
 global uniform float sdw_alpha;           // A / 128
+global uniform sampler2D sdw_blends;      // the view distance of the nearest blended draw that writes z: the sum of r and g, 0 none
+global uniform bool sdw_blended;          // whether this frame has that picture
 const vec2 SDW_OUTLINE[%d] = vec2[](%s);
 const int SDW_START[5] = int[](%s);
 const int SDW_SIZE[5] = int[](%s);
@@ -86,15 +92,34 @@ vec3 sdw_shade(vec3 d) {
 
 uniform sampler2D sdw_depth : hint_depth_texture, filter_nearest;
 
-// whether the mask is set at the screen position uv: the level at the opaque scene's point there (Godot's depth texture,
-// reverse z; nothing drawn: no point, white)
+float sdw_blend_distance(vec2 uv) {
+	if (!sdw_blended) {
+		return 0.0;
+	}
+	vec2 d = texelFetch(sdw_blends, ivec2(uv * vec2(textureSize(sdw_blends, 0))), 0).rg;
+	return d.x + d.y;
+}
+
+// whether the mask is set at the screen position uv: the level at the point there of the opaque scene (Godot's depth texture,
+// reverse z) or of the blended draw before it (nothing drawn: no point, white)
 bool sdw_masked(vec2 uv, mat4 inv_proj, mat4 inv_view) {
 	float z = textureLod(sdw_depth, uv, 0.0).r;
-	if (z <= 0.0) {
+	float blend = sdw_blend_distance(uv);
+	if (z <= 0.0 && blend <= 0.0) {
 		return false;
 	}
-	vec4 v = inv_proj * vec4(uv * 2.0 - 1.0, z, 1.0);
-	return sdw_level((inv_view * vec4(v.xyz / v.w, 1.0)).xyz) != 0;
+	vec4 v = inv_proj * vec4(uv * 2.0 - 1.0, z > 0.0 ? z : 1.0, 1.0);
+	vec3 p = v.xyz / v.w;
+	if (blend > 0.0 && (z <= 0.0 || blend < -p.z)) {
+		p *= blend / -p.z;
+	}
+	return sdw_level((inv_view * vec4(p, 1.0)).xyz) != 0;
+}
+
+// at a draw's own point p (view space) unless a blended one before it wrote its z there too
+bool sdw_own(vec2 uv, vec3 p, mat4 inv_view) {
+	float blend = sdw_blend_distance(uv);
+	return sdw_level((inv_view * vec4(blend > 0.0 && blend < -p.z ? p * (blend / -p.z) : p, 1.0)).xyz) != 0;
 }
 """
 
@@ -117,10 +142,12 @@ void fragment() {
 
 ## The globals as a pass last set them (RenderingServer gives them back in the editor alone): GLOBALS' values and `texels`,
 ## sdw_vols's floats (the volumes after the frame's count are left from before).
-static var globals := {&"sdw_count": 0, &"sdw_colour": Vector3.ZERO, &"sdw_alpha": 0.0}
+static var globals := {&"sdw_count": 0, &"sdw_colour": Vector3.ZERO, &"sdw_alpha": 0.0, &"sdw_blended": false}
 static var texels := PackedFloat32Array()
 static var _image: Image
 static var _texture: ImageTexture
+static var _no_blends: ImageTexture       # sdw_blends without a picture: one black texel
+static var _blends: Texture2D             # the picture sdw_blends holds
 static var _writer := 0                   # the instance id of the pass whose volumes the globals hold: its exit empties them
 
 var mat := ShaderMaterial.new()
@@ -163,8 +190,35 @@ static func _add_globals() -> void:
 	_image = Image.create_empty(VOLUME_TEXELS * MAX, 1, false, Image.FORMAT_RGBAF)
 	_texture = ImageTexture.create_from_image(_image)
 	RenderingServer.global_shader_parameter_add(&"sdw_vols", RenderingServer.GLOBAL_VAR_TYPE_SAMPLER2D, _texture)
+	_no_blends = ImageTexture.create_from_image(Image.create_empty(1, 1, false, Image.FORMAT_RGBAF))
+	_blends = _no_blends
+	RenderingServer.global_shader_parameter_add(&"sdw_blends", RenderingServer.GLOBAL_VAR_TYPE_SAMPLER2D, _blends)
 	for g: StringName in GLOBALS:
 		RenderingServer.global_shader_parameter_add(g, GLOBALS[g], globals[g])
+
+
+## Whether the frame has volumes: the picture for `sdw_blends` is of use.
+static func casting() -> bool:
+	return globals[&"sdw_count"] > 0
+
+
+## The picture of the blended draws' distance (StageUnder) for the masks from now on, `on`: this frame's.  The texture changes with
+## the stage alone: every material that holds the mask is made anew for it.
+static func set_blends(tex: Texture2D, on: bool) -> void:
+	_add_globals()
+	if on and tex != _blends:
+		_blends = tex
+		RenderingServer.global_shader_parameter_set(&"sdw_blends", tex)
+	if on != globals[&"sdw_blended"] and (on or tex == _blends):
+		_set_global(&"sdw_blended", on)
+
+
+## The picture `tex` is about to go.
+static func drop_blends(tex: Texture2D) -> void:
+	if tex == _blends:
+		set_blends(tex, false)
+		_blends = _no_blends
+		RenderingServer.global_shader_parameter_set(&"sdw_blends", _blends)
 
 
 static func _set_global(g: StringName, value: Variant) -> void:

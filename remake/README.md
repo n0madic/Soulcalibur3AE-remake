@@ -599,7 +599,9 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   `EeMem`; 13.3 - 13.5 ms in training on 0102, 13.0 - 13.1 ms on 0216, 13.9 - 14.1 ms on 0428).  On the release template a drawn frame with one tick (median, training, 2026-12-22, `--fixed-fps 60`, below) takes 14.7 ms on
   0102 (90th percentile 16.2), 13.1 on 0216 (14.2), 14.2 on 0310 (15.4) and 11.9 on 0291 (13.3).  The parts that came last cost 0.45 ms on
   0102 for the stage's own springs (the sails and their skinned meshes; those out of the view are not rebuilt, `StageAnim.skin_unseen`),
-  0.5 on 0216 and 0.2 on 0102 for the second pictures of the layers that read the frame (`StageUnder`), and 0.1 - 0.15 for the
+  0.5 on 0216 and 0.2 on 0102 for the second pictures of the layers that read the frame (`StageUnder`), 0.5 - 0.8 of the GPU at
+  1920 x 1440 on the 20 stages whose half-transparent floors and fences the shadows fall on (its depth picture, while a shadow is
+  cast; 0414 and 0028 on an M4 Max, 2026-12-25), and 0.1 - 0.15 for the
   triangles sorted in the ordering table's order (`TableSort`).  The viewer runs at most `MAX_TICKS` (2) VM ticks a drawn
   frame; the springs, the stage animation and the lights step once a VM tick (`BoutViewer.frame_steps`), and what only the picture
   shows (the stage nodes' matrices and fades, the materials' copies, the effects' meshes, the shadow volumes, the fighters' light
@@ -725,7 +727,8 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   is in the camera's view, as in the game (`StageTex.sphere_in_view`); the env-mapped passes (VU1 program 3: glints on blades, varnish, light spots) are drawn by
   the env shader of `engine/stage_tex.gd`, their `Cs*Ad+Cd` blend taking Ad from the pass under them [L]; the other 393
   destination-alpha draws (0291's floor, 0310's sheets over the lava) and the subtracting layers read what the draws under them left,
-  drawn once more into a picture of their own (`engine/stage_under.gd`, `formats/stage-geometry.md` 4.1 "Layers that read the frame"); the
+  drawn once more into a picture of their own (`engine/stage_under.gd`, `formats/stage-geometry.md` 4.1 "Layers that read the frame"), and so do
+  the shadows, which fall on the half-transparent floors too (`05-rendering-audio-ui.md` 3 "Shadows"); the
   blocks on a stage's UV table step every frame.  The stage export places every packet by its node's **rest** matrix (`formats/stage-geometry.md`
   3.2; before, local objects piled up around the origin: `docs/samples/remake/viewer_0008_stage0102_node_matrices_before_after.png`,
   `viewer_0008_stage0040_0428_node_matrices_before_after.png`); every draw node is its own MeshInstance3D (`node_NNNN`), drawn in the

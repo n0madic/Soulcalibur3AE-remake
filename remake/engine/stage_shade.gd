@@ -37,8 +37,8 @@ const ALPHA_SCALE := "sc3_alpha_scale"    # and its vertex alphas (extras.sc3_st
 const TEXEL_SCALE := "sc3_texel_scale"    # and its texels' alphas, the GS's bytes (extras.sc3_stage_tex.texel_scales): As = At x Av up to 1.99
 ## What a material draws with (`material_for`): itself, or one end of a layer that reads the frame under it (StageUnder): the layer
 ## (blended by the alpha under it, the same drawn opaque, subtracting from the colour under it) or a draw under one (writing its
-## alpha, or collecting its blend).
-enum { USE_DRAW, USE_BY_ALPHA, USE_SOLID, USE_SUB, USE_WRITE_ALPHA, USE_COLLECT }
+## alpha, collecting its blend, or writing its distance for the shadows' mask).
+enum { USE_DRAW, USE_BY_ALPHA, USE_SOLID, USE_SUB, USE_WRITE_ALPHA, USE_COLLECT, USE_WRITE_Z }
 const PLAIN := 0                          # state row of the draws without constants
 const NO_RANK := -1                       # `opaque_ranks`: a blended surface
 const RANK_MARGIN := 0.05                 # m around the boxes there: two nearly coplanar draws meet (stage-geometry.md 4.1)
@@ -143,30 +143,23 @@ const BLEND := {BaseMaterial3D.BLEND_MODE_MIX: "blend_mix", BaseMaterial3D.BLEND
 ## Regression: read from COLOR.a it was left out: ten surfaces of 0054, 0061, 0324, 0331, 0372 and 0660 (0372's floor shadow).
 ## Above 1 it brightens the frame (0236, 0270, 0284, 0298, 0550 .., texels up to 255 / 128).  Regression: clipped at 1, there and
 ## in the export.  The picture's own alpha stays 1: blend_mul multiplies the frame's alpha, the glow's marks (StageGlow), by ALPHA.
-const MUL_COLOUR := "\tc = vec3(gs_share(t.r * texel_scale, own.y));\n\tt.a = 1.0;\n\tshare = 1.0;"
+## The node's fade is in the vertex alpha (ALPHA's start, as in BLEND_ALPHA).
+const MUL_COLOUR := "\tc = vec3(gs_share(t.r * texel_scale, own.y * ALPHA));\n\tt.a = 1.0;\n\tshare = 1.0;"
 ## As of a blended draw: ALPHA begins as the node's fade, which the game multiplies into the vertex alpha.
 const BLEND_ALPHA := "ALPHA = gs_share(t.a, own.x * ALPHA);"
 ## Cs x As + Cd and Cd - Cs x As: what the shift of the GS's product leaves (GsDepth.BLEND_GLSL `gs_layer`).
 const LAYER_COLOUR := {BaseMaterial3D.BLEND_MODE_ADD: "\tc = gs_layer(c, gs_share(t.a, own.x * ALPHA), false);",
 		BaseMaterial3D.BLEND_MODE_SUB: "\tc = gs_layer(c, gs_share(t.a, own.x * ALPHA), true);"}
+## Cd x As as Godot's premultiplied blend ALBEDO + Cd x (1 - ALPHA), ALPHA below 0 where As is above 1, and under the shadows'
+## mask: End makes S A + (1 - A) Cd As of it, the frame below is S A + (1 - A) Cd already, S A (1 - As) are added.  Regression: that
+## was left out, 7 levels of red on 0414's shadowed floor under its light map (As up to 2).
+const MUL_OVER := "ALPHA = 1.0 - c.r;\n\tALBEDO = vec3(0.0);"
+const MUL_SHADE := "\n" + FighterLight.MASK_SHADE % "ALBEDO = sdw_colour * (sdw_alpha * ALPHA);"
 ## Cs + Cd x As (0102's shadow under the ship's gate): Godot's premultiplied blend is ALBEDO + Cd x (1 - ALPHA).  Regression:
 ## drawn as Cd x As, without its own colour, the deck's strip there was up to 25 levels too dark.
 const OVER_ALPHA := "ALPHA = 1.0 - share;"
 ## The alpha of an opaque draw among the blended ones (DrawLayers `late_copy`): its fade alone, its alpha test on its As.
 const LATE_ALPHA := "ALPHA *= 1.0;\n\tif (share < cutoff) {\n\t\tdiscard;\n\t}"
-## A section-0 blend writes its z (StageTex `_depths`), so the game's End sprite darkens its pixels on the mask at its own point:
-## its colour and, where the point behind it is not in the mask (ShadowPass left the frame there), what shows through it, as
-## one blend: (S - D) A + D of D = c a + Cd (1 - a).  Regression: they read the mask behind them as the layers without z do, and
-## the half-transparent edges of the boards of 0028's floor stood lit in Night Terror's shadow.
-const OWN_BLEND_SHADE := """
-	if (sdw_level((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz) != 0) {
-		ALBEDO = sdw_shade(ALBEDO);
-		if (!sdw_masked(SCREEN_UV, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX)) {
-			float own = ALPHA;
-			ALPHA = 1.0 - (1.0 - own) * (1.0 - sdw_alpha);
-			ALBEDO = (ALBEDO * own + sdw_colour * sdw_alpha * (1.0 - own)) / max(ALPHA, 1e-4);
-		}
-	}"""
 ## The shaders' ends of the layers that read the frame and the draws under them (`USE_*`): the texture `under` is StageUnder's.
 const UNDER := "uniform sampler2D under : filter_nearest, repeat_disable, hint_default_black;\n"
 const FRAME := "uniform sampler2D frame : hint_screen_texture, filter_nearest, repeat_disable;\nuniform bool full = true;\n"
@@ -187,12 +180,14 @@ const SUB_OUT := """
 	vec3 d = max(textureLod(frame, SCREEN_UV, 0.0).rgb * (1.0 - u.a) + u.rgb, vec3(0.0));
 	ALBEDO = min(ALBEDO + (full ? max(d - vec3(1.0), vec3(0.0)) / max(ALPHA, 1e-4) : vec3(0.0)), d / max(ALPHA, 1e-4));"""
 const WRITE_ALPHA := "ALBEDO = vec3(a, -VERTEX.z, 0.0);\n\tALPHA = 1.0;"
+## The distance in two halves, the rounded one and what it left out: a half alone keeps 4 mm at 5 m (ShadowPass sdw_blend_distance).
+const WRITE_Z := "float d = -VERTEX.z;\n\tfloat h = unpackHalf2x16(packHalf2x16(vec2(d, 0.0))).x;\n\tALBEDO = vec3(h, d - h, 0.0);\n\tALPHA = 1.0;"
 const HIDE := "ALBEDO = vec3(0.0);\n\tALPHA = 0.0;"        # an opaque draw among them: its depth alone
 ## A draw's blend as `ALBEDO + (1 - ALPHA) x` what is under it (Godot's premultiplied blend), by its blend mode.
 const COLLECT := {BaseMaterial3D.BLEND_MODE_MIX: "ALBEDO *= a;\n\tALPHA = a;",
 		BaseMaterial3D.BLEND_MODE_ADD: "ALBEDO *= a;\n\tALPHA = 0.0;",
 		BaseMaterial3D.BLEND_MODE_SUB: "ALBEDO *= -a;\n\tALPHA = 0.0;",
-		BaseMaterial3D.BLEND_MODE_MUL: "ALPHA = 1.0 - c.r;\n\tALBEDO = vec3(0.0);",
+		BaseMaterial3D.BLEND_MODE_MUL: MUL_OVER,
 		BaseMaterial3D.BLEND_MODE_PREMULT_ALPHA: "ALPHA = 1.0 - a;"}
 const DEPTH := {BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY: "depth_draw_opaque", BaseMaterial3D.DEPTH_DRAW_ALWAYS: "depth_draw_always",
 		BaseMaterial3D.DEPTH_DRAW_DISABLED: "depth_draw_never"}
@@ -203,6 +198,8 @@ var texture: ImageTexture
 var mats: Array = []                      # [{src: BaseMaterial3D, sm: ShaderMaterial}]
 var sources: Array = []                   # [{src, sms: [ShaderMaterial] (every material made of it), tex, offset: what they hold}]
 var _source_at := {}                      # src -> its index in `sources`
+var marked := false                       # the glow reads the frame's alpha (extras.sc3_glow_mask, StageGlow): Cd x As leaves it as it
+										  #   is, drawn as blend_mul, unshaded (0778, the title's: no shadows there)
 var _shaders := {}                        # render modes + alpha line -> Shader
 
 
@@ -212,6 +209,13 @@ func _init(extras: Dictionary) -> void:
 	for s in states.size() + 1:
 		image.set_pixel(0, s, Color(1, 1, 1, 0))      # vc alone until the first update
 	texture = ImageTexture.create_from_image(image)
+
+
+## The shading of a stage with the root extras `ex`.
+static func of(ex: Dictionary) -> StageShade:
+	var shade := StageShade.new(ex.get("sc3_light", {}))
+	shade.marked = not (ex.get("sc3_glow_mask", {}) as Dictionary).is_empty()
+	return shade
 
 
 ## Give every lit surface under `root` its shader material (one per source material, an opaque one's per rank too:
@@ -321,8 +325,8 @@ static func opaque(mat: BaseMaterial3D) -> bool:
 ## The FighterLight kind (BLEND, ADD, SUB, OVER) a transparent source material shades itself as under the shadow pass's mask, -1 for
 ## the opaque and alpha-tested ones, which the pass shades with the opaque scene: the stage's blended section is drawn in buffer
 ## set 0, before the fighters' late layers and End, without z writes in section 1 (formats/model.md 2.2 "Draw sections"), so End
-## darkens its layers on the opaque scene's mask as it darkens the fighters' (docs/05 3 "Shadows"); a section-0 one wrote its own
-## z (OWN_BLEND_SHADE).  The layers of section 2 (0564's ropes) go out with the effects' ordering table, after End: none
+## darkens its layers on the mask of the z behind them as it darkens the fighters' (docs/05 3 "Shadows"); a section-0 one wrote its
+## own z, which the mask takes from StageUnder's picture.  The layers of section 2 (0564's ropes) go out with the effects' ordering table, after End: none
 ## (`shader_for`'s `table`).
 static func shade_kind(mat: BaseMaterial3D) -> int:
 	match mat.blend_mode:
@@ -371,9 +375,10 @@ func shader_for(mat: BaseMaterial3D, use := USE_DRAW, table := false) -> Shader:
 	if mat.no_depth_test:
 		modes.append("depth_test_disabled")
 	var kind := -1 if table else shade_kind(mat)
-	var own := mat.depth_draw_mode == BaseMaterial3D.DEPTH_DRAW_ALWAYS and kind >= 0
-	if own and kind == FighterLight.BLEND:
-		alpha += OWN_BLEND_SHADE
+	var over := mat.blend_mode == BaseMaterial3D.BLEND_MODE_MUL and not marked
+	if over:
+		modes[1] = BLEND[BaseMaterial3D.BLEND_MODE_PREMULT_ALPHA]
+		alpha = MUL_OVER if table else MUL_OVER + MUL_SHADE
 	var key := ", ".join(modes) + alpha + str(kind)
 	if not _shaders.has(key):
 		var sh := Shader.new()
@@ -383,11 +388,10 @@ func shader_for(mat: BaseMaterial3D, use := USE_DRAW, table := false) -> Shader:
 			sh.code = sh.code.replace("//COLOUR", MUL_COLOUR)
 		elif mat.blend_mode in LAYER_COLOUR:
 			sh.code = sh.code.replace("//COLOUR", LAYER_COLOUR[mat.blend_mode])
-		if kind >= 0:
+		if kind >= 0 or over and not table:
 			sh.code = sh.code.replace("//MASK_GLSL", ShadowPass.mask_glsl())
-			if not own or kind != FighterLight.BLEND:
-				sh.code = sh.code.replace("//MASK_SHADE",
-						(FighterLight.OWN_MASK_SHADE if own else FighterLight.MASK_SHADE) % FighterLight.SHADED[kind])
+		if kind >= 0:
+			sh.code = sh.code.replace("//MASK_SHADE", FighterLight.MASK_SHADE % FighterLight.SHADED[kind])
 		_shaders[key] = sh
 	return _shaders[key]
 
@@ -399,7 +403,7 @@ func _under_shader(mat: BaseMaterial3D, use: int) -> Shader:
 	var key := [use, mat.blend_mode, solid]
 	if _shaders.has(key):
 		return _shaders[key]
-	var own := "\tfloat a = %s;\n\tif (a < cutoff) {\n\t\tdiscard;\n\t}\n\t" % (("" if solid else "ALPHA * ") + "c.r"
+	var own := "\tfloat a = %s;\n\tif (a < cutoff) {\n\t\tdiscard;\n\t}\n\t" % ("c.r"
 			if mat.blend_mode == BaseMaterial3D.BLEND_MODE_MUL else "share" if solid else "gs_share(t.a, own.x * ALPHA)")
 	var modes := "cull_disabled, "
 	var head := UNDER
@@ -423,6 +427,10 @@ func _under_shader(mat: BaseMaterial3D, use: int) -> Shader:
 			modes += "blend_mix, " + ("depth_draw_always" if solid else "depth_draw_never")
 			head = ""
 			end = own + WRITE_ALPHA
+		USE_WRITE_Z:
+			modes += "blend_mix, depth_draw_always"
+			head = ""
+			end = own + WRITE_Z
 		USE_COLLECT:
 			modes += "blend_premul_alpha, " + ("depth_draw_always" if solid else "depth_draw_never")
 			head = ""

@@ -13,6 +13,10 @@ extends Node
 ## the last one on a pixel standing; for a subtracting one their blends collected as `C + (1 - A) x` what lies under them, which
 ## the layer's shader puts over the screen texture's opaque scene: the frame before the layer.  The shaders are StageShade's of
 ## the same materials with another end (StageShade `USE_*`), so they move, fade and light with their sources.
+## A third picture is for the shadows (`_add_depths`): the draws that write their z among the blended ones (section 0's blends and
+## the opaque draws after them, StageTex `_depths`, DrawLayers `late_copy`), which Godot's depth texture does not hold, as their view
+## distance; ShadowPass's mask is taken on the nearer of it and the opaque scene, as the game's End tests its z buffer (docs/05 3).
+## Drawn while the frame casts shadows.
 ## Left out [L]: a draw that is not listed (its box at rest away from the layer's), and the alpha one such layer writes for
 ## another over it (none overlap at rest).
 ## Regression: the alpha layers took their own As (1): 0310's lava glowed at two to four times the game's addition, and 0291's
@@ -22,20 +26,23 @@ const FIRST_LAYER := 20                 # the groups' visual layers from here on
 const GROUPS := 32 - FIRST_LAYER        # as many as there are layers
 const COPY_META := "under_copy"         # a copy's node meta: none of the frame's own draws (StageGlow.mark)
 const ALPHA := "alpha"
+const DEPTH := "depth"                  # `reads` of the shadows' picture
+const WRITES := {ALPHA: StageShade.USE_WRITE_ALPHA, DEPTH: StageShade.USE_WRITE_Z}   # what a copy writes; the others collect their blend
 const SEEN_MARGIN := 0.5                # m around a layer's box for `_seen`
 
-var groups: Array = []                  # [{key, reads, vp: SubViewport, cam, layers: [MeshInstance3D], copies: [{of, node, fade, offset: what the copy holds}], subs: a layer that subtracts among them}]
+var groups: Array = []                  # [{key, reads, vp: SubViewport, cam, layers: [MeshInstance3D], copies: [{of, node, fade, offset: what the copy holds, whole: it draws the source's own mesh}], subs: a layer that subtracts among them}]
 
 
 ## The layers `list` (extras.sc3_stage_under) of the stage under `root`, bound by `shade` and `tex` (after their `bind`); null
 ## without any.
 static func bind(root: Node, list: Array, shade: StageShade, tex: StageTex = null) -> StageUnder:
-	if root == null or list.is_empty() or shade == null:
+	if root == null or shade == null:
 		return null
 	var u := StageUnder.new()
 	u.name = "stage_under"
 	for e in list:
 		u._add(root, e, shade, tex)
+	u._add_depths(root, shade)
 	if u.groups.is_empty():
 		u.free()
 		return null
@@ -49,6 +56,9 @@ func _enter_tree() -> void:
 
 func _exit_tree() -> void:
 	RenderingServer.frame_pre_draw.disconnect(sync)
+	for g in groups:
+		if g.reads == DEPTH:
+			ShadowPass.drop_blends((g.vp as SubViewport).get_texture())
 
 
 ## The mesh nodes of the draw node `node` that draw the material `material`: [[instance, surface]] (the node's own surfaces and
@@ -94,26 +104,7 @@ func _group(root: Node, e: Dictionary, shade: StageShade, tex: StageTex, layer: 
 	for g in groups:
 		if g.key == key:
 			return g
-	assert(groups.size() < GROUPS)
-	var vp := SubViewport.new()
-	vp.name = "under_%d" % groups.size()
-	vp.use_hdr_2d = true                             # the values as they are written
-	vp.positional_shadow_atlas_size = 0
-	vp.mesh_lod_threshold = 0.0
-	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	var env := Environment.new()
-	if e.reads == ALPHA:
-		env.background_mode = Environment.BG_COLOR
-		env.background_color = Color.WHITE
-	else:
-		vp.transparent_bg = true
-	var cam := Camera3D.new()
-	cam.cull_mask = 1 << (FIRST_LAYER + groups.size())
-	cam.environment = env
-	vp.add_child(cam)
-	add_child(vp)
-	var g := {key = key, reads = e.reads, vp = vp, cam = cam, layers = [], copies = [], subs = false}
-	groups.append(g)
+	var g := _picture(key, e.reads)
 	for p in e.under:
 		var found := surfaces(root, p[0], p[1])
 		if found.is_empty():
@@ -129,15 +120,70 @@ func _group(root: Node, e: Dictionary, shade: StageShade, tex: StageTex, layer: 
 	return g
 
 
+## The shadows' picture: the surfaces that write their z among the blended ones, but for the env passes, which lie on their base
+## draw's own z.
+func _add_depths(root: Node, shade: StageShade) -> void:
+	var g := {}
+	for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh == null or not mi.has_meta(DrawLayers.SECTION_META) or mi.has_meta(COPY_META):
+			continue
+		for s in mi.mesh.get_surface_count():
+			var mat := mi.mesh.surface_get_material(s) as BaseMaterial3D
+			var over := mi.get_surface_override_material(s) as ShaderMaterial
+			if mat == null or not writes_late(mat) or over != null and not shade.mats.any(func(m: Dictionary) -> bool: return m.sm == over):
+				continue
+			if g.is_empty():
+				g = _picture(DEPTH, DEPTH)
+			_copy(g, mi, s, shade, null)
+			if not g.layers.has(mi):
+				g.layers.append(mi)
+
+
+## Whether a source material's draw writes its z with the blended ones, after Godot's depth texture was taken.
+static func writes_late(mat: BaseMaterial3D) -> bool:
+	return mat.depth_draw_mode == BaseMaterial3D.DEPTH_DRAW_ALWAYS and not mat.no_depth_test \
+			and mat.transparency in [BaseMaterial3D.TRANSPARENCY_ALPHA, BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS]
+
+
+## A new group: its viewport and camera, on a visual layer of its own.
+func _picture(key: String, reads: String) -> Dictionary:
+	assert(groups.size() < GROUPS)
+	var vp := SubViewport.new()
+	vp.name = "under_%d" % groups.size()
+	vp.use_hdr_2d = true                             # the values as they are written
+	vp.positional_shadow_atlas_size = 0
+	vp.mesh_lod_threshold = 0.0
+	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	var env := Environment.new()
+	if reads == ALPHA:
+		env.background_mode = Environment.BG_COLOR
+		env.background_color = Color.WHITE
+	else:
+		vp.transparent_bg = true
+	var cam := Camera3D.new()
+	cam.cull_mask = 1 << (FIRST_LAYER + groups.size())
+	cam.environment = env
+	vp.add_child(cam)
+	add_child(vp)
+	var g := {key = key, reads = reads, vp = vp, cam = cam, layers = [], copies = [], subs = false}
+	groups.append(g)
+	return g
+
+
+## A copy of surface `s` of `of` in the picture `g`: a mesh of one surface (every layer's) drawn as it is, which follows a skinned
+## node's, rebuilt every frame (`sync`).
 func _copy(g: Dictionary, of: MeshInstance3D, s: int, shade: StageShade, tex: StageTex) -> void:
-	var m := ArrayMesh.new()
-	DrawLayers.copy_surface(of.mesh, s, m)
+	var whole := of.mesh.get_surface_count() == 1
 	var c := MeshInstance3D.new()
 	c.name = "under_%d" % s
-	c.mesh = m
+	if whole:
+		c.mesh = of.mesh
+	else:
+		var m := ArrayMesh.new()
+		DrawLayers.copy_surface(of.mesh, s, m)
+		c.mesh = m
 	var env := tex.collect_material(of.get_surface_override_material(s)) if tex and g.reads != ALPHA else null
-	c.material_override = env if env else shade.material_for(of.mesh.surface_get_material(s),
-			StageShade.USE_WRITE_ALPHA if g.reads == ALPHA else StageShade.USE_COLLECT)
+	c.material_override = env if env else shade.material_for(of.mesh.surface_get_material(s), WRITES.get(g.reads, StageShade.USE_COLLECT))
 	c.layers = (g.cam as Camera3D).cull_mask
 	c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	c.sorting_use_aabb_center = false
@@ -146,11 +192,11 @@ func _copy(g: Dictionary, of: MeshInstance3D, s: int, shade: StageShade, tex: St
 	of.add_child(c)
 	c.transparency = of.transparency
 	c.sorting_offset = of.sorting_offset
-	g.copies.append({of = of, node = c, fade = c.transparency, offset = c.sorting_offset})
+	g.copies.append({of = of, node = c, fade = c.transparency, offset = c.sorting_offset, whole = whole})
 
 
 ## Before each frame is drawn: every group's camera on the main view's, its size the view's, its copies' fades and order their
-## sources'; a group none of whose layers can be seen is not drawn.
+## sources'; a group none of whose layers can be seen is not drawn, nor the shadows' picture in a frame without them.
 func sync() -> void:
 	var view := get_viewport()
 	var cam := view.get_camera_3d() if view else null
@@ -160,7 +206,9 @@ func sync() -> void:
 	var planes := cam.get_frustum()
 	for g in groups:
 		var vp: SubViewport = g.vp
-		var on: bool = g.layers.any(func(l: MeshInstance3D) -> bool: return _seen(l, planes))
+		var on: bool = (g.reads != DEPTH or ShadowPass.casting()) and g.layers.any(func(l: MeshInstance3D) -> bool: return _seen(l, planes))
+		if g.reads == DEPTH:
+			ShadowPass.set_blends(vp.get_texture(), on)
 		vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
 		if not on:
 			continue
@@ -174,6 +222,8 @@ func sync() -> void:
 				c.set(p, cam.get(p))
 		for k: Dictionary in g.copies:                # few of them change (0216 holds 373): each write goes to the renderer
 			var of: MeshInstance3D = k.of
+			if k.whole and of.mesh != (k.node as MeshInstance3D).mesh:
+				(k.node as MeshInstance3D).mesh = of.mesh
 			var fade := of.transparency
 			if fade != k.fade:
 				k.fade = fade

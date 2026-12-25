@@ -64,7 +64,7 @@ const KIND_MODES := {OPAQUE: "", MASK: "", BLEND: ", blend_mix", ADD: ", blend_a
 const SECTION0_DEPTH := "depth_draw_always"
 ## A section-0 blend's fragment wrote its z, so the game's mask at its pixel is its own point's (the late ones leave the opaque
 ## scene's z behind them, MASK_SHADE).
-const OWN_MASK_SHADE := "\tif (sdw_level((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz) != 0) {\n\t\t%s\n\t}"
+const OWN_MASK_SHADE := "\tif (sdw_own(SCREEN_UV, VERTEX, INV_VIEW_MATRIX)) {\n\t\t%s\n\t}"
 ## A blend of a late section (1 / 2) writes no depth at all: buffer set 1 starts with ZBUF_1's ZMSK set, and the ordering
 ## table's draws (section 2) test the depth alone like the effects.
 const LATE_BLEND_MODES := ", blend_mix"
@@ -239,7 +239,8 @@ void fragment() {
 ## The blended kinds shade themselves where the shadow pass shades the opaque scene behind them (ShadowPass.mask_glsl): the
 ## game's End sprite darkens the frame buffer after them on the mask of the z buffer they leave as it is, (S - D) A + D of the
 ## blend's result, which a blend of the shaded colour over the shaded frame gives; an added or subtracted colour takes the
-## shade's factor 1 - A alone.  MUL is left as it is (the frame under it is shaded, S A (1 - its factor) short).
+## shade's factor 1 - A alone.  MUL is left as it is, S A (1 - its factor) short: no fighter's or weapon's surface has it (their
+## env passes: StageTex.MUL_SHADE, the stage's layers: StageShade.MUL_SHADE).
 const SHADED := {BLEND: "c = sdw_shade(c);", ADD: "c *= 1.0 - sdw_alpha;", SUB: "c *= 1.0 - sdw_alpha;",
 		OVER: "c *= 1.0 - sdw_alpha;"}
 const MASK_SHADE := "\tif (sdw_masked(SCREEN_UV, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX)) {\n\t\t%s\n\t}"

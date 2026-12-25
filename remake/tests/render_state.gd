@@ -171,7 +171,7 @@ func _render(path: String) -> void:
 		background = StageBackground.new(Marshalls.base64_to_raw(lex.get("sc3_lights", {}).get("table", "")))
 		background.bind(sky)
 		background.update(cam.global_transform)
-		var shade := StageShade.new(lex.get("sc3_light", {}))
+		var shade := StageShade.of(lex)
 		shade.bind(lit)
 		StageUnder.bind(lit if lit.name == "stage" else lit.find_child("stage", true, false), lex.get("sc3_stage_under", []), shade,
 				_lit_tex)

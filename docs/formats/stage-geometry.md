@@ -1007,10 +1007,12 @@ with ZMSK 1 (`model.md` 2.2 "Draw sections"), and ZTE is on in every TEST_1, so
   pixel, 0x5002d those of As > 2, 0x53001 none (ATST NEVER with AFAIL RGB_ONLY writes neither z nor alpha; blended draws of it
   lie in section 0 on 0014, 0021 and 0028 alone). A later draw behind such a blend is rejected by the z test, even where the blend
   is almost clear: 0028's sky sheets do not shine through the holes' edges in its floor, 0344's trunks not through the leaves'.
-  The shadows' End sprite darkens such a pixel by the volumes at the blend's **own** point, the one in the z buffer.
+  The shadows' End sprite darkens such a pixel, and what section 1 draws over it, by the volumes at the blend's **own** point, the
+  one in the z buffer (`05` 3 "Shadows").
 * a **section-1** draw writes no z.
 
-Ported: `StageTex._depths` (the depth mode per section, `DrawLayers.SECTION_META`), `StageShade.OWN_BLEND_SHADE`, and for the opaque
+Ported: `StageTex._depths` (the depth mode per section, `DrawLayers.SECTION_META`), `StageUnder._add_depths` (their distance for the
+shadows' mask), and for the opaque
 draws the stream has after such a blend `sc3_gltf.stage_late` -> `extras.sc3_stage_late`: Godot draws every opaque surface before the first
 blend, so the runtime draws these in the transparent pass, in their place (`DrawLayers.late_copy`). Pixels of a view more than
 8 levels off a render that draws each layer alone in the game's order, before -> after: 0344 2,146 -> 5, 0074 630 -> 0, 0028 477 -> 0,

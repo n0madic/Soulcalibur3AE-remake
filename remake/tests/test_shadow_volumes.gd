@@ -320,7 +320,7 @@ func _pass() -> void:
 	await process_frame                                   # the tree's root is in it from the first frame (exit_tree below)
 	var glsl := ShadowPass.mask_glsl()
 	var names := RenderingServer.global_shader_parameter_get_list()
-	check([&"sdw_vols", &"sdw_count", &"sdw_colour", &"sdw_alpha"].all(func(n: StringName) -> bool: return names.has(n)),
+	check([&"sdw_vols", &"sdw_blends", &"sdw_blended", &"sdw_count", &"sdw_colour", &"sdw_alpha"].all(func(n: StringName) -> bool: return names.has(n)),
 			"the mask's globals are added with its GLSL (%s)" % [names])
 	check("global uniform sampler2D sdw_vols;" in glsl and not "uniform mat4" in glsl and not "sdw_kinds" in glsl,
 			"no volumes in a material's own uniforms")

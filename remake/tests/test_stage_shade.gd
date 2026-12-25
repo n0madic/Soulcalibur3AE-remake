@@ -99,7 +99,7 @@ func _bind() -> void:
 	# docs/05 3.5 "The frame buffer's values": regression, Cd x As kept Godot's material, which multiplied the frame by the
 	# decoded (linear) vertex colour x texel; the GS multiplies the frame's values by the texel's alpha x the vertex alpha
 	var mul := (mi.get_surface_override_material(2) as ShaderMaterial).shader.code
-	check(mul.contains("blend_mul") and mul.contains(StageShade.MUL_COLOUR) and not mul.contains("srgb"),
+	check(mul.contains("blend_premul_alpha") and mul.contains(StageShade.MUL_COLOUR) and mul.contains(StageShade.MUL_OVER) and not mul.contains("srgb"),
 			"Cd x As: the frame's values x the texel's alpha x the vertex alpha")
 	check(mi2.get_surface_override_material(0) == env, "an overridden surface is left alone")
 	var add := (mi.get_surface_override_material(1) as ShaderMaterial).shader.code
@@ -116,7 +116,8 @@ func _bind() -> void:
 			"opaque and alpha-tested: shaded by the pass with the opaque scene")
 	var masked := sh.mats.filter(func(m: Dictionary) -> bool:
 		return (m.sm as ShaderMaterial).shader.code.contains("sdw_masked(SCREEN_UV"))
-	check(masked.size() == 1 and masked[0].sm == mi.get_surface_override_material(1), "the transparent materials alone test the mask")
+	check(masked.map(func(m: Dictionary) -> Material: return m.sm) == [mi.get_surface_override_material(1), mi.get_surface_override_material(2)],
+			"the transparent materials alone test the mask")
 	var kinds := []
 	for m in [[BaseMaterial3D.BLEND_MODE_MIX, BaseMaterial3D.TRANSPARENCY_ALPHA], [BaseMaterial3D.BLEND_MODE_MIX,
 			BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS], [BaseMaterial3D.BLEND_MODE_SUB, BaseMaterial3D.TRANSPARENCY_ALPHA],
@@ -258,9 +259,19 @@ func _mul_colour() -> void:
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.blend_mode = BaseMaterial3D.BLEND_MODE_MUL
 	var code := sh.shader_for(mat).code
-	check(code.contains("c = vec3(gs_share(t.r * texel_scale, own.y));"), "Cd x As: the vertex alpha of the colours' RGB, above 1 too")
-	# blend_mul multiplies the frame's alpha, the glow's marks, by ALPHA: a scaled one doubled the title's glow under node 232
-	check(code.contains("t.a = 1.0;") and code.find("t.a = 1.0;") > code.find("t.a *= texel_scale;"), "and the frame's alpha stays")
+	check(code.contains("c = vec3(gs_share(t.r * texel_scale, own.y * ALPHA));"),
+			"Cd x As: the vertex alpha of the colours' RGB, above 1 too, with the node's fade")
+	# docs/05 3 "Shadows": End darkens the finished pixel, S A + (1 - A) Cd As; regression: the layer scaled the shaded frame alone,
+	# S A (1 - As) short (tests/render_shadow_floor.gd draws it)
+	check(code.contains("blend_premul_alpha") and code.contains(StageShade.MUL_OVER + StageShade.MUL_SHADE) and code.contains(ShadowPass.mask_glsl()),
+			"over the shaded frame: what the shade's colour lacks")
+	check(not sh.shader_for(mat, StageShade.USE_DRAW, true).code.contains("sdw_"), "of section 2: after End, no shadow")
+	# a glow that reads the frame's alpha (the title's, 0778): blend_mul multiplies its marks by ALPHA, and a scaled one doubled the
+	# glow under node 232
+	var title := StageShade.of({"sc3_light": {"states": [DECK]}, "sc3_glow_mask": {"aref": 0x90}})
+	var kept := title.shader_for(mat).code
+	check(title.marked and not sh.marked and kept.contains("blend_mul") and not kept.contains("sdw_") and kept.contains("t.a = 1.0;")
+			and kept.find("t.a = 1.0;") > kept.find("t.a *= texel_scale;"), "and there the frame's alpha stays")
 	mat.resource_name = "stage_tex_115__over"
 	check(FighterLight.gs_blend(mat) and mat.blend_mode == BaseMaterial3D.BLEND_MODE_PREMULT_ALPHA, "Cs + Cd x As by the name's suffix")
 	code = sh.shader_for(mat).code

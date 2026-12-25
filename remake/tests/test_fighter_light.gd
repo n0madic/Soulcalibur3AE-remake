@@ -277,7 +277,7 @@ func _shaded() -> void:
 			var code := FighterLight.shader(kind, cut).code
 			var shaded := FighterLight.SHADED.has(kind)
 			check((glsl in code) == shaded, "kind %d: the mask's GLSL %s" % [kind, "in" if shaded else "left out"])
-			var own := "sdw_level((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz)"
+			var own := "sdw_own(SCREEN_UV, VERTEX"
 			var where := own if kind == FighterLight.BLEND else "sdw_masked(SCREEN_UV"
 			check((where in code and FighterLight.SHADED[kind] in code) if shaded else not "sdw_" in code,
 					"kind %d: its fragment %s" % [kind, "shaded under the mask" if shaded else "left to the pass"])
@@ -297,7 +297,7 @@ func _shaded() -> void:
 
 ## Whether `sm` shades itself under the shadow pass's mask (its own point's or the opaque scene's behind it).
 static func _under_mask(sm: ShaderMaterial) -> bool:
-	return sm != null and ("sdw_masked(SCREEN_UV" in sm.shader.code or "sdw_level((INV_VIEW_MATRIX" in sm.shader.code)
+	return sm != null and ("sdw_masked(SCREEN_UV" in sm.shader.code or "sdw_own(SCREEN_UV" in sm.shader.code)
 
 
 ## The draw stream's sections (docs/formats/model.md 2.2 "Draw sections", save states 532 / 750): a section-0 blend goes with the
@@ -442,7 +442,7 @@ func _set0_redraw() -> void:
 	for kind in [FighterLight.OPAQUE, FighterLight.MASK]:
 		var redraw := FighterLight.shader(kind, true, false, FighterLight.REDRAW).code
 		check("stencil_mode read, compare_equal, 1;" in redraw and "depth_draw_always, blend_mix" in redraw and "ALPHA = 1.0;" in redraw
-				and "cull_back" in redraw and "sdw_level((INV_VIEW_MATRIX" in redraw and ("discard" in redraw) == (kind == FighterLight.MASK),
+				and "cull_back" in redraw and "sdw_own(SCREEN_UV, VERTEX" in redraw and ("discard" in redraw) == (kind == FighterLight.MASK),
 				"kind %d's redraw: on the marks, its colour whole and its z, shaded at its point" % kind)
 		check(not "stencil_mode" in FighterLight.shader(kind).code, "kind %d draws no stencil" % kind)
 	var reset := FighterLight.RESET_SHADER

@@ -157,17 +157,28 @@ This document describes *what the engine does* so the remake can reproduce the l
   go out after End**, in the ordering table, and take no shadow (`formats/model.md` 2.2 "The frame's three lists") [corrected
   2026-12-22: "sections 1 / 2", the port darkened section 2 as well]; a section-0 blend (Rock's face) writes z
   with the opaque scene, so its own point decides, which the port's depth pre-pass gives it (`FighterLight.shader`); a stage's
-  section-0 blend the same (`StageShade.OWN_BLEND_SHADE`, `stage-geometry.md` 3.2 "Draw sections") [2026-12-22].
+  section-0 blend the same (`stage-geometry.md` 3.2 "Draw sections") [2026-12-22], and with it **every layer drawn over it**: the
+  mask is one for the pixel, taken on the z buffer End finds [C code + C picture, 2026-12-25; corrected: the port tested a stage's
+  layers without z at the opaque scene behind them, which on a half-transparent floor is the ground below it].
   **Port**: `engine/shadow_volumes.gd` (`ShadowVolumes`: the records `extras.sc3_shadow_volumes` of `tools/shadow_volumes.py`,
   ChkLand, the volumes, the colour) and `engine/shadow_pass.gd` (`ShadowPass`: one screen pass after the opaque scene, a pixel's
   depth point tested against the volumes' prisms, darkened by (S - D) A / 128 + D in the frame buffer's gamma values); the
   viewer and `remake/tests/render_state.gd` draw them; a pixel is darkened where `ShadowVolumes.mask_level` is not 0 (the
   shader counts the same, `test_shadow_volumes.gd`).  The fighters' blended materials (`FighterLight.SHADED`: blend, add,
-  sub) shade themselves where the pass shades the opaque scene behind them (`sdw_masked` on Godot's depth texture; every
+  sub) shade themselves where the pass shades the scene behind them (`sdw_masked`, the nearer of two depths: Godot's depth
+  texture, which holds the opaque scene alone, and `StageUnder`'s picture of the stage's draws that write their z among the
+  blended ones, the section-0 blends and the opaque draws after them, drawn once more as their view distance in the frames
+  that cast a shadow and show one of them; 20 of the 65 stages have such draws besides their env passes; every
   shader that holds `ShadowPass.mask_glsl` reads the frame's volumes, colour and A from the global uniforms the pass sets once
   a frame): a blend of the shaded colour over the shaded frame is End's (S - D) A + D
-  of the blend's result, an added or subtracted colour takes the factor 1 - A; mul is left as it is (S A (1 - its factor)
-  short).  So do the layers the game draws before End that Godot draws after the pass [C state, 2026-11-28; corrected: "the
+  of the blend's result, an added or subtracted colour takes the factor 1 - A, and a `Cd x As` layer over the shaded frame adds
+  S A (1 - As), End's colour being laid once over the finished pixel (`StageShade.MUL_SHADE`, `StageTex.MUL_SHADE`) [corrected
+  2026-12-25: "mul is left as it is"; 204 draw nodes of 31 stages and env passes of 16 fighter files].  **Checked** on three save
+  states of an attract bout forced to stage 0414 (`work/captures/states_stages/s0414_300`, `_900`, `_1500`): its carpets are
+  half-transparent section-0 draws under a layer of light and a `Cd x As` light map; on the 4,300 shadowed floor pixels of the first
+  the game's mean is [79.4, 62.5, 48.8], the port's was [89.7, 64.8, 49.1] and is [79.2, 59.8, 46.0], the median difference [5, 3, 3]
+  -> [2, 2, 2] levels (what is left there above 12 levels is a flash of the game's effects, which the picture leaves out); drawn case
+  by case by `tests/render_shadow_floor.gd` (with a display).  So do the layers the game draws before End that Godot draws after the pass [C state, 2026-11-28; corrected: "the
   stage's transparent surfaces and the fighters' env passes are not shaded"]: the additive env passes of the fighters
   (section 0) and of the stage (`StageTex`, 1 - A of their gamma colour under the mask) and the stage's
   transparent surfaces (its blended section, buffer set 0: `StageShade.shade_kind`, blend / add / sub as

@@ -102,9 +102,11 @@ void fragment() {
 const COLLECT_ADD := "\n\tALBEDO *= ALPHA;\n\tALPHA = 0.0;"
 ## Under the shadow mask an additive pass adds 1 - A of its gamma colour (FighterLight SHADED's ADD): the game's End darkens the
 ## frame after it (the fighters' env passes are drawn in section 0, the stage's in buffer set 0, both before End; those of
-## section 2 after it, unshaded).  A Cd x As
-## pass scales a frame the mask already darkened, so only its Cs takes the shade.
+## section 2 after it, unshaded).
 const ADD_SHADE := "ALBEDO *= 1.0 - sdw_alpha;"
+## A Cd x As pass scales a frame the mask already darkened: its Cs takes the shade, and S A (1 - As) make the scaled S A whole
+## (StageShade.MUL_SHADE).
+const MUL_SHADE := "ALBEDO = ALBEDO * (1.0 - sdw_alpha) + sdw_colour * (sdw_alpha * ALPHA);"
 ## Cd x As (+ Cs) in Godot's premultiplied blend `ALBEDO + Cd x (1 - ALPHA)`: ALPHA = 1 - As, below 0 where As goes above 1.
 const MUL_ALPHA := "ALBEDO *= float(plus_cs);\n\tALPHA = 1.0 - gs_share(t.a * alpha_scale, 1.0);"
 
@@ -257,7 +259,7 @@ func _collect_shader(blend: int, culled: bool) -> Shader:
 	if not _shaders.has(key):
 		var sh := Shader.new()
 		sh.code = _env_shader(blend, culled).code.replace("blend_add", "blend_premul_alpha").replace(ShadowPass.mask_glsl(), "") \
-				.replace(FighterLight.MASK_SHADE % ADD_SHADE, "")
+				.replace(FighterLight.MASK_SHADE % (MUL_SHADE if blend == ENV_MUL else ADD_SHADE), "")
 		if blend == ENV_ADD:
 			sh.code = sh.code.insert(sh.code.rfind("}"), COLLECT_ADD + "\n")
 		_shaders[key] = sh
@@ -277,14 +279,15 @@ func _env_shader(blend: int, culled := false, writes_z := false, table := false)
 		var lod := "gs_lod(-VERTEX.z, base_mip)"
 		var alpha := "ALPHA = dest_alpha == %d ? gs_share(textureLod(base_tex, UV, %s).a, va_w.x / va_w.y) : dest_alpha == %d ? gs_share(textureLod(base_tex, env_uv, %s).a, 1.0) : gs_share(t.a * alpha_scale, 1.0);\n\tALBEDO = gs_layer(ALBEDO, ALPHA, false);" % [AD_BASE, lod, AD_BASE_ENV, lod]
 		var modes := {ENV_OPAQUE: ["depth_draw_opaque", ""], ENV_ADD: ["blend_add, depth_draw_never", alpha],
-				ENV_MUL: ["blend_premul_alpha, depth_draw_never", MUL_ALPHA]}
+				ENV_MUL: ["blend_premul_alpha, depth_draw_never", MUL_ALPHA + ("" if table else "\n" + FighterLight.MASK_SHADE % MUL_SHADE)]}
 		sh.code = (ENV_SHADER % modes[blend]) \
 				.replace("//LOD_GLSL", StageMips.GLSL).replace("//ENV_UV_GLSL", ENV_UV_GLSL).replace("//FOG_GLSL", GsFog.GLSL) \
 				.replace(GsDepth.BLEND_TOKEN, GsDepth.BLEND_GLSL).replace(GsDepth.CORNER_TOKEN, GsDepth.CORNER_GLSL).replace(GsDepth.COPLANAR_TOKEN, GsDepth.COPLANAR_GLSL).replace(SkinNormals.TOKEN, SkinNormals.GLSL) \
 				.replace(NodeNormals.TOKEN, NodeNormals.GLSL)
 		if blend != ENV_OPAQUE and not table:
-			sh.code = sh.code.replace("//MASK_GLSL", ShadowPass.mask_glsl()) \
-					.replace("//MASK_SHADE", FighterLight.MASK_SHADE % ADD_SHADE)
+			sh.code = sh.code.replace("//MASK_GLSL", ShadowPass.mask_glsl())
+			if blend == ENV_ADD:
+				sh.code = sh.code.replace("//MASK_SHADE", FighterLight.MASK_SHADE % ADD_SHADE)
 		if culled:
 			sh.code = sh.code.replace("cull_disabled", "cull_back")
 		if writes_z:

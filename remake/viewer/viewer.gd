@@ -572,7 +572,7 @@ static func order_stage_nodes(stage_root: Node, anim: Dictionary) -> void:
 ## The stage's VU1 vertex lighting (StageShade, extras.sc3_light) on the stage under `stage_root`, after StageTex (its env
 ## passes keep their own), and the pictures its layers that read the frame draw from (StageUnder).
 static func shade_stage(stage_root: Node, stage_extras: Dictionary, tex: StageTex = null) -> StageShade:
-	var shade := StageShade.new(stage_extras.get("sc3_light", {}))
+	var shade := StageShade.of(stage_extras)
 	if stage_root:
 		shade.bind(stage_root)
 		StageUnder.bind(stage_root, stage_extras.get("sc3_stage_under", []), shade, tex)

@@ -1,6 +1,6 @@
 extends SceneTree
 ## The stage's draws in the GS's order of writes (docs/formats/stage-geometry.md 3.2 "Draw sections", 4.1 "Layers that read the
-## frame"): StageUnder's pictures and layers, the opaque draws that wait for a blend (DrawLayers.late_copy) and the depth writes
+## frame"): StageUnder's pictures and layers, the shadows' among them (docs/05 3 "Shadows"; drawn: render_shadow_floor.gd), the opaque draws that wait for a blend (DrawLayers.late_copy) and the depth writes
 ## of the blended draws by section (StageTex `_depths`, the env passes over an alpha-tested base).
 
 const O := BaseMaterial3D.TRANSPARENCY_DISABLED
@@ -22,6 +22,7 @@ func _main() -> void:
 	_alpha_layer()
 	_far_depth()
 	_sub_layer()
+	_shadow_depths()
 	_real()
 	print("OK" if failed == 0 else "FAILED (%d)" % failed)
 	quit(1 if failed else 0)
@@ -115,8 +116,8 @@ func _late() -> void:
 	var shade := StageShade.new({"states": [STATE]})
 	shade.bind(root)
 	check(code_of(l[1]).contains(StageShade.LATE_ALPHA) and code_of(l[1]).contains("depth_draw_always")
-			and code_of(l[1]).contains(StageShade.OWN_BLEND_SHADE),
-			"its shader: the fade alone for its alpha, the shadow at its own point (the shadow pass ran before it)")
+			and code_of(l[1]).contains("sdw_masked(SCREEN_UV"),
+			"its shader: the fade alone for its alpha, under the shadows' mask (the shadow pass ran before it)")
 	check((l[1] as MeshInstance3D).get_surface_override_material(0).render_priority == 0
 			and mi.get_surface_override_material(0).render_priority < 0, "it takes no place in the opaque scene's order")
 	root.free()
@@ -150,10 +151,10 @@ func _depths() -> void:
 	var shade := StageShade.new({"states": [STATE]})
 	shade.bind(root)
 	var own := code_of(a.get_child(0))
-	check(own.contains("depth_draw_always") and own.contains("depth_prepass_alpha") and own.contains(StageShade.OWN_BLEND_SHADE),
-			"a blend with its own z takes the shadow at its own point")
-	check(code_of(b.get_child(0)).contains("depth_draw_never") and not code_of(b.get_child(0)).contains(StageShade.OWN_BLEND_SHADE),
-			"one without reads the mask behind it")
+	check(own.contains("depth_draw_always") and own.contains("depth_prepass_alpha") and code_of(b.get_child(0)).contains("depth_draw_never"),
+			"the depth modes in the shaders")
+	for code: String in [own, code_of(b.get_child(0))]:
+		check(code.contains(FighterLight.MASK_SHADE % FighterLight.SHADED[FighterLight.BLEND]), "one mask for both: of the z the pixel holds")
 	root.free()
 
 
@@ -259,6 +260,57 @@ func _sub_layer() -> void:
 	root.free()
 
 
+## The draws that write their z among the blended ones, which Godot's depth texture does not hold: their distance goes into a picture
+## the shadows' mask reads, in the frames that cast a shadow and can show them.  Regression: 0414's light and shade on its carpets
+## were tested at the ground below them and stood lit in the fighters' shadows.
+func _shadow_depths() -> void:
+	var root := Node3D.new()
+	root.name = "stage"
+	var a := node(root, "node_0000", [["rock", O], ["floor", B], ["wall", O]])
+	node(root, "node_0001", [["light", B]])
+	order(root, [{"name": "node_0000", "section": 0, "late": ["wall"]}, {"name": "node_0001", "section": 1}])
+	StageTex.new({}).bind(root)
+	var shade := StageShade.new({"states": [STATE]})
+	shade.bind(root)
+	var u := StageUnder.bind(root, [], shade)
+	check(u != null and u.groups.size() == 1 and u.groups[0].reads == StageUnder.DEPTH, "a picture of its own, without a list")
+	if u == null:
+		root.free()
+		return
+	var g: Dictionary = u.groups[0]
+	check(g.copies.map(func(c: Dictionary) -> String: return mat_of(c.of).resource_name) == ["floor", "wall"],
+			"the section-0 blend and the opaque draw after it, not the ground nor section 1")
+	for c: Dictionary in g.copies:
+		var code := ((c.node as MeshInstance3D).material_override as ShaderMaterial).shader.code
+		check(code.contains(StageShade.WRITE_Z) and code.contains("depth_draw_always") and code.contains("a < cutoff") and not code.contains("sdw_"),
+				"a copy writes its distance where its alpha test passes, the nearest one's")
+	# a skinned node's layer draws a mesh rebuilt every frame (StageAnim): the copy follows it
+	get_root().add_child(root)
+	var cam := Camera3D.new()
+	root.add_child(cam)
+	cam.position = Vector3(0.3, 0.3, 6.0)
+	cam.make_current()
+	var vols := ShadowPass.new()
+	root.add_child(vols)
+	var on := func() -> Array:
+		u.sync()
+		return [(g.vp as SubViewport).render_target_update_mode == SubViewport.UPDATE_ALWAYS, ShadowPass.globals[&"sdw_blended"]]
+	check(on.call() == [false, false], "no shadow cast: not drawn, not read")
+	vols.show_volumes([{matrix = Transform3D.IDENTITY, kind = 0, sign = 1}], Vector4(0.1, 0.1, 0.1, 0.5))
+	check(on.call() == [true, true], "drawn and read under a shadow")
+	var other := ArrayMesh.new()
+	DrawLayers.copy_surface((a.get_child(0) as MeshInstance3D).mesh, 0, other)
+	(a.get_child(0) as MeshInstance3D).mesh = other
+	u.sync()
+	check((g.copies[0].node as MeshInstance3D).mesh == other, "a copy draws its source's mesh of the frame")
+	cam.rotation.y = PI
+	check(on.call() == [false, false], "none of them in the view")
+	cam.rotation.y = 0.0
+	on.call()
+	root.free()
+	check(ShadowPass.globals[&"sdw_blended"] == false, "the stage's leaving takes its picture with it")
+
+
 ## The stages whose exports list such layers, bound as the viewer binds them (assets of `make import`, when there).
 func _real() -> void:
 	for e: Array in [["0310", "alpha"], ["0291", "alpha"], ["0792", "colour"], ["0428", "colour"]]:
@@ -276,6 +328,6 @@ func _real() -> void:
 		tex.bind(root)
 		BoutViewer.shade_stage(root, ex, tex)
 		var u := root.get_node_or_null("stage_under") as StageUnder
-		check(u != null and u.groups.any(func(g: Dictionary) -> bool: return (g.reads == StageUnder.ALPHA) == (e[1] == "alpha") and not g.copies.is_empty()),
+		check(u != null and u.groups.any(func(g: Dictionary) -> bool: return g.reads == e[1] and not g.copies.is_empty()),
 				"%s: its layers read the %s under them" % [e[0], e[1]])
 		stage.free()
