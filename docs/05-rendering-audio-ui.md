@@ -1957,15 +1957,27 @@ Diagram there is the same class at the scale 1 at (496 + the slide, 212).
   its own: `xfade_attract1.json` holds 6, 5 and 6); the display holds the picture at full brightness meanwhile and the music goes
   on [C capture `music_scenes2.json`: the manager's steps and list, the reads, the hold and the brightness on every frame].  The
   list holds one task for 5 of these frames, no read is under way.  It is the key-on task of the dummy system sound 0x35 [L]:
-  FUN_0027c860 keys that on in both frames (the title's match reset; phase 3's end), a sound whose samples are first sent to the
-  sound chip gets a task (sc3_se_keyon_iop, FUN_00274660) which sleeps 2 frames and lives until they are there (FUN_002741a0), made
-  a sibling of the running task, so of the scene's when its own update asks [C code]; and the list holds a second task for the same
-  5 frames wherever else the scene's update keys 0x35 on: the title's reset and its line (897 .. 902, 988 .. 993), the ranking
-  screen's reset (2868 .. 2873, 12783 .. 12788) [C capture].  With SOUND IN ATTRACT MODE off the gate keeps the title's sound out
-  [C code].  The other gotos of the arcade have no system sound that close before them: the game over's stands 30 frames after its
-  phase's start, the staff roll and the results key none on, a versus' and a Legend battle's ends drop the waiting ones
-  (FUN_0027c708), and the ending's scene asks for none: neither its task (sc3_eventctrl_task_update) nor any shipped script (the
-  script commands that do, 70 and one of 2002 .. 2006, are never used) [C code].  Ported: `GameFlow.key_on`.  Hence, all under the old scene's held picture:
+  FUN_0027c860 keys that on in both frames (the title's match reset; phase 3's end), and a system sound (bank 0's sub-bank 4), whose
+  sample is first copied to the sound chip, gets a task (FUN_00274660, update FUN_002741a0) that sleeps 4 frames and ends once the
+  copy is done, 5 frames in all, made a sibling of the running task, so of the scene's when its own update asks [C code]; and the
+  list holds a second task for the same 5 frames wherever else the scene's update keys 0x35 on: the title's reset and its line
+  (897 .. 901, 988 .. 992), the ranking screen's reset (2868 .. 2872, 12783 .. 12787) [C capture].  The sound's gate and the result
+  lock (FUN_0027c480) keep the task out too: with SOUND IN ATTRACT MODE off the title waits for nothing [C code].
+  * The third goto that can wait is a start on CONTINUE? with CHARACTER CHANGE AT CONTINUE on: phase 8's own update calls the numbers
+    (FUN_001ae260), and a start in the 5 frames after one waits for what is left of it.  The overlay takes the start before the
+    scene's update, so without a number the select's dim begins in the start's own frame [C code; regression: the port began it a
+    frame later, and never waited].  Likewise a start just after the title's line.
+  * No other goto of the arcade has such a sound close before it.  An attract bout's list never holds a second task, up to its end
+    and for a join in it, and the four captured Legend runs change from each battle to BATTLE RESULT in 1 frame [C capture].  The
+    challenger's window runs under the result lock; the game over's goto stands 30 frames after its phase's start; the staff roll
+    and the results key none on; a versus' end comes with the victory's, long after the round call, whose delayed sounds hold tasks
+    for up to 87 frames; the letters', numbers' and fighters' sounds belong to tasks of the scene's own and end with them; the
+    ending's scene asks for none, neither its task (sc3_eventctrl_task_update) nor any shipped script: the commands that do, 70 and
+    2003, appear in no a5 or a3 script [C code].  FUN_0027c708 is no reason: it silences the waiting requests (FUN_00275668), but
+    their tasks sleep on to their end.  FUN_0019fcc0's countdown (3, 2, 1) is `ARENAMAN`'s, the console's arena.
+  * Ported: `GameFlow.key_on`.
+
+  Hence, all under the old scene's held picture:
   * The inits of NAMCO (FUN_0019b618), the title (FUN_0019bad8) and the ranking screen (FUN_0019b9e8), and the start of an attract
     bout (FUN_0019d150, from the title's own update), stop the stream and the voices, set the level 1.0 and reset the sliders
     (FUN_0019a860).

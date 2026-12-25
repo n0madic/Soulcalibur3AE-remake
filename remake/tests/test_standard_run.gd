@@ -392,6 +392,25 @@ func _flow_continue() -> void:
 	f.bout_done({"winner": 1, "run": {}})
 	f.step(PackedInt32Array([GameFlow.PAD_START, 0]))
 	check(f.next_scene == GameFlow.LOAD and f.launch.kind == "select", "character change: the select")
+	# FUN_00192768: the overlay takes the start before the scene, so the change begins in its frame; a number called just before
+	# stands in the manager's list till its key-on's end and holds it (regressions: a frame late; no wait)
+	check(f.fade_frame == 1 and f.cont.count == GameFlow.CONTINUE_COUNT, "... in the start's own frame, the count not stepped (%d, %d)"
+			% [f.fade_frame, f.cont.count])
+	for late in [0, 1, GameFlow.KEY_ON_FRAMES - 1, GameFlow.KEY_ON_FRAMES]:
+		f = _standard_flow()
+		f.character_change = true
+		f.take_launch()
+		f.bout_done({"winner": 1, "run": {}})
+		f.step(PackedInt32Array([0, 0]))
+		check(f.cont.count == GameFlow.CONTINUE_COUNT - 1, "the first number is called")
+		for _i in late:
+			f.step(PackedInt32Array([0, 0]))
+		f.step(PackedInt32Array([GameFlow.PAD_START, 0]))
+		var held := 0
+		while f.next_scene >= 0 and f.fade_frame == 0 and held < 20:
+			held += 1
+			f.step(PackedInt32Array([0, 0]))
+		check(held == maxi(GameFlow.KEY_ON_FRAMES - late, 0) and f.fade_frame == 1, "a start %d frames after the number: held %d frames" % [late + 1, held])
 
 
 func _flow_ending() -> void:

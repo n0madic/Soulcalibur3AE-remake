@@ -93,8 +93,8 @@ const RANKING_LEAD := 7
 const RANKING_SHOWN := 2
 const RANKING_STAGE_MAX := 0x19            # FUN_0019b9e8: a last stage word whose id is above this shows stage 1
 const FADE := 30                           # the scene changes' fade (sc3_scene_goto(id, 0x1e))
-const KEY_ON_FRAMES := 5                   # the frames the key-on task of the dummy system sound 0x35 lives (`key_on`) [C capture
-                                           # music_scenes2.json]
+const KEY_ON_FRAMES := VoiceMix.COPY_BUSY  # the frames a system sound's key-on task lives (`key_on`): FUN_00274660's sleeps 4 and ends
+                                           # with its sample's copy to the sound chip [C code; C capture music_scenes2.json: 5]
 const RESULTS_TASK_IN := 7                 # the frames of the results' dim before their ranking task's files are in (the game loads them: 7
                                            # in legend_player2_full.json, 8 in results_standard1.json) [L]
 const ADX_FADE := 0x3c                     # the ADX logo's goto (sc3_scene_goto(0x24, 0x3c))
@@ -607,13 +607,15 @@ func _sound_reset() -> void:
 	bgm.set_volume(1.0)
 	bgm.buses.mix.stop_groups(VoiceMix.ALL_STOP + [SoundSE.SYSTEM_GROUP])
 	bgm.buses.mix.drop_waiting()
-	_dummy_sound()
+	_key_on_task()
 	bgm.buses.set_reverb()
 	bgm.buses.reset()
 
 
-## FUN_0027ce18's system sound 0x35 behind its stops, a dummy: here only its key-on task counts, which a goto waits for.
-func _dummy_sound() -> void:
+## The task of a system sound that the scene's own update keys on, behind the sound's gate and the result lock (FUN_0027c480): a
+## goto waits for it (`key_on`).  FUN_0027ce18's 0x35 behind its stops, a dummy, is only this here.  A sound keyed on by one of the
+## scene's tasks (the letters', the fighters') has its task under the scene's, which ends with it: no goto waits for that.
+func _key_on_task() -> void:
 	if bgm.allowed() and not bgm.locked():
 		key_on = KEY_ON_FRAMES
 
@@ -831,7 +833,12 @@ func _overlay_starts() -> void:
 				return
 	elif challenger < 0:
 		for s in 2:
-			if s != player and pressed[s] & PAD_START and has_credit(s) and can_challenge(s):
+			if not pressed[s] & PAD_START:
+				continue
+			if s == player and scene == BATTLE and phase == PHASE_CONTINUE and has_credit(s, continue_cost):
+				_continue_start()
+				return
+			if s != player and has_credit(s) and can_challenge(s):
 				challenge(s)
 				return
 
@@ -1001,7 +1008,7 @@ func _scene_runs(runs: Array) -> void:
 ## FUN_0019d2e0 / FUN_0019d310 [B03]: the narrator's line `line` in the language of the voices (+ 1 in English), streamed; its
 ## FUN_00276d60 stops the system's sounds first (FUN_0027ce18).
 func _stream_voice(line: int) -> void:
-	_dummy_sound()
+	_key_on_task()
 	_stream_line(line + (1 if settings.english() else 0))
 
 
@@ -1047,7 +1054,9 @@ func attract_bout() -> void:
 	mode = int(b.mode)
 	kind = int(b.battle_kind)
 	launch = b
-	_sound_reset()                                     # FUN_0019d150, which the title's own update runs
+	_sound_reset()                                     # FUN_0019d150, which the title's own update runs: its sound holds the goto
+	if demo_reel:                                      # the remake's own change waits for none
+		key_on = 0
 	goto(BATTLE)
 
 
@@ -1280,7 +1289,7 @@ func bout_done(result: Dictionary) -> void:
 			_versus_end(int(result.get("winner", -1)))
 		return
 	if mode == MODE_TRAINING and training and not result.is_empty():
-		key_on = KEY_ON_FRAMES                           # the phase 3 that ends it has just keyed the dummy (RoundFlow.stop_system)
+		_key_on_task()                                   # the phase 3 that ends it has just keyed the dummy (RoundFlow.stop_system)
 		goto(RESULTS)
 		return
 	if mode == MODE_LEGEND and not result.is_empty():  # phase 5's result task (game/legend_flow.gd), then FUN_001ad488
@@ -1398,31 +1407,36 @@ func _continue_texts() -> void:
 ## Phase 8 (FUN_001ae378 / FUN_001ae260) for the loser, the player: a coin re-arms the count (FUN_00271a08); past the button lock a
 ## button below 8 steps it at once; it steps every 90 frames (the announcer calls each number); below 0 phase 9.  A start with a
 ## credit (the overlay's join FUN_0019ea20 with the offer set) continues: one more counted and the same battle again (the reload,
-## phase 10 -> 7), or the select of scene 0x0b with CHARACTER CHANGE AT CONTINUE on (sc3_start_battle(2, -1, 0)).
+## phase 10 -> 7), or the select of scene 0x0b with CHARACTER CHANGE AT CONTINUE on (sc3_start_battle(2, -1, 0)):
+## `_continue_start`, which the overlay runs before the scene's update (`_overlay_starts`), so the phase does not run in its frame
+## [C code; regression: the phase's own update took the start, the select's dim a frame late].
 func _continue() -> void:
 	if player < 0:
-		return
-	if pressed[player] & PAD_START and has_credit(player, continue_cost):
-		_sub0_sound(START_SOUND)
-		_take_credit(player, continue_cost)            # the Continue cost, not the Start cost
-		run.continue_run()
-		versus[player].clear()                         # FUN_0019ea20 clears +0x51c0 / +0x51e8
-		phase = PHASE_BOUT
-		if live_bout != null:                          # FUN_0027c7e0 on both sides
-			live_bout.round.stop_sides()
-		if character_change:
-			launch = {"kind": "select", "mode": mode, "side": player}
-			_start_battle_music()
-			goto(LOAD)
-		else:
-			launch = standard_bout()
-			launch.continuing = player                 # the reload goes to phase 7: only the player enters (RoundFlow)
 		return
 	var over := cont.step(pressed[player], _coined[player])
 	if cont.called >= 0:                               # FUN_001ae260 in phase 8: the number called (the system sound count + 1)
 		_system_sound(cont.called)
+		_key_on_task()
 	if over:
 		_set_phase(PHASE_GAME_OVER)
+
+
+## The player's start in phase 8 (FUN_0019ea20 with the offer set).
+func _continue_start() -> void:
+	_sub0_sound(START_SOUND)
+	_take_credit(player, continue_cost)                # the Continue cost, not the Start cost
+	run.continue_run()
+	versus[player].clear()                             # FUN_0019ea20 clears +0x51c0 / +0x51e8
+	phase = PHASE_BOUT
+	if live_bout != null:                              # FUN_0027c7e0 on both sides
+		live_bout.round.stop_sides()
+	if character_change:
+		launch = {"kind": "select", "mode": mode, "side": player}
+		_start_battle_music()
+		goto(LOAD)
+	else:
+		launch = standard_bout()
+		launch.continuing = player                     # the reload goes to phase 7: only the player enters (RoundFlow)
 
 
 ## The Legend run runs in scene 8 (docs/03 2.4.1 "The Legend run"; game/legend_flow.gd stands for its screens): the select's exit

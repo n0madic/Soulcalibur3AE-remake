@@ -847,7 +847,7 @@ func _music_continue() -> void:
 ## title's line waits what is left of that line's (C code).  Regression: the port dimmed at once.
 func _start_waits() -> void:
 	for c in [["title", true, GameFlow.KEY_ON_FRAMES], ["title", false, 0], ["training", true, GameFlow.KEY_ON_FRAMES],
-			["ranking", true, 0], ["join", true, GameFlow.KEY_ON_FRAMES - 1], ["join", false, -1]]:   # the overlay's goto comes before the scene in its frame
+			["ranking", true, 0], ["reel", true, 0], ["join", true, GameFlow.KEY_ON_FRAMES - 1], ["join", false, -1]]:   # the overlay's goto comes before the scene in its frame
 		var f := _flow()
 		f.settings.attract_sound = c[1]
 		match c[0]:
@@ -863,6 +863,10 @@ func _start_waits() -> void:
 				f.bout_done({"winner": -1})
 			"ranking":
 				f.goto(GameFlow.RANKING)
+			"reel":                                          # the remake's own change: no sound holds it
+				f.demo_reel = true
+				f.demo_fighters = [0x24]
+				f.attract_bout()
 			"join":
 				_until(f, GameFlow.TITLE)
 				var line := 0                                # its line's frame (none with the sound off)
