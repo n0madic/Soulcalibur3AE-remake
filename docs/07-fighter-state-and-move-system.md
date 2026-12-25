@@ -459,6 +459,13 @@ short text leaves the end of the last long one: the captures show `end!\0me=  1.
   the `..BG` condition fails, the fall-through reads the `INPUT`'s frame count as a token (`ERROR COMMAND`). The port reads its own memory
   at such a target and logs `AiVm.PAST_RECORD` with the word; the content check expects the two files' words and Li Long's
   frame counts, by the resource id (`08` 5.1; met in bouts: Yun-seong's 68301, Li Long's 76922).
+  So **neither branch of Li Long's five records presses B+G** [C data, 2026-12-25]: the word taken for the offset is the throw's own
+  `INPUT` B+G, its frames (10, 2, 3, 2, 2) follow. A scan of all 30 files (8,075 records with an `ATK` block, those with a `GOTO` left
+  out) finds no other record of a power above 0 that presses nothing; the same five names press B+G in every other file that has them,
+  Li Long's `..AG` throws and his 0x7e `BG_COMBO` work. The picker does draw them: their weights in section 4's blocks 0 .. 6 are 10 / 30 / 50 / 60 / 70 / 70 / 70
+  (0x40, 0x53), 10 / 30 / 50 / 60 / 0 / 0 / 0 (0x55) and 10 / 30 / 50 / 50 / 50 / 50 / 50 (0x67, 0x6c). In the port the jump's pc wraps to
+  command 0, `cmd_1e_G`, a guard of 3 frames; the game's outcome is not captured [H]. They are rare: none among the 281 commands Li Long's
+  computer player started in 9.6 minutes of the port's fights at the levels 2 .. 6, against 5 working throws.
 
 **`+0x884`, the IF variable** is the brain's second level. `FUN_0022c918(b, level)` clamps the level to 0 .. 6, stores it in `+0x1604`
 and copies it through `FUN_002355f0` (clamped to 0 .. 12) into `+0x884`. Its writers are the full reset, the modes' level functions,
