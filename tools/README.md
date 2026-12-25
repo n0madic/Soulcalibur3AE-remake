@@ -50,8 +50,13 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     replay, frames by the phase's time; right after the emulator)
 #   tools/swing_capture.py scene --out work/captures/console_tail_swing1.json   (the console's a3 scene 0xa0: the severed tail's
 #                                                     springs; stock PCSX2 on `console_capture.py patch`'s image, fighters 14,56)
-# the console disc's two files of that scene (a3-scene-package.md 3.3 "The tail comes off"), then `make import`:
+# the console disc's four files of the Lizardman without a tail (a3-scene-package.md 3.3 "The tail comes off"), then `make import`:
 #   make console-assets CONSOLE=<image of the console disc>          (tools/console_assets.py -> work/console_assets)
+# his demonstration on the console (docs/03 2.3), on a clone of the image patched to play it in the attract's step 2; stock PCSX2:
+#   tools/console_capture.py patch IMAGE.iso --elf SLUS_212.16 --step2 --demos 56
+#   tools/console_capture.py demo --out work/captures/console_enbu_tail1.json --shots DIR --seconds 420
+#   tools/console_capture.py demo-ref work/captures/console_enbu_tail1.json work/captures/console_enbu_tail1_ref.json
+#   tools/camera_capture.py scenes --join --out work/captures/camera_window1.json   (a challenger's window alone, from its first frame)
 #   tools/mech_capture.py capture --fighters 5,0x11 --weapons 2,5 --ticks 2400 --out work/captures/mech_attract3.json
 #                                                     (the weapon mechanisms of Voldo and Nightmare, 1 / 2: --weapons 0,0, 2 with
 #                                                     --poke; replay: SC3_MECH_CAPTURE, tests/test_weapon_mech.gd)

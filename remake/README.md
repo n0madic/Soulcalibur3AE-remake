@@ -93,7 +93,7 @@ system font, `game/settings_hint.gd`, a text of the remake's own; the game's FRE
 `CreditPrompts.credit_text`),
 `--console-attract` / `--console-attract=all` / `--console-attract=off` (the console's attract step 2: every third attract bout, in turn
 the exhibition a3 0xa1 and the demonstrations of Zasalamel, Tira and Setsuka, each followed by the NAMCO logo; `=all` plays after the
-exhibition every fighter's demonstration, the 25 of MODE DATA, `EnbuDemo.all_fighters`, which the console never does; `GameFlow.console_step`, docs/03 2.3; the
+exhibition every fighter's demonstration, the 25 of MODE DATA, `EnbuDemo.all_fighters`, which the console does only in its theatre, never in the attract; `GameFlow.console_step`, docs/03 2.3; the
 arcade's own attract has no such step, so its place, every third attract bout, is the remake's choice; without any of them the release build
 (`make run-release`, the export template) plays it with all 25 demonstrations (`=all`) and a debug run (the editor binary, the tests)
 does not, `Arcade.console_attract_of`), `--demo-reel` (the exhibition and the 25 demonstrations back to back from the start, about
