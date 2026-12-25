@@ -117,8 +117,8 @@ This document describes *what the engine does* so the remake can reproduce the l
   the game dropped 249 of 5131 drawn volumes, 33 of them of thighs and shins, and `ShadowVolumes.gs_dropped` drops the same ones
   on the camera the newest volumes were built on (the picture's, a frame older, differs on 5).  **The remake leaves the volumes
   whole**, its own choice: no drop, and no shortening or hiding near the camera (`ShadowVolumes.WHOLE`);
-  `--arcade-shadows` brings the arcade's cuts back.  The mask's wrap at 16 (below) is not reached by it: at most 12 volumes lie
-  over a floor point of the picture (every 8th pixel, 108 of the states) [C state].  **The mask's level** [C code]: the mask starts white (5 bits a
+  `--arcade-shadows` brings the arcade's cuts back.  The mask's wrap at 16 (below) is not reached by it: at most 12 whole volumes
+  lie over a floor point of the picture (every 8th pixel of the 147 states) [C state].  **The mask's level** [C code]: the mask starts white (5 bits a
   channel, 248) and each drawn face in front of the scene's point adds or subtracts 16 with COLCLAMP off, so it holds 248 +
   16 n modulo 256; a volume whose front faces add and back faces subtract (seen from outside) changes n by +1 where it holds
   the point and leaves it where the point lies in front of or behind it, a subtracting volume by -1; a kept volume never holds
