@@ -192,6 +192,25 @@ func _legend_panel() -> void:
 	m.normal_mode()
 	v.step()
 	check(v.legend_panel == null and m.legend_code() == -1 and m.legend_record(1).is_empty(), "out of the Legend mode: no panel")
+	# regression: for player 2 the windows stood on its own half (FUN_0025fdd8: side 0's half without a player there)
+	check(SelectView2D.legend_panel_rect(0) == Rect2(18, 152, 276, 82), "player 2's panel: x = 18")
+	var m2 := SelectModel.new()
+	m2.legend_mode(t, 1)
+	var v2 := SelectView2D.new(m2)
+	v2.step()
+	check(v2.legend_panel.rect == Rect2(28, 162, 256, 62) and v2.mode_win.rect.position.x == SelectView2D.MODE_X[0],
+			"player 2's windows on the left half (%s)" % [v2.mode_win.rect])
+	# side 1's confirm opens side 0's pick after side 0's turn: the shared cell pulses from the frame after [capture select_legend2.json]
+	m2.cursor[1] = 3
+	v2.step()
+	m2.confirm(1, zero, zero_int)
+	var shown := []
+	for _i in 3:
+		m2.step(zero, zero_int)
+		v2.step()
+		shown.append([m2.cursor[0] == 3, v2.cell_state.get(3)])
+	check(shown == [[false, SelectView2D.FULL], [true, SelectView2D.FULL], [true, SelectView2D.COPYING]], "the second pick's cell (%s)" % [shown])
+	v2.free()
 	var img_path := OS.get_environment("SC3_B03_IMAGE")
 	if img_path != "" and FileAccess.file_exists(img_path):
 		var img := FileAccess.get_file_as_bytes(img_path)
@@ -546,6 +565,8 @@ func _key_help() -> void:
 		var right := (place.end.x - r.position.x) / r.size.x * SelectView2D.SCREEN.x
 		check(line > SelectView2D.STAGE_TEXT_SHADOW_Y + 9.0 and right < SelectView2D.legend_panel_rect().position.x and place.size.x > 0.0,
 				"under the texts at the top, left of the second half's windows in a %s window: line %f, right %f" % [size, line, right])
+		var left := SelectView2D.SCREEN.x - right            # player 2's, mirrored
+		check(left > SelectView2D.legend_panel_rect(0).end.x, "mirrored right of the first half's windows (%f)" % left)
 
 
 func _help_box() -> void:

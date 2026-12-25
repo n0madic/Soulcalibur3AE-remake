@@ -134,8 +134,8 @@ both fighters, its own then the computer's, then the stage), `--lang=ja` (the sy
 `--screenshot=<png>` with `--shot-frames=N` (default 120: save the window after N frames and quit; not headless).
 
 The Legend mode (docs/04 2.2.2 "The run's rules"): M in the select on its own (before any confirm) or `--legend` switches it on, titled LEGEND MODE.
-P1 picks the own fighter, then, with a fresh 40 seconds, the Legend to challenge on the second cursor (tag `P1 LGD`, the record's variant;
-P2's pad does nothing); the Legend panel shows the Lv and name of the record of the fighter under the choosing cursor with its face in the
+P1 (under the arcade the player who started the game) picks the own fighter, then, with a fresh 40 seconds, the Legend to challenge on the
+other side's cursor (tag `LGD`, the record's variant; the other pad does nothing), and keeps its side in every battle; the Legend panel shows the Lv and name of the record of the fighter under the choosing cursor with its face in the
 extra cell 0x1e; `--pick` confirms the first pick. The run (`game/legend.tscn`, `game/legend_flow.gd` over `engine/legend_run.gd`
 and `engine/legend_table.gd`) plays 8 battles: an intro with both fighters' Lv and stats, the bout in the viewer (`Bout.legend`, a stage
 of the random stage table; the viewer goes back to the run when the match is over, `BoutViewer.flow_result`), BATTLE RESULT over the live victory scene (the soul

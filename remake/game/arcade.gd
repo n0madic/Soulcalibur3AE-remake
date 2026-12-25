@@ -689,8 +689,7 @@ func bout_picked(l: Dictionary) -> BoutSetup:
 	if p.mode == GameFlow.MODE_VERSUS and flow.champion >= 0:   # the side holding the cabinet (DAT_00419dd4): the battle load
 		p.incumbent = flow.champion                       # voices its opponent
 	p.settings = flow.settings.copy()
-	if p.versus.is_empty():                               # each side's versus record (+0x51e8: the HUD's trophy); a Legend
-		p.versus = flow.versus                            # battle's own has the human's on side 0 (LegendFlow._versus)
+	p.versus = flow.versus                                # each side's versus record (+0x51e8: the HUD's trophy)
 	p.weapon_words = flow.load_weapon_words(p.ids(), [int(l.get("w1", -1)), int(l.get("w2", -1))])   # the sides' +0x235a /
 	# +0x235c after the load (a demonstration's set-up loads its WEAP file 1)
 	return p

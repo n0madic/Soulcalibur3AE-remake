@@ -757,8 +757,8 @@ func _setup_vm() -> void:
 	for g in glares:                                     # GlareMan of each side's weapon (WEAP chunk 2), world-space meshes
 		if g:
 			(g as WeaponGlare).attach(self)
-	if not legend_stats.is_empty():                      # the Legend mode's bout (game mode 0x1b): this fighter the human
-		bout.legend(legend_stats, side, int(legend_hud.get("rank", 0)))
+	if not legend_stats.is_empty():                      # the Legend mode's bout (game mode 0x1b)
+		bout.legend(legend_stats, human_side(), int(legend_hud.get("rank", 0)))
 		if flow_scene != "" and LegendFlow.run != null and LegendFlow.out:
 			bout.round.on_result_task = _result_task
 		bout.karma.eye = game_eye                        # the last frame's view (FUN_0022c5b0)
@@ -1000,12 +1000,17 @@ func _match_ended() -> bool:
 func _result_task() -> Object:
 	var r := _result()
 	r.winner = bout.round.match_winner()
-	r.won = r.winner == 0
+	r.won = r.winner == human_side()
 	legend_screens = LegendFlow.over_bout(hud_layer, r)
 	return legend_screens
 
 
-## The flow that started this bout takes the match's result back (FUN_00301740's inputs: the human side 0's win, the clock's
+## The human's side (DAT_00419716): the flow's player's, the command line's fighter with two humans or none (a versus, the attract).
+func human_side() -> int:
+	return humans.find(true) if humans[0] != humans[1] else side
+
+
+## The flow that started this bout takes the match's result back (FUN_00301740's inputs: the human side's win, the clock's
 ## seconds DAT_00419794 [A10 0x419d94], the life and its scale, the round result DAT_0041974a [A10 0x419d4a]; the winner side,
 ## -1 when an attract bout's director ended it first) and the last frame, which the arcade shows until the flow's next scene.
 func _flow_return() -> void:
@@ -1039,9 +1044,10 @@ func park_camera() -> void:
 ## `ending`: the run's last battle played its ending scene).
 func _result() -> Dictionary:
 	var m := bout.m
-	return {"won": bout.round.winner == 0, "winner": bout.round.winner, "time": bout.round.seconds(),
-		"end": m.s16(MotionVM.g(RoundFlow.G_RESULT)), "code": bout.vm.gs8(RoundFlow.G_MATCH_CODE), "life_scale": m.f32(MotionVM.P1 + RoundFlow.LIFE_SCALE),
-		"life": m.f32(MotionVM.P1 + RoundFlow.LIFE), "life2": m.f32(MotionVM.P2 + RoundFlow.LIFE), "run": bout.run_state(),
+	var h: int = bout.round.fighters[human_side()]
+	return {"won": bout.round.winner == human_side(), "winner": bout.round.winner, "time": bout.round.seconds(),
+		"end": m.s16(MotionVM.g(RoundFlow.G_RESULT)), "code": bout.vm.gs8(RoundFlow.G_MATCH_CODE),
+		"life_scale": m.f32(h + RoundFlow.LIFE_SCALE), "life": m.f32(h + RoundFlow.LIFE), "run": bout.run_state(),
 		"karma": bout.karma.counter if bout.karma else 0, "scored": legend_screens != null,
 		"ending": bout.round.ending != null and bout.round.ending.started}
 

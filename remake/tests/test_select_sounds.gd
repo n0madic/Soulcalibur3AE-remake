@@ -112,10 +112,11 @@ func _variant(model: SelectModel) -> void:
 	check(_eq(model.take_sounds(), [SelectModel.SOUND_VARIANT]) and model.k[0] == 0,
 			"one variant: the step sounds 0x10 and keeps the variant")
 	var lg := SelectModel.new()
-	lg.legend = {id: 0}
+	lg.legend_mode(LegendTable.new())
+	lg.confirmed[0] = true                             # its pick is open
 	if _onto_fighter(lg, 1):
 		lg.variant(1, 1)
-		check(lg.take_sounds().is_empty(), "the Legend mode's side 1 steps nothing and sounds nothing")
+		check(not lg.waiting(1) and lg.take_sounds().is_empty(), "the Legend mode's side 1 steps nothing and sounds nothing")
 
 
 ## FUN_00268728's FUN_0025b618 [B03 0x25b62c]: bit 0x40 on the rolled RANDOM cell sounds the side's 9 / 0xc; before the roll and

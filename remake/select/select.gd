@@ -15,8 +15,8 @@ extends Control
 ## own: Q / , or L1 for that bit, R / / or R1 = weapon, Space / Enter = confirm P1 / P2, Esc = quit.  Stage select: the pad of the
 ## side that picks the stage moves its cursor, its A / B / K (or Space / Enter) = fight, Backspace / Esc = back to the fighters.
 ## The viewer's Backspace returns here.  M (before a pick, the select on its own) or --legend switches to the Legend mode
-## (SelectModel.legend_mode): P1's pad picks the own fighter, then the Legend to challenge, and the run starts
-## (game/legend_flow.gd, LegendFlow) 121 frames later.
+## (SelectModel.legend_mode; under the flow on its player's side): the player's pad picks the own fighter, then the Legend to
+## challenge, and the run starts (game/legend_flow.gd, LegendFlow) 121 frames later.
 ##
 ##   godot --path remake res://select/select.tscn [--legend | --training-side=SIDE] [--lang=ja] [--cursor=P1CELL,P2CELL] [--pick | --confirm]
 ##     [--screenshot=PNG --shot-frames=N]
@@ -46,7 +46,7 @@ const PAD_HELP := ["P1: arrows  Z / X / C confirm  V / Q variant  R weapon", "P2
 const STAGE_HELP := [["arrows", "Z / X / C"], ["I J K L", "Y / U / O"]]
 const BOX_MARGIN := 16
 const HELP_TOP := 60.0                     # the key help's top in the 2D half's frame: under its "COSTUME n" and "SELECT STAGE",
-const HELP_RIGHT := 308.0                  # its right end: left of the windows on the second half,
+const HELP_WIDE := 308.0                   # its far end from its edge: clear of the windows on the other half,
 const HELP_FONT := 10.0                    # and its font's size, all in lines of the 448
 const JOY_HELP := "Pad: Square / Triangle / Circle confirm  Cross / L1 variant  R1 weapon    Esc quit"
 enum Phase { FIGHTERS, STAGE }
@@ -130,23 +130,25 @@ func _ready() -> void:
 	_refresh()
 
 
-## The key help under the 2D half's own texts at the top of its frame; over the plain grid nothing moves.
+## The key help under the 2D half's own texts at the top of its frame, on the half without the mode's windows (player 2's are on
+## the left one); over the plain grid nothing moves.
 func _place_help() -> void:
 	if view2d:
 		var r := help_rect(size)
 		box.offset_top = r.position.y
 		help.custom_minimum_size.x = r.size.x
-		help.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		var right: bool = model.second == 0 or model.no_pick[0]
+		help.size_flags_horizontal = Control.SIZE_SHRINK_END if right else Control.SIZE_SHRINK_BEGIN
 		help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		help.add_theme_font_size_override("font_size", roundi(HELP_FONT * BoutHud.fit_rect(size).size.y / SelectView2D.SCREEN.y))
 
 
-## The key help's place in a window: from its left edge to HELP_RIGHT, from HELP_TOP on.
+## The key help's place in a window: from its left edge (or its right one, mirrored) over HELP_WIDE, from HELP_TOP on.
 static func help_rect(window: Vector2) -> Rect2:
 	var r := BoutHud.fit_rect(window)
 	var k := r.size / SelectView2D.SCREEN
 	var at := Vector2(BOX_MARGIN, r.position.y + HELP_TOP * k.y)
-	return Rect2(at, Vector2(r.position.x + HELP_RIGHT * k.x - at.x, (SelectView2D.MODE_Y - HELP_TOP) * k.y))
+	return Rect2(at, Vector2(r.position.x + HELP_WIDE * k.x - at.x, (SelectView2D.MODE_Y - HELP_TOP) * k.y))
 
 
 ## The select under the arcade's flow: the cursors where the fighter objects kept them (sc3_scene0b_init_battle_load; DAT_00419718,
@@ -559,7 +561,8 @@ func _legend_out(gf: GameFlow) -> void:
 		if not gf.select_closed():
 			return
 	_legend_begun = true
-	LegendFlow.begin(get_tree(), model.chosen_id(0), model.chosen_k(0), model.chosen_id(1))
+	var p := 1 - model.second
+	LegendFlow.begin(get_tree(), model.chosen_id(p), model.chosen_k(p), model.chosen_id(model.second))
 
 
 ## On to the stage select (the game's state 5: the stage cursor starts on the RANDOM cell, whose stage is drawn at once).
@@ -578,11 +581,12 @@ func stage_select() -> void:
 	_refresh()
 
 
-## The Legend mode on or off (only before a pick): side 1 becomes the second pick, its variants the saved table's records', and
-## the 3D half takes the mode's background.
+## The Legend mode on or off (only before a pick): the side the player does not play becomes the second pick, its variants the saved
+## table's records', and the 3D half takes the mode's background.
 func _toggle_legend() -> void:
 	if model.legend.is_empty():
-		model.legend_mode(LegendFlow.load_table())
+		var gf := _flow()
+		model.legend_mode(LegendFlow.load_table(), 1 if gf and gf.player == 1 else 0)
 	else:
 		model.normal_mode()
 	if view:                                           # M on the select on its own: the mode's background
@@ -657,6 +661,7 @@ func _refresh() -> void:
 		else:
 			info[s].text = "P%d  %s\ncostume %d  colour %d  weapon %d" % [s + 1, Roster.name_of(id), Roster.costume_of(model.k[s]),
 					Roster.colour_of(model.k[s]), model.weapon_of(s)]
+	_place_help()
 	_show_previews()
 	stage_label.visible = on_stage and view2d == null
 	if on_stage:
@@ -685,7 +690,7 @@ func _show_previews() -> void:
 	else:
 		view.hide_stage()
 	for s in 2:
-		var id := model.preview_id(s) if model.legend.is_empty() or s == 0 else -1
+		var id := model.preview_id(s) if model.legend.is_empty() or s != model.second else -1
 		var kk := model.chosen_k(s)
 		var path := model.fighter_path(id, kk) if id >= 0 else ""
 		var wi := model.weapon_of(s) if model.fighter_id(s) >= 0 else Roster.default_weapon(id, kk)

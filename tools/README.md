@@ -105,6 +105,7 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     polls of one frame are dropped, `compact FILE` drops them from older files;
 #                                                     replay: SC3_GLARE_CAPTURE tests/test_weapon_glare.gd)
 #   tools/select_capture.py capture --entry standard --walk 60 --end shared --out work/captures/select_versus1.json
+#   tools/select_capture.py capture --entry legend --player 2 --out work/captures/select_legend2.json   (player 2 joins and picks)
 #                                                     (the character select's rules, docs/04 2.2.2: the main task, the 30 cells,
 #                                                     cursors, rolls, timer and both fighters' select words every frame, the pads
 #                                                     it writes; joins from the attract on free play, one entry a run: standard

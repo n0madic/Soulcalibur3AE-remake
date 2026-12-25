@@ -908,13 +908,7 @@ func _arcade_exit() -> void:
 	vs.mode = GameFlow.MODE_VERSUS
 	f.champion = -1
 	check(arc.bout_picked(vs).incumbent == -1, "no incumbent without a champion")
-	# Regression: the arcade replaced a Legend battle's versus records (the human's on side 0, LegendFlow._versus) by the flow's
-	# by cabinet side, so a run player 2 started showed player 1's record on the human's side.
-	check(arc.bout_picked(vs).versus == f.versus, "a bout without its own versus records takes the flow's")
-	var own: BoutSetup = vs.picked
-	own.versus = [f.versus[1], f.versus[0]]
-	check(arc.bout_picked(vs).versus == [f.versus[1], f.versus[0]], "a Legend battle keeps its own order (the human's first)")
-	own.versus = []
+	check(arc.bout_picked(vs).versus == f.versus, "a bout takes the flow's versus records by side")
 	f.weapon_index = [7, 0]
 	var olc := {"picked": BoutSetup.files("s", "res://assets/fighter_0164.glb", "m", "", "res://assets/fighter_0009.glb"),
 			"mode": GameFlow.MODE_ATTRACT}

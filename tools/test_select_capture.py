@@ -68,6 +68,14 @@ class SelectCaptureTests(unittest.TestCase):
         self.assertEqual(d.route(3, 2), [left])
         self.assertEqual(d.route(3, 5), [])              # the hole between them
 
+    def test_the_player_presses_its_own_pad(self):
+        d = S.Driver.__new__(S.Driver)
+        d.pads_of = lambda one, two: seen.append((one, two))
+        seen: list = []
+        for d.player in (0, 1):
+            d.pad(S.L.PAD_A)
+        self.assertEqual(seen, [(S.L.PAD_A, 0), (0, S.L.PAD_A)])
+
     def test_confirm_presses_until_the_side_has_chosen(self):
         d = S.Driver.__new__(S.Driver)
         d.frames, pressed = [S.decode(reads())], []

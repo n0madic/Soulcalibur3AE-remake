@@ -488,6 +488,25 @@ func _legend(model: SelectModel) -> void:
 		m4.cursor[1] = tira
 		m4._onto_cell(1)
 		check(m4.k[1] == 1, "and when the cursor comes back")
+	# regression: a run of player 2 made side 1 the second pick as well, so its picks were player 1's
+	var m5 := SelectModel.new()
+	m5.legend_mode(t, 1)
+	check(m5.second == 0 and m5.waiting(0) and not m5.waiting(1) and m5.driven(1) == 1 and m5.driven(0) == 0, "player 2: side 0 waits")
+	m5.cursor[1] = mit
+	m5.k[1] = 1
+	check(m5.legend_code() == Roster.grid_code(mit), "the panel on player 2's cell")
+	m5.confirm(1, func(): return 0.5, func(): return 0)
+	m5.step(func(): return 0.5, func(): return 0)
+	check(not m5.steer(0, Pad.LEFT) and m5.waiting(0), "side 0's turn in the next frame comes before side 1's, which opens it")
+	m5.step(func(): return 0.5, func(): return 0)
+	check(not m5.waiting(0) and m5.cursor[0] == mit and m5.k[0] == want_k and m5.driven(1) == 0,
+			"its confirm opens side 0's pick on its cell, in the record's variant (%d)" % m5.k[0])
+	m5.variant(0, 1)
+	check(m5.k[0] == want_k, "which side 0 keeps")
+	m5.confirm(0, func(): return 0.5, func(): return 0)
+	check(m5.both_confirmed() and m5.chosen_id(1) == 1 and m5.chosen_id(0) == 1, "both picks from player 2's pad")
+	m5.normal_mode()
+	check(m5.second == -1 and m5.legend.is_empty() and not m5.waiting(0), "and off again")
 	var f := model.bout_files(1, 99)
 	check(not f.is_empty() and f.k == model.variants_of(1)[0] and f.fighter != "" and f.motions != "", "a missing variant plays the fighter's first")
 	if not model.variants_of(Roster.RANDOM_ID).is_empty():
@@ -662,13 +681,12 @@ func _training(model: SelectModel) -> void:
 	model.confirm(1, r, ri)
 	check(model.confirmed == [false, true] and model.driven(1) == 0 and model.waiting(0), "then P2's keys drive side 0")
 	check(model.seconds == SelectModel.TIMER_SECONDS and model.timer_frames == 0 and model.timer_running, "with a fresh count")
-	# side 0's turn in the loop comes before side 1's: its pick opens a frame later than side 1's would
-	for _i in 2:
-		model.step(r, ri)
-		model.variant(0, 0)
-		check(model.waiting(0), "side 0 still waits (%d)" % _i)
-	model.steer(1, 0)
-	check(not model.waiting(0) and model.cursor[0] == c0 and model.cursor[1] == c1, "it opens, its cursor where it was")
+	# side 0's turn in the loop comes before side 1's: its pick opens in the next frame, after its pad [capture select_legend2.json;
+	# regression: a frame later still]
+	model.step(r, ri)
+	check(model.waiting(0) and not model.steer(0, 0) and model.waiting(0), "side 0 still waits at the next frame's pads")
+	model.step(r, ri)
+	check(not model.waiting(0) and model.opened == 0 and model.cursor[0] == c0 and model.cursor[1] == c1, "it opens, its cursor where it was")
 	var id := model.fighter_id(0)
 	if id >= 0 and model.variants_of(id).size() > 1:
 		var k0: int = model.k[0]

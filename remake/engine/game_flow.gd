@@ -497,11 +497,12 @@ func _words() -> void:
 	bgm.lock = challenger >= 0
 
 
-## sc3_sound_frame's part outside a bout (a bout steps the music it took): the music's frame, the letters' tasks, their sounds
-## (the narrator's streamed lines, the system sounds) and the sub-bank 0 entries the music's starts asked for.
+## sc3_sound_frame's part outside a bout (a bout steps the music it took, until its scene ends): the music's frame, the letters'
+## tasks, their sounds (the narrator's streamed lines, the system sounds) and the sub-bank 0 entries the music's starts asked for.
+## sc3_main calls it every frame, under a scene's dim with its held picture too [C code, B03 0x1922e0].
 func _sound_frame() -> void:
 	_words()
-	if bgm.vm == null:
+	if bgm.vm == null or live_bout != null and live_bout.round.left:
 		bgm.step()
 	text.step()
 	text.draws = scene_draws + _overlay_runs + text.draws

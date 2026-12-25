@@ -218,7 +218,7 @@ const LEGEND_COLOURS := [Color(0, 0, 0, 0.59999996), Color(0, 0, 0, 0.59999996)]
 const LEGEND_LV_AT := Vector2(66, 16)
 const LEGEND_NAME_AT := Vector2(66, 48)
 const LEGEND_LINE := Vector3(68, 188, 40)  # x from, x to, y: from the panel's top left
-const LEGEND_CELL := 4                     # the hole cell of the human side 0 (5 for side 1)
+const LEGEND_CELL := 4                     # the hole cell of the human side 0, the next for side 1
 const LEGEND_RANDOM_FRAME := 0             # CHRFACE's "?" tile
 const TEXT_LV := "Lv.%3d"                  # 0x4d28a0 "$P0$mLv.%3d"
 const TEXT_LV_RANDOM := "Lv.???"           # 0x4d28b8
@@ -407,11 +407,11 @@ func _mode_windows(title_done: bool) -> void:
 			if win != null and not win.killed():
 				win.close_kill()
 	elif legend_panel == null:
-		var x: float = MODE_X[1]               # the one player is the first side (+0x5e set): the windows take the second half
+		var x: float = MODE_X[model.second]    # the windows take the half of the side without the player (+0x5e of side 0)
 		_open_mode_window(x, MODE_Y_LEGEND, ID_LEGEND_MODE, TEXT_LEGEND_MODE, title_done)
 		prompt_win = GameWindow.new(Rect2(Vector2(x, MODE_Y_LEGEND), PROMPT_SIZE)).set_text(_t(ID_LEGEND_PROMPT, TEXT_LEGEND_PROMPT), SysFont.SMALL,
 				true, true, true)
-		legend_panel = GameWindow.new(legend_panel_window(legend_panel_rect()), LEGEND_COLOURS)
+		legend_panel = GameWindow.new(legend_panel_window(legend_panel_rect(model.second)), LEGEND_COLOURS)
 		prompt_win.close()
 		legend_panel.close()
 		if title.state == 5:
@@ -420,7 +420,7 @@ func _mode_windows(title_done: bool) -> void:
 		if mode_win != null and not mode_win.killed():     # a window the first pick has closed for good stays closed
 			mode_win.open()
 		legend_panel.open()
-	if legend and not model.waiting(1) and mode_win != null and not mode_win.killed():
+	if legend and not model.waiting(model.second) and mode_win != null and not mode_win.killed():
 		mode_win.close_kill()
 		prompt_win.open()
 	for win in [mode_win, prompt_win, legend_panel]:
@@ -580,7 +580,7 @@ func _cells_step() -> void:
 		return
 	var fresh := -1
 	for s in 2:
-		if not model.picks(s):
+		if not model.picks(s) or s == model.opened:
 			_chose[s] = true
 			continue
 		if model.confirmed[s] and not _chose[s]:
@@ -667,9 +667,10 @@ static func shadow_offset(x: float, scale: Vector2) -> Vector2:
 	return Vector2(SHADOW_SHIFT.x * (x - 320.0) / 160.0, SHADOW_SHIFT.y) * scale
 
 
-## The Legend panel's rectangle (FUN_002698f8's x, y, w, h): the mode window's x less the margin, the one player being side 0.
-static func legend_panel_rect() -> Rect2:
-	return Rect2(Vector2(MODE_X[1] - LEGEND_MARGIN, LEGEND_PANEL_Y), LEGEND_PANEL_SIZE)
+## The Legend panel's rectangle (FUN_002698f8's x, y, w, h): the mode window's x less the margin, on the half of side `s`, the one
+## the player does not play.
+static func legend_panel_rect(s := 1) -> Rect2:
+	return Rect2(Vector2(MODE_X[s] - LEGEND_MARGIN, LEGEND_PANEL_Y), LEGEND_PANEL_SIZE)
 
 
 ## Its window (FUN_00269950): the rectangle less the style-3 margins.
@@ -700,10 +701,10 @@ func _legend_panel() -> void:
 	var p := legend_panel_content(model.legend_code())
 	if p.is_empty():
 		return
-	var at := legend_panel_rect().position
+	var at := legend_panel_rect(model.second).position
 	var tex := _face_tex(p.face)
 	if tex != null:
-		_quad(tex, Rect2(CELL_POS[LEGEND_CELL] - CELL_HALF, CELL_HALF * 2.0), Rect2(Vector2.ZERO, tex.get_size()), Color.WHITE)
+		_quad(tex, Rect2(CELL_POS[LEGEND_CELL + 1 - model.second] - CELL_HALF, CELL_HALF * 2.0), Rect2(Vector2.ZERO, tex.get_size()), Color.WHITE)
 	draw_line(at + Vector2(LEGEND_LINE.x, LEGEND_LINE.z), at + Vector2(LEGEND_LINE.y, LEGEND_LINE.z), Color.WHITE, 1.0)
 	if sf.ok:
 		sf.draw(self, p.lv, at + LEGEND_LV_AT, SysFont.MEDIUM, false, 0, Color.WHITE, Vector2.ONE)
@@ -1022,7 +1023,7 @@ func _cursor(s: int, at: Vector2, shared: bool) -> void:
 	var label: Texture2D = chrface[LABEL_FRAME]
 	if label:
 		var lc := centre + Vector2(LABEL_OFFSET.x * (1 if s == 1 else -1), LABEL_OFFSET.y)
-		var row := LABEL_LGD if s == 1 and model and not model.legend.is_empty() else 0
+		var row := LABEL_LGD if model and s == model.second and not model.legend.is_empty() else 0
 		_quad(label, Rect2(lc - LABEL_HALF, LABEL_HALF * 2.0), Rect2(Vector2(s * 32 + 1, row * LABEL_ROW + 1), LABEL_CUT), Color(c, c, c, 1.0))
 
 

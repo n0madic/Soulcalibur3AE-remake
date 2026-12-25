@@ -20,8 +20,8 @@ extends RefCounted
 ## confirm keeps that roll (FUN_00268728, `arrive`); the select never previews it.  The one player's two picks (`second`, docs/04 2.2.2 "The side
 ## states"): the side picked second waits (state 2) until the player's side has chosen, then the same player's keys pick it with a
 ## fresh 40 seconds.  In training (`training_mode`, mode 0x1a) the second pick is the computer's side, whose cursor stays where it
-## was; the Legend mode (`legend_mode`, mode 0x1b, docs/04 2.2.2 "The Legend mode's cell") is side 0's own fighter, then side 1
-## "the Legend character to challenge", which takes side 0's cell and shows each fighter in its Legend record's variant
+## was; the Legend mode (`legend_mode`, mode 0x1b, docs/04 2.2.2 "The Legend mode's cell") is the player's own fighter, then on the
+## other side "the Legend character to challenge", which takes the player's cell and shows each fighter in its Legend record's variant
 ## (FUN_0025d7c0); there is no stage select (the run draws each battle's stage).  The versus incumbent's side is kept at once
 ## (`keep`), the Standard mode's computer side has no pick (`solo`); who drives the stage cursor is select.gd's.  The Legend panel (FUN_00269a88) shows the record of the fighter under the choosing cursor
 ## (`legend_code`, `legend_record`; the face cell 0x1e is SelectView2D's).  Only the files
@@ -70,7 +70,7 @@ var no_pick := [false, false]              # per side: a side without a pick (th
 var rolled: Array = [{}, {}]               # per side: the RANDOM cell's roll, made on the cursor's arrival ({id, k}; {} off the cell)
 var fighter_frames := 0                    # frames of the character select (+0xc4)
 var stage_frames := 0                      # frames since the stage select opened
-var legend := {}                           # the Legend mode: fighter id -> its Legend record's variant (side 1's cells); {} outside it
+var legend := {}                           # the Legend mode: fighter id -> its Legend record's variant (`second`'s cells); {} outside it
 var legend_table: LegendTable              # the Legend mode's table (the panel's records); null outside it
 var second := -1                           # the side the one player picks second (the Legend character, training's computer); -1 none
 var follow := false                        # the second pick starts on the first pick's cell (the Legend mode)
@@ -78,6 +78,7 @@ var loaded := [true, true]                 # per side: its fighter's files are i
 var stands := [false, false]               # per side: chosen and placed (the side state 0xc)
 var _chosen_now := [false, false]          # chosen since the last step's end: its state 7 runs in the next one
 var opening := 0                           # steps until the second pick opens after the first one's confirm (`_open_second`)
+var opened := -1                           # side 0 in the step that opened its pick, after its turn: its cell shows from the next
 var sounds: Array[int] = []                # sub-bank 0's entries asked for since the last take_sounds (SOUND_*), in order
 
 
@@ -250,7 +251,7 @@ func take_sounds() -> Array[int]:
 
 
 ## The variant side `s` finds its cell in (the cell's byte +0x110 + side): the one it left it in, at first the side's own (FUN_0025d7c0:
-## 0 for P1, 1 for P2, the costume B of every fighter; side 1 of the Legend mode: `legend_mode`); the first the fighter has when
+## 0 for P1, 1 for P2, the costume B of every fighter; the Legend mode's second pick: `legend_mode`); the first the fighter has when
 ## that one's file is missing.  0 on the RANDOM cell.
 func _cell_variant(s: int) -> int:
 	var id := fighter_id(s)
@@ -298,19 +299,21 @@ func _step_variant(id: int, kk: int, by: int) -> int:
 	return v[posmod(maxi(v.find(kk), 0) + by, v.size())]
 
 
-## The Legend mode (game mode 0x1b): side 1 becomes the second pick of side 0's player, its cells in the variants of `table`'s
-## records (FUN_0025d7c0), but for the cell its cursor starts on (Tira's), which the set-up then gives the fighter object's
-## variant.  [C code + capture select_legend1.json; regression: Tira stood there in her record's variant 4]
-func legend_mode(table: LegendTable) -> void:
+## The Legend mode (game mode 0x1b): the computer's side (DAT_00419715, the other than `player`'s) becomes the player's second
+## pick, its cells in the variants of `table`'s records (FUN_0025d7c0), but for the cell its cursor starts on, which the set-up
+## then gives the fighter object's variant.  [C code + capture select_legend1.json; regressions: Tira stood there in her record's
+## variant 4; the second pick was side 1's whoever played]
+func legend_mode(table: LegendTable, player := 0) -> void:
+	var s := 1 - player
 	legend = {}
 	legend_table = table
-	cell_k[1] = {cursor[1]: cell_k[1].get(cursor[1], 1)}
+	cell_k[s] = {cursor[s]: cell_k[s].get(cursor[s], s)}
 	for r in table.records:
 		legend[r.id] = r.k
-		cell_k[1].get_or_add(Roster.GRID.find(r.id), r.k)
-	second = 1
+		cell_k[s].get_or_add(Roster.GRID.find(r.id), r.k)
+	second = s
 	follow = true
-	_onto_cell(1)
+	_onto_cell(s)
 
 
 ## The training (game mode 0x1a): the computer's side (the other than `player`'s) becomes the player's second pick.
@@ -321,16 +324,17 @@ func training_mode(player: int) -> void:
 	follow = false
 
 
-## The Legend mode or training off: side 1 an ordinary side again, its cell in its own variant.
+## The Legend mode or training off: the second pick's side an ordinary side again, its cell in its own variant.
 func normal_mode() -> void:
+	var s := second if second >= 0 else 1
 	if not legend.is_empty():
-		cell_k[1] = {}
+		cell_k[s] = {}
 	legend = {}
 	legend_table = null
 	second = -1
 	follow = false
 	opening = 0
-	_onto_cell(1)
+	_onto_cell(s)
 
 
 ## Side `s` has a pick and its turn has come (the game's control byte +0x5e + side set): its cursor shows.
@@ -355,17 +359,18 @@ func _open_second() -> void:
 
 
 ## The opening that falls in the frame whose pads are read now: the loop runs side 0 first, so its state 7 opens side 1's before
-## side 1 reads the pad in the same frame.
+## side 1 reads the pad in the same frame; side 1's opens side 0's after side 0's turn, which `step` does at the frame's end.
+## [C code + capture select_legend2.json, player 2's: open a frame after the confirm as well; regression: two frames]
 func _open_due() -> void:
-	if opening == 1:
+	if opening == 1 and second == 1:
 		_open_second()
 
 
 ## The Legend panel's code (its +0x58): the grid code under the cursor of the side still choosing (sc3_charselect_main writes the
-## cell's code there in a side's state 0 every frame: side 0's, then side 1's from the first pick's confirm; it stays once both
-## have chosen); -1 outside the Legend mode.
+## cell's code there in a side's state 0 every frame: the player's, then the second pick's from the first one's confirm; it stays
+## once both have chosen); -1 outside the Legend mode.
 func legend_code() -> int:
-	return Roster.grid_code(cursor[1 if confirmed[0] else 0]) if not legend.is_empty() else -1
+	return Roster.grid_code(cursor[driven(1 - second)]) if not legend.is_empty() else -1
 
 
 ## The Legend record of fighter `id` (FUN_00300708: {id, k, lv, name, ...}), {} when there is none.
@@ -422,7 +427,7 @@ func variant(s: int, by: int) -> void:
 		if by > 0 and Roster.grid_code(cursor[s]) == Roster.GRID_RANDOM and not rolled[s].is_empty():
 			sounds.append(SOUND_RANDOM_G[s])
 		return
-	if s == 1 and not legend.is_empty():               # FUN_0025b650: in mode 0x1b only the human's object (DAT_004197d0) steps
+	if s == second and not legend.is_empty():          # FUN_0025b650: in mode 0x1b only the human's object (DAT_004197d0) steps
 		return
 	if variants_of(id).is_empty():
 		return
@@ -699,8 +704,8 @@ func confirm(s: int, rand: Callable, rand_int: Callable) -> void:
 	confirmed[s] = true
 	_chosen_now[s] = true
 	sounds.append(SOUND_CONFIRM[s])                    # FUN_0019f330(side): the button's or the run-out's (its 0x200) pick
-	if second >= 0 and s == 1 - second:                # the second pick: a fresh count at once, its turn with the next update; side
-		opening = 2 + s                                # 1's confirm comes after side 0's turn in the loop: a frame more
+	if second >= 0 and s == 1 - second:                # the second pick: a fresh count at once, its turn with the next update
+		opening = 2
 		start_timer()
 
 
@@ -797,10 +802,12 @@ func step(rand: Callable, rand_int: Callable) -> bool:
 	for s in SIDES:
 		if timer_out():                                # the Legend mode's first confirm restarts the count for the second pick
 			confirm(s, rand, rand_int)
+	opened = -1
 	if opening > 0:
 		opening -= 1
 		if opening == 0:
 			_open_second()
+			opened = second if second == 0 else -1
 	_chosen_now = [false, false]
 	return waits
 

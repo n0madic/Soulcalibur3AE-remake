@@ -25,6 +25,7 @@ func _initialize() -> void:
 	_shot_guard()
 	_steps_once()
 	_flow_guards()
+	_legend_player2()
 	_training_flag()
 	_backgrounds()
 	var probe := SelectModel.new()
@@ -102,6 +103,32 @@ func _steps_once() -> void:
 	for _i in 30:
 		sc._tick()
 	check(sc.started == 1, "the stage select's run-out starts the bout once (%d)" % sc.started)
+	sc.free()
+
+
+## Regression (no assets): the Legend mode's select took player 1's pad for the picks of a run that player 2 started; the game's
+## human is the side that joined (DAT_00419716) [capture select_legend2.json].
+func _legend_player2() -> void:
+	var s := GDScript.new()
+	s.source_code = "extends \"%s\"\nfunc _refresh() -> void:\n\tpass\nfunc _set_view() -> void:\n\tpass\n" % SELECT_SCRIPT
+	if s.reload() != OK:
+		check(false, "the quiet subclass of select.gd compiles")
+		return
+	var sc: Control = s.new()
+	var gf := GameFlow.new()
+	gf.scene = GameFlow.LOAD
+	gf.mode = GameFlow.MODE_LEGEND
+	gf.player = 1
+	GameFlow.current = gf
+	sc._take_flow(gf)
+	check(sc.model.second == 0 and sc.model.waiting(0) and not sc.model.waiting(1), "player 2's run: side 0 is the second pick")
+	if not sc.model.available_cells().is_empty():
+		var at: Array = sc.model.cursor.duplicate()
+		sc._input(_button(0, JOY_BUTTON_DPAD_RIGHT))
+		check(sc.model.cursor == at, "player 1's pad does nothing")
+		sc._input(_button(1, JOY_BUTTON_DPAD_LEFT))
+		check(sc.model.cursor[1] != at[1] and sc.model.cursor[0] == at[0], "player 2's moves its own pick")
+	GameFlow.current = null
 	sc.free()
 
 

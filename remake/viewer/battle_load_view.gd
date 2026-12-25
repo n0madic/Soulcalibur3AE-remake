@@ -137,7 +137,7 @@ func _backdrop_frame(pic: int) -> void:
 
 
 ## The battle load's tasks of the modes 0x1b / 0x1a (B03 FUN_001a7e70 case 2 at the load counter's frame 0, beside the VS set-up):
-## the Legend intro (LegendLoad: both sides' levels and Diagrams, the human on side 0) and the help windows (LoadHelp: the run's
+## the Legend intro (LegendLoad: both sides' levels and Diagrams) and the help windows (LoadHelp: the run's
 ## battle and need, the training's time left), each a task of the scene run after its step (Bout.world_step's round); the
 ## intro's texts go after the battle texts of the frame (RoundFlow.text), its Diagrams and the windows to `canvas`.
 func tasks() -> void:
@@ -148,9 +148,13 @@ func tasks() -> void:
 	if bout.round.load != null and bout.vm.gs32(BattleLoad.G_COUNTER) == 0:
 		if mode == GameFlow.MODE_LEGEND:
 			var st := [PackedByteArray(), PackedByteArray()]
+			var lv: Array = legend_hud.get("levels", [1, 1]).duplicate()
 			for k in mini(host.legend_stats.size(), 2):
 				st[k] = PackedByteArray(host.legend_stats[k])
-			legend_load = LegendLoad.new(legend_hud.get("levels", [1, 1]), st)      # FUN_001a6b20
+			if host.human_side() == 1:                       # FUN_001a6b20: each side's own, the run's on the human's
+				st.reverse()
+				lv.reverse()
+			legend_load = LegendLoad.new(lv, st)
 			load_help = LoadHelp.legend(int(host.run_in.get("battle", 0)), host.legend_need)
 		elif mode == GameFlow.MODE_TRAINING:
 			load_help = LoadHelp.training(bout.vm.gs32(Training.G_TIME))

@@ -637,6 +637,9 @@ Two fades lie over the whole picture; neither belongs to a scene's task.
   dim's flag; the scene word is the next scene's from the first frame, whose task waits for the dim; the fighters' frame counters
   stand still: nothing of the bout runs after its `sc3_scene_goto`. The pictures of the states saved at brightness 0.8 and 0.3333
   are one picture times 0.421 (the brightness words' ratio 0.417), correlation 0.991 and 0.993]
+  The sound does not stand still: sc3_main [B03 0x1922e0] calls sc3_sound_frame after every sc3_frame, so the sliders, the
+  music's level and the voice queue run on under the held picture. [C code] (Port: `GameFlow._sound_frame` steps the bout's music
+  once its scene has ended.)
 * **The colour** (FUN_001a5d38(r, g, b, mode, frames)): a quad of the colour +0xb0 .. +0xb8 (r < 0 keeps the colour) whose share
   DAT_0041a74c moves by 1 / frames a frame (frames 0: one frame).
   * Mode 1 fades to the colour: from 0 when a colour is passed (white: DAT_0041a778 = 2), else from where it is.

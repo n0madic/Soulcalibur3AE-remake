@@ -10,13 +10,16 @@ sc3_charselect_main 0x261900), its 30 cells (each its variant bytes +0x110 / +0x
   both walk the grid: onto one cell, the variants stepped there from both sides, off and back, a seeded random walk of
   `--walk` seconds, the RANDOM cell with the other side brought onto the rolled fighter's cell, then the confirms in `--end`:
   `shared` (player 1 confirms first, player 2 comes onto its cell and steps there) or `random` (player 1 confirms a roll);
-* `training` / `legend`: player 1 picks, then the second pick from the same pad.
+* `training` / `legend`: the player picks, then the second pick from the same pad.
+
+`--player 2` joins and plays on the second pad (the training's and the Legend mode's human is then side 1).  `windows` of a
+frame holds the mode window's, the prompt window's and the Legend panel's x and y (None without the window).
 
 The timer is set back to 40 seconds below 12 while the walk lasts.  Every frame is read after its update has settled (two equal
 reads); a frame whose counter moved between the reads is left out.  Pads: one write of the device block's words, so a press can
 fall between two reads of the game and get lost; `pads` keeps what was written when, the test takes the transitions.
 
-    python3 -I tools/select_capture.py capture --entry standard --out work/captures/select_versus1.json [--walk 60] [--end shared|random]
+    python3 -I tools/select_capture.py capture --entry standard --out work/captures/select_versus1.json [--walk 60] [--end shared|random] [--player 2] [--shot FILE.png]
     python3 -I tools/select_capture.py summary work/captures/select_versus1.json
 """
 from __future__ import annotations
@@ -28,6 +31,7 @@ import logging
 import os
 import random
 import struct
+import subprocess
 import sys
 import time
 from typing import Any
@@ -50,8 +54,10 @@ MAIN = {
     'ready': (0x50, 'B'), 'states': (0x52, '2B'), 'weapons': (0x5a, '2b'), 'state': (0x56, 'B'), 'control': (0x5e, '2B'), 'frames': (0xc4, 'i'),
     'roulette': (0x110, '2H'), 'roll': (0x114, '2B'), 'roll_k': (0x116, '2B'), 'roll_state': (0x118, '2B'),
 }
-M_SELECT, M_CURSORS = 0x90, 0xa4
+M_SELECT, M_CURSORS, M_PANEL = 0x90, 0xa4, 0xbc   # (the Legend panel's task)
 S_CELLS, S_TIMER = 0x1af108, 0x1af27c
+S_WINDOWS = 0x1af270                   # the mode window, the prompt window
+W_PLACE, PANEL_PLACE = 0x68, 0x5c      # x, y (floats) in a window's frame task and in the Legend panel's (FUN_002698f8)
 CELL = {'code': (0x164, 'H'), 'count': (0x166, 'h'), 'k': (0x110, '2B'), 'high': (0x10c, '2B'), 'face': (0x10a, 'B'), 'state': (0x169, 'B'), 'clock': (0x2c, 'f'),
         'shown': (0x16c, 'B')}
 CELL_FROM, CELL_TO = 0x100, 0x170
@@ -115,6 +121,8 @@ class Driver(R.Driver):
         self.main = 0
         self.last = -1
         self.keep_time = False
+        self.player = 0                                  # the side whose pad joins and plays (`one`)
+        self.shot = ''
         self.table = b''                                 # read once the game is loaded (`join`)
 
     # ---- the reads
@@ -138,6 +146,7 @@ class Driver(R.Driver):
         b = Batch()
         b.add('cells', sel + S_CELLS, CELLS * 4)
         b.add('timer', sel + S_TIMER, 4)
+        b.add('windows', sel + S_WINDOWS, 8)
         p = b.run(self.p)
         cells = struct.unpack('<%dI' % CELLS, p['cells'])
         timer = L.u32(p['timer'])
@@ -151,6 +160,11 @@ class Driver(R.Driver):
                 b.add('u%d' % i, c, TASK)
         if timer:
             b.add('timer', timer, 0x70)
+        panel = L.u32(r['main'], M_PANEL)
+        windows = [w + W_PLACE if w else 0 for w in struct.unpack('<2I', p['windows'])] + [panel + PANEL_PLACE if panel else 0]
+        for i, w in enumerate(windows):
+            if w:
+                b.add('w%d' % i, w, 8)
         for i, f in enumerate(fighters):
             for n, (o, s) in FIGHTER.items():
                 b.add('f%d%s' % (i, n), f + o, struct.calcsize(s))
@@ -174,7 +188,8 @@ class Driver(R.Driver):
                'cursors': [q['u%d' % i] if c else None for i, c in enumerate(cursors)],
                'fighters': [{n: struct.unpack('<' + s, q['f%d%s' % (i, n)])[0] for n, (_, s) in FIGHTER.items()} for i in range(2)],
                'words': {n: struct.unpack('<' + f, r[n])[0] for n, (_, f) in WORDS.items()}}
-        return L.u32(r['fr']), dict(decode(raw), timer_at=timer, copy=copy)
+        places = [list(struct.unpack('<2f', q['w%d' % i])) if w else None for i, w in enumerate(windows)]
+        return L.u32(r['fr']), dict(decode(raw), timer_at=timer, copy=copy, windows=places)
 
     def sample(self, part: str, with_run: bool = False) -> dict[str, Any] | None:   # noqa: ARG002 (the base's signature)
         """The next frame's record once two reads of it agree (None outside the select, in a frame that moved on)."""
@@ -250,7 +265,11 @@ class Driver(R.Driver):
             self.pads.append([L.u32(self.read(L.FRAMES, 4)), one, two])
 
     def pad(self, bits):
-        self.pads_of(bits, 0)
+        self.pads_of(*self.one(bits))
+
+    def one(self, bits: int) -> tuple[int, int]:
+        """`bits` on the player's pad."""
+        return (0, bits) if self.player else (bits, 0)
 
     def confirm(self, side: int, who: tuple, part: str) -> None:
         """A on the pads of `who` until side `side` has chosen: a press between two of the game's reads is lost."""
@@ -321,6 +340,12 @@ class Driver(R.Driver):
         return next(i for i, c in enumerate(self.now()['cells']) if c is not None and c[0] == code)
 
     # ---- the scripts
+
+    def shoot(self, path: str) -> None:
+        """The emulator window's picture."""
+        from credit_capture import WINDOW_OWNER, WINID_JS
+        found = subprocess.run(['osascript', '-l', 'JavaScript', '-e', WINID_JS, WINDOW_OWNER], capture_output=True, text=True, check=False)
+        subprocess.run(['screencapture', '-x', '-o', '-l', found.stdout.strip() or '0', path], check=False)
 
     def join(self, entry: str) -> None:
         log.info('mode select %s', self.until_scene(L.SCENE_MODES, L.PAD_START, 300, 'join'))
@@ -405,18 +430,22 @@ class Driver(R.Driver):
 
     def second(self) -> None:
         """Training's and the Legend mode's two picks from one pad."""
+        own, other, who = self.player, 1 - self.player, self.one(1)
         self.keep_time = True
         for bits in (L.PAD_RIGHT, PAD_VARIANT, PAD_VARIANT, L.PAD_RIGHT, L.PAD_LEFT):
-            self.press(bits, 0, 'first')
-        self.confirm(0, (1, 0), 'first')
+            self.press(*self.one(bits), 'first')
+        if self.shot:
+            self.watch(1.0, 'first')
+            self.shoot(self.shot)
+        self.confirm(own, who, 'first')
         self.watch(1.5, 'first')
         for bits in (PAD_VARIANT, PAD_VARIANT, L.PAD_RIGHT, PAD_VARIANT, L.PAD_LEFT, L.PAD_LEFT, PAD_BACK, L.PAD_RIGHT):
-            self.press(bits, 0, 'second', 0.2)
-        first = self.now()['cursors'][0]['cell']
-        self.steps(1, first, 'second', (1, 0))           # the computer's side on the first player's pad
+            self.press(*self.one(bits), 'second', 0.2)
+        first = self.now()['cursors'][own]['cell']
+        self.steps(other, first, 'second', who)          # the computer's side on the player's pad
         for bits in (PAD_VARIANT,) * 7:
-            self.press(bits, 0, 'second')
-        self.confirm(1, (1, 0), 'second')
+            self.press(*self.one(bits), 'second')
+        self.confirm(other, who, 'second')
         self.keep_time = False
         self.watch(4.0, 'second')
 
@@ -429,6 +458,8 @@ def main(argv):
     c.add_argument('--walk', type=float, default=60.0, help='seconds of the random walk (versus)')
     c.add_argument('--end', choices=('shared', 'random'), default='shared', help='the confirms at the end (versus)')
     c.add_argument('--seed', type=int, default=1)
+    c.add_argument('--player', type=int, choices=(1, 2), default=1, help='the player that joins (training, legend)')
+    c.add_argument('--shot', default='', help='a window shot of the first pick (training, legend)')
     c.add_argument('--out', required=True)
     m = sub.add_parser('summary')
     m.add_argument('file')
@@ -445,6 +476,7 @@ def main(argv):
         log.error('no PINE')
         return 1
     d = Driver(p)
+    d.player, d.shot = a.player - 1, a.shot
     try:
         d.join(a.entry)
         if a.entry == 'standard':
@@ -455,7 +487,7 @@ def main(argv):
     finally:
         os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
         with open(a.out, 'w', encoding='utf-8') as f:
-            json.dump({'about': 'select_capture', 'entry': a.entry, 'cell_fields': list(CELL), 'neighbours': list(d.table), 'pads': d.pads, 'bout': d.bout, 'frames': d.frames}, f)
+            json.dump({'about': 'select_capture', 'entry': a.entry, 'player': a.player, 'cell_fields': list(CELL), 'neighbours': list(d.table), 'pads': d.pads, 'bout': d.bout, 'frames': d.frames}, f)
         p.close()
     log.info('%d frames -> %s', len(d.frames), a.out)
     return 0

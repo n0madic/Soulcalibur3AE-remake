@@ -206,6 +206,7 @@ func _capture(path: String) -> void:
 	var stats := _steps(cap)
 	print("%s: %s" % [path.get_file(), stats])
 	check(stats.steps > 100 and stats.off == 0, "%s: every step the game's (%d of %d off)" % [path.get_file(), stats.off, stats.steps])
+	check(stats.windows == 0, "%s: the windows on the half without the player (%d frames off)" % [path.get_file(), stats.windows])
 	check(stats.unsettled == 0, "%s: a loaded preview's weapon words are the side's WEAP-file index" % path.get_file())
 	var bout: Array = cap.get("bout", [])
 	if not bout.is_empty():
@@ -291,7 +292,7 @@ func _steps(cap: Dictionary) -> Dictionary:
 	var v := SelectView2D.new(m)
 	var writes: Array = cap.pads
 	var stats := {"steps": 0, "torn": 0, "off": 0, "moves": 0, "variants": 0, "confirms": 0, "rolls": 0, "both": 0, "shared": 0,
-		"settled": 0, "unsettled": 0}
+		"settled": 0, "unsettled": 0, "windows": 0}
 	var torn := {}
 	for i in range(1, frames.size()):
 		if frames[i].cursors.has(null) or frames[i - 1].cursors.has(null):
@@ -308,10 +309,11 @@ func _steps(cap: Dictionary) -> Dictionary:
 			continue
 		if f.cursors.has(null) or g.cursors.has(null) or f.states.has(float(NO_PICK)) != g.states.has(float(NO_PICK)):
 			continue                                           # (the set-up's second frame gives Standard's computer its state)
+		var o := 1 - int(g.human)
 		if int(g.mode) == MODE_LEGEND:
-			if int(f.control[1]) != SECOND_PICK:
-				stale = int(g.control[1]) == SECOND_PICK
-			elif int(f.cursors[1].cell) != int(g.cursors[1].cell) and int(g.fighters[1].id) == int(g.fighters[1].code):
+			if int(f.control[o]) != SECOND_PICK:
+				stale = int(g.control[o]) == SECOND_PICK
+			elif int(f.cursors[o].cell) != int(g.cursors[o].cell) and int(g.fighters[o].id) == int(g.fighters[o].code):
 				stale = false                                  # (the opening's own cell and code reach the object's id later)
 		if torn.has(i) or torn.has(i - 1):
 			stats.torn += 1                                    # one of the two was read before or in its frame's update
@@ -329,10 +331,11 @@ func _steps(cap: Dictionary) -> Dictionary:
 				if bits != 0 and not may[s].has(bits):
 					may[s].append(bits)
 		_mode(m, f)
+		_windows(g, stats)
 		var want := _game_words(g)
 		if stale:
-			for word in ["variant1", "fighter1", "weapon1"]:
-				want.erase(word)
+			for word in ["variant", "fighter", "weapon"]:
+				want.erase("%s%d" % [word, o])
 		var best := []
 		var used := []
 		for a in may[0]:
@@ -374,6 +377,18 @@ func _steps(cap: Dictionary) -> Dictionary:
 	return stats
 
 
+## The Legend mode's window, prompt and panel at the view's x, y (a capture with `windows`; None without one).
+static func _windows(f: Dictionary, stats: Dictionary) -> void:
+	if int(f.mode) != MODE_LEGEND:
+		return
+	var o := 1 - int(f.human)
+	var at := Vector2(SelectView2D.MODE_X[o], SelectView2D.MODE_Y_LEGEND)
+	var want := [at, at, SelectView2D.legend_panel_rect(o).position]
+	for i in (f.get("windows", []) as Array).size():
+		var w: Variant = f.windows[i]
+		stats.windows += int(w != null and Vector2(w[0], w[1]) != want[i])
+
+
 ## The model in the frame's game mode: training's and the Legend mode's second pick (control byte 2's side), Standard's side
 ## without a pick from the side states.
 static func _mode(m: SelectModel, f: Dictionary) -> void:
@@ -381,6 +396,6 @@ static func _mode(m: SelectModel, f: Dictionary) -> void:
 	if mode == MODE_TRAINING and m.second < 0:
 		m.training_mode(int(f.human))
 	elif mode == MODE_LEGEND and m.second < 0:
-		m.legend_mode(LegendTable.new())
+		m.legend_mode(LegendTable.new(), int(f.human))
 	elif mode != MODE_TRAINING and mode != MODE_LEGEND and m.second >= 0:
 		m.normal_mode()

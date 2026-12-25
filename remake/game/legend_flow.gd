@@ -264,15 +264,16 @@ func launch() -> void:
 		_enter(State.DONE)
 		return
 	out = true
-	var b := BoutSetup.files(stage, h.fighter, h.motions, h.weapon, o.fighter, o.motions, o.weapon)
+	var side := human_side()
+	var s := [h, o] if side == 0 else [o, h]
+	var b := BoutSetup.files(stage, s[0].fighter, s[0].motions, s[0].weapon, s[1].fighter, s[1].motions, s[1].weapon)
 	b.legend = [run.record.stats.duplicate(), run.opponent_record().stats.duplicate()]
-	b.humans = [true, false]
+	b.humans = [side == 0, side == 1]
 	b.legend_enter = run.enter[0]
 	b.run = {"battle": run.battle}
 	b.flow = SCENE
 	b.legend_hud = hud_panel(run)
 	b.legend_need = LoadHelp.need_of(run)
-	b.versus = _versus()
 	launcher.call(b)
 
 
@@ -284,14 +285,6 @@ static func hud_panel(r: LegendRun) -> Dictionary:
 	var record := r.rank >= 1 and r.rank <= 4
 	return {"rank": r.rank, "levels": [r.level(), int(o.get("lv", 1))], "pk": int(o.get("wins", 0)) if record else 0,
 		"name": str(o.get("name", "")) if record else "", "results": r.results.duplicate()}
-
-
-## The flow's versus records by side, the human's (the flow's player) on side 0 (the Legend bout's human side).
-static func _versus() -> Array:
-	var gf := _flow()
-	if gf == null or gf.player < 0:
-		return []
-	return [gf.versus[gf.player], gf.versus[1 - gf.player]]
 
 
 func _launch_viewer(p: BoutSetup) -> void:
@@ -432,7 +425,7 @@ func _input(event: InputEvent) -> void:
 			key(event.keycode, char(event.unicode) if event.unicode > 0 else "", event.physical_keycode)
 		return
 	var p := Pad.press(event, _sticks)                 # the player's joypad
-	if p.x == _side():
+	if p.x == human_side():
 		joy(p.y)
 
 
@@ -449,20 +442,20 @@ func joy(bits: int) -> void:
 
 ## The pad bit of key `k` (0 none): the player's keys, Enter, Space.
 func pad_bits(k: Key) -> int:
-	return int(Pad.KEYS[_side()].get(k, EXTRA_KEYS.get(k, 0)))
+	return int(Pad.KEYS[human_side()].get(k, EXTRA_KEYS.get(k, 0)))
 
 
 ## The player's held bits (its keys and joypad now).
 func held_pad() -> int:
-	var p := Pad.held(_side(), &"legend")
+	var p := Pad.held(human_side(), &"legend")
 	for k in EXTRA_KEYS:
 		if Input.is_physical_key_pressed(k):
 			p |= EXTRA_KEYS[k]
 	return p
 
 
-## The player's side: 1 when the arcade's player is on side 2.
-func _side() -> int:
+## The player's side, the human's in the run's bouts (DAT_00419716, FUN_001af708): 1 when the arcade's player is on side 2.
+static func human_side() -> int:
 	var gf := _flow()
 	return 1 if gf and gf.player == 1 else 0
 
