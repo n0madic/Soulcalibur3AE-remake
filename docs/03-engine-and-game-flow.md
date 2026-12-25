@@ -283,7 +283,11 @@ demonstration, `--console-attract=all`): P1's place equals the capture's on ever
 99th percentile at most 0.03), the eye too (median 0, 99th percentile at most 0.14 where the track cuts), `remake/tests/test_enbu_demo.gd`
 with `SC3_ENBU_CAPTURE` [C port].  Not ported: the caption DEMONSTRATION the console draws under the picture (the string is in the arcade's
 text banks a2/0009 .. 0015 and four times in B03; its drawer is not identified), the selector task `FUN_00223be0`, the counter
-`FUN_001ab338`, `FUN_0027d8b0` and the word `PTR_DAT_0039b570 +0x158` of the phase handler [open].
+`FUN_001ab338`, `FUN_0027d8b0` and the word `PTR_DAT_0039b570 +0x158` of the phase handler.  Read since [C code, 2026-12-25]: the counter
+(`FUN_001ab338` / `FUN_001ab380`) counts the demonstrations of the console's theatre (kind 0) alone; the selector `FUN_00223be0` is the
+theatre's camera choice and dies at once outside the director's mode 0x11, `DAT_00443418` staying 0; `FUN_0027d8b0` asks the sound driver
+for an effect (`FUN_00353200(2)`) only with `DAT_00437954` at 1; `+0x158` = 1 is the render context's switch of the shadow volumes, on in
+every bout.  None of them changes a demonstration on the arcade's code path.
 Other values seen in the code: **0x0d (13) = Versus** (HUD `CHAMPION %d WIN(S)`, `CHALLENGER`, `VERSUS CONTINUE? %d`); the values 3, 0x04, 7, 8, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x16, 0x18 that the code compares against are **never stored** in the A10 build, nor in B03 (its 15 stores of `0x41971e` read 2026-11-24: the same constants and copies; FUN_0019f6a0 [B03] gets 1 or `DAT_0041a0c8` in a mode-6 branch, FUN_001b1700 [B03] the current mode, 9 or 10) [corrected: 3, 7 and 8 were not listed] (see above:
 `sc3_start_battle` 0x19d720 and the other mode setters only re-store the current mode), so their branches (0x12/0x13 memory profiles 3/4 in `0x1a7138`,
 0x18 -> scene 0x29, 0x14 -> scene 0x30, which are not in the arcade scene table, the 0x11 "press start to join" test) are dead code inherited from
@@ -587,7 +591,7 @@ side (query 24, `SLOT_IS` 0 / 1; 6 / 7 for the women, query 0x59), and motions 4
 shapes (command 40) and their next pose (9 / 10, themselves equal but for their own loop); their start calls script 2, whose
 `START_SUB_CLIP` (command 12, player 1) puts the clip of the fighter's resource id (query 107: Mitsurugi 1 0x13e1, Raphael 21 0x13e7,
 Zasalamel 36 0x1402, ...), one clip whatever the side, so a mirror match shows one pose twice, turned only by the two stands'
-facings [C code; a mirror match not captured live].  Nothing mirrors P2: in the capture the stands turn the roots a little toward
+facings [C code; a mirror match's VS picture of a save state shows the port's, by eye, `work/captures/states_flow/vs_*.p2s`, 2026-12-25].  Nothing mirrors P2: in the capture the stands turn the roots a little toward
 each other (P1's z axis (0.063, 0, 0.998), P2's (-0.125, 0, 0.992), plain turns), while the clips turn both chests the same way,
 toward +x (mune1's z (0.39, -0.01, 0.92) for Zasalamel on P1, (0.41, -0.03, 0.91) for Raphael on P2), and the window shot
 `vs_shots1/load_100.png` shows Cervantes on P2 as the port draws him (the pistol to the right, the long sword to the upper left)
@@ -639,7 +643,7 @@ A10 or B03 stores, 2.3 [C code]).
   are the renderer's wide-screen type, which the remake has nowhere (its 4:3 fit, as in the HUD and the windows; the captured game draws the 4:3 ones) [C capture];
   the title's text 0 (the modes 3 / 8 / 0xb / 0x12 / 0x15 / 0x16 / 0x19 and 0x14) is drawn by no mode the arcade stores [C code, 2.3].
 **The battle start** [C code, 2026-11-22; B03 addresses]: every battle runs phase 6 -> 7 -> 1; `fighter+0x231c` is the entrance flag
-(1 or -1: the fighter still has to enter; 0: done; the difference between 1 and -1 was not found [open]).
+(1 or -1: the fighter still has to enter; 0: done; nothing tells 1 from -1: every reader tests it against 0 [C code, 2026-12-25]).
 **Phase 6, the stage intro** (`sc3_phase6_handler` 0x1a9788): at its frame 0 it sets both flags to 1 in the modes 1 / 3 / 0xb / 0xd
 / 0xf / 0x12 / 0x15 / 0x16 / 0x19 (versus included), to 0 in 0x13, in Legend the human's from `FUN_00301c88(0)` and the computer's to
 1; it starts the camera director in mode 1 (the stage intro on the a4 camera tracks, `formats/model.md` 9) and gives both fighters
@@ -659,7 +663,7 @@ CONFRONTATION ... entry 25 WORLD DISTORTION) at `DAT_0041968c` < 26 (the stage i
 skips it (`FUN_001b0b00`: PRESS START BUTTON TO SKIP, text 199, blinking at (320, 420)).  Then phase 7.
 **Phase 7, the entrances** (`sc3_phase7_handler` 0x1a9d30): 480 frames (0x1e0).  The fighters whose flag is not 0 enter one after
 the other, side 0 first (`FUN_001a9ce0`): the entering fighter takes motion slot 1, the other slot 0; the director turns to it in
-mode 2; in Legend a `Karman` panel shows at (32 or 378, 32).  After 240 frames the fighter's flag goes to 0 and the next one enters;
+mode 2; in Legend its skills show under the title SKILL: at (32 or 378, 32), the task `DispSkil` (`06` 12.1; corrected 2026-12-25: not a `Karman` panel).  After 240 frames the fighter's flag goes to 0 and the next one enters;
 with none left the counter jumps to 480.  Start skips (both flags 0).  At frame 480 -> phase 1, the round intro (its camera: the
 director's mode 3, the great camera, handed back to the GameCamera over its frames 60 .. 119; `05` 3.2 "Mode 3") [C code; C
 capture `intro_standard1.json`].  So both fighters
@@ -706,7 +710,12 @@ in flames), 2 -> 0x34 (0052), 3 -> 0x45 (0069), 4 -> 0x46 (0070).  The update's 
 (`FUN_001234e0(0, 0, 0.12, 640, 448, 0x88000000, 0x44)`: alpha 0x44 of the GS's 0x80, so 0.47 of the picture is left), under the texts.  The arcade reaches two kinds: 0 after a game over (phase 9)
 and 1 after a cleared run (both calls of `sc3_round_end_decide`); 2 .. 4 have no caller.  In the remake `GameFlow.OVER_PICTURES` by
 `password_kind` [corrected: the port stood on an empty screen]; the port's picture agrees with the game's of a lost run within 2 levels in
-the median [C capture, `work/captures/game_over/game_over.png`].
+the median [C capture, `work/captures/game_over/game_over.png`].  After a cleared run the captured game (`game_over_cleared/cleared.png`
+of `tools/credit_capture.py capture --state`) shows 0051 under the same band with the password, its 2D code and three windows of help
+instead of the GAME OVER letters: the operator's BARCODE & PASSWORD is on, so `FUN_0029d0d8` sets `DAT_00469035` and `FUN_001ae5c8` gives the
+scene 0x1518 frames, no music and no letters.  The service is gone and the remake leaves the password out: it plays the branch of the setting
+off (600 frames, file 0x14f, the letters).  Its picture agrees with the captured one within 3 levels in the median above the windows [C
+capture, 2026-12-25].
 **A challenger** (the join `FUN_0019ea20` -> `FUN_0019e7f8` sets `DAT_0041974c`): scene 8's `FUN_001a88d8` stops the bout's rules, not the
 fighters: its frame 0 clears both sides' input flag 0x1e, plays the sound 0x158, puts the HUD's life feed off and in the phases 2 and 3 starts the
 camera mode 8 on the player `DAT_004197d4` unless it hangs over a void; the phase counter runs on and both fighters stay in motion [C code; C capture, 2026-12-24,
@@ -714,8 +723,8 @@ camera mode 8 on the player `DAT_004197d4` unless it hangs over a void; the phas
 result lock `DAT_0041974c`, which each reads itself: phase 5 (0x1ade70) runs its frame 0 without its fades and then holds, with no skip
 and no end.  Ported (2026-12-24): the stopped bout stays on the screen until the versus battle's scene (`Bout.challenged` /
 `challenge_over`, `RoundFlow.challenge_stop`), `tests/test_live_bout.gd` [corrected: the port showed its last frame].  The interrupted game is counted by mode in the bookkeeping block 0x455980
-(1 Standard, 2 Standard after a continue, 3 training, 4 Legend) and 0x14a frames later starts the versus battle
-(`sc3_start_battle(-1, -1, 0)`).  At the mode select (`sc3_modeselect_versus_join`, B03 0x293c08) the menu stands while its count
+(1 Standard, 2 Standard after a continue, 3 training, 4 Legend) and 0x14a frames after the window's first starts the versus battle
+(`sc3_start_battle(-1, -1, 0)`; `music_scenes1.json`: 14556 -> 14886 [C capture; corrected: the port's window was a frame short]).  At the mode select (`sc3_modeselect_versus_join`, B03 0x293c08) the menu stands while its count
 runs and the versus battle starts once the count is past 0x77 (`sc3_start_battle(2, -1, 0)`); both, and the select's join
 `FUN_00261418`, start the NEW CHALLENGER!! banner `FUN_001f87d8` (docs/05 4.5) [C code, 2026-11-24].  **In the select** (scene
 0x0b) the join calls `FUN_0019e7f8(0, 0)`: no challenger's window and no sliders; outside mode 0xd it keeps the game
@@ -1062,9 +1071,13 @@ wait it out, so RankStan, made by `ResuMana` (`FUN_002bc188`) once its files are
 the results, 1'10"71): from the first update after the dim (11 captured frames held) RankStan's state, timer, Start lock, tick, shown
 value, rest and total equal the remake's frame by frame through states 0 .. 3, 1018 frames (`SC3_RESULTS_CAPTURE`,
 `tests/test_standard_run.gd`; 44 isolated polls read before their frame's update show the frame before); so the 51 frames of state 0,
-the count-up by int(sqrt(7071)) = 84 a frame in 85 frames, the tick and state 2's 901 frames are confirmed.  L: the remake ends the
-dim at the scene's start (`ScreenFade.end_dim`), the game's tasks wait out its tail, 3 frames at black included; the frames from the
-goto to RankStan's first update are not captured.]  [Corrected: earlier "sound 0x2b every 4 frames" and "state 1 ... on 120": the
+the count-up by int(sqrt(7071)) = 84 a frame in 85 frames, the tick and state 2's 901 frames are confirmed.  From the
+goto to the first update (2026-12-25): the scene word changes with the dim's first step, the result task stands 7 frames later, once its
+files are in, and its first update falls on the frame the dim ends: 19 frames after the scene's first in the Legend captures
+`legend_player2_full.json`, `legend_player2_weaken.json`, `legend_names1.json` and `legend_names2.json` (RankKarm), 20 in
+`results_standard1.json`.  The port starts the scene when the dim is over, so its first update falls on the same frame; the music
+`ResuMana`'s init asks for starts with the dim in both [C capture, `music_scenes1.json`; corrected: the port started it after the dim]
+(`05` 5.1 "When a scene's music starts").]  [Corrected: earlier "sound 0x2b every 4 frames" and "state 1 ... on 120": the
 lines are the narrator's, every 5 frames, and state 1 ends on its count-up, its timer only sets the Start lock 60.]  The draw
 (`FUN_002bd270`, after the reset `FUN_00190990` and `#F#Z#z#W#P#p` 1, 0.081, 1, 1, 0, 1, 1) runs `FUN_002bd398(t)` with t = timer /
 50 in state 0, else 0; with P = t x 1040 each item sits at its x + max(P - its offset, 0): CLEAR TIME (text 0x600005e, palette

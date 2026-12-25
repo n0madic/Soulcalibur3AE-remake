@@ -15,6 +15,7 @@ import sys
 import unittest
 import warnings
 from typing import Any, TypeVar
+from unittest import mock
 
 import numpy as np
 
@@ -832,7 +833,8 @@ class StateStrips(unittest.TestCase):
     def test_the_newest_sprite_packets_are_the_records(self):
         """Every shown sprite record (sprite_quads through the effects' camera) is one of the newest frame's sprite packets
         (picture_strips(newest)) and every such packet a record's: corners within the ftoi4 step, GS Z within 1, the colour
-        bytes and UV equal, the alpha the header's (context 2)."""
+        bytes and UV equal, the alpha the header's (context 2).  The colours are x one of the frame's brightness words
+        (brightness_words: 1 in every state but states_flash, where 1029's ramps run)."""
         checked = moved = 0
         for path in os.environ['SC3_DRAW_STATES'].split(','):
             with open(path) as f:
@@ -843,6 +845,7 @@ class StateStrips(unittest.TestCase):
             vp, proj = D._rows(cam['view']) @ D._rows(cam['proj']), D._rows(cam['proj'])
             ctx = base64.b64decode(data['ctx'])
             focal = (D.f32(ctx, D.CTX_FOCAL), D.f32(ctx, D.CTX_ASPECT), D.f32(ctx, D.CTX_ASPECT + 4))
+            ones = [D.COLOUR_ONE * w for w in D.brightness_words(ee)]
             pk = [D.strip_vertices(st) for st in packets]
             used: set[int] = set()
             for rec in data['draws']['tasks']:
@@ -852,7 +855,7 @@ class StateStrips(unittest.TestCase):
                 for k, corners, uvs, col, depth in D.sprite_quads(rec, header, vp, proj, focal):
                     hit = next((i for i, st in enumerate(pk) if i not in used and all(
                         max(abs(c[0] - p[0][0]), abs(c[1] - p[0][1])) <= XY_STEP and abs(depth - p[0][2]) <= 1
-                        and np.abs(np.floor(col * D.COLOUR_ONE) / D.COLOUR_ONE - p[2]).max() < 1.5 / D.COLOUR_ONE
+                        and min(np.abs(np.floor(col * one) / D.COLOUR_ONE - p[2]).max() for one in ones) < 1.5 / D.COLOUR_ONE
                         for c, p in zip(corners, st))), None)
                     if hit is None and D.sprite_moved(rec, k, vp):
                         moved += 1                      # started anew after the frame's draws (a spark, 0202's drops)
@@ -865,6 +868,43 @@ class StateStrips(unittest.TestCase):
                 self.assertEqual(len(used), len(pk), '%s: sprite packets without a record' % path)
         print('newest sprite packets = the records:', checked, 'started anew since:', moved)
         self.assertGreater(checked, 0)
+
+
+    @unittest.skipUnless(os.environ.get('SC3_DRAW_STATES'), 'set SC3_DRAW_STATES')
+    def test_the_mirrored_sprites_packets_are_their_records(self):
+        """Every type-22 sprite (1018's flash: work/captures/states_flash) is one packet of the newest table: its 12 vertices where the
+        record's corners, their middles and the centre lie (sprite_quads), the UV corners MIRROR_UV, one GS Z, the colour x the
+        frame's brightness word (1029's ramp), the alpha too."""
+        checked = 0
+        for path in os.environ['SC3_DRAW_STATES'].split(','):
+            with open(path) as f:
+                data = json.load(f)
+            ee = S.members(path[:-len('.json')] + '.p2s')['eeMemory.bin']
+            draws, packets = D.mirrored_draws(ee), D.newest_mirrored(ee)
+            ones = [D.COLOUR_ONE * w for w in D.brightness_words(ee)]
+            cam = data['fx_camera']
+            vp, proj = D._rows(cam['view']) @ D._rows(cam['proj']), D._rows(cam['proj'])
+            ctx = base64.b64decode(data['ctx'])
+            focal = (D.f32(ctx, D.CTX_FOCAL), D.f32(ctx, D.CTX_ASPECT), D.f32(ctx, D.CTX_ASPECT + 4))
+            quads = [q for rec in draws for q in D.sprite_quads(rec, base64.b64decode(rec['header']), vp, proj, focal)]
+            self.assertEqual(len(quads), len(packets), path)
+            for _, corners, uvs, col, depth in quads:
+                tl, tr, bl, br = (np.array(c) for c in corners)
+                centre, ex, ey = (tl + br) / 2, (tr - tl) / 2, (bl - tl) / 2
+                want = [(*(centre + x * ex + y * ey), *uvs[k]) for (x, y), k in zip(D.MIRROR_PLACES, D.MIRROR_UV)]
+                hit = next((p for p in packets if all(max(abs(a - b) for a, b in zip(w[:2], v[:2])) <= MIRROR_STEP
+                                                      for w, v in zip(want, p['verts']))), None)
+                self.assertIsNotNone(hit, '%s: no packet at %s' % (path, centre))
+                packets.remove(hit)
+                self.assertTrue(np.allclose([w[2:] for w in want], [v[3:5] for v in hit['verts']], atol=1e-6))
+                self.assertTrue(all(abs(v[2] - depth) <= 1 for v in hit['verts']), (depth, hit['verts'][0]))
+                self.assertEqual([v[5] for v in hit['verts']], [k in (6, 7) for k in range(12)])
+                r, g, b, a = hit['colour']
+                self.assertTrue(r == g == b and np.array_equal(col[:3], [1, 1, 1]), hit['colour'])        # 1018's white
+                self.assertTrue(any(abs(r - one) <= 1 and abs(a - col[3] * one) <= 1 for one in ones), (col, hit['colour'], ones))
+                self.assertEqual(hit['alpha'], D.ADD_ALPHA)
+                checked += 1
+        print('mirrored sprites = their records:', checked)
 
 
 def _ribbon_block(rec: dict) -> int:
@@ -980,6 +1020,7 @@ def _strip_of(pts: list[tuple], strips: list[list[tuple]], used: set[int]) -> in
 
 
 XY_STEP = 1 / D.XY_FRACTION + 1e-3      # ftoi4 truncates to 1/16 pixel
+MIRROR_STEP = 0.1                       # and the EE's sine polynomial (FUN_00100ae0) at half sizes up to 275 pixels
 
 
 class Rewind(unittest.TestCase):
@@ -1207,6 +1248,47 @@ class PictureStrips(unittest.TestCase):
             [0x700 - x, 0x780 - y, [255, 255, 255, 0]], *([0x700 + k - x, 0x780 - y, [255, 255, 255, 48]] for k in range(13))])])
         self.assertEqual((D.newest_clipped(bytes(memory()), SET), D.newest_lines(bytes(memory())), D.newest_discs(bytes(memory()))),
                          ([], [], []))
+
+    def test_a_ring_point_never_written_is_not_a_nan(self):
+        ee = struct.pack('<8f', 1.0, 2.0, 3.0, 0.0, math.nan, 5.0, math.inf, 0.0)
+        self.assertEqual([D.ring_point(ee, 0), D.ring_point(ee, 16)], [[1.0, 2.0, 3.0], [0.0, 0.0, 0.0]])
+
+    def test_the_brightness_words_are_the_running_ramps(self):
+        """1029's ramps: one that waits writes nothing, one under way the value before its last step, one at its end 0.2 on."""
+        ee = bytearray(0x800000)
+        manager, base = D.sprite_addrs('B03')['manager'], 0x600000
+        struct.pack_into('<I', ee, manager, 0x500000)
+        with mock.patch.object(D, 'pool_base', lambda m: base):
+            self.assertEqual(D.brightness_words(bytes(ee)), [1.0])
+            for slot, (x, delay) in enumerate(((0.0, 12.0), (0.5, 0.0), (0.0, 0.0))):
+                t = base + slot * D.TASK_SIZE
+                struct.pack_into('<I5f', ee, t + D.RAMP_VTAB, D.RAMP_METHODS, 1.0, 0.2, x, 0.125, delay)
+            self.assertEqual([round(w, 6) for w in D.brightness_words(bytes(ee))], [0.7, 1.0])
+            struct.pack_into('<f', ee, base + D.RAMP_AT, 1.0)
+            struct.pack_into('<f', ee, base + D.RAMP_DELAY, 0.0)
+            self.assertEqual([round(w, 6) for w in D.brightness_words(bytes(ee))], [0.2, 0.3, 0.7, 1.0])
+
+    def test_the_newest_mirrored_sprites_are_read_with_their_twelve_vertices(self):
+        """FUN_001167e0's packet: its slot, blend, colour and vertices; one whose tag no slot of the linked table leads to is left out."""
+        ee = memory()
+        ordering_table(ee, OT_NEW)
+        x, y = D.XY_OFFSET
+        for at, linked in ((0x680000, True), (0x681000, False)):
+            tag = at + 0x60
+            struct.pack_into('<2I', ee, at, D.DMA_NEXT << 28, OT_NEW + 16 * 6)
+            struct.pack_into('<2Q', ee, tag + 16 * D.MR_ALPHA, D.ADD_ALPHA, D.R_ALPHA_2)
+            struct.pack_into('<4I', ee, tag + 16 * D.MR_RGBA, 128, 128, 128, 64)
+            struct.pack_into('<2Q', ee, tag, *D.MIRROR_TAG)
+            for k, (px, py) in enumerate(D.MIRROR_PLACES):
+                struct.pack_into('<4f', ee, tag + 16 + 32 * k, 0.25 * D.MIRROR_UV[k], 0.5, 0.5, 0)
+                struct.pack_into('<4I', ee, tag + 32 + 32 * k, 16 * (0x780 + 4 * px), 16 * (0x790 + 2 * py), 0x1234 << 4,
+                                 D.ADC_BIT if k in (6, 7) else 0)
+            if linked:
+                struct.pack_into('<I', ee, OT_NEW + 16 * 5 + 4, at)
+        self.assertEqual(D.newest_mirrored(bytes(ee)), [dict(slot=5, alpha=D.ADD_ALPHA, colour=[128, 128, 128, 64], verts=[
+            [0x780 + 4 * px - x, 0x790 + 2 * py - y, 0x1234, 0.5 * uv, 1.0, k in (6, 7)]
+            for k, ((px, py), uv) in enumerate(zip(D.MIRROR_PLACES, D.MIRROR_UV))])])
+        self.assertEqual(D.newest_mirrored(bytes(memory())), [])
 
     def test_the_reset_tables_sprites_are_the_pictures(self):
         ee = memory()

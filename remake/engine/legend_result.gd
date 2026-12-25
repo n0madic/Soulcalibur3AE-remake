@@ -859,10 +859,17 @@ class Spark:
 
 ## The skills' grades (DispSkil, class 0x4d74c8, vtable 0x4b6ec0: create FUN_002c0f90 / FUN_002bb978, init FUN_002c6048, update
 ## FUN_002c6168, draw FUN_002c6300): the ten skills' grades (FUN_002fe2f0) of the run's stats, each row with a grade above 0 on
-## a black bar, sliding in from the right over 20 frames; a grade that rose or fell makes a spark and the line 0x2f.
+## a black bar, sliding in from the right over 20 frames (from the left with its x below 320); a grade that rose or fell makes
+## a spark and the line 0x2f.  A Legend bout's entrances (phase 7) show each fighter's own (`entrance`), under a title.
 class Skills:
-	const AT := Vector2(392, 72)
-	const STEP := 26.0
+	const AT := Vector2(392, 72)           # BATTLE RESULT's +0x50 / +0x54 ...
+	const STEP := 26.0                     # ... and its row step +0x58
+	const ENTRANCE_X := [32.0, 378.0]      # phase 7's by the fighter's screen slot
+	const ENTRANCE_Y := 32.0
+	const ENTRANCE_STEP := 30.0            # FUN_002bbd80's defaults: the step, the title (+0x5c) on
+	const TITLE := [0x6000027, "SKILL:"]
+	const TITLE_LINE := Rect2(-8, 24, 246, 1)
+	const MIDDLE := 320.0
 	const SLIDE_FRAMES := 20.0
 	const SLIDE := 320.0
 	const IDS := [Legend.AUTO_COUNTER, Legend.COUNTER_PREVENTION, Legend.GUARD_DAMAGE, Legend.LIFE_DRAIN, Legend.IMPACT_RECOVERY,
@@ -888,15 +895,29 @@ class Skills:
 	const NAME_FIT := 174.0
 	const BAR := Vector2(230, 15)
 	const BAR_DOWN := 12.0
-	const BAR_FLAGS := 3                   # x at 320 or more: the bars lean left (flags 3), the panel slides from the right
-	var run: LegendRun
+	const BAR_FLAGS := 3                   # x at 320 or more: the bars lean left (flags 3), the panel slides from the right;
+	const BAR_FLAGS_LEFT := 2              # else flags 2, from the left
+	var run: LegendRun                     # its record's stats, or
+	var own := PackedByteArray()           # these (`entrance`)
+	var at := AT
+	var gap := STEP
+	var titled := false                    # +0x5c
 	var t := SLIDE_FRAMES                  # +0x2c
 	var grades := PackedInt32Array()       # +0x64 .. +0x6d
 	var sparks := []                       # LegendResult.Spark
 
-	func _init(r: LegendRun) -> void:
+	func _init(r: LegendRun, stats := PackedByteArray()) -> void:
 		run = r
+		own = stats
 		grades = current()
+
+	## Phase 7's panel of the fighter on the screen slot `slot` with the stats `stats` (FUN_002bb978 in sc3_phase7_handler).
+	static func entrance(stats: PackedByteArray, slot: int) -> Skills:
+		var s := Skills.new(null, stats)
+		s.at = Vector2(ENTRANCE_X[slot & 1], ENTRANCE_Y)
+		s.gap = ENTRANCE_STEP
+		s.titled = true
+		return s
 
 	## FUN_002fe890: a skill's base on the stats (STR, DEX, VIT, LUC).
 	static func base(skill: int, s: PackedByteArray) -> int:
@@ -933,7 +954,7 @@ class Skills:
 	func current() -> PackedInt32Array:
 		var out := PackedInt32Array()
 		for id in IDS:
-			out.append(grade(id, run.record.stats))
+			out.append(grade(id, run.record.stats if run != null else own))
 		return out
 
 	## FUN_002c6168: the slide, then the grades against the last ones (a spark at each shown row's grade, line 0x2f once for any
@@ -941,20 +962,20 @@ class Skills:
 	func step() -> Array:
 		t = maxf(t - 1.0, 0.0)
 		var now := current()
-		var y := AT.y + STEP
+		var y := at.y + gap
 		var rose := false
 		var fell := false
 		for i in now.size():
 			if now[i] == 0:
 				continue
-			var at := Vector2(AT.x + GRADE_X, y)
-			y += STEP
+			var place := Vector2(at.x + GRADE_X, y)
+			y += gap
 			if grades[i] < now[i]:
 				rose = true
-				sparks.append(LegendResult.Spark.new(at, true))
+				sparks.append(LegendResult.Spark.new(place, true))
 			if now[i] < grades[i]:
 				fell = true
-				sparks.append(LegendResult.Spark.new(at, false))
+				sparks.append(LegendResult.Spark.new(place, false))
 		var lines := []
 		if rose:
 			lines.append(LegendResult.LINE_GRADE)
@@ -970,13 +991,15 @@ class Skills:
 		var st := SysFont.State.new()
 		w.apply(st, "#C", [ResultsScreen.GREY])
 		w.apply(st, "$P1")
-		var x := AT.x + t * SLIDE / SLIDE_FRAMES
-		var y := AT.y + STEP
+		var left := at.x < MIDDLE
+		var x := at.x + t * SLIDE / SLIDE_FRAMES * (-1.0 if left else 1.0)
+		var y := at.y + gap
 		for i in IDS.size():
 			var g := grades[i]
 			if g == 0:
 				continue
-			w.slant(Rect2(x, y + BAR_DOWN, BAR.x, BAR.y), LegendResult.BAR_COLOUR, LegendResult.BAR_K, BAR_FLAGS)
+			w.slant(Rect2(x, y + BAR_DOWN, BAR.x, BAR.y), LegendResult.BAR_COLOUR, LegendResult.BAR_K,
+					BAR_FLAGS_LEFT if left else BAR_FLAGS)
 			w.apply(st, "$m$z1.0/1.0/#c", [0])
 			var name := LegendResult._text(NAMES[i])
 			var nw := f.advance(st, name).x
@@ -986,7 +1009,11 @@ class Skills:
 			var look: Array = GRADE_LOOKS.get(g, GRADE_LOOK)
 			w.apply(st, look[0])
 			w.plain(st, Vector2(x + GRADE_X, y + TEXT_DOWN) + look[1], LegendResult._text(GRADE_TEXTS.get(g, GRADE_OTHER)))
-			y += STEP
+			y += gap
+		if titled and at.y + gap * 1.5 < y:                # a row at least
+			w.apply(st, "$m$z1.0/1.0/#c", [0])
+			w.text(st, Vector2(x, at.y), LegendResult._text(TITLE))
+			w.line(Rect2(Vector2(x, at.y) + TITLE_LINE.position, TITLE_LINE.size), 0.0)
 		return w.out
 
 

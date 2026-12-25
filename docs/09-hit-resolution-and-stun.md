@@ -546,9 +546,12 @@ z = 8.3 .. 8.7, Clock Tower's ring-out wall near x = 7.4 .. 8.1 (z about -1). `w
   set 1 (frames 313 .. 337) the port's x is up to 1 cm beyond the game's. The free runs of `shake_slams1.json` below, slides along a wall
   included, have since been brought to no difference at all, by causes that act here too (the legs under the look, the size word of the
   probe points, the flags' snapshot) [L: `motion_pads3.json` itself was not run again, the file is no longer at hand].
-* **Still not captured**: guard impact (0xc) and special guard impact (0x12) need a defender stance 0x57 .. 0x78, which
-  Mitsurugi's guard-impact motions do not set (his 6G / 4G give the just impact 0xb, seven times in `motion_pads1` set 5);
-  forced recover (2), 3 / 0x10 / 0x11 come from the battle-rule override (section 1); the state hit (0xe) is the slam's, captured since
+* **Guard impact (0xc) and special guard impact (0x12)** need a defender stance 0x57 .. 0x78, which
+  Mitsurugi's guard-impact motions do not set (his 6G / 4G give the just impact 0xb, seven times in `motion_pads1` set 5); the common
+  motions 0x30b5 / 0x30b7 of every pack set 0x57.  Captured 2026-12-25 with `tools/pad_scenarios.json` `guard_impact` (Raphael against
+  Nightmare on stage 23, `guard_impact.sc3cap`): one step at a time all 14 events of the hit log equal the game's, in the free run
+  all 18, both fighters on the game's places to its end [C capture].
+* **Console only**: forced recover (2), 3 / 0x10 / 0x11 come from the battle-rule override (section 1), whose rules the arcade never sets; the state hit (0xe) is the slam's, captured since
   (below). Clash (8),
   trade (9) and ground bounce (0xd) are in `motion_world4.json` (set 27 and sets 5 .. 8), a ground bounce also in
   `motion_pads3` set 0.
@@ -640,9 +643,9 @@ free run on the captured pads alone gives the game's positions, motion ids, live
 * The hit log's open differences from section 9.1: only the two band cases (23:643, 23:1120) and the early contact at
   `motion_world2` 5:320, which the pair scan and the free run put inside the capture check's 2 cm band; on the captures on disk
   every difference is explained (9.1 "On the captures of December").
-* The scripted bouts' gaps (9.3): no capture of guard impact (0xc / 0x12; needs another fighter's guard-impact stance), forced
-  recover and the other battle-rule-only types.  ~~The wall sliding of `motion_pads3` set 1 differs from the game by up to 1 cm~~: closed 2026-12-23, the wall
+* The scripted bouts' gaps (9.3): guard impact (0xc / 0x12) is captured since (`guard_impact`, 9.3); forced
+  recover and the other battle-rule-only types are the console's.  ~~The wall sliding of `motion_pads3` set 1 differs from the game by up to 1 cm~~: closed 2026-12-23, the wall
   scenarios of `motion_pads4` (set 6) and `shake_slams1` follow the game to their ends.
-* The stun states (3.1): FUN_001e8b30's values and the aura's levels 5 / 6 are checked on the decompile only (the captured
-  charge reaches 4).
+* The stun states (3.1): FUN_001e8b30's values are checked on the decompile only; the aura's levels 5 / 6 equal the
+  captured `aura_held1.json` (`formats/motion-commands.md` 5 "Stun aura").
 * Phase 3's exit check and everything open after it, by the phase that takes it: `08-remake-plan.md` 5.1 (stage E).

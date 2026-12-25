@@ -254,48 +254,10 @@ func _knockback() -> void:
 func _stage_loaded_unit() -> void:
 	var vm := _vm()
 	var sp := StagePush.new(vm)
-	sp.load_table(_push_table(14), 0x01c00000)
+	sp.load_table(BoutHarness.push_table(14), 0x01c00000)
 	FootSteps.new(vm, sp)
 	check(sp.loaded(StagePush.LOADED_PUSH) and sp.loaded(StagePush.LOADED_FLOOR), "the stage push stays loaded after FootSteps")
 	check(vm.m.u32(StagePush.g(StagePush.GRID)) == 0x01c00000, "its grid still points at the table")
-
-
-## A collision table (formats/stage-geometry.md 6) of one 20 m column and cell: a floor at y 0 (class 7) and a wall at x = 2
-## facing -x of surface class `wall_class`.
-static func _push_table(wall_class: int) -> PackedByteArray:
-	var t := PackedByteArray()
-	t.resize(0x30 + 0x10 + 2 * 0x40 + 4 * 0x40)
-	for k in 7:
-		t.encode_float(4 * k, [20.0, -10.0, -10.0, 10.0, 10.0, 20.0, 20.0][k])
-	t.encode_u16(0x1c, 1)
-	t.encode_u16(0x1e, 4)
-	t.encode_u16(0x20, 2)
-	t.encode_u16(0x22, 0x0301)
-	t.encode_u32(0x24, t.size())
-	for k in 5:
-		t.encode_u16(0x30 + 2 * k, [0, 1, 1, 1, 2][k])
-	for c in 2:
-		var o := 0x40 + 0x40 * c
-		t.encode_float(o, -10.0)
-		t.encode_float(o + 4, 10.0)
-		t.encode_u16(o + 8, 2 * c)
-		t.encode_u16(o + 10, 2 * c + 1)
-		t.encode_u16(o + 12, 0xffff)
-	var tris := [[Vector3(-10, 0, -10), Vector3(10, 0, -10), Vector3(10, 0, 10)], [Vector3(-10, 0, -10), Vector3(10, 0, 10), Vector3(-10, 0, 10)],
-			[Vector3(2, -1, -10), Vector3(2, 3, -10), Vector3(2, 3, 10)], [Vector3(2, -1, -10), Vector3(2, 3, 10), Vector3(2, -1, 10)]]
-	for i in 4:
-		var o := 0xc0 + 0x40 * i
-		for v in 3:
-			for c in 3:
-				t.encode_float(o + 0x10 * v + 4 * c, tris[i][v][c])
-		var floor := i < 2
-		t.encode_u32(o + 0xc, 7 << 3 if floor else wall_class << 3 | 1)
-		t.encode_u32(o + 0x1c, 1 if floor else 0)
-		var n := Vector3.UP if floor else Vector3.LEFT
-		for c in 3:
-			t.encode_float(o + 0x30 + 4 * c, n[c])
-		t.encode_float(o + 0x3c, 0.0 if floor else 2.0)
-	return t
 
 
 ## The body's extents (StagePush.extents, FUN_001bc238; docs/06 8.0.2): an end grows with the pose at once, holds for 41 frames and then
@@ -349,7 +311,7 @@ func _stage_push_unit() -> void:
 		vm.m.w8(o + MotionVM.F_SLOT, 1)
 		vm.m.alloc(MotionVM.g(StagePush.FRAME) & ~0xf, 0x10)
 		var sp := StagePush.new(vm)
-		sp.load_table(_push_table(wall), 0x01c00000)
+		sp.load_table(BoutHarness.push_table(wall), 0x01c00000)
 		vm.m.w32(MotionVM.g(StagePush.IDS_COUNT), 1)
 		vm.m.w32(MotionVM.g(StagePush.IDS), 1)
 		vm.m.w32(MotionVM.g(StagePush.PUSH_FRAMES), 1)
@@ -384,7 +346,7 @@ func _ground_unit() -> void:
 		var f := MotionVM.P1
 		vm.m.alloc(MotionVM.g(StagePush.FRAME) & ~0xf, 0x10)
 		var sp := StagePush.new(vm)
-		sp.load_table(_push_table(14), 0x01c00000)
+		sp.load_table(BoutHarness.push_table(14), 0x01c00000)
 		var gp := GroundPass.new(vm, sp)
 		var y0 := -0.02 if under else 0.02
 		for s in WorldStep.SLOTS:
@@ -412,7 +374,7 @@ func _ground_unit() -> void:
 		var f := MotionVM.P1
 		vm.m.alloc(MotionVM.g(StagePush.FRAME) & ~0xf, 0x10)
 		var sp := StagePush.new(vm)
-		sp.load_table(_push_table(14), 0x01c00000)
+		sp.load_table(BoutHarness.push_table(14), 0x01c00000)
 		var gp := GroundPass.new(vm, sp)
 		for s in WorldStep.SLOTS:
 			var a := f + WorldStep.ARRAYS + WorldStep.SLOT * s
@@ -441,7 +403,7 @@ func _damping_unit() -> void:
 		var f := MotionVM.P1
 		vm.m.alloc(MotionVM.g(StagePush.FRAME) & ~0xf, 0x10)
 		var sp := StagePush.new(vm)
-		sp.load_table(_push_table(14), 0x01c00000)
+		sp.load_table(BoutHarness.push_table(14), 0x01c00000)
 		var gp := GroundPass.new(vm, sp)
 		var y0 := 1.0 if rising else -0.1                        # the slots so far over the flat floor, or the feet under it
 		for s in WorldStep.SLOTS:
@@ -1883,7 +1845,7 @@ func _point_ground_unit() -> void:
 	var vm := _vm()
 	var f := MotionVM.P1
 	vm.m.alloc(MotionVM.g(StagePush.FRAME) & ~0xf, 0x10)
-	var t := _push_table(14)
+	var t := BoutHarness.push_table(14)
 	t.encode_u32(0xc0 + 0x40 + 0xc, 12 << 3)                     # the second floor triangle (z > x) is ring-out
 	var sp := StagePush.new(vm)
 	sp.load_table(t, 0x01c00000)
@@ -2021,7 +1983,7 @@ func _legs_unit() -> void:
 	var f := MotionVM.P1
 	vm.m.alloc(MotionVM.g(StagePush.FRAME) & ~0xf, 0x10)
 	var sp := StagePush.new(vm)
-	sp.load_table(_push_table(14), 0x01c00000)
+	sp.load_table(BoutHarness.push_table(14), 0x01c00000)
 	var legs := LegIK.new(vm, sp)
 	vm.m.wf(f + LegIK.POSE + 0x3c4, 1.0)
 	for s in WorldStep.SLOTS:
@@ -2048,7 +2010,7 @@ func _hands_unit() -> void:
 	var f := MotionVM.P1
 	vm.m.alloc(MotionVM.g(StagePush.FRAME) & ~0xf, 0x10)
 	var sp := StagePush.new(vm)
-	sp.load_table(_push_table(14), 0x01c00000)
+	sp.load_table(BoutHarness.push_table(14), 0x01c00000)
 	var legs := LegIK.new(vm, sp)
 	vm.m.w32(f + 0x3d90, 1)
 	vm.m.w8(f + 0x2382, 1)
@@ -2235,7 +2197,7 @@ func _legs_weapons_unit() -> void:
 		var f := MotionVM.P1
 		vm.m.alloc(MotionVM.g(StagePush.FRAME) & ~0xf, 0x10)
 		var sp := StagePush.new(vm)
-		sp.load_table(_push_table(14), 0x01c00000)
+		sp.load_table(BoutHarness.push_table(14), 0x01c00000)
 		var legs := LegIK.new(vm, sp)
 		vm.m.wf(f + LegIK.POSE + 0x3c4, 1.0)
 		for s in WorldStep.SLOTS:
@@ -3049,37 +3011,16 @@ func _hit_save(vm: MotionVM, tables: Array, set_id: int, counter: int) -> void:
 
 
 var a4_dir := OS.get_environment("SC3_A4_DIR")   # with it the world check runs the stage push on the captured stage's table
-var _tables := {}                          # polygon offset in the collision table -> the table (a4 chunk 1, up to its payload)
 var world_stage := {}                      # "set: offset" of the stage tables found
 
 
-## StagePush over the captured globals: the stage (its table at the captured header address) is the a4 file whose table puts
-## the polygons where DAT_00426a1c points (the variants of a stage share one table); the static data and the loaded flags
-## are not in the capture, nor is FUN_001bc238's last facing (the facing before this step's VM).
+## StagePush over the captured globals and the captured stage's table (BoutHarness.captured_table); the static data and the loaded
+## flags are not in the capture, nor is FUN_001bc238's last facing (the facing before this step's VM).
 func _stage_push(vm: MotionVM, faces: Array) -> StagePush:
-	if a4_dir == "":
-		return null
-	var head := vm.m.u32(MotionVM.g(StagePush.GRID))
-	if head == 0 or not vm.m.has(MotionVM.g(StagePush.GRID) + 0xc, 4):
-		return null
-	var off := vm.m.u32(MotionVM.g(StagePush.GRID) + 0xc) - head
-	if _tables.is_empty():
-		for fn in DirAccess.get_files_at(a4_dir):
-			if not fn.ends_with(".bin"):
-				continue
-			var b := FileAccess.get_file_as_bytes("%s/%s" % [a4_dir, fn])
-			if b.size() < 16 or b.decode_u32(12) > b.size() or b.decode_u32(12) < b.decode_u32(8):
-				continue
-			var c := b.slice(b.decode_u32(8), b.decode_u32(12))    # chunk 1
-			if c.size() < 0x30 or c.decode_u16(0x22) != 0x0301:
-				continue
-			var t := 0x30 + 0x10 * c.decode_u16(0x1c) + 0x40 * c.decode_u16(0x20)
-			if not _tables.has(t):
-				_tables[t] = c.slice(0, c.decode_u32(0x24))
-	if not _tables.has(off):
+	var off := BoutHarness.captured_table(vm.m, a4_dir)
+	if off < 0:
 		return null
 	world_stage["%d: 0x%x" % [cur_set, off]] = true
-	vm.m.add(head, _tables[off])
 	var sp := StagePush.new(vm)
 	sp.statics(false)
 	for k in 2:
@@ -3829,7 +3770,9 @@ const FREE_FLOORS := {"motion_world2.json": {15: [735, 910, 159], 5: [205, 202, 
 		"stats_pads1.json": {0: WHOLE, 1: WHOLE, 2: WHOLE, 3: WHOLE, 4: WHOLE},
 		# slam_front, slam_back, guard_along (set 2, auto_break: FREE_FROM_FLOORS), just_impact and combo_restart
 		"stats_slams1.json": {0: WHOLE, 1: WHOLE, 3: WHOLE}, "stats_just1.json": {0: WHOLE},
-		"stats_restart1.json": {0: WHOLE}}
+		"stats_restart1.json": {0: WHOLE},
+		# the weapon tips in a wall and in the grass, and the guard impacts 0xc / 0x12 of the stances (Raphael, Nightmare)
+		"tip_wall.json": {0: WHOLE}, "tip_staff.json": {0: WHOLE}, "tip_grass.json": {0: WHOLE}, "guard_impact.json": {0: WHOLE}}
 ## capture file -> set -> [SC3_FREE_FROM, positions within 1 cm, motion ids, the hit log]: a late stretch run from that phase time
 ## (2026-12-11).  timeup_taps1.json (tools/pad_scenarios.json `timeup_dash_repeat`): P1 taps a dash into the time up; the motion
 ## ids follow the game through the whole round-end hold to phase 5's start (261 frames, where the run ends), the positions part
@@ -3899,6 +3842,20 @@ static func _current_array(vm: MotionVM, f: int) -> PackedByteArray:
 	return vm.m.region(f).slice(a, a + WorldStep.SLOT * WorldStep.SLOTS)
 
 
+## The weapon slots' scale vectors (+0x1660), which the captures do not hold: the ones the start frame's 2ND task left, from its
+## eased values with the steps held (a scale of 0 gave the first pose weapons without axes).
+func _seed_weapon_scales(vm: MotionVM, f: int) -> void:
+	var steps := []
+	for i in 2:
+		for c in 3:
+			var at := f + 0x5310 + 0x10 * i + 4 * c
+			steps.append([at, vm.m.u32(at)])
+			vm.m.w32(at, 0)
+	HitReact.new(vm).weapon_scales(f)
+	for s in steps:
+		vm.m.w32(s[0], s[1])
+
+
 ## The bout of capture set SC3_FREE run by the port from the set's first frame of the fight phase 2 (from the round intro the
 ## game starts motion 6 on both fighters at its end by code the port does not have) (Bout over the loaded state, FighterRig poses of
 ## the fighters' default glb files, the captured stage table) with only the AI's pads of every frame (+0x22d8) from the
@@ -3950,6 +3907,8 @@ func _free_run() -> void:
 	_mood_clocks(vm, franges, set_id, int(frames[0].counter))
 	_hit_load(vm, cap.tables[set_id], set_id, int(frames[0].counter), frames[0].get("act", []))
 	_hit_shapes(vm, [MotionVM.P1, MotionVM.P2].map(func(f: int) -> int: return vm.m.u32(f + 0xb94)), HitTest.new(vm, null))
+	for f in [MotionVM.P1, MotionVM.P2]:
+		_seed_weapon_scales(vm, f)
 	var bout := BoutHarness.new_bout(vm)
 	bout.legs_on = OS.get_environment("SC3_FREE_LEGS") != "off"   # SC3_FREE_LEGS=off: no LegIK (which slots it moves)
 	bout.floors = _stage_push(vm, [vm.m.f32(MotionVM.P1 + 0x43d4), vm.m.f32(MotionVM.P2 + 0x43d4)])

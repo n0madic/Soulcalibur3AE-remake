@@ -79,6 +79,7 @@ var hud_layer: CanvasLayer
 var battle_hud: BoutHud                  # the game's battle HUD (bars, marks, timer, names), shown by the round's G_HUD
 var training_hud: TrainingHud             # a training bout's CPU mode text (under the battle HUD's frame)
 var karma_hud: LegendKarmaHud             # a Legend bout's bonus texts (KARMANBO, under the battle HUD's frame)
+var skill_view: BattleTextView            # a Legend bout's skills: the names that acted, the entering fighter's (RoundFlow.skills)
 var battle_text_view: BattleTextView      # the battle's big texts (the round call, K.O., the results: RoundFlow.text)
 var cam_yaw := 1.4
 var cam_pitch := 0.15
@@ -706,7 +707,6 @@ func _setup_vm() -> void:
 			effect_lights.reset_dims()
 	bout.round.narrator_busy = audio.narrator_busy        # FUN_00277f50(1): the narrator's channel still plays its line
 	bout.round.replay.host_sink = func(k: int, a: PackedFloat32Array, b: PackedFloat32Array, t: float) -> void:
-		_flush_helpers()                                 # the pose's helper bones first, as the pose set them before
 		rigs[k].replay(a, b, t)
 	for r in rigs:
 		_side_setup(r)
@@ -765,6 +765,10 @@ func _setup_vm() -> void:
 		if karma_hud == null and battle_hud:
 			karma_hud = LegendKarmaHud.new()
 			battle_hud.add_child(karma_hud)
+		if skill_view == null and battle_text_view:
+			skill_view = BattleTextView.new()
+			hud_layer.add_child(skill_view)
+			hud_layer.move_child(skill_view, battle_text_view.get_index())   # under the battle's big texts
 	if exhibition != 0 and not _arm_event(exhibition):  # a martial-arts demo: the scene (BattleLoad's end goes to its phase)
 		push_warning("no %s (make assets, make import)" % EndingScene.asset_path(exhibition).get_file())
 	if flow_scene != "":                                 # a game's bout, the attract's too (load_attract1.json: the load, then
@@ -1156,9 +1160,8 @@ func _vm_tick() -> void:
 			r.apply_world_slots(bout.world)
 	_flush_helpers()
 	p2_point = rigs[1 - side].fm.position()
-	if not frozen:                                        # the weapon scales and the mechanisms' helper list
-		for r in rigs:
-			r.after_world(game_eye())
+	for r in rigs:                                        # the mechanisms' helper list
+		r.after_world(game_eye(), frozen)
 	if battle_hud:                                        # scene 8's HUD task after the round's phases (FUN_002df680)
 		battle_hud.step(bout.vm, bout.round.fighters)
 		battle_hud.start_texts(bout.round.music_title, bout.round.skip_prompt, vm_frames, bout.round.replay_text,
@@ -1168,6 +1171,11 @@ func _vm_tick() -> void:
 		training_hud.step(training, pads[training.human_side() & 1] & Training.PAD_START != 0, vm_frames)
 	if karma_hud and bout.karma:
 		karma_hud.step(bout.karma, bout.vm.gs32(RoundFlow.G_RESULT_LOCK) != 0)
+	if skill_view:
+		var skill_draws: Array = bout.round.skills.draws(skill_view.font) if bout.round.skills else []
+		if bout.round.entrance_skills:
+			skill_draws.append_array(bout.round.entrance_skills.draws(skill_view.font))
+		skill_view.show_draws(BattleText.order(skill_draws))
 	if battle_text_view:
 		battle_text_view.fx_sprites = fxs[0].fx_sprites if fxs[0] else {}
 		battle_text_view.show_frame(bout.round.text)
@@ -1403,11 +1411,14 @@ func _foot_events() -> void:
 		match String(e.kind):
 			"sound":
 				audio.step(s, e)
-			"slide_sound":
+			"slide_sound", "wall_sound":
 				audio.se(int(e.id), s, float(e.volume))
 			"grass":
 				if grass_pool and not fx_off:
-					grass_pool.spawn(e.at, 1)
+					grass_pool.spawn(e.at, int(e.get("n", 1)))
+			"wall_sparks":
+				if command_fx and not fx_off:
+					command_fx.add(FxSweat.sparks(e.at))
 			"dust":
 				if fxs[0] and not fx_off:
 					for sm in e.smokes:
@@ -2160,18 +2171,14 @@ func _swing_frame() -> void:
 			_attack_gust()
 		winds.assign(_wind_root())
 	var order := _spring_order()
-	var resets := []
+	var frozen := bout != null and bout.round.frozen()    # the K.O. replay: the 1ST task runs the pass (mode 1) on the recorded
+	var resets := []                                      # pose; a request waits for the 2ND task behind the replay
 	for r in order:
-		resets.append(r.fm != null and r.fm.take_spring_reset())
+		resets.append(r.fm != null and not frozen and r.fm.take_spring_reset())
 	if resets[0]:
 		swing_resets += 1
-	if bout and bout.round.frozen():                      # the K.O. replay: sc3_collision_pass only copies (mode 1)
-		for i in order.size():
-			if resets[i] and order[i].swing:              # a request still zeroes the states (FUN_001cfe08)
-				order[i].swing.reset()
-		return
 	for i in order.size():
-		order[i].swing_frame(winds[order[i].side], _floor_under, resets[i])
+		order[i].swing_frame(winds[order[i].side], _floor_under, resets[i], frozen)
 
 
 ## The floor under a fighter's root p for its springs (sc3_collision_pass: FUN_001c28d8 mode 0 at slot 1's x / z, _floor_height).

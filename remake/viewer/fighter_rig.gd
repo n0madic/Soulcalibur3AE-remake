@@ -17,6 +17,7 @@ const HANDS := "res://assets/hands_0002.glb"      # the shared hand poses (extra
 const HIP_REF := 0.15999998               # momo_r's x offset / it = the hip scale +0x3c4 (FUN_001c4a48)
 const TICKS := 59.94
 const WEAPON_ENV := "weapon_env_"         # the name prefix of a weapon's env pass (tools/sc3_gltf.py env_materials)
+const RECORDED := 87                      # the matrix slots 1 .. 87 of a K.O. replay's frame (FUN_001c99b0): engine bones .. 85
 const DRAWN := &"sc3_drawn"               # fighter scene meta: the draw flags show_drawn applied last (body | weapon << 1)
 
 static var _common := {}                  # motions_0000.glb: lib, yaw, slots (loaded once)
@@ -55,6 +56,8 @@ var env: StageTex = null                  # the fighter's and weapon's env passe
 var face_pose: FacePose = null            # the face bones and eyes (setup_controls)
 var hand_bones := {}                      # engine finger bone -> Skeleton3D bone
 var mech: WeaponMech = null
+var mech_settled := false                 # the pending reset request of the springs has had its passes here
+var _live := {}                           # the bones the K.O. replay leaves to their own systems (live_bones), found at its start
 var spins: Array = []                     # the joints that turn draws of the model (extras.sc3_spin): [{bone, speed, angle}]
 
 
@@ -319,7 +322,7 @@ func setup_swing() -> bool:
 
 ## One spring frame (or the settle at a start): this frame's bone matrices in, the springs out onto the skeleton; floor_y
 ## (Vector3 -> float): the floor height under the fighter.
-func swing_frame(wind: Vector3, floor_y: Callable, settle := false) -> void:
+func swing_frame(wind: Vector3, floor_y: Callable, settle := false, recorded := false) -> void:
 	if swing == null:
 		return
 	var g := skeleton.global_transform
@@ -331,10 +334,11 @@ func swing_frame(wind: Vector3, floor_y: Callable, settle := false) -> void:
 		swing.chain_mode = fm.m.s32(fm.f + HitReact.SPRING_MODE)
 		swing.chain_weight = fm.m.f32(fm.f + HitReact.SPRING_WEIGHT)
 	if settle:
+		mech_settled = false                         # the request is taken: the next one is another
 		swing.settle(swing_mats, wind, fy)
 	else:
 		swing.frame(swing_mats, wind, fy)
-	swing.write_back(skeleton, swing_bones, swing_mats, g)
+	swing.write_back(skeleton, swing_bones, swing_mats, g, recorded)
 
 
 ## The fighter's and weapon's lit materials (extras.sc3_light.materials, the weapon's merged by WeaponAttach): FighterLight's ops.
@@ -423,6 +427,7 @@ func pose() -> Callable:
 	pose_eval.parent_table = fm.weapon_table()
 	pose_eval.ik_walk = fm.ik_walk()
 	pose_eval.use_layer(fm.weapon_layer_id())
+	_scale_weapon()
 	pose_eval.apply(fm.layers())
 	node.position = fm.position()
 	node.basis = placement_basis(fm.facing())
@@ -469,15 +474,26 @@ func setup_controls(hands: Dictionary, with_face := true, with_mech := true) -> 
 		mech = fm.mech_ctl(skeleton, recs)
 
 
-## After the world step: the weapon slots' scales (FUN_001e9258) on the weapon bones and the mechanisms' helper list.
-func after_world(camera_pos: Vector3) -> void:
+## The weapon slots' scale vectors on the weapon bones, as the pose evaluator multiplies them in (FUN_001c73a8): the ones the last
+## 2ND task left (FUN_001e9258, after its springs).
+func _scale_weapon() -> void:
 	var v: Array = fm.weapon_scales()
 	for i in v.size():
 		var b := skeleton.find_bone("buki_%d" % (i + 1))
 		if b >= 0:
 			skeleton.set_bone_pose_scale(b, skeleton.get_bone_rest(b).basis.get_scale() * (v[i] as Vector3))
+
+
+## After the world step: the mechanisms' helper list, which sc3_collision_pass runs before the springs (`swing_frame` comes next).
+## The tick that takes the springs' reset request runs the pass SETTLE_PASSES times; under the K.O. replay (`frozen`) the 1ST task
+## runs it once and the request waits for the 2ND task.
+func after_world(camera_pos: Vector3, frozen := false) -> void:
+	var pending := fm.spring_reset_pending() and not frozen
 	if mech:
-		mech.update(fm.f, skeleton, skeleton.global_transform, fm.opp_slot2(), camera_pos)
+		mech.recorded = frozen
+		for i in SwingSystem.SETTLE_PASSES if pending and not mech_settled else 1:
+			mech.update(fm.f, skeleton, skeleton.global_transform, fm.opp_slot2(), camera_pos)
+	mech_settled = pending
 
 
 ## The K.O. replay's own pose of this fighter (KoReplay.host_frame / host_sink, `capture_pose`).
@@ -485,9 +501,29 @@ func capture() -> PackedFloat32Array:
 	return capture_pose(node, skeleton)
 
 
+## The game records the matrix slots 1 .. RECORDED alone: the helper bones, the springs and the weapon's nested bones run on the
+## restored pose (sc3_collision_pass, mode 1), and the model's own joints too.
 func replay(a: PackedFloat32Array, b: PackedFloat32Array, t: float) -> void:
-	replay_pose(node, skeleton, a, b, t)
-	_turn_spins()                             # the game's recorded matrices hold no node of the model: the gears run on
+	if _live.is_empty():
+		_live = live_bones(skeleton, extras.get("sc3_bone_index", []))
+	replay_pose(node, skeleton, a, b, t, _live)
+	helper_frame()
+	_turn_spins()
+
+
+## The bones of `sk` a K.O. replay does not restore, as a set: the model's bones past the recorded slots (`index`: the name by
+## engine bone, extras.sc3_bone_index) and the bones under the weapon slots.
+static func live_bones(sk: Skeleton3D, index: Array) -> Dictionary:
+	var out := {}
+	for i in range(RECORDED - 1, index.size()):               # engine bone i is slot i + 2
+		var b := sk.find_bone(String(index[i])) if index[i] != null else -1
+		if b >= 0:
+			out[b] = true
+	for b in sk.get_bone_count():
+		var p := sk.get_bone_parent(b)
+		if p >= 0 and not sk.get_bone_name(b).begins_with("buki_") and (out.has(p) or sk.get_bone_name(p).begins_with("buki_")):
+			out[b] = true
+	return out
 
 
 ## A fighter's pose for the K.O. replay (the port's stand-in for the game's 87 world matrices, FUN_001c99b0): the node's world
@@ -517,8 +553,10 @@ static func _matrix(v: PackedFloat32Array, i: int) -> Transform3D:
 
 
 ## Two captured poses `a` / `b` blended at `t` onto the fighter: the world matrices between them (KoReplay.lerp_matrix, as
-## FUN_001c9d90 does the game's), the node's as its transform and the bones' back to local poses, parents first.
-static func replay_pose(fighter: Node3D, sk: Skeleton3D, a: PackedFloat32Array, b: PackedFloat32Array, t: float) -> void:
+## FUN_001c9d90 does the game's), the node's as its transform and the bones' back to local poses, parents first.  The bones of
+## the set `live` keep their local poses.
+static func replay_pose(fighter: Node3D, sk: Skeleton3D, a: PackedFloat32Array, b: PackedFloat32Array, t: float,
+		live := {}) -> void:
 	if fighter == null or sk == null:
 		return
 	var n := sk.get_bone_count()
@@ -531,6 +569,8 @@ static func replay_pose(fighter: Node3D, sk: Skeleton3D, a: PackedFloat32Array, 
 	for i in n:
 		glob[i] = to_sk * KoReplay.lerp_matrix(_matrix(a, i + 1), _matrix(b, i + 1), t)
 	for i in n:
+		if live.has(i):
+			continue
 		var parent := sk.get_bone_parent(i)
 		var local := (glob[parent].affine_inverse() if parent >= 0 else Transform3D.IDENTITY) * glob[i]
 		sk.set_bone_pose_position(i, local.origin)

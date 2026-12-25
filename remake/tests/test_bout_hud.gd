@@ -11,7 +11,8 @@ extends SceneTree
 ## port lit the leading side), the trophy counts (their feed at the round set-up and the versus end, the pieces, the numbers'
 ## place), the Legend panel (dots, band, glow, the record's name) and the versus record in memory; the ring out's bar
 ## (RoundFlow.ring_out_bars at phase 3's frame 0: the bar emptied, the jolting chip under the HUD) and the HUD bits' drop at
-## each tick's head (HitReact.clear_hud_bits; regression: the port never dropped them).
+## each tick's head (HitReact.clear_hud_bits; regression: the port never dropped them); the bars behind the names, see-through
+## (regression: opaque).
 
 var failures := 0
 const P1 := MotionVM.P1
@@ -31,6 +32,7 @@ func _initialize() -> void:
 	_hud_flag()
 	_keeps()
 	_legend_flash()
+	_name_bars()
 	_trophies()
 	_versus_memory()
 	_panel()
@@ -411,6 +413,16 @@ func _legend_flash() -> void:
 
 
 ## RoundFlow.trophy_feed (FUN_001e5aa8) at the round set-up and the versus end, FUN_002da6a0's pieces, FUN_002de2f8's showing.
+## The bars behind a name (FUN_002ddd20: 0xcccc3030 and 0x80cc3030 through FUN_001234e0, whose alpha is (a + 1) >> 1 of 0x80).
+func _name_bars() -> void:
+	var bars := BoutHud.name_bars(76.0, 80.0, 20.0)
+	check((bars[0][0] as Rect2).is_equal_approx(Rect2(76, 55, 80, 4)) and (bars[1][0] as Rect2).is_equal_approx(Rect2(76, 52, 80, 2)),
+			"the names' bars: %s, %s" % [bars[0][0], bars[1][0]])
+	check(is_equal_approx(bars[0][1].a, 0x66 / 128.0) and is_equal_approx(bars[1][1].a, 0.5), "the bars are see-through")
+	for b in bars:
+		check(near(b[1], Color(0x30 / 255.0, 0x30 / 255.0, 0xcc / 255.0, b[1].a)), "the bars' blue: %s" % b[1])
+
+
 func _trophies() -> void:
 	var counts := [[0, 5], [2, 5], [3, 6], [4, 6], [5, 7], [9, 7], [10, 8], [24, 8], [25, 9], [49, 9], [50, 10], [99, 10], [100, 11], [999, 11]]
 	check(counts.all(func(c): return BoutHud.trophy_texture(c[0]) == c[1]), "the chess pieces by the count")

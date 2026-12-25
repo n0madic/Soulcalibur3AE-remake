@@ -136,12 +136,14 @@ const RAIN_NEAR := 3.0                  # alpha z / 3 below z = 3
 const RAIN_SPLASH := 0.099999994        # point 0's x x 0.1: splash half size and growth
 const RAIN_SPLASH_NONE := 0.01
 const RAIN_SPLASH_LIFE := 5.0           # frames
-## Material priority of the fighters' effects (weapon trails, the sprite system, the inhale, the floor dust, the weapon glare).
-## Godot sorts the transparent pass by priority first and then by depth plus the instance's sorting offset; the viewer gives the
-## stage's blended nodes an offset of a node index each (BoutViewer.DRAW_ORDER_STEP), so an effect on priority 0 and offset 0 was
-## drawn before all of them and the sky planes, water and glow layers painted over it.  The game draws its effects after the
-## stage and after the fighters' blended layers (buffer set 1, FighterLight.LATE_PRIORITY .., docs/formats/model.md 2.2 "Draw
-## sections") and tests them against its depth only; select_smoke.gd's table takes the same value.
+## Material priority of every effect: the fighters' (weapon trails, the sprite system, the inhale, the floor dust, the weapon
+## glare) and the stage's own (petals, snow, rain, splashes, ..).  Godot sorts the transparent pass by priority first and then by
+## depth plus the instance's sorting offset; the viewer gives the stage's blended nodes an offset of a node index each
+## (BoutViewer.DRAW_ORDER_STEP), so an effect on priority 0 and offset 0 was drawn before all of them and the sky planes, water
+## and glow layers painted over it (0358's wall painting over the petals in front of it).  The game sends the draws of both
+## (types 3, 5 and 9, header +0xa 1) into one ordering table, after the stage and after the fighters' blended layers (buffer set
+## 1, FighterLight.LATE_PRIORITY .., docs/formats/model.md 2.2 "Draw sections"), and tests them against its depth only;
+## select_smoke.gd's table takes the same value.  [C code + state]
 const EFFECT_PRIORITY := FighterLight.TABLE_PRIORITY
 ## The triangle draws (type 9): UV2.x = the record's Z scale less 1 (0 without UV2; GsDepth, Petals.z_scale).
 const RAIN_SHADER := """
@@ -536,13 +538,11 @@ func bind(parent: Node) -> void:
 
 ## `count` world billboards of `tex` (draw type 5) for another system (FighterFx, FighterSprites); `mix` = (Cs - Cd) As + Cd,
 ## else additive; `grid` = the UV table's cells (columns, rows); `mirror` = draw type 22; `near_fade` = their float colours' fade
-## (draw types 5 / 22; draw type 3 has none).  They draw after the stage's layers (EFFECT_PRIORITY), unlike the stage's own
-## snow, rain and sparks, which are part of it.
+## (draw types 5 / 22; draw type 3 has none).
 func billboards(parent: Node, tex: Texture2D, count: int, mix: bool, grid := Vector2.ONE,
 		mirror := false, near_fade := true) -> MultiMeshInstance3D:
 	var mi := _snow_mesh(parent, {count = count, tex = tex, mix = mix, grid = grid, mirror = mirror})
 	var mat := mi.material_override as ShaderMaterial
-	mat.render_priority = EFFECT_PRIORITY
 	mat.set_shader_parameter("near_fade", near_fade)
 	return mi
 
@@ -560,6 +560,7 @@ func _snow_mesh(parent: Node, sn: Dictionary) -> MultiMeshInstance3D:
 	var sh := Shader.new()
 	sh.code = _blended(BILLBOARD_SHADER.replace("NEAR_FADE_W", "%.1f" % GsDepth.NEAR_FADE), sn.get("mix", false))
 	mat.shader = sh
+	mat.render_priority = EFFECT_PRIORITY
 	mat.set_shader_parameter("tex", sn.tex)
 	mat.set_shader_parameter("grid", sn.get("grid", Vector2.ONE))
 	mat.set_shader_parameter("mirror", sn.get("mirror", false))
@@ -581,6 +582,7 @@ func _quad_mesh(parent: Node, tex: Texture2D, mix := false, code := RAIN_SHADER)
 	var sh := Shader.new()
 	sh.code = _blended(code, mix)
 	mat.shader = sh
+	mat.render_priority = EFFECT_PRIORITY
 	mat.set_shader_parameter("tex", tex)
 	var mi := MeshInstance3D.new()
 	mi.mesh = ArrayMesh.new()

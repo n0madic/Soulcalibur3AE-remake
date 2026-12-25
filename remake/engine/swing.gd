@@ -9,12 +9,14 @@ extends RefCounted
 ## Per frame: `step(mats, wind, floor_y)` = one sc3_collision_pass (0x1cb1e8) for the fighter's chains, then the chains of
 ## its weapon (records marked `weapon`, model.md 5.5); `reset()` + 10 calls = the engine's reset (fighter + 0x22a0, FUN_001cfe08).
 ## The engine runs the pass on matrices of `buki_N` divided by the weapon's scale (the fighter's `weapon_scale`) and scales
-## them back afterwards; `step` does the same with the matrices it is given.  The spring bones keep unit axes here; below a
-## scaled `buki_N` in the Godot tree they get its scale, as in the game's RAM.
+## them back afterwards; `step` does the same with the matrices it is given.  The spring bones keep unit axes here; the game then
+## scales the axes of the weapon's nested bones too, the first nine of its block (`Spring.late`: the others stay at 1), and leaves
+## their origins: `write_back` gives the skeleton's bones both.
 
 const EPS := 1e-6
 const NONE := 0xff
 const BODY_LIMIT := 0x15            # centrifugal term only for springs whose parent is a body bone (FUN_001cf040)
+const SETTLE_PASSES := 10           # the passes of the frame that takes a reset request
 const WEAPON_SLOTS := [21, 30]      # buki_1..buki_9: their scale is taken out for the pass and put back (0x1cb1e8)
 
 
@@ -37,6 +39,7 @@ class Spring:
 	var wind_weight: float
 	var flags: int
 	var weapon := false              # a spring of the fighter's weapon (context + 0x14 chains)
+	var late := false                # ... past the nine matrices the pass scales (WeaponAttach.SCALED_BONES)
 	var chain := false               # a kind-1 weapon joint of a chained weapon (FUN_001cfe40, vtable 0x4b2db8)
 	var el_lim := Vector2.ZERO
 	var az_lim := Vector2.ZERO
@@ -147,6 +150,7 @@ func _init(desc: Dictionary, fighter_id := -1) -> void:
 		s.wind_weight = float(d["wind_weight"])
 		s.flags = int(d["flags"])
 		s.weapon = bool(d.get("weapon", false))
+		s.late = bool(d.get("late", false))
 		s.el_lim = Vector2(float(d["el_limits"][0]), float(d["el_limits"][1]))
 		s.az_lim = Vector2(float(d["az_limits"][0]), float(d["az_limits"][1]))
 		s.link_names = d["links"]
@@ -306,7 +310,8 @@ func reset() -> void:
 ## the spring bones, so before a pass their slots hold what was committed three frames earlier (verified on the emulator
 ## capture, model.md 5.6).  `mats` holds this frame's pose of the other bones; the spring bones are filled in, `passes`
 ## physics passes run on the same array (10 after a reset), the result is kept for three frames later.
-var _ring: Array = [{}, {}, {}]
+const RING := 3
+var _ring: Array = range(RING).map(func(_i: int) -> Dictionary: return {})
 var _slot := 0
 
 
@@ -326,14 +331,17 @@ func frame(mats: Array, wind: Vector3, floor_y: float, passes := 1) -> void:
 ## Reset request (fighter + 0x22a0): every spring restarts at its rest, then 10 passes in the same frame.
 func settle(mats: Array, wind: Vector3, floor_y: float) -> void:
 	reset()
-	frame(mats, wind, floor_y, 10)
+	frame(mats, wind, floor_y, SETTLE_PASSES)
 
 
 ## The pass's spring matrices `mats` (engine bone -> world) written back into `skeleton` as local poses; `bones`: engine bone ->
 ## skeleton bone, `g`: the skeleton's global transform.  A bone hanging from its spring parent in the skeleton is read in that
 ## parent's new matrix; any other in its skeleton parent's pose, or in the skeleton's frame for a bone at the skeleton's top
 ## level: the weapon joints, which WeaponAttach.placed_bones puts there whatever their spring parent (Ivy's buki_2 .. on buki_1).
-func write_back(skeleton: Skeleton3D, bones: Dictionary, mats: Array, g: Transform3D) -> void:
+## The matrices of nested weapon springs have unit axes, their bones the weapon's scale: `scales`, engine bone -> that scale.
+## On a K.O. replay's `recorded` pose the pass (mode 1) scales the slots alone: every nested bone's axes stay at 1.
+func write_back(skeleton: Skeleton3D, bones: Dictionary, mats: Array, g: Transform3D, recorded := false) -> void:
+	var scales := {}
 	for s in springs:
 		if not bones.has(s.bone) or s.parent == NONE:
 			continue
@@ -345,6 +353,13 @@ func write_back(skeleton: Skeleton3D, bones: Dictionary, mats: Array, g: Transfo
 		else:
 			parent = g * (skeleton.get_bone_global_pose(sp) if sp >= 0 else Transform3D.IDENTITY)
 		var local: Transform3D = parent.affine_inverse() * mats[s.bone]
+		if s.weapon and not s.chain and sp >= 0:
+			var in_mats := parent.basis.get_scale()            # buki_N's own scale is in its matrix, a spring parent's is not
+			var of_parent: Vector3 = scales.get(s.parent, in_mats)
+			var own := Vector3.ONE if s.late or recorded else of_parent
+			scales[s.bone] = own
+			local.origin *= in_mats / of_parent
+			skeleton.set_bone_pose_scale(b, own / of_parent)
 		skeleton.set_bone_pose_position(b, local.origin)
 		skeleton.set_bone_pose_rotation(b, local.basis.get_rotation_quaternion())
 

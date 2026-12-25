@@ -28,6 +28,12 @@ func _init(on: Callable, last: Vector3, tone: Color, rate: float, frames: float)
 	life = frames
 
 
+## FUN_002aad18 [B03 0x2aa760]: the same drops in orange at a point of a wall, where the tip of a long arm passes it
+## (FootSteps.weapon): its constants, no bone and no movement.
+static func sparks(place: Vector3) -> FxSweat:
+	return FxSweat.new(func() -> Transform3D: return Transform3D(Basis.IDENTITY, place), place, Color(1.0, 0.75, 0.0), -0.049999997, 15.0)
+
+
 func start(host: CommandFx) -> void:
 	left = life
 	var place := (bone.call() as Transform3D).origin

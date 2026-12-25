@@ -238,8 +238,8 @@ too) [corrected 2026-12-20: every fighter and weapon sampler was LINEAR_MIPMAP_L
 do not read, port]. Checked: the exported level 1 of stage 0000's descriptors equals the texture Godot samples there
 (`tests/test_stage_mips.gd`), and 0086's (`tests/test_fighter_light.gd`) [0266 is 0086's other voice language (slot + 180, the
 same model), no glb of its own]; the
-picked level itself is not compared
-with a game picture [L: the sampling at the level is Godot's bilinear filter, the GS's rounding of the LOD to its fixed point is
+picked level itself is compared with the
+game only through the save states' whole pictures (26 stages, medians of 3 levels at most, `tools/test_state_capture.py`) [L: the sampling at the level is Godot's bilinear filter, the GS's rounding of the LOD to its fixed point is
 not modelled].
 
 **The vertex alpha** [C code; C state for the weight, 2026-11-27]: the lit programs multiply the whole packet colour, alpha
@@ -282,7 +282,8 @@ clipped at 1. The export divides the colours of a material that has one above 1 
 names it as `colour_scale` in the material's `extras.sc3_light` entry (`sc3_gltf.scale_lit_colours`, the stages' way,
 `stage-geometry.md` 4.2); `FighterLight` multiplies it back in the lit shader and its extra passes [corrected 2026-12-21: 10,874 vertices of 81
 materials of the 21 fighter files a5/0050 .. 0061, 0099, 0101, 0103 and 0140 .. 0145 drew too dark, C data; Rock's 0051 up to 42
-levels, C render; not compared with a picture of the game]. The env passes read no colour, so the one weapon with such a colour,
+levels, C render; the game's pictures of 0050, 0051, 0055 and 0059 in save states are compared since, medians of 4 levels at most,
+`tools/test_state_capture.py`]. The env passes read no colour, so the one weapon with such a colour,
 a5/0425, on its env pass alone, stays as it was.
 
 **Back-face culling** [C code + the captured tables, 2026-11-28; corrected: "op 1's arg bit 0x40 takes the micro-program from
@@ -1125,6 +1126,13 @@ turns).
   are divided by their scale (0x102488 reads it into 0x55bc50 + 0x10 k, 0x102440 applies `1 / s`) and copied to the matrix block of the
   weapon (index `ctx+0x18 - 2 + k`, 5.5); after the pass the scale is applied again and the copy refreshed (mode 0) or written back
   (mode 1); the port (`SwingSystem.step`) divides the axis lengths of slots 21..29 out of the matrices it is given and puts them back.
+  So **within the pass everything on the weapon stands at unscaled offsets on unit axes**: the mechanisms (5.8) and the nested springs' bones
+  (a bone below `buki_N`).  After it, in mode 0, FUN_001cb178's list of nine applies the scale to the axes of the **first nine matrices of the weapon's
+  block** besides the kind-1 slots: a nested bone with a WEAP index of 9 or more stays at 1 (weapon 0402's ten mechanisms, Yoshimitsu's 0472..0479).
+  In mode 1, the K.O. replay's pass, only the kind-1 slots get it back and every nested bone stays at 1.  The scales (+0x1660, FUN_001e8d70 sets them
+  **after** the pass, so the next tick's pose takes them): 1.05 on Voldo's arms, 0.931 on group 11, 1 elsewhere [C code + C capture, 2026-12-25;
+  corrected: the port stretched the nested offsets and axes by the scale and took it one frame early].  Port: `FighterRig._scale_weapon`,
+  `Spring.late` / `WeaponMech` `late`, `recorded`; `test_weapon_mech.gd` `_scaled`, `test_swing.gd` `_nested_scale`.
   The weapon chain loop is the CHAR loop without the `+0x4b` (flags `& 3`) branch (no weapon spring of the archive has flags);
   a weapon spring's parent is `buki_N` (index 21..29, not < 0x15), so it never gets the centrifugal term.
 * Pause (`+0x22c4` flag, the pass's `DAT_004e4b00`): integrate and follow return at once, and so does the chain solve
@@ -1244,7 +1252,7 @@ smoothing and last frame's eyes; on 3584 eye samples the rotation error is 0 in 
 frames, another costume), including the clamped frames (the camera target of the intro, smoothing 0.5) and the look vector from
 this frame's eye positions.
 
-### 5.8 Weapon mechanics (bone kinds 15..20) [C code 2026-10-19; not compared with a capture]
+### 5.8 Weapon mechanics (bone kinds 15..20) [C code 2026-10-19; C capture 2026-12-25]
 The spring context's setup FUN_001ca468 gives the weapon's mechanism bones objects of their own (helper-list vtables; the update
 runs in sc3_collision_pass after the pose, `slot := parent x local`, local = the bone-table rest `Euler +0x20 x Euler +0x00 | +0x10`
 times the object's turn, A10 = B03). Only five WEAP files have them (`a5_parse.mechanisms`): Voldo's katars 0400..0407 (`HA1__SPIN_`
@@ -1271,8 +1279,14 @@ The setup keeps the spin whose parent's index byte is 21 / 22 at context `+0x28`
 8 scissors per joint in the groups `+0x30` / `+0x50` (grandparent 21 / 22, or parent 21 with `+0x3c` = 1). **The switch**
 FUN_001e69d8 (2ND task's tail, before the pass): the status values 35 / 36 (DAT_004c4268) set the scissors' mode of joint 21 / 22
 when 1..4, values 37 / 38 (0x4c4270) the spin's mode when 0..2; the scripts set them 218 / 167 / 178 / 148 times.
+**Checked** [C capture, 2026-12-25]: `mech_attract1.json` .. `mech_attract3.json` (`tools/mech_capture.py`: attract bouts forced to Voldo and
+Nightmare, `--poke` running every mode of the switch, `--weapons` their packages 0402 and 0485) hold every kind; from each tick the next one's states equal
+the port's to the bit and the matrices are within 5e-6 (1.7e-5 on the stares) (`test_weapon_mech.gd`, `SC3_MECH_CAPTURE`; the third alone: kind 15 449 steps, 16 898,
+17 1320, 19 2254, 20 6340).  What it took [corrected: the port's floats, one pass at a reset, scaled offsets]: the EE's arithmetic (sums and
+products cut toward zero); **ten passes** in the frame of a spring reset (`+0x22a0`, 5.6), which run a mechanism ten steps ahead; and the
+unscaled weapon of the pass (5.6 "Weapon scale").
 Ported: `remake/engine/weapon_mech.gd` (`WeaponMech`), fed by the fighter glb's `extras.sc3_mech` (bone, kind, parent, rest, t,
-`a` = wt[0], `b` = wt[1], side, direct), switched in `HitReact.tail`, run by the viewer after the world step (`--mech=off`,
+`a` = wt[0], `b` = wt[1], side, direct), switched in `HitReact.tail`, run by the viewer after the world step, under the K.O. replay's freeze too (`06` 2 "What the replay leaves live") (`--mech=off`,
 `--mech=S,P` forces the values 35 / 36 = S, 37 / 38 = P; `docs/samples/remake/viewer_0032_weapon_mech_off_on.png`: Voldo's katars at
 rest and snipping / spinning, `--mech=1,2`).
 

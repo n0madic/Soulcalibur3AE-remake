@@ -56,6 +56,34 @@ class SoundCaptureTests(unittest.TestCase):
         self.assertEqual([len(f['voices']) for f in d['frames']], [S.VOICES, 0, 1])
         self.assertEqual(bytes.fromhex(d['entries'][str(entry)])[0], 5)
 
+    def test_music_keeps_the_last_settled_read_of_a_frame(self):
+        p = pine(7)
+        handle = 0x7b0000
+        p.put(S.NEXT_SCENE, struct.pack('<i', 54))
+        p.put(S.LEVEL_AT, struct.pack('<4f3i', 0.5, 0.25, 1.0, -0.125, 1, 0, 0x158))
+        p.put(S.MEMORY_AT, struct.pack('<3i', 0x110c000, 0x62, 0))
+        p.put(S.STREAM, struct.pack('<I', handle))
+        p.put(handle, b'\x01\x03')
+        m = S.MusicPoll(p)
+        m.poll('training')                                  # the first poll finds the stream's handle
+        self.assertIsNone(m.frames[0]['status'])
+        m.poll('training')
+        p.put(L.FRAMES, struct.pack('<I', 8))
+        p.put(S.MEMORY_AT + 8, struct.pack('<i', 1))
+        m.poll('training')
+        self.assertEqual([f['frame'] for f in m.frames], [7, 8])
+        self.assertEqual(m.frames[0], {'frame': 7, 'part': 'training', 'scene': 8, 'next': 54, 'phase': 2, 'level': [0.5, 0.25, 1.0, -0.125],
+                                       'stop': 1, 'track': 0x158, 'memory': [0x110c000, 0x62, 0], 'status': 3})
+        self.assertEqual(m.frames[1]['memory'][2], 1)
+
+    def test_music_summary_has_a_line_a_change(self):
+        row = {'frame': 1, 'part': 'attract', 'scene': 8, 'next': 8, 'phase': 2, 'level': [1.0, 1.0, 1.0, 0.0], 'stop': 0, 'track': 3,
+               'memory': [0, -1, 0], 'status': 3}
+        frames = [row, {**row, 'frame': 2, 'level': [0.9, 0.0, 1.0, -0.1]}, {**row, 'frame': 3, 'scene': 10, 'status': 0}]
+        lines = S.music_summary(frames)
+        self.assertEqual([int(x.split()[0]) for x in lines], [1, 3])
+        self.assertIn('scene 10', lines[1])
+
     def test_reduce_keeps_the_last_settled_poll_of_a_frame(self):
         polls = [{'frame': f, 'ok': ok, 'n': n} for n, (f, ok) in enumerate([(1, True), (1, True), (2, False), (3, True), (3, False)])]
         self.assertEqual([p['n'] for p in S.reduce(polls)], [1, 3])

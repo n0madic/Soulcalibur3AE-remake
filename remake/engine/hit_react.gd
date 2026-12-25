@@ -182,7 +182,7 @@ func weapon_scales(f: int) -> void:
 	var ab := m.u32(f + 0x26ec)
 	var k := m.f32(ab + 0x1c) if ab != 0 and m.has(ab + 0x1c, 4) else 1.0
 	for i in 9:
-		var out := f + 0x1660 + 0x10 * i
+		var out := f + FighterMotion.F_WEAPON_SCALES + 0x10 * i
 		for c in 4:
 			var v := 1.0
 			if i < 2:

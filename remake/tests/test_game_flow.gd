@@ -736,9 +736,14 @@ func _music() -> void:
 	var f := _flow()
 	_until_open(f, GameFlow.TITLE)
 	check(f.bgm.file == Bgm.JINGLE_FILE and f.bgm.track == 0, "only Project Soul's jingle before the mode select")
-	_press(f, 0, GameFlow.PAD_START)
-	_until(f, GameFlow.MODE_SELECT)
+	f.step(PackedInt32Array([GameFlow.PAD_START, 0]))
 	var g := f.bgm
+	check(f.next_scene == GameFlow.MODE_SELECT and g.file == Bgm.JINGLE_FILE, "the join's own frame starts no music")
+	f.step(PackedInt32Array(IDLE))
+	check(f.scene == GameFlow.TITLE and f.screen.dimming and g.loading == GameFlow.SELECT_TRACK and is_equal_approx(g.volume, GameFlow.MUSIC_LEVEL),
+			"the mode select's init asks for its music on the dim's first frame (regression: after the dim): %x" % g.loading)
+	check(g.buses.current[SoundBus.SLIDERS - 1] == 0.0, "... with the slider 4 at 0 (sound_state1.json: the scene word's first frame)")
+	_until(f, GameFlow.MODE_SELECT)
 	check(g.file == GameFlow.SELECT_TRACK and g.busy() and g.track == 0, "the mode select: 0x62 from memory, the track word kept")
 	check(is_equal_approx(g.volume, GameFlow.MUSIC_LEVEL), "... at 0.56: %f" % g.volume)
 	var serial := g.serial
@@ -746,6 +751,7 @@ func _music() -> void:
 	_until(f, GameFlow.LOAD)
 	check(g.serial == serial and g.busy(), "the select after the mode select keeps its music")
 	f.select_done({"p1": 1, "k1": 0, "p2": 2, "k2": 0, "stage": 6})
+	check(not g.busy(), "the select's exit stops its music (regression: it played on under the curtain)")
 	_until(f, GameFlow.BATTLE)
 	f.take_launch()
 	g.play(0x20)                                      # the bout's stage track
@@ -761,9 +767,14 @@ func _music() -> void:
 	while f.challenger >= 0 and n < 1000:
 		f.step(PackedInt32Array(IDLE))
 		n += 1
-	check(f.mode == GameFlow.MODE_VERSUS and g.step_size < 0.0 and g.stop_at_end, "the versus' start fades the music out")
+	check(f.mode == GameFlow.MODE_VERSUS and g.stop_at_end and is_equal_approx(g.step_size, -1.0 / GameFlow.START_FADE)
+			and is_equal_approx(g.volume, 1.0 - 1.0 / GameFlow.START_FADE), "the versus' start fades the music out in 20 frames: %f" % g.step_size)
 	f.step(PackedInt32Array(IDLE))
-	check(is_equal_approx(g.step_size, -1.0 / GameFlow.START_FADE), "... in 20 frames: %f" % g.step_size)
+	check(g.step_size == 0.0 and not g.stop_at_end and is_equal_approx(g.volume, GameFlow.MUSIC_LEVEL) and g.file == Bgm.CHALLENGER,
+			"... which the select's set-up drops the frame after: the window's track plays on at 0.56")
+	for _i in Bgm.LOAD_FRAMES:
+		f.step(PackedInt32Array(IDLE))
+	check(g.file == GameFlow.SELECT_TRACK and g.track == Bgm.CHALLENGER, "... until 0x62 is in memory (music_scenes1.json)")
 
 
 ## Phase 8's music (FUN_001ae378): a busy stream fades to 0.343 in 30 frames, an idle one restarts the track from 0 rising in 180;
@@ -831,7 +842,8 @@ func _music_continue() -> void:
 
 
 ## The other scenes: scene 0x10 after a cleared run (0x14f, 600 frames), the results' 0x65, the staff roll's 0x67 at 0.525 and
-## Start's 60-frame fade with the results 61 frames on.
+## Start's 60-frame fade with the results 61 frames on.  The inits' music and sound resets fall on the dim's first frame, those of the
+## updates after it (GameFlow._scene_sounds).
 func _music_scenes() -> void:
 	var f := _flow()
 	f.player = 0
@@ -844,8 +856,13 @@ func _music_scenes() -> void:
 		f.step(PackedInt32Array(IDLE))
 	check(f.picture() == 0x33, "a cleared run's scene 0x10 stands on a2/0051")
 	check(f.bgm.file == GameFlow.PASSWORD_TRACKS[1] and f.password_frames() == 600, "a cleared run's scene 0x10: 0x14f, 600 frames")
-	f.goto(GameFlow.RESULTS, 0)
+	f.goto(GameFlow.RESULTS)
+	f.step(PackedInt32Array(IDLE))
+	check(f.scene == GameFlow.PASSWORD and f.screen.dimming and f.bgm.file == GameFlow.RESULTS_TRACK,
+			"the results' music starts under the dim (regression: 19 frames later): %x" % f.bgm.file)
+	var started := f.bgm.serial
 	_until(f, GameFlow.RESULTS)
+	check(f.bgm.serial == started, "... once")
 	check(f.bgm.file == GameFlow.RESULTS_TRACK and f.bgm.track == GameFlow.RESULTS_TRACK, "the results: 0x65")
 	f.staff_records = _roll_script(5, 1)                         # a roll of 300 frames and a tail of 60 (start 0), the shipped one is 5700
 	f.goto(GameFlow.STAFF, 0)

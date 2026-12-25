@@ -35,6 +35,8 @@ func _initialize() -> void:
 	_kerning()
 	_links()
 	_challenger()
+	if OS.has_environment("SC3_CHALLENGER_CAPTURE"):
+		_challenger_capture(OS.get_environment("SC3_CHALLENGER_CAPTURE"))
 	for b in bouts:
 		b.dispose()
 	bouts.clear()
@@ -404,6 +406,36 @@ func _links() -> void:
 ## NEW CHALLENGER!! (BattleText.ChallengerBanner, FUN_001f7f30 / FUN_001f8038 / FUN_001f8240): the side from the incumbent, the
 ## life by the scene, the ribbon's reach in 48 frames, the text's slide to the centre in 18, four subtractive triangles from the
 ## challenger's edge, the text at priority 4 blinking between the palettes 0xe and 7 every 4 frames.
+## SC3_CHALLENGER_CAPTURE=<work/captures/challenger1.json>: the task's words at the visits read, counted by its life +0x26.
+const BANNER_WORDS := {0x90: "reach_t", 0x94: "slide", 0xa0: "x0", 0xac: "reach", 0xb0: "offset", 0xb4: "near_h", 0xb8: "far_h", 0xbc: "sweep",
+	0xc0: "far", 0xc4: "width", 0xcc: "trail", 0xd0: "last_t", 0xd4: "x", 0xd8: "wave", 0xdc: "pulse", 0xe4: "seconds"}
+const BANNER_TOL := 1e-5                  # of the word: the EE's chopped sums and its exp / log, under 0.01 pixel
+
+
+func _challenger_capture(path: String) -> void:
+	var cap: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var bt := BattleText.new(null)
+	var side := 1 if (cap.frames[0][1] as String).hex_decode().decode_float(0xa0) > 0.0 else 0
+	var a := bt.challenger_banner(BattleText.ChallengerBanner.SELECT_SCENE, side ^ 1)
+	var visits := 0
+	var equal := 0
+	for r in cap.frames:
+		var b := (r[1] as String).hex_decode()
+		var at := BattleText.ChallengerBanner.LIFE_SELECT - b.decode_u16(0x26)
+		while visits < at:
+			bt.step()
+			visits += 1
+		var off := PackedStringArray()
+		for o in BANNER_WORDS:
+			var want := b.decode_float(o)
+			var got: float = a.get(BANNER_WORDS[o])
+			if absf(got - want) > maxf(absf(want), 1.0) * BANNER_TOL:
+				off.append("%s %s for %s" % [BANNER_WORDS[o], got, want])
+		check(off.is_empty(), "the challenger's text at visit %d: %s" % [at, ", ".join(off)])
+		equal += int(off.is_empty())
+	print("%s: %d of %d visits equal, the last %d" % [path.get_file(), equal, cap.frames.size(), visits])
+
+
 func _challenger() -> void:
 	var bt := BattleText.new(null)
 	var a := bt.challenger_banner(0xb, 0)

@@ -111,7 +111,7 @@ func _replay_frame0() -> void:
 
 ## FUN_00211588 [B03] and its callers (regression: not ported before 2026-11-24): the aura's colour code of the Legend
 ## opponent's rank DAT_0041a1f0 on the computer's fighter alone; FUN_001e38a0 (`fighter_reset`) clears the side's effect groups,
-## then restarts its standing effects; phase 4's frame 0, phase 0x1d's frame 0 and phase 5's draw clear and restart both; the
+## then restarts its standing effects; phase 4's frame 0, phase 0x1d's frame 0 and phase 5's draw (after its frame 0's own clears) clear and restart both; the
 ## replay's reset (KoReplay.find) is the round's.
 func _standing() -> void:
 	var b := _pair(0xd)
@@ -143,8 +143,8 @@ func _standing() -> void:
 	m.w8(MotionVM.g(RoundFlow.G_WINNER), 0xff)
 	r.set_phase(5)
 	r.step()
-	check(calls == [["clear", P1], ["clear", P2], ["standing", P1], ["standing", P2]],
-			"phase 5's draw: each side's clear, then both standing: %s" % [calls])
+	check(calls == [["clear", 0]] + [["clear", P1], ["clear", P2]] + [["clear", P1], ["clear", P2], ["standing", P1], ["standing", P2]],
+			"phase 5's draw: the frame 0's three clears, then each side's clear and both standing: %s" % [calls])
 	b.dispose()
 
 

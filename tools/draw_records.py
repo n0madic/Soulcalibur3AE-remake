@@ -71,7 +71,7 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sprite_capture import (CHANNEL_BLOCK, CODE_SHIFT, COMMAND_EFFECTS, DATA_KINDS, DATA_SHIFT, MAX_PARTICLES, P_BORN,  # noqa: E402
-                            P_CH, P_HALF, P_RING, PARTICLE, RING, TASK_SIZE, TASKS, addrs as sprite_addrs, effect_kind, effect_kinds,
+                            P_CH, P_HALF, P_RING, P_VARIANT, PARTICLE, RING, TASK_SIZE, TASKS, addrs as sprite_addrs, effect_kind, effect_kinds,
                             kinds as sprite_kinds, live_effects, live_tasks, parse_array, particles as chain, pool_base)
 
 FRAME = (640, 448)
@@ -111,6 +111,10 @@ CTX_FOCAL = 0x380                        # the render context's sprite scale (pi
 CTX_ASPECT = 0x388                       # its x / y factors of a sprite's corners (vf27.zw, FUN_0010fc48 / FUN_00110d30
                                          # 0x111104: 1.1 / 1.02667, so focal x them = the projection's 679.45 / 634.15)
 COLOUR_ONE = 128.0                       # 1.0 of a colour or alpha (context +0x384)
+# That word is 128 x the brightness word +0x410, which command 1029's ramp tasks (FUN_002136f0) write one after another, each for the
+# tasks behind it: from +0x50 to +0x54 at +0x58, which each frame then moves by +0x5c, once the delay +0x60 has run out
+RAMP_METHODS = 0x4b3200                  # a ramp task's +0x4c [B03]
+RAMP_VTAB, RAMP_FROM, RAMP_TO, RAMP_AT, RAMP_STEP, RAMP_DELAY = 0x4c, 0x50, 0x54, 0x58, 0x5c, 0x60
 COLOUR_MAX = 255.0 / COLOUR_ONE          # FUN_00110d30's cap of a float colour x 128 (vmini by 0x391f80 = 255 x 4)
 ADD_ALPHA = 0x48                         # Cs As + Cd
 # +0x1f set: the depth from w less a bias, else z' / w times a Z scale (both triangles' +0x28, sprites' +0x38)
@@ -207,6 +211,15 @@ SP_ALPHA, SP_RGBA, SP_FIRST = 3, 4, 5    # qwords from the packet's tag: its A+D
 # corner, a GS sprite (PRIM 6) [C: state s0428_300, the nine sparks drawn within 1/16 pixel and one Z step]
 RECT_REGS, RECT_NREG, RECT_QWC = (0x42421e, 0), 6, 7
 RC_ALPHA, RC_RGBA, RC_FIRST = 1, 2, 3
+# FUN_001167e0's (draw type 22, the sprite mirrored into four quarters: command 1018's flash), records as type 5's: a tag of PRIM's
+# registers, two NOPs, A+D ALPHA_2 and RGBAQ, then this tag's 12 vertices ST / XYZF2, two strips of 6 with the ADC bit on the second's
+# first two.  A vertex' place in half sizes from the sprite's (before its turn) and the UV corner it takes: 0 at the corners, 2 / 1 in
+# the middle of the left and right / the top and bottom edges, 3 at the centre [C code; C states: work/captures/states_flash]
+MIRRORED = 22
+MIRROR_TAG = (0x200000000000800c, 0x42)
+MR_DMA, MR_ALPHA, MR_RGBA = -6, -2, -1      # qwords from that tag: the packet's DMA tag, its A+D, RGBAQ
+MIRROR_PLACES = ((-1, 0), (-1, -1), (0, 0), (0, -1), (1, 0), (1, -1), (-1, 1), (-1, 0), (0, 1), (0, 0), (1, 1), (1, 0))
+MIRROR_UV = (2, 0, 3, 1, 2, 0, 0, 2, 1, 3, 0, 2)
 
 
 def u32(b: bytes, o: int) -> int:
@@ -324,6 +337,33 @@ def ribbon_of(ee: bytes, task: int, verts: int, arrays: dict[int, dict[str, Any]
                 weights=list(struct.unpack_from('<%df' % (4 * (k + 2)), ee, table)), records=[b64(b) for b in parts])
 
 
+BURST_SPIKES, BURST_DIRS, E_POOL, SLOT_INDEX = 16, 0x100, 0x80, 0xc   # spikes a particle, bytes of its directions behind the records;
+                                                                     # the emitter's data +0x80 pool size, a particle's slot
+
+
+def burst_of(ee: bytes, task: int, verts: int, arrays: dict[int, dict[str, Any]], build: str = 'B03') -> list[str] | None:
+    """The particles behind a type-9 task's `verts` vertices when it is a burst emitter's draw (FUN_00208498: 16 triangles each), in
+    their order: [the particle's bytes to its variant, its ring's head point (12), its 16 directions with their widths (0x100)]."""
+    a = arrays.get(task)
+    if a is None or sprite_kinds(build).get(u32(ee, task + T_UPDATE)) != 'burst':
+        return None
+    parts = [b for _, b in chain(ee[a['pool']:a['pool'] + a['count'] * PARTICLE], a['first'])]
+    if verts != 3 * BURST_SPIKES * len(parts):
+        return None
+    dirs = u32(ee, task + HEADER + H_RECORDS) + u32(ee, task + HEADER + E_POOL) * 3 * BURST_SPIKES * VERTEX
+    out = []
+    for b in parts:
+        at = dirs + u32(b, SLOT_INDEX) * BURST_DIRS
+        out.append(b64(b[:P_VARIANT] + b[P_RING + 16 * a['head']:P_RING + 16 * a['head'] + 12] + ee[at:at + BURST_DIRS]))
+    return out
+
+
+def ring_point(ee: bytes, at: int) -> list[float]:
+    """A ring's point; 0 for one no sampler wrote yet: what lay there may read as NaN, which JSON (and Godot's parser) has not."""
+    p = struct.unpack_from('<3f', ee, at)
+    return list(p) if all(map(math.isfinite, p)) else [0.0, 0.0, 0.0]
+
+
 def trail_of(ee: bytes, base: int, task: int, build: str = 'B03') -> dict[str, Any] | None:
     """The weapon trail behind a type-9 task when it is a trail master's draw task (+0xd0, the band; +0xd4, a ribbon of modes
     2 / 3 with its half width at the task's +0xd8): the master's time, alpha, fade, head, points, n and flags, its slot
@@ -348,7 +388,7 @@ def trail_of(ee: bytes, base: int, task: int, build: str = 'B03') -> dict[str, A
         return None
     sm = mine[0]
     rings = u32(ee, sm + S_RINGS)
-    vec = lambda o: [list(struct.unpack_from('<3f', ee, rings + o + 16 * k)) for k in range(RING)]   # noqa: E731
+    vec = lambda o: [ring_point(ee, rings + o + 16 * k) for k in range(RING)]   # noqa: E731
     table = u32(ee, RIBBON_WEIGHTS + DATA_SHIFT[build] + 4 * TRAIL_K)
     ribbon = u32(ee, master + M_RIBBON_DRAW) == task
     return dict(ribbon=ribbon, width=f32(ee, task + R_WIDTH) if ribbon else 0.0, time=f32(ee, master + M_TIME), alpha=f32(ee, master + M_ALPHA), fade=f32(ee, master + M_FADE), head=head,
@@ -588,6 +628,68 @@ def newest_lines(ee: bytes) -> list[dict[str, Any]]:
     return _untextured(ee, LINE_TAG, [2, 4], 'ends')
 
 
+def mirrored_draws(ee: bytes, build: str = 'B03') -> list[dict[str, Any]]:
+    """The type-22 tasks of the effect pool, each as `extract` has a type-5 task (without its texture)."""
+    base = pool_base(u32(ee, sprite_addrs(build)['manager']))
+    out = []
+    for t in range(base, base + TASKS * TASK_SIZE, TASK_SIZE):
+        fl = struct.unpack_from('<H', ee, t + T_FLAGS)[0]
+        n, recs = struct.unpack_from('<H', ee, t + HEADER + H_COUNT)[0], u32(ee, t + HEADER + H_RECORDS)
+        if fl != FREE and fl & TYPE_MASK == MIRRORED and n and recs:
+            out.append(dict(task=t, type=MIRRORED, header=b64(ee[t + HEADER:t + HEADER + HEADER_SIZE]),
+                            **_sprite_records(ee, recs, n, u32(ee, t + HEADER + H_TABLE))))
+    return out
+
+
+def brightness_words(ee: bytes, build: str = 'B03') -> list[float]:
+    """The brightness words the records' frame drew its effects with: 1, and what each running ramp of 1029 wrote."""
+    base = pool_base(u32(ee, sprite_addrs(build)['manager']))
+    out = {1.0}
+    for t in range(base, base + TASKS * TASK_SIZE, TASK_SIZE):
+        if u32(ee, t + RAMP_VTAB) == RAMP_METHODS and f32(ee, t + RAMP_DELAY) <= 0:
+            x, step = f32(ee, t + RAMP_AT), f32(ee, t + RAMP_STEP)
+            for at in {x - step, x} if x >= 1 else {x - step} if x > 0 else set():      # at 1 it stays there
+                out.add(f32(ee, t + RAMP_FROM) * (1 - at) + f32(ee, t + RAMP_TO) * at)
+    return sorted(out)
+
+
+def newest_mirrored(ee: bytes) -> list[dict[str, Any]]:
+    """FUN_001167e0's packets in the linked ordering table, the records' frame: [{slot, alpha, colour (4 bytes), verts: [[frame x, y,
+    GS Z, u, v, its triangle not drawn (ADC)] of the 12]}]."""
+    q = np.frombuffer(ee[:len(ee) // 16 * 16], '<u4').reshape(-1, 4)
+    tables = _ordering_tables(q)
+    if not tables:
+        return []
+    sent = _chain(ee, max(tables, key=lambda t: _linked(ee, t)))
+    out = []
+    for k in (int(k) for k in np.nonzero((q == np.frombuffer(struct.pack('<2Q', *MIRROR_TAG), '<u4')).all(1))[0]):
+        if 16 * (k + MR_DMA) not in sent or q[k + MR_ALPHA, 2] != R_ALPHA_2:
+            continue
+        verts = []
+        for j in range(k + 1, k + 1 + 2 * len(MIRROR_PLACES), 2):
+            s, t, w = struct.unpack_from('<3f', ee, 16 * j)
+            x, y, z, adc = (int(v) for v in q[j + 1])
+            verts.append([x / FTOI4 - XY_OFFSET[0], y / FTOI4 - XY_OFFSET[1], z >> 4 & Z_MASK, s / w, t / w, bool(adc & ADC_BIT)])
+        out.append(dict(slot=sent[16 * (k + MR_DMA)], alpha=struct.unpack_from('<Q', ee, 16 * (k + MR_ALPHA))[0],
+                        colour=[int(v) for v in q[k + MR_RGBA]], verts=verts))
+    return out
+
+
+def _sprite_records(ee: bytes, recs: int, n: int, tab: int) -> dict[str, Any]:
+    """The `n` sprite records at `recs`, their part of the UV table `tab` and the colours they point at: `extract`'s fields."""
+    rs = ee[recs:recs + n * SPRITE]
+    last = max(struct.unpack_from('<H', rs, SPRITE * k + S_UV)[0] for k in range(n))
+    out: dict[str, Any] = dict(records=b64(rs), table=b64(ee[tab:tab + (last + 1) * UV_ENTRY]))
+    colours = {}
+    for k in range(n):
+        if rs[SPRITE * k + S_FLAGS] & S_FLOAT_BITS == S_COLOUR_PTR:
+            p = u32(rs, SPRITE * k + S_COLOUR)
+            colours[str(k)] = b64(ee[p:p + 16])
+    if colours:
+        out['colours'] = colours
+    return out
+
+
 def _untextured(ee: bytes, gif_tag: tuple[int, int], at: list[int], name: str) -> list[dict[str, Any]]:
     """The packets of the linked ordering table that start with `gif_tag`, their ALPHA_2 behind it and a colour and a vertex at each
     of the qwords `at`."""
@@ -628,7 +730,7 @@ def _torn(prologue: tuple[dict[int, int], int | None]) -> dict[str, bool]:
 
 def extract(ee: bytes, build: str = 'B03') -> dict[str, Any]:
     """The draw tasks (types 3 / 5 / 9) of the effect pool: [{task, type, header, records, table, texture}], a ribbon's, a
-    weapon trail's and a wave piece's with what rebuilds its strip (`ribbon`, `trail`, `piece`); `picture`: the effects'
+    weapon trail's, a burst's and a wave piece's with what rebuilds its vertices (`ribbon`, `trail`, `burst`, `piece`); `picture`: the effects'
     packets of the picture's frame (picture_strips); `others`: the pool's other sprite draw types (OTHER_SPRITES); `clipped`: the
     type-20 tasks as those of type 9; `commands`: the motion commands' own effect tasks (sprite_capture.COMMAND_EFFECTS) as a
     `capture_commands` frame has them; `lines`: newest_lines; `discs`: newest_discs; `packets`: newest_clipped;
@@ -666,6 +768,9 @@ def extract(ee: bytes, build: str = 'B03') -> dict[str, Any]:
             rb = ribbon_of(ee, t, n, arrays, build)
             if rb is not None:
                 rec['ribbon'] = rb
+            burst = burst_of(ee, t, n, arrays, build)
+            if burst is not None:
+                rec['burst'] = burst
             tr = trail_of(ee, base, t, build) if rb is None and ee[h + H_MODE] in (0, 2) else None
             if tr is not None:
                 rec['trail'] = tr
@@ -673,17 +778,7 @@ def extract(ee: bytes, build: str = 'B03') -> dict[str, Any]:
                 rec['piece'] = {k: f32(ee, t + o) for k, o in (('left', W_LEFT), ('alpha', W_ALPHA), ('radius', W_RADIUS),
                                                                ('growth', W_GROWTH), ('speed', W_SPEED), ('total', W_TOTAL))}
         else:
-            rs = ee[recs:recs + n * SPRITE]
-            rec['records'] = b64(rs)
-            last = max(struct.unpack_from('<H', rs, SPRITE * k + S_UV)[0] for k in range(n))
-            rec['table'] = b64(ee[tab:tab + (last + 1) * UV_ENTRY])
-            colours = {}
-            for k in range(n):
-                if rs[SPRITE * k + S_FLAGS] & S_FLOAT_BITS == S_COLOUR_PTR:
-                    p = u32(rs, SPRITE * k + S_COLOUR)
-                    colours[str(k)] = b64(ee[p:p + 16])
-            if colours:
-                rec['colours'] = colours
+            rec.update(_sprite_records(ee, recs, n, tab))
         out.append(rec)
     draws: dict[str, Any] = dict(fx_set=fx_set, tasks=out, others=sorted(others), clipped=clipped,
                                  commands=command_effects(ee, base, build), lines=newest_lines(ee), discs=newest_discs(ee),

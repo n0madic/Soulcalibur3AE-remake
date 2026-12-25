@@ -4,7 +4,8 @@ extends SceneTree
 ## (engine/weapon_trail.gd: FUN_00217de0 .. FUN_00218558), the sprite system of 1020 / 1025 and the trails' modes >= 8
 ## (engine/fighter_sprites.gd: FUN_002139e8 / FUN_0020c588 .. FUN_0020f1e8) and its streaks of 1006 (FUN_00213868,
 ## FUN_00207da0 .. FUN_00208428) (docs/formats/motion-commands.md 5); with SC3_SPRITE_CAPTURE the sprite system, and with
-## SC3_AURA_CAPTURE the stun aura, against captures of the game.
+## SC3_AURA_CAPTURE the stun aura, against captures of the game; with SC3_DRAW_STATES 1029's bursts against the draw records of
+## save states (work/captures/states_flash: tools/state_capture.py extract).
 
 var failures := 0
 var foot := Transform3D.IDENTITY              # slot 17's world matrix
@@ -53,6 +54,7 @@ func _init() -> void:
 	_flash()
 	_quads()
 	_bursts()
+	_state_bursts()
 	_standing()
 	_stun_aura()
 	_inhale()
@@ -1269,6 +1271,61 @@ func _bursts() -> void:
 	foot = Transform3D.IDENTITY
 
 
+const VERT := 0x40                          # a draw record's vertex: UV, position +0x10, colour +0x20
+const P_CH_AT := 0x14                       # the particle's bytes of draw_records.burst_of: channels, velocity, half size, then
+const P_VEL_AT := 0x160                     # the ring's head and the 16 directions
+const P_HALF_AT := 0x184
+const P_HEAD_AT := 0x198
+const P_DIRS_AT := 0x1a4
+const BURST_TOL := 2e-5                     # m, at up to 5 m from the head: float32 against the EE
+
+
+## Every burst of the save states: the 48 vertices FUN_00208498 wrote for a particle, in the camera's frame, are its
+## burst_triangles / burst_uvs, their alpha channel 6 x the emitter's (one factor for the draw).
+func _state_bursts() -> void:
+	var drawn := 0
+	var worst := 0.0
+	for path in OS.get_environment("SC3_DRAW_STATES").split(",", false):
+		var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+		var to_view := ShadowState.mat(Marshalls.base64_to_raw(data.fx_camera.view), 0)
+		var view := to_view.affine_inverse()
+		var cam := Transform3D(Basis(-view.basis.x, view.basis.y, -view.basis.z), view.origin)
+		for t: Dictionary in data.draws.tasks:
+			if not t.has("burst"):
+				continue
+			var records := Marshalls.base64_to_raw(t.records)
+			var factor := -1.0
+			for i in (t.burst as Array).size():
+				var b := Marshalls.base64_to_raw(t.burst[i])
+				var p := FighterSprites.Particle.new()
+				p.ch = b.slice(P_CH_AT, P_CH_AT + 64).to_float32_array()
+				p.vel = _vec(b, P_VEL_AT)
+				p.half = b.decode_float(P_HALF_AT)
+				for k in FighterSprites.BURST_SPIKES:
+					p.spikes.append(_vec(b, P_DIRS_AT + 16 * k))
+					p.spike_w.append(b.decode_float(P_DIRS_AT + 16 * k + 12))
+				var tri := FighterSprites.burst_triangles(cam, p, _vec(b, P_HEAD_AT))
+				var uv := FighterSprites.burst_uvs(0, Vector2.ONE)
+				var fade := p.ch[2 * FighterSprites.CH_ALPHA]
+				for k in tri.size():
+					var o := (i * tri.size() + k) * VERT
+					worst = maxf(worst, (to_view * tri[k]).distance_to(_vec(records, o + 0x10)))
+					check(uv[k % 3].distance_to(Vector2(records.decode_float(o), records.decode_float(o + 4))) < 1e-5,
+							"%s: a burst's UV %d" % [path.get_file(), k % 3])
+					if fade > 0.05:
+						var f := records.decode_float(o + 0x2c) / fade
+						factor = f if factor < 0.0 else factor
+						check(absf(f - factor) < 1e-4, "%s: one alpha factor" % path.get_file())
+				drawn += 1
+	if OS.get_environment("SC3_DRAW_STATES") != "":
+		check(worst < BURST_TOL, "the bursts' vertices, %.6f m off at most" % worst)
+		print("bursts of the states: %d particles, %.6f m off at most" % [drawn, worst])
+
+
+func _vec(b: PackedByteArray, at: int) -> Vector3:
+	return Vector3(b.decode_float(at), b.decode_float(at + 4), b.decode_float(at + 8))
+
+
 ## FUN_00211588 [B03] (1032, the round flow's resets; regression: not ported before 2026-11-24): by the fighter id the eyes'
 ## mode-3 ribbons (Yoshimitsu 0xf and Night Terror 0x27 on the slots 0x19 / 0x1a, Abyss 0x26 on 0x1a and the inhale; held,
 ## time 5, 14 points, half width 0.005), none for the others; the aura only with a colour code (RoundFlow.aura_of).
@@ -1584,6 +1641,65 @@ var blocks := {}                              # captured channel / force blocks 
 var follow_fx := {}                           # fighter address -> [FighterFx with its ids (sprite_vectors), its matrices' key]
 
 
+## The class whose life and size rules (`_cap_born`) an array's particles are held to, -1: none.  Its group must carry the class's own
+## words (CAP_G_COPIES: other classes share the blocks, FUN_0020c140 scales the size).  A flash's group ends in the frame it makes its
+## one particle: an array on the 1010 point with the flash's blocks is 1018's class 0x17 (or 1016's 0x33, the same but for the sprite).
+const CAP_G_COPIES := [[0x60, 0x10], [0x70, 0x20], [0x90, 0x30], [0x94, 0x34]]   # [group data, class row]: the size's x, the life
+const CAP_SPAWN_TOL := 1e-4
+const RAMP_STEPS := 240                       # past the wait and the ramp
+const RAMP_TOL := 1e-5                        # 0.0133 a frame
+
+
+func _cap_rules(table: PackedByteArray, A: Dictionary) -> int:
+	var g: PackedByteArray = A.group
+	var cls: int = A.cls
+	if g.is_empty():
+		var row := AURA_ROW * FighterSprites.FLASH_CLASS
+		return FighterSprites.FLASH_CLASS if int(A.a[7]) != 0 and int(A.a[4]) == table.decode_u32(row + 0x38) and \
+				int(A.a[5]) == table.decode_u32(row + 0x3c) else -1
+	if not FighterSprites.CLASSES.has(cls) or int(A.a[6]) & (FighterSprites.F_LIFE_TIME | FighterSprites.F_COPY_VELOCITY) or \
+			CAP_G_COPIES.any(func(c: Array) -> bool: return g.decode_u32(c[0]) != table.decode_u32(AURA_ROW * cls + c[1])):
+		return -1
+	return cls
+
+
+## What the port's rules for a new particle (FighterSprites._spawn) leave in it for its life: its length, its half size and, without
+## a drag, its speed, by the class's words (a + b r) and its template.  "" within them.  Held on a stepped particle: the frame of the
+## spawn is often read inside it, over the record's last use.
+func _cap_born(cls: int, p: PackedByteArray, drag: float) -> String:
+	var cl: Dictionary = FighterSprites.CLASSES[cls]
+	var sp: Array = FighterSprites.SPAWNS[int(cl.spawn)]
+	var rules := [["life", -1.0 / p.decode_float(0x18), cl.life[0], cl.life[1]], ["half", p.decode_float(0x180), cl.size[0], cl.size[2]]]
+	if drag == 1.0:
+		rules.append(["speed", _cap_vec(p, 0x160).length(), sp[4], sp[5]])
+	for c in rules:
+		if c[1] < float(c[2]) - CAP_SPAWN_TOL or c[1] > float(c[2]) + float(c[3]) + CAP_SPAWN_TOL:
+			return "%s %f, the class 0x%x's %f + %f r" % [c[0], c[1], cls, c[2], c[3]]
+	return ""
+
+
+## The render context's brightness words of a capture (1029's ramp FUN_002136f0, read before the frame's end sets the word back to 1):
+## each is a word of the port's ramp.
+func _cap_ramp(frames: Array) -> void:
+	var fx := _fx()
+	fx.command(PackedInt32Array([1029, 64]))
+	var words := PackedFloat32Array()
+	for i in RAMP_STEPS:
+		fx.step(_slot, _ground)
+		words.append(fx.brightness())
+	var seen := 0
+	var off: Array = []
+	for fr: Dictionary in frames:
+		var b := float(fr.get("brightness", 1.0))
+		if b == 1.0:
+			continue
+		seen += 1
+		if not Array(words).any(func(w: float) -> bool: return absf(w - b) < RAMP_TOL):
+			off.append([fr.counter, b])
+	print("sprite capture: %d brightness words under 1" % seen)
+	check(off.is_empty(), "every brightness word is one of 1029's ramp (%s)" % [off])
+
+
 ## The channel block {wrap, bounce, ch} and force block [vector, drag, scale] of a captured array: the port's tables for its
 ## classes (and checked against the capture's bytes), else the captured blocks.  [] when a block was not captured.
 func _cap_blocks(cls: int, ch_ptr: int, fo_ptr: int) -> Array:
@@ -1646,7 +1762,7 @@ func _cap_frame(table: PackedByteArray, fr: Dictionary) -> Dictionary:
 		while off >= 0 and off + CAP_PARTICLE <= pool.size() and not parts.has(off) and parts.size() < 0x200:
 			parts[off] = pool.slice(off, off + CAP_PARTICLE)
 			off = pool.decode_s32(off + 0x4)
-		arrays[int(t.addr)] = {a = a, cls = cls, parts = parts}
+		arrays[int(t.addr)] = {a = a, cls = cls, parts = parts, group = g}
 	var mats := {}
 	for k in ["mats1", "mats2"]:
 		var m := Marshalls.base64_to_raw(fr.get(k, ""))
@@ -1679,6 +1795,7 @@ func _sprite_capture() -> void:
 	var skipped := {no_blocks = 0, bone_follow = 0, not_one_step = 0, held = 0, respawned = 0, mid_update = 0}
 	var last := {}
 	var last_n := -10
+	var born := {seen = {}, classes = {}, table = table}
 	for fr: Dictionary in frames:
 		var cur := _cap_frame(table, fr) if fr.clean else {}
 		var n := int(fr.counter)
@@ -1688,7 +1805,7 @@ func _sprite_capture() -> void:
 			for who in follow_fx.values():
 				(who[0] as FighterFx).fighter_id = int(ids[2 * int(who[2])])
 				(who[0] as FighterFx).resource_id = int(ids[2 * int(who[2]) + 1])
-			_cap_pair(last, cur, stats, fails, order, skipped)
+			_cap_pair(last, cur, stats, fails, order, skipped, born)
 		last = cur
 		last_n = n if fr.clean else -10
 	stats.erase("")
@@ -1697,9 +1814,11 @@ func _sprite_capture() -> void:
 		total += int(stats[c][0])
 	print("sprite capture: %d particle steps checked %s, skipped %s, follow targets of frame N+1 / N: point %d / %d, matrices %d / %d, floor bounces %d, %d failures" % [
 			total, stats, skipped, order.now, order.before, order.mats_now, order.mats_before, order.bounces, fails.size()])
+	print("sprite capture: particles held to their class's life, size and speed %s" % born.classes)
 	if verbose:
 		for s in fails.slice(0, 40):
 			print("  ", s)
+	_cap_ramp(frames)
 	check(total > 0, "the sprite capture has particle steps to check")
 	check(fails.is_empty(), "the sprite system steps as in the capture (%d failures; SC3_SPRITE_VERBOSE lists them)" % fails.size())
 
@@ -1955,7 +2074,8 @@ func _cap_unspent(A0: Dictionary, A1: Dictionary) -> bool:
 	return n > 0
 
 
-func _cap_pair(f0: Dictionary, f1: Dictionary, stats: Dictionary, fails: Array, order: Dictionary, skipped: Dictionary) -> void:
+func _cap_pair(f0: Dictionary, f1: Dictionary, stats: Dictionary, fails: Array, order: Dictionary, skipped: Dictionary,
+		born: Dictionary) -> void:
 	for addr in f1.arrays:
 		if not f0.arrays.has(addr):
 			continue
@@ -2009,6 +2129,7 @@ func _cap_pair(f0: Dictionary, f1: Dictionary, stats: Dictionary, fails: Array, 
 			skipped.mid_update += 1
 			continue
 		var ks: Array = []
+		var rules := _cap_rules(born.table, A0)
 		for off in A1.parts:
 			var p1: PackedByteArray = A1.parts[off]
 			if not A0.parts.has(off) or p1.decode_u16(0x10) != 0:
@@ -2027,6 +2148,13 @@ func _cap_pair(f0: Dictionary, f1: Dictionary, stats: Dictionary, fails: Array, 
 				skipped.respawned += 1
 				continue
 			st[0] += 1
+			var id := [addr, A1.a[9], off, p1.decode_float(0x18)]
+			if rules >= 0 and not born.seen.has(id):
+				born.seen[id] = true
+				born.classes["0x%x" % rules] = int(born.classes.get("0x%x" % rules, 0)) + 1
+				var why := _cap_born(rules, p1, float(fo[1]))
+				if why != "":
+					bad.call("@%x born with %s" % [off, why])
 			for k in 8:
 				var b: Array = blk.ch[k]
 				var r := FighterSprites.channel_step(p0.decode_float(0x14 + 8 * k), p0.decode_float(0x18 + 8 * k), b[0], b[2],

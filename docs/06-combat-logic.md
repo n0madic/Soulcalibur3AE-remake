@@ -187,6 +187,15 @@ play the last recorded one, at pitch 0 nothing before the first. The viewer pick
 `KoReplay.voice(side, sub-bank, entry, pitch, nth)` puts the record before the side's nth 2001 of the frame; records made while the
 recording stands still go into the next frame's (`_late`), and `BoutSound.voice_line` takes the nth pick (`test_ko_replay.gd` `_lines`).
 
+**What the replay leaves live** [C code + C capture, 2026-12-25; corrected: the port held the springs and mechanisms and made no steps]: the
+playback restores the matrix slots 1 .. 87 (the engine's bones 0 .. 85), no more.  Under the freeze each fighter's 1ST task (B03 0x1d7288), which
+follows the phase's step, runs on them: the spring pass in **mode 1** (`formats/model.md` 5.6: hair, clothes, chains and the weapon's mechanisms swing anew
+from the pose shown, at the replay's speed of one pass a tick), the ground measure, the steps and the weapon tip (8.0.10); the helper bones follow the
+pose as ever.  A spring reset asked for (`+0x22a0`) waits for the 2ND task, after the replay.  `swing_replay1.json` (`tools/swing_capture.py replay`, a
+Standard bout's replay by the phase's time) holds the springs of P1 under it: from each of its 14 pairs of neighbouring frames the port's step equals
+the game's within 1.8e-5 m (`test_swing.gd`, `SC3_SWING_CAPTURE` with fighter_0158 / weapon_0568).  Port: `FighterRig.replay_pose` leaves the live bones,
+`BoutViewer._swing_frame`, `Bout.world_step` (`FootSteps.replay_frame`); `test_viewer.gd` `_live_checks`.
+
 **Phase 4's presentation** [C code, 2026-11-23, A10 FUN_001ac340; ported in `RoundFlow.ko_replay`]: every
 frame FUN_001a1fd0 draws the letterbox, two black bands 640 x 30 at y 0 and y 418 (layer 2, depth -0.4; the skip prompt sits in
 the lower one); frames 0 .. 3 set both faces up again (FUN_001d3210); frame 0, unless DAT_00419d4c is set, fades the sounds
@@ -1025,7 +1034,7 @@ FUN_001e6f20), run in the viewer's bout.
 * The camera's midpoint `DAT_0041a640`, distance `DAT_0041a660`, yaw `DAT_00419dd8` and its smoothed `DAT_00419ddc` (rate limited to
   1/36 turn a frame, scaled by both fighters' `+0x1cac` / `+0x2c` factors) close the step.
 
-### 8.0.10 Steps on the floor (2026-10-19) **[C code; not compared with a capture]**
+### 8.0.10 Steps on the floor and the weapon tip (2026-10-19, 2026-12-25) **[C code, C capture]**
 The music manager 0x425be0 also follows the feet (A10):
 * **FUN_001bcce0** (the world step, after the follow and the leash, before the ground pass): per side the ankles' heights over
   the fighter's position `slot 21 / 17 .y - (+0x4424) - 0.13 x +0x194` (the hip scale +0x3c4, set with the body scale by
@@ -1035,8 +1044,10 @@ The music manager 0x425be0 also follows the feet (A10):
   14: (35, 30), 18 / 32: (25, 20), 34 / 39: (35, 30), 35: (30, 25)): above the lift the state `+0x110 + side x 8 + 4 k` becomes 4
   (returns 3 when it was 1), under the land it becomes 1 (returns 2 when it was 4: a landing), in between it stays.
 * **FUN_001bcef0** (after the world task, both fighters): FUN_001bf060 for the root (the surface DAT_00425d20[side]) and the
-  ankles 0x15 / 0x11 (their floors, surfaces `+0x120 + side x 8 + 4 k`); while flag 0x16 is set, 0x13 clear and both body probes
-  0x25 / 0x26 (0.1 m either side of slot 2) are over 0.3 m above the ankles' floors, a landing plays the step FUN_0027b040(foot,
+  ankles 0x15 / 0x11 (their floors, surfaces `+0x120 + side x 8 + 4 k`); while flag 0x16 is set, 0x13 clear and the body probe
+  0x25 (0.1 m to one side of slot 2) is over 0.3 m above the floors of both ankles (probe 0x26 on the other side only tells which of the
+  two is the higher, a word nothing here reads) [corrected 2026-12-25: "both body probes 0x25 / 0x26 are over 0.3 m", which lost the
+  steps of a fighter lying on that side], a landing plays the step FUN_0027b040(foot,
   surface, 0x5e) - the stage bank's entry `19 surface + (frames since the side's last step < 8)` (DASH / DASH2), or with value
   10 = 1 `19 surface + foot + 1` - and, when the ankle is within 0.3 m of its floor, kicks the floor dust FUN_0029e558 (on grass,
   surface 5, also the particle pool "Grass" FUN_002813a8 every other frame: 16 blades of the pool kind 4 (task FUN_0027ebf0 /
@@ -1055,6 +1066,24 @@ The music manager 0x425be0 also follows the feet (A10):
 * **Command 2007** FUN_00280750 [B03] [C code, C data, 2026-12-24; corrected: unnamed]: the same dust at the eight slots 1, 5, 9, 13, 16, 17, 20, 21
   (0x4d5a78 [B03]) on the surface under the root. One pack uses it, a5/0633 (motions 0x141, 0x148, 0x170, 0x171, 0x179, 0x181, 0x203, 0x214, 0x26c .. 0x271). A script
   runs before its frame's pose, so its "last frame" is one further back (`FootSteps.script_dust`).
+* **FUN_00281d30** [B03 0x281778] (the feet task, both fighters' steps first, then both weapons) [C code, C capture, 2026-12-25; before
+  only named, the port had none of it]: the **weapon's tip**, the point of hand 0 of the table DAT_00424d70 [B03 0x424770] (a vector by the
+  resource id `+0x2322`, 0x30 at most) in slot 23's frame, is kept a frame at 0x53c910 + 16 x side.  While the fighter's attack is active
+  (flag 0x1b, `+0x238b`): a tip under 0.35 m goes onto the floor below it (FUN_001bf720 writes the height and returns the surface), and on
+  grass (5) it throws up four blades of the pool "Grass", more than 10 frames after the last ones (DAT_00465cc0[side]); and for the four
+  longest arms, those of the resource ids 0xb Ivy, 0xc Kilik, 0x11 Nightmare and 0x12 Astaroth, the segment from slot 23 to the tip is cast against the walls of the
+  grid column of the tip a frame ago (surface class 15 passed): a hit on another class than 12 (ring out) and 14 strikes the sweat's drops
+  (FUN_002aad18 [B03 0x2aa760], command 6002's class) in orange (1, 0.75, 0), speed -0.05, life 15, at the wall **every frame**, and plays SE 0x32 (Ivy: SE_SCRAPE_METAL), 0x34
+  (Kilik: SE_SCRAPE_WOOD) or 0x33 (SE_SCRAPE_METAL2) at volume 1 when the last touch (DAT_00465cb8[side]) is more than 10 frames old.
+* **Under the K.O. replay** the feet task stops (its test of the freeze DAT_00419e38 comes after the statistics), and each fighter's own 1ST task
+  (B03 0x1d7288) runs FUN_001bcce0, FUN_001bcef0 and FUN_00281d30 for it on the matrices the playback restored: the steps sound, kick dust
+  and the tips spark once more live, besides the recorded dust (type 5 of `2` "The K.O. replay") [C code, 2026-12-25; corrected: the port
+  had no steps in the replay].
+* **Checked** [C capture, 2026-12-25]: the foot words of six `--world` captures, 36,782 pairs of neighbouring frames, equal the port's
+  (the moves bit for bit: VU0 subtractions; the heights FPU sums cut toward zero; every contact state), and in `tip_wall.sc3cap`,
+  `tip_grass.sc3cap` and `tip_staff.sc3cap` (scripted bouts of Nightmare and Astaroth by the wall of stage 23 and on the grass of stage 0, Ivy and Kilik by that wall, `tools/pad_scenarios.json`) the last tip bit for bit and
+  the frames of the blades and of the wall on all 8,388 pairs, with 162 frames in the wall, 19 of its sounds and 18 times blades (`test_foot_steps.gd`, `SC3_STEPS_CAPTURE` +
+  `SC3_A4_DIR`).
 Ported: `remake/engine/foot_steps.gd` (`FootSteps`, run by `WorldStep` from `Bout.world_step`; the viewer plays the steps
 on the stage bank and spawns the dust with `FighterFx.spawn`) and the grass blades: the pool "Grass" (FUN_0027f408(4), init
 FUN_0027ebf0 copying the row 0x465350, frame FUN_0027eda8, end FUN_0027efe0) draws through the effect manager's texture list
@@ -1379,10 +1408,41 @@ dealt fight damage to a defender that took it cleanly (`FUN_002fc498`: flag 0xe 
 0x14, the attacker without 0x1c, no wall hit, not guard broken) turns the defender's pending 7 and the attacker's pending 6 into
 events; then comes `FUN_002fbe50`.  **Readers**: `FUN_002fc160` (the COUNTER bit with event 6), `FUN_002fb6d0` (event 0xc makes the
 guard break bit rise again) and the task `DispSkEx` (`FUN_002bbab8`, vtable 0x4b6b30, update `FUN_002c6da8`, one per side), which
-shows the skills that acted for the bits 2, 3, 6, 7 and 0xb .. 0x10 (no caller of `FUN_001ffa60` raises 0xf or 0x10); the remake
-does not draw it.  Port: `WeaponEffects.event` /
+shows the skills that acted for the bits 2, 3, 6, 7 and 0xb .. 0x10 (no caller of `FUN_001ffa60` raises 0xf or 0x10; "The skills on the
+screen" below).  Port: `WeaponEffects.event` /
 `promote` / `clear_events` at the same places, `BattleStats.feet_events`; the arcade's Legend bouts give the blocks their values
 (`04` 2.2.2), the other modes keep them 0 but for the attract's weapon effects, so only there can a bit rise.
+
+**The skills on the screen** (2026-12-25) [C code; B03 addresses; C capture].  Two tasks show a Legend bout's skills, neither of which
+the port had:
+
+* `DispSkEx` (task name 0x4d74d8), the skills that acted.  Phase 1 makes one watcher for each side at its frame 1, in mode 0x1b alone
+  (`sc3_phase1_round_intro`: `FUN_002bbab8`, vtable 0x4b6b30), in the effects' shared group 2 (`*(0x43f230) + 0xc`), so each clear of
+  that group ends both: the K.O. replay, the round's result, the next round.  The effects' master runs after the feet task (priority 500
+  against 0x15e), so a watcher (`FUN_002c6da8`) reads its own frame's events: the human's fighter `DAT_004197d0` or the computer's
+  `DAT_004197cc`.  An event closes the display before and makes a new one (`FUN_002bba08`, vtable 0x4b6b60) with every skill of that
+  frame, for 80 frames.  The display (`FUN_002c69b0`) slides in from its side over 20 frames, 160 pixels, its alpha rising with it, rests at
+  x 8 (the texts' left end) or 632 (their right end) and, once closed, goes on inwards over 6 frames, fading.  It draws
+  (`FUN_002c6b48`) from y 96, 20 a row, the name `FUN_002fe1f8(row)` over a dark red bar of the name's width (`FUN_002c6f88`, 6 high, 10
+  under the text's top), the rows in the order Auto-Counter (event 6), Counter Prevention (7), Guard Damage (3), Life Drain (2), Impact
+  Recovery (0xb), Auto-Break (0xc), Auto-Throw Escape (0xd), Ring Out Prevention (0xe), Regeneration (0xf), Poison (0x10).
+* `DispSkil` (0x4d74c8, vtable 0x4b6ec0), the skills a fighter has: the grades that BATTLE RESULT shows (`05` 4.6), here in the entrances.
+  Phase 7 (`sc3_phase7_handler`) makes it with each entrance (`FUN_002bb978`) at (32, 32) for the left fighter, sliding in from the
+  left, at (378, 32) for the right one, from the right, 30 a row, under the title SKILL: (text 0x6000027) and a rule, both only over at
+  least one row, and ends it with the entrance.
+
+**The effect clears** [C code]: `FUN_002101a8(pool, 0)` and the same on both fighters also run at the frame 0 of the phases 1 (before the
+round's set-up, whose resets start the standing effects again), 5 and 7 (after the set-up) and on every frame of phase 6.  So the
+standing effects (the Legend aura, the eyes' ribbons) are off from the stage intro to phase 1, but for the fighter whose entrance motion
+restarts his own.  The port let them run.
+
+Port: `engine/skill_display.gd` (`RoundFlow.skills`, stepped in `Bout.world_step`), `LegendResult.Skills.entrance`
+(`RoundFlow.entrance_skills`), `RoundFlow._clear_effects`; the viewer's `skill_view` draws both.  **Checked**: a Legend run with every
+skill's chance set to 1 (`tools/legend_capture.py capture --skills`, `work/captures/legend_skills1.json`): all 30,578 watcher states of
+its five battles equal the port's, stepped frame by frame, but for 15 polls torn by the update; each of the 177 displays shows an event of its
+frame and no event is missed; the entrances' 1,385 panel states equal it too, the grades from the load's stats included
+(`tests/test_skill_display.gd` with `SC3_SKILL_CAPTURE`).  The places and the look equal save states of the run by eye
+(`work/captures/states_skills`; the board shows the Japanese names, the port the English ones).
 
 **Checked against the game** (`work/captures/ai_ability2.json`, `ai_ability3.json`: attract bouts during which a script writes
 both fighters' ability fields after every frame, `tools/README.md`) [C capture]: the one-step check (`test_motion_vm.gd`,

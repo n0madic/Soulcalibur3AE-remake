@@ -1405,22 +1405,27 @@ static func burst_triangles(cam: Transform3D, p: Particle, head: Vector3) -> Pac
 	return out
 
 
+## A spike's UVs in cell `cell` of `grid`: the head's, tip - d's, tip + d's (burst_triangles).
+static func burst_uvs(cell: int, grid: Vector2) -> PackedVector2Array:
+	var gx := int(grid.x)
+	var du := Vector2.ONE / grid
+	var c0 := Vector2(cell % gx, floorf(float(cell) / gx)) / grid
+	var t := BURST_TIP * TAU
+	return PackedVector2Array([c0 + du * HALF, c0 + du * Vector2(HALF, 0.0),
+			c0 + du * Vector2((sin(t) + 1.0) * HALF, (1.0 - cos(t)) * HALF)])
+
+
 func _draw_bursts(g: Group, parent: Node, tex: Texture2D, grid: Vector2) -> void:
 	var camera := _tri_mesh(g, parent, tex)
 	if camera == null:
 		return
 	var cam := camera.global_transform
-	var gx := int(grid.x)
-	var du := Vector2.ONE / grid
-	var t := BURST_TIP * TAU
 	var verts := PackedVector3Array()
 	var uvs := PackedVector2Array()
 	var cols := PackedColorArray()
 	var idx := PackedInt32Array()
 	for p: Particle in g.particles:
-		var cell := int(sprite(g, p)[3])
-		var c0 := Vector2(cell % gx, floorf(float(cell) / gx)) / grid
-		var uv := [c0 + du * HALF, c0 + du * Vector2(HALF, 0.0), c0 + du * Vector2((sin(t) + 1.0) * HALF, (1.0 - cos(t)) * HALF)]
+		var uv := burst_uvs(int(sprite(g, p)[3]), grid)
 		var c := _vcol(g, p.ch[2 * CH_ALPHA] * g.colour.a)
 		var tri := burst_triangles(cam, p, p.ring[g.head])
 		for k in tri.size():

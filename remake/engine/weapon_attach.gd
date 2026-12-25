@@ -77,6 +77,11 @@ static func attach_default(scene: Node, fighter_path: String) -> bool:
 	return attach(scene, p)
 
 
+## sc3_collision_pass scales the first nine matrices of the weapon's block after the pass (model.md 5.6 "Weapon scale"): a nested
+## bone of a higher WEAP index (`late` in the merged records) is drawn at scale 1.
+const SCALED_BONES := 9
+
+
 ## The engine number of every weapon bone (model.md 5.5): a kind-1 bone keeps its fighter slot (`slot`, 21..29), the others are
 ## numbered `base` + WEAP index (`base` = the fighter's highest bone index + 1, extras.sc3_mount.base).  {WEAP index: number}
 static func engine_ids(bones: Array, base: int) -> Dictionary:
@@ -96,6 +101,7 @@ static func merged_extras(body: Dictionary, wx: Dictionary) -> Dictionary:
 	for key in ["springs", "colliders", "joints"]:
 		for rec in wx.swing[key]:
 			var r: Dictionary = (rec as Dictionary).duplicate(true)
+			r["late"] = int(r.bone) >= SCALED_BONES
 			r["bone"] = ids[int(r.bone)]
 			if int(r.parent_bone) != NO_PARENT:
 				r["parent_bone"] = ids[int(r.parent_bone)]
@@ -104,7 +110,11 @@ static func merged_extras(body: Dictionary, wx: Dictionary) -> Dictionary:
 		ex.erase("sc3_swing")
 	ex.sc3_ik["mode"] = int(wx.ik_mode)
 	if wx.has("mech"):
-		ex["sc3_mech"] = wx.mech
+		var at := {}
+		for b in wx.bones:
+			at[String(b.name)] = int(b.i)
+		ex["sc3_mech"] = wx.mech.map(func(r: Dictionary) -> Dictionary:
+			return r.merged({late = int(at.get(String(r.bone), 0)) >= SCALED_BONES}))
 	if wx.has("hit_shapes"):
 		ex["sc3_hit_shapes"] = wx.hit_shapes
 	if wx.has("glare"):

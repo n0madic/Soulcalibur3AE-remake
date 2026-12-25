@@ -2307,6 +2307,279 @@
     0,
     1
    ]
+  },
+  "tip_wall": {
+   "note": "the weapon's tip in a wall (FUN_00281d30, docs/06 8.0.10): Nightmare P1 and Astaroth P2 by the solid wall of stage 23 (x = +-6): P1 swings over P2 into it, then P2, his back to it, swings his axe up behind him",
+   "stage": 23,
+   "place": {
+    "p1": [
+     4.0,
+     0.0
+    ],
+    "p2": [
+     5.2,
+     0.0
+    ]
+   },
+   "fighters": [
+    17,
+    18
+   ],
+   "costumes": [
+    0,
+    0
+   ],
+   "p1": [
+    "20 5",
+    "4 A",
+    "76 5",
+    "4 B",
+    "76 5",
+    "4 6A",
+    "76 5",
+    "4 1A",
+    "76 5",
+    "4 6B",
+    "76 5",
+    "4 4A",
+    "76 5",
+    "4 4B",
+    "76 5",
+    "4 A+B",
+    "76 5",
+    "640 5"
+   ],
+   "p2": [
+    "660 5",
+    "4 A",
+    "76 5",
+    "4 B",
+    "76 5",
+    "4 6B",
+    "76 5",
+    "4 3B",
+    "76 5",
+    "4 4A",
+    "76 5",
+    "4 4B",
+    "76 5",
+    "4 A+B",
+    "76 5",
+    "4 1B",
+    "76 5"
+   ]
+  },
+  "tip_grass": {
+   "note": "the weapon's tip in the grass (FUN_00281d30, docs/06 8.0.10): Nightmare and Astaroth on the grass of stage 0, low and falling swings by turns",
+   "stage": 0,
+   "fighters": [
+    17,
+    18
+   ],
+   "costumes": [
+    0,
+    0
+   ],
+   "p1": [
+    "20 5",
+    "4 2A",
+    "76 5",
+    "4 2B",
+    "76 5",
+    "4 1A",
+    "76 5",
+    "4 1B",
+    "76 5",
+    "4 3B",
+    "76 5",
+    "4 B",
+    "76 5",
+    "480 5"
+   ],
+   "p2": [
+    "500 5",
+    "4 2A",
+    "76 5",
+    "4 2B",
+    "76 5",
+    "4 1A",
+    "76 5",
+    "4 1B",
+    "76 5",
+    "4 3B",
+    "76 5",
+    "4 B",
+    "76 5"
+   ]
+  },
+  "tip_staff": {
+   "note": "tip_wall with Ivy P1 and Kilik P2: the other two of the four arms whose tips strike sparks off a wall",
+   "stage": 23,
+   "place": {
+    "p1": [
+     4.0,
+     0.0
+    ],
+    "p2": [
+     5.2,
+     0.0
+    ]
+   },
+   "fighters": [
+    11,
+    12
+   ],
+   "costumes": [
+    0,
+    0
+   ],
+   "p1": [
+    "20 5",
+    "4 A",
+    "76 5",
+    "4 B",
+    "76 5",
+    "4 6A",
+    "76 5",
+    "4 1A",
+    "76 5",
+    "4 6B",
+    "76 5",
+    "4 4A",
+    "76 5",
+    "4 4B",
+    "76 5",
+    "4 A+B",
+    "76 5",
+    "640 5"
+   ],
+   "p2": [
+    "660 5",
+    "4 A",
+    "76 5",
+    "4 B",
+    "76 5",
+    "4 6B",
+    "76 5",
+    "4 3B",
+    "76 5",
+    "4 4A",
+    "76 5",
+    "4 4B",
+    "76 5",
+    "4 A+B",
+    "76 5",
+    "4 1B",
+    "76 5"
+   ]
+  },
+  "guard_impact": {
+   "note": "the guard impacts of the stances (value 12, docs/09 1): Raphael P1 (B+K: stance 0x67, hit code 0xc) and Nightmare P2 (A+B: stance 0x75, code 0x12, his follow-up 0x170 in stance 0x58 another 0xc) attack each other in turn and catch each other's attacks; found on the port (random blocks of attack and stance)",
+   "stage": 23,
+   "place": {
+    "p1": [
+     -1.0,
+     0.0
+    ],
+    "p2": [
+     1.0,
+     0.0
+    ]
+   },
+   "fighters": [
+    21,
+    17
+   ],
+   "costumes": [
+    0,
+    0
+   ],
+   "p1": [
+    "20 5",
+    "23 6",
+    "12 5",
+    "2 6AB",
+    "83 5",
+    "24 6",
+    "25 5",
+    "2 2A",
+    "71 5",
+    "4 6",
+    "13 5",
+    "2 3B",
+    "79 5",
+    "23 6",
+    "12 5",
+    "2 3B",
+    "87 5",
+    "8 6",
+    "25 5",
+    "2 6B",
+    "83 5",
+    "20 6",
+    "13 5",
+    "2 6B",
+    "82 5",
+    "11 6",
+    "12 5",
+    "2 5BK",
+    "93 5",
+    "14 6",
+    "12 5",
+    "2 3B",
+    "92 5",
+    "25 6",
+    "12 5",
+    "2 5BK",
+    "97 5",
+    "15 6",
+    "12 5",
+    "2 5BK",
+    "91 5"
+   ],
+   "p2": [
+    "20 5",
+    "23 6",
+    "18 5",
+    "2 5AB",
+    "77 5",
+    "24 6",
+    "12 5",
+    "2 5AB",
+    "84 5",
+    "4 6",
+    "12 5",
+    "2 5AB",
+    "80 5",
+    "23 6",
+    "22 5",
+    "2 5AB",
+    "77 5",
+    "8 6",
+    "12 5",
+    "2 5AB",
+    "96 5",
+    "20 6",
+    "12 5",
+    "2 5AB",
+    "83 5",
+    "11 6",
+    "25 5",
+    "2 5K",
+    "80 5",
+    "14 6",
+    "20 5",
+    "2 5AB",
+    "84 5",
+    "25 6",
+    "12 5",
+    "2 5B",
+    "97 5",
+    "15 6",
+    "17 5",
+    "2 5B",
+    "86 5"
+   ]
   }
  }
 }

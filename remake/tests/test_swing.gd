@@ -252,6 +252,41 @@ func _weapon_tests() -> void:
 			sys.step(mats, Vector3.ZERO, -10.0)
 		tips.append(sys.springs[0].P)
 	check(near(tips[0], Vector3(0.3, 0, 0), 1e-6) and tips[1].y < -0.05, "no frozen weapon chains %s" % [tips])
+	_nested_scale()
+
+
+## The springs of a scaled weapon hang at the pass's places, whose links no scale stretches; the bones of the block's first nine
+## matrices take the weapon's scale on their axes, a `late` one stays at 1 (regression: write_back read the nested bones' offsets
+## through the scaled buki_1, so the chains of the weapons 0456 / 0457 / 0462 / 0463 came out 7 % short).
+func _nested_scale() -> void:
+	var scale := Vector3.ONE * 0.931
+	var names := ["buki_1", "W1", "W2", "W3"]
+	var springs := []
+	for i in 3:
+		springs.append(_spring(names[i + 1], 200 + i, 21 if i == 0 else 199 + i, [], [], {"weapon": true, "late": i == 2}))
+	var sw := SwingSystem.new({"springs": springs, "colliders": []})
+	var sk := Skeleton3D.new()
+	var bones := {}
+	for i in 4:
+		sk.add_bone(names[i])
+		if i > 0:
+			sk.set_bone_parent(i, i - 1)
+		bones[21 if i == 0 else 199 + i] = i
+	sk.set_bone_pose_scale(0, scale)
+	var g := Transform3D(Basis(Vector3.UP, 0.7), Vector3(-1.7, 0.2, 0.3))
+	for n in 5:
+		var mats := _mats(256)
+		mats[21] = g * sk.get_bone_pose(0)
+		sw.frame(mats, Vector3.ZERO, -10.0)
+		sw.write_back(sk, bones, mats, g)
+		var got: Transform3D = mats[21]                    # a skeleton outside the tree keeps no global poses
+		for i in 3:
+			got = got * sk.get_bone_pose(i + 1)
+			var want: Transform3D = mats[200 + i]
+			var axes := Vector3.ONE if i == 2 else scale
+			check(near(got.origin, want.origin, 1e-5) and near(got.basis.x, want.basis.x * axes, 1e-5) and near(got.basis.y, want.basis.y * axes, 1e-5),
+					"frame %d: %s at the pass's place and the scale %s (%s, want %s)" % [n, names[i + 1], axes, got, want])
+	sk.free()
 
 
 # --- capture tests --------------------------------------------------------------------------------------------------------
@@ -538,14 +573,13 @@ func _capture_tests(glb: String, weapon: String, path: String) -> void:
 			continue
 		var a: Frame = frames[n]
 		var b: Frame = frames[n + 1]
+		if a.buffer == b.buffer:        # the K.O. replay's clock moves ahead of its array: one tick read under two values
+			continue
 		for hyp in stats:
-			var stale: Frame = null     # the last frame committed into the array frame n+1 is evaluated in
+			var stale: Frame = null     # the frame committed into the array frame n+1 is evaluated in, a turn of the ring before
 			if hyp == "stale":
-				for back in range(2, 6):
-					if frames.has(n + 1 - back) and frames[n + 1 - back].buffer == b.buffer:
-						stale = frames[n + 1 - back]
-						break
-				if stale == null:
+				stale = frames.get(n + 1 - SwingSystem.RING)
+				if stale == null or stale.buffer != b.buffer:
 					continue
 			var sim := SwingSystem.new(desc, fid)
 			_inject(sim, a, lay)

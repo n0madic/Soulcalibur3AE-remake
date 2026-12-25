@@ -362,10 +362,15 @@ func take_sounds() -> Array[Vector3i]:
 ## FUN_00110c58: the depth is minus the entry's +0x38, the creating task's view +0x5c (FUN_001f2650), 1.0 from FUN_0012c988,
 ## so the entry SPRITE_ENTRY over every text), the later quad first.
 func ordered() -> Array:
+	return order(draws)
+
+
+## `list` (draws in the call order) in the screen's order.
+static func order(list: Array) -> Array:
 	var out := []
 	var runs := {}
 	var sprites := []
-	for d in draws:
+	for d in list:
 		if d.has("text"):
 			var p := clampi(int(d.text.priority) - 1, 0, 3)
 			if not runs.has(p):

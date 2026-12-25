@@ -7,13 +7,26 @@ extends SceneTree
 ## Always, on the flat floor without a collision table: an ankle lifted past 15 mm and set down under 10 mm lands once (the
 ## hysteresis), the landing plays the stage step 19 surface + (a step within 8 frames) and kicks dust; a fighter lying down
 ## (its body probes under 0.3 m) makes no steps; the slide past 0.4 m plays SE 0x67 once until the fighter stops.
+## With SC3_STEPS_CAPTURE=<tools/motion_capture.py --world captures, unpacked, comma-separated> the music manager's foot words
+## (its ankles, moves, heights, hip scales and contact states) one frame at a time against the game (SC3_STEPS_VERBOSE=N prints
+## the first N differences).  With SC3_A4_DIR=<extracted a4 files> too the weapon tips' words of the captures that hold them
+## (tip_wall.sc3cap, tip_grass.sc3cap: the last tip, the frames of the blades and of the wall's sound), one frame at a time.
+
+const TIP_LAST := 0x53c910                # A10: the last tips, a quadword a side (FootSteps.tips)
+const TIP_FRAMES := 0x465cb8              # A10: the wall's frame of each side, then the blades'
 
 var failures := 0
 
 
 func _init() -> void:
 	_steps()
+	_weapon()
+	_replay_frame()
 	_stage_setup()
+	for p in OS.get_environment("SC3_STEPS_CAPTURE").split(",", false):
+		_capture(p)
+		_tip_capture(p)
+	BoutHarness.dispose_all()
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
 
@@ -22,6 +35,128 @@ func check(cond: bool, what: String) -> void:
 	if not cond:
 		failures += 1
 		print("FAIL: ", what)
+
+
+## Every pair of neighbouring frames of a --world capture with the world running: the moves +0x40 are the ankles' places +0x00 less
+## the frame before's, the two heights +0x100 differ as the places do, and the contact states +0x110 follow from the frame
+## before's by `foot_state` on the frame's heights while the fighter stands (`contacts`' test: the flags, and the body probe of the
+## captured arrays over the feet's floors, the ground pass' contact entries 2 / 1).
+func _capture(path: String) -> void:
+	var cap: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var mgr := MotionVM.g(FootSteps.MGR)
+	if not cap is Dictionary or not (cap.global_ranges as Array).any(
+			func(r: Array) -> bool: return int(r[0]) <= FootSteps.MGR and int(r[1]) >= FootSteps.MGR + 0x200):
+		check(false, "%s: not a --world capture" % path)
+		return
+	var frames: Array = cap.frames
+	var n := {pairs = 0, moves = 0, heights = 0, states = 0, landings = 0, lifts = 0, lying = 0}
+	var shown := OS.get_environment("SC3_STEPS_VERBOSE").to_int()
+	var was: EeMem = null
+	for i in frames.size():
+		var now := BoutHarness.frame_mem(cap, frames[i])
+		var next: bool = i > 0 and int(frames[i].counter) == int(frames[i - 1].counter) + 1 and int(frames[i].set) == int(frames[i - 1].set)
+		var vm := MotionVM.new(now)
+		var phase := vm.gs32(MotionVM.G_PHASE)
+		if next and vm.gs16(RoundFlow.G_WORLD) != 0 and vm.gs32(RoundFlow.G_PHASE_TIME) > 1 and phase >= 1 and phase <= 5:
+			var push := StagePush.new(vm)
+			var feet := FootSteps.new(vm, push)
+			for f in [MotionVM.P1, MotionVM.P2]:
+				var side := now.s8(f + 0x22c0) & 1
+				var a := mgr + side * 0x20
+				var h := mgr + 0x100 + side * 8
+				var st := mgr + 0x110 + side * 8
+				var y: Array[float] = []
+				var moved := true
+				for k in 2:
+					y.append(now.f32(a + 0x10 * k + 4))
+					for c in 3:
+						var at := a + 0x10 * k + 4 * c
+						moved = moved and StageAnim.chop_add(now.f32(at), -was.f32(at)) == now.f32(at + 0x40)
+				var off := absf((now.f32(h) - now.f32(h + 4)) - (y[0] - y[1])) > 1e-6
+				var want := [now.s32(st), now.s32(st + 4)]
+				var old := [was.s32(st), was.s32(st + 4)]
+				var stands := now.u8(f + MotionVM.F_FLAGS + 0x16) != 0 and now.u8(f + MotionVM.F_FLAGS + 0x13) == 0
+				var over := [0, 1].map(func(k: int) -> float: return (push.point(f, FootSteps.BODY[0]).y
+						- now.f32(f + GroundPass.CONTACTS + 0x18 * (2 - k) + 4)))
+				stands = stands and over[0] > FootSteps.DOWN and over[1] > FootSteps.DOWN
+				var got: Array = old.duplicate()
+				if stands:
+					for k in 2:
+						now.w32(st + 4 * k, old[k])
+						var r := feet.foot_state(f, k)
+						got[k] = now.s32(st + 4 * k)
+						n.landings += int(r == 2)
+						n.lifts += int(r == 3)
+						now.w32(st + 4 * k, want[k])
+				n.pairs += 1
+				n.lying += int(not stands)
+				n.moves += int(moved)
+				n.heights += int(not off)
+				n.states += int(got == want)
+				if (got != want or not moved or off) and shown > 0:
+					shown -= 1
+					print("  set %d counter %d phase %d time %d side %d: moves %s, heights off %s, states %s -> game %s, port %s (heights %s, body %s)" % [
+							int(frames[i].set), int(frames[i].counter), phase, vm.gs32(RoundFlow.G_PHASE_TIME), side, moved, off, old, want, got,
+							[now.f32(h), now.f32(h + 4)], over])
+		was = BoutHarness.frame_mem(cap, frames[i])
+	print("%s: %s" % [path.get_file(), n])
+	check(n.pairs > 0 and n.moves == n.pairs and n.heights == n.pairs and n.states == n.pairs, "%s: every frame's foot words" % path.get_file())
+	check(n.landings > 0 and n.lifts > 0, "%s: steps in the capture" % path.get_file())
+
+
+## The weapon tips' words (FUN_00281d30) of a capture that holds them, one frame at a time: from the frame before's, `weapon` on the
+## frame's matrices, flag and stage table leaves the game's last tip, bit for bit, and its frames of the blades and the wall.  The
+## frame count goes on before most reads, so the tick ran on the captured one or on the one before: the frame it wrote tells which.
+func _tip_capture(path: String) -> void:
+	var cap: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not (cap.global_ranges as Array).any(func(r: Array) -> bool: return int(r[0]) == TIP_LAST):
+		return
+	var n := {pairs = 0, tips = 0, frames = 0, attacking = 0, grass = 0, wall_frames = 0, wall_sounds = 0}
+	var shown := OS.get_environment("SC3_STEPS_VERBOSE").to_int()
+	var frames: Array = cap.frames
+	var was: EeMem = null
+	for i in frames.size():
+		var now := BoutHarness.frame_mem(cap, frames[i])
+		var vm := MotionVM.new(now)
+		var next: bool = i > 0 and int(frames[i].counter) == int(frames[i - 1].counter) + 1 and int(frames[i].set) == int(frames[i - 1].set)
+		if next and vm.gs16(RoundFlow.G_WORLD) != 0 and vm.gs32(RoundFlow.G_PHASE_TIME) > 1 and vm.gs32(MotionVM.G_PHASE) in [1, 2, 3, 5]:
+			if BoutHarness.captured_table(now, OS.get_environment("SC3_A4_DIR")) < 0:
+				check(false, "%s: no stage table for the tips (SC3_A4_DIR)" % path.get_file())
+				return
+			var push := StagePush.new(vm)
+			push.statics(false)
+			var feet := FootSteps.new(vm, push)
+			var vsync := now.s32(MotionVM.g(MotionQuery.CYCLE_VSYNC))
+			for side in 2:
+				var last := MotionVM.g(TIP_LAST) + 0x10 * side
+				var at := [MotionVM.g(TIP_FRAMES) + 8 + 4 * side, MotionVM.g(TIP_FRAMES) + 4 * side]      # the blades', the wall's
+				feet.tips[side] = was.v3(last)
+				feet.tip_grass[side] = was.s32(at[0])
+				feet.tip_wall[side] = was.s32(at[1])
+				feet.frame = vsync - 1
+				for a in at:
+					if now.s32(a) != was.s32(a) and now.s32(a) == vsync:
+						feet.frame = vsync
+				feet.events.clear()
+				var f: int = [MotionVM.P1, MotionVM.P2][side]
+				feet.weapon(f)
+				var same: bool = feet.tips[side] == now.v3(last)
+				var timed: bool = feet.tip_grass[side] == now.s32(at[0]) and feet.tip_wall[side] == now.s32(at[1])
+				n.pairs += 1
+				n.tips += int(same)
+				n.frames += int(timed)
+				n.attacking += int(now.u8(f + MotionVM.F_FLAGS + FootSteps.ATTACKING) != 0)
+				for e in feet.events:
+					n[{grass = "grass", wall_sparks = "wall_frames", wall_sound = "wall_sounds"}[e.kind]] += 1
+				if shown > 0 and not (same and timed):
+					shown -= 1
+					print("  set %d counter %d side %d flag %d res 0x%x: tip %s, game %s; frame %d: blades %d, wall %d, game %d, %d" % [
+							int(frames[i].set), int(frames[i].counter), side, now.u8(f + MotionVM.F_FLAGS + FootSteps.ATTACKING), now.s16(f + 0x2322),
+							feet.tips[side], now.v3(last), feet.frame, feet.tip_grass[side], feet.tip_wall[side], now.s32(at[0]), now.s32(at[1])])
+		was = BoutHarness.frame_mem(cap, frames[i])
+	print("%s: the weapon tips %s" % [path.get_file(), n])
+	check(n.pairs > 0 and n.tips == n.pairs and n.frames == n.pairs, "%s: every frame's weapon tips" % path.get_file())
+	check(n.grass + n.wall_frames > 0, "%s: a tip in the grass or in a wall" % path.get_file())
 
 
 ## FUN_001be8f0 at every FUN_001dd9f0 (RoundFlow.world_start, the world running or not): both sides' probes and push counts,
@@ -136,6 +271,82 @@ func _pool() -> void:
 	check(absf(w.parts[0].pos.x - x0 - w.parts[0].vel.x - 0.018) < 1e-4 and w.parts[0].rate > 0.0, "the wind x 1.8 moves it and drives the flutter")
 
 
+## FUN_00281d30 on a table with a grass floor and a wall at x = 2 (class 7, or ring-out): the tip of an active attack throws up four
+## blades of grass on the floor under it, again after more than 10 frames; a heavy arm through the wall strikes sparks at the wall every
+## frame and sounds after as long a break; without the flag, with another arm or on ring-out nothing happens.
+func _weapon() -> void:
+	var reach := 1.54                                          # the tip of resource 0x11, with 0.04 on z
+	for c in [[0x11, 1, 7], [0x11, 0, 7], [1, 1, 7], [0x11, 1, StagePush.OUT], [0x11, 1, 14]]:
+		var b := BoutHarness.new_bout()
+		var m: EeMem = b.m
+		var f := MotionVM.P1
+		m.w16(f + 0x2322, c[0])
+		m.w8(f + MotionVM.F_FLAGS + FootSteps.ATTACKING, c[1])
+		m.w32(f + 0xb90, 0)
+		var push := StagePush.new(b.vm)
+		push.load_table(BoutHarness.push_table(c[2], FootSteps.SURF_GRASS), 0x01c00000)
+		var feet := FootSteps.new(b.vm, push)
+		var grass := []
+		var sounds := []
+		var sparks := []
+		for k in 40:
+			_set_slot(m, f, 23, Vector3(1.0, 0.2 if k < 30 else 0.4, 0.0) if k < 12 or k >= 14 else Vector3(0.0, 0.2, 0.0))
+			feet.weapon(f)
+			for e in feet.events:
+				match e.kind:
+					"grass":
+						grass.append([k, e.n, e.at])
+					"wall_sound":
+						sounds.append([k, e.id])
+					"wall_sparks":
+						sparks.append([k, e.at])
+			feet.events.clear()
+			feet.tick()
+		var on: bool = c[1] == 1
+		check(grass.map(func(e: Array) -> int: return e[0]) == ([0, 11, 22] if on else []) and grass.all(func(e: Array) -> bool:
+				return e[1] == 4 and (e[2] as Vector3).y == 0.0), "%s: four blades on the floor every 11 frames under 0.35 m (%s)" % [c, grass])
+		var rings: bool = on and c[0] == 0x11 and c[2] == 7
+		# the tip on the grass lies on the floor: the segment from the hand to it meets the wall at 1 / 1.54 of the way down
+		check(sounds == ([[0, 0x33]] if rings else []) and sparks.size() == (38 if rings else 0),
+				"%s: one sound while the wall is touched, sparks every frame (%s, %d)" % [c, sounds, sparks.size()])
+		if rings:
+			check((sparks[0][1] as Vector3).is_equal_approx(Vector3(2.0, 0.2 * (1.0 - 1.0 / reach), 0.04 / reach))
+					and (sparks[-1][1] as Vector3).is_equal_approx(Vector3(2.0, 0.4, 0.04 / reach)), "at the wall (%s)" % [sparks[0]])
+
+
+## The K.O. replay's frozen bout runs the ankles, the steps and the weapon on the restored matrices (regression: no steps there).
+func _replay_frame() -> void:
+	var b := BoutHarness.new_bout()
+	var m: EeMem = b.m
+	var push := StagePush.new(b.vm)
+	push.statics(false)
+	var feet := FootSteps.new(b.vm, push)
+	var fs := [MotionVM.P1, MotionVM.P2]
+	m.w8(MotionVM.P2 + 0x22c0, 1)
+	for f in fs:
+		m.wf(f + 0x1540, 1.0)
+		m.wf(f + 0x1544, 1.0)
+		m.w32(f + 0xb90, 0)
+		m.w8(f + MotionVM.F_FLAGS + 0x16, 1)
+		m.w8(f + MotionVM.F_FLAGS + 0x13, 0)
+		for s in range(1, 24):
+			_set_slot(m, f, s, Vector3(0, 1.0, 0))
+	FootSteps.stage_setup(m, fs[0], fs[1])
+	feet.events.clear()
+	var steps := []
+	var frame := feet.frame
+	for h in [0.13, 0.2, 0.13]:
+		for f in fs:
+			_set_slot(m, f, 21, Vector3(0.1, h, 0))
+			_set_slot(m, f, 17, Vector3(-0.1, 0.13, 0))
+		feet.replay_frame(fs)
+	for e in feet.events:
+		if e.kind == "sound":
+			steps.append([fs.find(e.fighter), e.foot])
+	check(steps == [[0, 0], [1, 0]] and feet.frame == frame + 3, "one step of each fighter in the replay, a frame counted once (%s, %d)" % [
+			steps, feet.frame - frame])
+
+
 func _steps() -> void:
 	var m := EeMem.new()
 	m.alloc(MotionVM.P1, MotionVM.FIGHTER_SIZE)
@@ -209,6 +420,20 @@ func _steps() -> void:
 	feet.contacts(f)
 	check(feet.events.filter(func(e): return e.kind == "sound").is_empty(), "lying down: no steps")
 	feet.events.clear()
+	# the height is the probe 0x25's alone.  Regression: the left foot's floor was held against 0x26 (stats_slams1: a fighter on his side)
+	var heard := []
+	for high in 2:
+		for k in 2:                                                  # the probes on slots 2 / 3 without an offset
+			var e := MotionVM.g(StagePush.PROBE_TABLE) + 0x20 * (int(FootSteps.BODY[k]) - 0x20)
+			m.w32(e + 0x10, 2 + k)
+			_set_slot(m, f, 2 + k, Vector3(0, 0.4 if k == high else 0.1, 0))
+		for h in [0.02, 0.0]:
+			foot.call(h)
+			feet.measure(f)
+			feet.contacts(f)
+		heard.append(feet.events.filter(func(e): return e.kind == "sound").size())
+		feet.events.clear()
+	check(heard == [1, 0], "a step with 0x25 over 0.3 m, none with 0x26 alone (%s)" % [heard])
 	# the slide: 0.5 m in steps of 0.1 -> one SE 0x67, again only after stopping
 	var slides := 0
 	for i in 12:

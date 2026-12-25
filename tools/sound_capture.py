@@ -14,9 +14,16 @@ last such poll of each frame.
 pointers 0x528e28 and their tasks: function, frames left +0x26, the request +0x50), the bank engine 0x45f078 (its copy state +8), the
 engine's shift register 0x4e49b0 and the 48 voice records 0x552578, with every bank entry a voice names.
 
+`music` polls the first stream's words over the scene changes, for remake/tests/test_music_scenes.gd (SC3_MUSIC_CAPTURE): the attract
+(`--attract` seconds), a training game whose clock is run down to its results and the ranking screen, then a Standard bout which a
+challenger stops, to the versus' select.  Every frame: the scene, the one asked for, the phase, the level's words 0x464840 .. 0x464850
+(level, target, the level before, step, stop at the end), the track 0x464858, the file loaded into memory 0x528eb0 (address, file, 1
+once it is in) and the first bytes of the stream's ADXT handle 0x45f3c0 (+1 its status).
+
     python3 -I tools/sound_capture.py capture --out work/captures/sound_state1.json
     python3 -I tools/sound_capture.py voices --seconds 330 --out work/captures/voices_attract1.json
     python3 -I tools/sound_capture.py voices --play --seconds 90 --out work/captures/voices_standard1.json
+    python3 -I tools/sound_capture.py music --out work/captures/music_scenes1.json
     python3 -I tools/sound_capture.py summary work/captures/sound_state1.json
 """
 from __future__ import annotations
@@ -47,6 +54,13 @@ REGISTER = 0x4e49b0
 VOICES_AT, VOICE, VOICES = 0x552578, 0x6c, 48
 V_ENTRY, ENTRY = 0x20, 0x50                # a voice's bank entry
 RAM_TOP = 0x2000000
+LEVEL_AT, LEVEL_READ = 0x464840, 0x1c      # the music's level, target, level before, step (f32), stop at the end (s32), -, track
+MEMORY_AT = 0x528eb0                       # the file loadbgm reads: its address, its id, 1 once it is in
+STREAM, STREAM_READ = 0x45f3c0, 8          # the first ADXT handle; its status at +1
+NEXT_SCENE = 0x41a70c
+CLOCK = 0x419794                           # the fight clock's seconds
+FIGHT, FIGHT_START = 2, 60
+SCENE_RANKING = 10
 
 
 def decode(r: dict[Any, bytes]) -> dict[str, Any]:
@@ -183,6 +197,103 @@ def voices(p: Any, seconds: float, play: bool = False) -> dict[str, Any]:
     return d.voices.data()
 
 
+class MusicPoll:
+    """The first stream's words: `poll` keeps the last read of each frame whose blocks two reads agree on."""
+
+    def __init__(self, p: Any) -> None:
+        self.p = p
+        self.handle = 0
+        self.frames: list[dict[str, Any]] = []
+
+    def poll(self, part: str) -> None:
+        from swing_capture import Batch
+        b = Batch()
+        for key, at, size in (('fr', L.FRAMES, 4), ('scene', L.SCENE, 4), ('next', NEXT_SCENE, 4), ('phase', PHASE, 4),
+                              ('level', LEVEL_AT, LEVEL_READ), ('memory', MEMORY_AT, 12), ('stream', STREAM, 4)):
+            b.add(key, at, size)
+        if self.handle:
+            b.add('handle', self.handle, STREAM_READ)
+        b.add('fr2', L.FRAMES, 4)
+        r1, r2 = b.run(self.p), b.run(self.p)
+        read_handle = self.handle != 0
+        a = L.u32(r1['stream'])
+        self.handle = a if 0x100000 <= a < RAM_TOP else 0
+        if r1 != r2 or r1['fr'] != r1['fr2']:
+            return
+        row = {'frame': L.u32(r1['fr']), 'part': part, 'scene': L.s32(r1['scene']), 'next': L.s32(r1['next']), 'phase': L.s32(r1['phase']),
+               'level': list(struct.unpack_from('<4f', r1['level'])), 'stop': L.s32(r1['level'], 0x10), 'track': L.s32(r1['level'], 0x18),
+               'memory': list(struct.unpack('<3i', r1['memory'])), 'status': r1['handle'][1] if read_handle else None}
+        if self.frames and self.frames[-1]['frame'] == row['frame']:
+            self.frames[-1] = row
+        else:
+            self.frames.append(row)
+
+
+class MusicDriver(R.TrainingDriver):
+    """A training game to its results and the ranking screen, then a Standard bout a second player's Start stops."""
+
+    def __init__(self, pine: Any) -> None:
+        super().__init__(pine)
+        self.music = MusicPoll(pine)
+
+    def sample(self, part: str, with_run: bool = False) -> None:   # noqa: ARG002 (the base's signature)
+        self.music.poll(part)
+
+    def pads(self, one: int, two: int) -> None:
+        self._write([(L.PAD1 + L.PAD_STRIDE * k + o, bits) for k, bits in enumerate((one, two)) for o in L.PAD_WORDS])
+        self.free()
+
+    def until(self, scene: int, seconds: float, part: str, act: Any = None) -> bool:
+        """Polls until `scene` runs, `act(frames of the last poll)` choosing both pads' bits (idle without it)."""
+        t0 = time.time()
+        while time.time() - t0 < seconds:
+            if self.scene() == scene:
+                return True
+            one, two = act() if act else (0, 0)
+            self.pads(one, two)
+            self.sample(part)
+        return False
+
+    def in_fight(self) -> bool:
+        phase, timer = struct.unpack('<2i', self.read(PHASE, 8))
+        return self.scene() == L.SCENE_BATTLE and phase == FIGHT and timer >= FIGHT_START
+
+    def run_down(self) -> tuple[int, int]:
+        if self.in_fight() and L.s32(self.read(CLOCK, 4)) > 1:
+            self._write([(CLOCK, 1)])
+        return 0, 0
+
+    def challenge(self) -> tuple[int, int]:
+        return 0, L.PAD_START if self.in_fight() and int(time.time() * 5) % 2 else 0
+
+    def run(self, seconds: float, attract: float = 0.0) -> list[dict[str, Any]]:
+        t0 = time.time()
+        while time.time() - t0 < attract:
+            self.sample('attract')
+        self.start()
+        log.info('results %s', self.until(L.SCENE_RESULTS, seconds, 'training', self.run_down))
+        log.info('ranking %s', self.until(SCENE_RANKING, seconds, 'results'))
+        self.hold(0, 5.0, 'ranking')
+        self.ENTRY, self.MODE, self.NAME = L.MENU_STANDARD, L.MODE_STANDARD, 'Standard'
+        self.start()
+        log.info('select %s', self.until(L.SCENE_SELECT, seconds, 'challenge', self.challenge))
+        self.hold(0, 5.0, 'select')
+        return self.music.frames
+
+
+def music_summary(frames: list[dict[str, Any]]) -> list[str]:
+    """A line for each change of the scene, the track, the stream's status or the memory file's state."""
+    out, last = [], None
+    for f in frames:
+        key = (f['scene'], f['next'], f['track'], f['status'], tuple(f['memory'][1:]))
+        if key != last:
+            out.append('%6d %-9s scene %d (%d) phase %d track 0x%x status %s memory 0x%x %d level %.3f -> %.3f %+.4f' % (
+                f['frame'], f['part'], f['scene'], f['next'], f['phase'], f['track'], f['status'], f['memory'][1] & 0xffffffff,
+                f['memory'][2], f['level'][0], f['level'][1], f['level'][3]))
+            last = key
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -194,13 +305,18 @@ def main(argv: list[str] | None = None) -> int:
     v.add_argument('--seconds', type=float, default=180.0)
     v.add_argument('--play', action='store_true', help='join and play a Standard run instead of the attract')
     v.add_argument('--out', required=True)
+    s = sub.add_parser('music')
+    s.add_argument('--attract', type=float, default=100.0, help='seconds of the attract before the join')
+    s.add_argument('--seconds', type=float, default=240.0, help='the longest wait for a scene')
+    s.add_argument('--out', required=True)
     m = sub.add_parser('summary')
     m.add_argument('capture')
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format='%(message)s')
     if a.cmd == 'summary':
         with open(a.capture) as fh:
-            log.info('\n'.join(summary(json.load(fh))))
+            frames = json.load(fh)
+        log.info('\n'.join(music_summary(frames) if frames and 'memory' in frames[0] else summary(frames)))
         return 0
     p = L.connect()
     if a.cmd == 'voices':
@@ -212,13 +328,19 @@ def main(argv: list[str] | None = None) -> int:
             json.dump(data, fh)
         log.info('%d frames, %d entries -> %s', len(data['frames']), len(data['entries']), a.out)
         return 0
+    d = MusicDriver(p) if a.cmd == 'music' else Driver(p)
     try:
-        frames = Driver(p).run(a.seconds, a.attract)
+        frames = d.run(a.seconds, a.attract)
+    except (OSError, KeyError, struct.error, SystemExit):
+        if a.cmd != 'music':
+            raise
+        log.exception('the capture stopped; the frames so far are kept')
+        frames = d.music.frames
     finally:
         p.close()
     with open(a.out, 'w') as fh:
         json.dump(frames, fh)
-    log.info('%s -> %s', summary(frames)[0], a.out)
+    log.info('%s -> %s', '%d frames' % len(frames) if a.cmd == 'music' else summary(frames)[0], a.out)
     return 0
 
 

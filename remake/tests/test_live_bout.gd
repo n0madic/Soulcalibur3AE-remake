@@ -306,8 +306,9 @@ func _arcade() -> void:
 	check(await _until(func() -> bool: return arc.flow != null and viewer() == null, LOAD_FRAMES), "the arcade starts")
 	for run: Callable in _runs():
 		await run.call()
+		var held := BoutHarness.playbacks(root)            # (the freed view's: the quit's own drain no longer sees them)
 		arc.quit_to_title()
-		await process_frame
+		check(await BoutHarness.released(self, held), "the left view's sounds let go")
 	check(await BoutHarness.drain_sounds(self, root), "the sounds let go")
 	_result()
 

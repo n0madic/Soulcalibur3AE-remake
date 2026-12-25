@@ -12,7 +12,7 @@ extends SceneTree
 
 const SELECT_SCRIPT := "res://select/select.gd"
 const SELECT := "res://select/select.tscn"
-const MUSIC_FRAMES := 20                   # the stream's preparing frames (Bgm.PREP_MEMORY) and some
+const MUSIC_FRAMES := 20                   # the stream's preparing frames (its read Bgm.LOAD_FRAMES too) and some
 const VOICE_FIGHTER := 36                  # Zasalamel: his confirm clip asks for line 0x1008, variant 1 (docs/04 2.2.2 "The sounds")
 const VOICE_ID := 0x1008
 const VOICE_VARIANT := 1
@@ -321,7 +321,7 @@ func _standalone_music() -> void:
 		root.add_child(sc)
 		sc.set_process(false)                          # the frames below are stepped one by one
 		var g: Bgm = sc._bgm
-		check(g != null and g.file == GameFlow.SELECT_TRACK and g.memory and is_equal_approx(g.volume, GameFlow.MUSIC_LEVEL),
+		check(g != null and g.loading == GameFlow.SELECT_TRACK and is_equal_approx(g.volume, GameFlow.MUSIC_LEVEL),
 				"on its own the select starts track 0x62 from memory at 0.56 (select %d)" % round)
 		check(g != null and g.buses.target[SoundBus.SLIDERS - 1] == 0.0, "the menus' slider 4 at 0 (the stage loops silent)")
 		for _i in MUSIC_FRAMES:
@@ -334,7 +334,7 @@ func _standalone_music() -> void:
 			return
 		check(player == null or own.bgm_player == player, "a later select reuses that player")
 		player = own.bgm_player
-		check(g.status == Bgm.PLAYING and player.serial == g.serial, "the stream plays, the player on its start")
+		check(g.status == Bgm.PLAYING and g.file == GameFlow.SELECT_TRACK and g.memory and player.serial == g.serial, "the stream plays, the player on its start")
 		if FileAccess.file_exists(player.audio_dir + "bgm_%03d.wav" % GameFlow.SELECT_TRACK):
 			check(player.started and player.stream != null, "the player plays bgm_098.wav")
 		check(sc._music() == g and (sc.view == null or sc.view.buses == g.buses and sc.view.music == g),

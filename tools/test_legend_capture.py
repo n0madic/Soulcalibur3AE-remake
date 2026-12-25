@@ -16,8 +16,8 @@ import legend_capture as L  # noqa: E402
 class MemoryDriver(L.Driver):
     """The driver on a fake memory: `fetch(addr, size)` answers its reads (no emulator, no PINE)."""
 
-    def __init__(self, fetch, karma=False):
-        self.fetch, self.karma = fetch, karma
+    def __init__(self, fetch, karma=False, skills=False):
+        self.fetch, self.karma, self.skills = fetch, karma, skills
 
     def read(self, addr, size):
         return self.fetch(addr, size)
@@ -211,8 +211,39 @@ class KarmaTests(unittest.TestCase):
         memory = {0x800000: task(L.VT_KARMA_TEXT, 3, 0x801000), 0x801000: task(0x4bc000, 3, 0x802000),
                   0x802000: task(L.VT_KARMA_TEXT, 2, 0x803000)}
         d = MemoryDriver(lambda a, n: memory[a])
-        got = d.children(0x700000, task(L.VT_MSGMAN, 2, 0x800000))
+        got = d.children(task(L.VT_MSGMAN, 2, 0x800000))
         self.assertEqual(list(got), [0x800000])
+
+
+class SkillsTests(unittest.TestCase):
+    def test_words(self):
+        t = bytearray(L.TASK_SIZE)
+        t[0x50] = 1
+        struct.pack_into('<f', t, 0x2c, 79.0)
+        self.assertEqual(L.decode_watcher(bytes(t)), [1, 79.0])
+        t = bytearray(L.TASK_SIZE)
+        struct.pack_into('<f', t, 0x2c, 19.0)
+        struct.pack_into('<3f', t, 0x50, -144.0, 96.0, 0.5)
+        t[0x5c:0x5f] = bytes([2, 1, 0])
+        t[0x5f + 1] = t[0x5f + 19] = 1
+        self.assertEqual(L.decode_shown(bytes(t)), [0, 1, 2, 19.0, -144.0, 96.0, 0.5, [1, 19]])
+        t = bytearray(L.TASK_SIZE)
+        struct.pack_into('<f', t, 0x2c, 20.0)
+        struct.pack_into('<3f2i', t, 0x50, 32.0, 32.0, 30.0, 1, 0)
+        t[0x64:0x6e] = bytes(range(10))
+        self.assertEqual(L.decode_panel(bytes(t)), [32.0, 32.0, 30.0, 1, 0, 20.0, list(range(10))])
+
+    def test_writes(self):
+        w = L.ability_writes()
+        self.assertEqual(len(w), 26)
+        self.assertEqual((w[0][0], w[2]), (L.FIGHTERS[0] + 0x2704, (L.FIGHTERS[0] + 0x270c, L.ONE)))
+
+    def test_folded_states(self):
+        shown = [[[0, 80.0], [[0, 0, 0, 19.0, -144.0, 96.0, 0.05, [1]]]]]
+        base = {'frame': 7, 'scene': 8, 'g': g_block(1, 0, 1, 2, 30), 'legend': [0, 0, 0], 'tasks': {}}
+        frames = L.reduce([dict(base, skills=shown, events=[[64, 0], [0, 0]]), dict(base, skills=shown, events=[[0, 0], [0, 0]])])
+        self.assertEqual(frames[0]['skills'], [shown])
+        self.assertEqual(frames[0]['events'], [[[64, 0], [0, 0]], [[0, 0], [0, 0]]])
 
 
 class Connect(unittest.TestCase):

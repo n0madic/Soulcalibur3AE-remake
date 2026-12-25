@@ -31,6 +31,8 @@ extends SceneTree
 ## input; tools/glow_capture.py `compare --mask`, the pairs of tools/test_glow_capture.py).
 ## With Inferno's flames in the state (the extract's `flames`, tools/flame_capture.py `of_memory`) also <state>_flames_<age>.png: the scene
 ## picture with InfernoFlames' draws of the flames, particles and floor glows of the picture's frame (tools/test_flame_capture.py).
+## With cherry petals in the picture's frame (0358, 0508) also <state>_petals_<age>.png: the scene picture with that frame's
+## triangles (its packets', `petal_triangles`) drawn by StageFx's petal mesh (tools/test_petal_capture.py).
 ## `tools/state_capture.py compare` aligns them with the game's picture.  The env passes (program 3) are bound as the viewer
 ## binds them (FighterRig.env_passes).  It renders, so it runs with a display, not headless:
 ##   SC3_STATE_CAPTURE=<abs json>[,...] godot --path remake --script res://tests/render_state.gd
@@ -86,6 +88,10 @@ const LIT_ALBEDO := "\tALBEDO = c;"      # FighterLight.SHADER's colour out and 
 const LIT_ALPHA := "\n\tALPHA = a;"       # which the side and depth pictures' layers replace (_layer_copy)
 const BLEND_CUT := 0.5                    # a pixel of the side pictures is the fighter's whose surfaces make this share of it (_owners)
 
+const WHOLE := ["scene", "flames", "petals", "glow"]   # the variants over the state's stage in its own materials
+const PETAL_PRIM := 84                    # a petal's packet: a flat (no IIP) textured blended strip of one triangle ...
+const PETAL_ALPHA := 0x44                 # ... Cs As + Cd (1 - As)
+const PACKET_VERTEX := 0x30               # (s, t, q, -) floats, (r, g, b, a) and (x, y, z << 4, ADC) words (tools/draw_records.py PK_*)
 const LIT_META := &"render_state_lit"     # a mesh's own surface overrides while a picture draws it per surface (_draw_culled)
 const CULL_MODES := {BaseMaterial3D.CULL_BACK: "cull_back", BaseMaterial3D.CULL_FRONT: "cull_front",
 		BaseMaterial3D.CULL_DISABLED: "cull_disabled"}   # a BaseMaterial3D cull mode -> a shader's render_mode word
@@ -214,8 +220,9 @@ func _render(path: String) -> void:
 					int(rig.f.cur)])
 			failures += 1
 	var flames := _flames(data.get("flames"), rigs)
+	var petals := _petals(data, lit, vp, fx, fy, view)
 	var covers := {}                                 # age -> the alpha of its port and nored pictures (_cover_picture)
-	for variant in ["port", "nored", "side", "depth"] + (["scene"] if lit else []) + (["flames"] if lit and flames else []) + (["glow"] if glow else []):
+	for variant in ["port", "nored", "side", "depth"] + (["scene"] if lit else []) + (["flames"] if lit and flames else []) + (["petals"] if petals else []) + (["glow"] if glow else []):
 		for rig in rigs:
 			if variant == "depth":
 				_depth(rig)
@@ -225,12 +232,14 @@ func _render(path: String) -> void:
 		if stage != null:
 			stage.visible = variant == "side"
 		if lit != null:
-			lit.visible = variant in ["scene", "flames", "glow"]
+			lit.visible = variant in WHOLE
 			_show_passes(lit, variant == "glow")
 		if flames:
 			flames.shown = variant == "flames"
 			flames.draw(vp, cam.global_transform, CENTRE.y / fy)
-		var full: bool = variant in ["scene", "flames", "glow"]     # a whole frame: the background under everything
+		if petals:
+			petals.visible = variant == "petals"
+		var full: bool = variant in WHOLE                # a whole frame: the background under everything
 		cam.environment = sky if full else null
 		vp.transparent_bg = not full
 		for rig in rigs:
@@ -252,7 +261,7 @@ func _render(path: String) -> void:
 				if variant == "port" and not collapsed.is_empty():
 					print("render_state: P%d 0x%x collapses %s" % [rig.ch, array, collapsed])
 			shadow_pass.hide_volumes()
-			if shadows != null and variant in ["port", "nored", "scene", "flames", "glow"]:
+			if shadows != null and variant in ["port", "nored"] + WHOLE:
 				shadow_pass.show_volumes(ShadowVolumes.gs_kept(shadows.volumes(age), view_floats, fy), shadows.colour())
 			for i in 3:
 				await RenderingServer.frame_post_draw
@@ -319,6 +328,46 @@ static func _flames(of: Variant, rigs: Array) -> InfernoFlames:
 			fl.sparks.append(p)
 		return fl
 	return null
+
+
+## The petals and their shadows the picture's frame drew (the extract's `draws.picture`) in the stage's own petal mesh, null without.
+static func _petals(data: Dictionary, lit: Node3D, vp: Node, fx: float, fy: float, view: Transform3D) -> MeshInstance3D:
+	if lit == null:
+		return null
+	var root: Node = lit if lit.name == "stage" else lit.find_child("stage", true, false)
+	var sfx := StageFx.new(root.get_meta("extras", {}).get("sc3_stage_fx", {}))
+	var packets: Variant = data.get("draws", {}).get("picture")
+	var tris := petal_triangles(packets if packets is Array else [], fx, fy, view)
+	if sfx.petals.is_empty() or tris.is_empty():
+		return null
+	var mesh := sfx._quad_mesh(vp, (sfx.petals[0] as Petals).tex, true)
+	StageFx._fill_uv_tris(mesh, tris)
+	mesh.visible = false
+	print("render_state: %d petal triangles" % tris.size())
+	return mesh
+
+
+## The triangles of the petals' packets put back into the world for StageFx._fill_uv_tris: a vertex' view depth is its 1 / q, its
+## Z scale what its Z is of that depth's own; the triangle's colour its last vertex'.
+static func petal_triangles(packets: Array, fx: float, fy: float, view: Transform3D) -> Array:
+	var out := []
+	for p: Dictionary in packets:
+		var b := Marshalls.base64_to_raw(p.verts)
+		if int(p.prim) != PETAL_PRIM or int(p.alpha) != PETAL_ALPHA or b.size() != 3 * PACKET_VERTEX or not p.texture is Array \
+				or p.texture[0] != "stage":
+			continue
+		var tri := []
+		var last := 2 * PACKET_VERTEX + 0x10
+		var colour := Vector3(b.decode_u32(last), b.decode_u32(last + 4), b.decode_u32(last + 8)) / 128.0
+		for k in 3:
+			var o := PACKET_VERTEX * k
+			var w := 1.0 / b.decode_float(o + 8)
+			var at := Vector3(-(b.decode_u32(o + 0x20) / 16.0 - 2048.0) * w / fx, -(b.decode_u32(o + 0x24) / 16.0 - 2048.0) * w / fy, w)
+			var z := float(b.decode_u32(o + 0x28) >> 4) / (GsDepth.A + GsDepth.B / w)
+			tri.append([view.affine_inverse() * at, Vector2(b.decode_float(o), b.decode_float(o + 4)) * w,
+					b.decode_u32(last + 12) / 128.0, z, colour])
+		out.append(tri)
+	return out
 
 
 ## The fighter glb of (id, k) with the weapon the game draws on it (`WeaponAttach.drawn_path`), lit by `ch`'s block.

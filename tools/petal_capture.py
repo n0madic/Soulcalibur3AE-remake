@@ -16,6 +16,9 @@ Blocks are raw (base64).  A frame whose reads did not end before the next tick i
 
     python3 -I tools/petal_capture.py capture --stage 20 --frames 900 --out work/captures/petals_0358.json
     python3 -I tools/petal_capture.py summary work/captures/petals_0358.json
+    python3 -I tools/petal_capture.py state --stage 29 --seen 12 --slot 10 --out work/captures/states_petals/p0508.p2s
+        (a save state of the first frame with that many petals on the picture, through the emulator's `slot`, for
+        tools/state_capture.py `extract` and tools/test_petal_capture.py's SC3_PETAL_STATES)
 """
 from __future__ import annotations
 
@@ -34,13 +37,17 @@ import legend_capture as L  # noqa: E402
 import wind_capture as W  # noqa: E402
 from motion_capture import TICK_WORDS, tick_done, tick_end, tick_words  # noqa: E402
 from pine_dump import Pine  # noqa: E402
+from state_capture import keep_state  # noqa: E402
 from swing_capture import Batch, F_COUNTER, read  # noqa: E402
 
 log = logging.getLogger('petal_capture')
 
+HALF_TAN = 224.0 / 617.68                # the bouts' GameCamera (its projection distance +4): the half height of a picture 1 m away
+ASPECT = 4.0 / 3.0
 SHIFT = -0x600                           # B03's data against A10's
 VTABLES = {0x4b1bc0: 'kuroko', 0x4b1b90: 'petal', 0x4b1b60: 'shadow'}
 TASK_SIZE = 0x150
+P_PLACE, P_ALPHA = 0xc0, 0xfc
 T_FLAGS, T_VTABLE, T_ID, T_CHILDREN = 0xc, 0x4c, 0x34, 0x30
 VSYNC = 0x398f90
 PHASE, STAGE_MODEL, FIGHTERS, F_MODEL, M_SHOWN = 0x419728, 0x4196b4, 0x41ad10, 0x22d0, 0x69
@@ -150,6 +157,40 @@ def capture(pine: Pine, frames: int, timeout: float) -> dict[str, Any]:
     return dict(build='B03', torn=torn, frames=out)
 
 
+def seen(frame: dict[str, Any], half_tan: float = HALF_TAN) -> list[float]:
+    """The view depths in metres of the frame's petals on the picture that are more than half opaque, the nearest first."""
+    m = struct.unpack('<16f', base64.b64decode(frame['view']))
+    out = []
+    for _, name, raw in frame['tasks']:
+        if name != 'petal':
+            continue
+        b = base64.b64decode(raw)
+        p, alpha = struct.unpack_from('<3f', b, P_PLACE), struct.unpack_from('<f', b, P_ALPHA)[0]
+        x, y, z = (sum(p[i] * m[4 * i + j] for i in range(3)) + m[12 + j] for j in range(3))
+        if z > 0 and abs(x) < z * half_tan * ASPECT and abs(y) < z * half_tan and alpha > 0.5:
+            out.append(z)
+    return sorted(out)
+
+
+def state(pine: Pine, want: int, slot: int, path: str, timeout: float) -> bool:
+    """Saves the first frame with `want` petals on the picture; False without one."""
+    t0 = time.time()
+    at = pointers(pine)
+    known: list[int] = []
+    while time.time() - t0 < timeout:
+        s = sample(pine, at, known, tick_end(pine, SHIFT))
+        if s is None:
+            continue
+        if not any(n == 'kuroko' for _, n, _ in s['tasks']):
+            at = pointers(pine)
+            continue
+        depths = seen(s)
+        if len(depths) >= want:
+            log.info('phase %d, %d petals on the picture, the nearest %.1f m away', s['phase'], len(depths), depths[0])
+            return keep_state(pine, slot, path)
+    return False
+
+
 def summary(cap: dict[str, Any]) -> str:
     fr = cap['frames']
     if not fr:
@@ -170,6 +211,12 @@ def main(argv: list[str]) -> int:
     c.add_argument('--frames', type=int, default=900)
     c.add_argument('--timeout', type=float, default=240.0)
     c.add_argument('--out', required=True)
+    t = sub.add_parser('state')
+    t.add_argument('--stage', type=int, default=20)
+    t.add_argument('--seen', type=int, default=1, help='the petals on the picture')
+    t.add_argument('--slot', type=int, default=10)
+    t.add_argument('--timeout', type=float, default=240.0)
+    t.add_argument('--out', required=True)
     s = sub.add_parser('summary')
     s.add_argument('path')
     a = ap.parse_args(argv[1:])
@@ -182,6 +229,9 @@ def main(argv: list[str]) -> int:
     pine = Pine()
     try:
         log.info('forced stage %d over %d', a.stage, force_stage(pine, 'B03', a.stage, a.timeout))
+        if a.cmd == 'state':
+            os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+            return 0 if state(pine, a.seen, a.slot, a.out, a.timeout) else 1
         cap = capture(pine, a.frames, a.timeout)
     finally:
         pine.close()

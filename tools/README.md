@@ -44,9 +44,26 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 # spring physics ground truth (back up pcsx2x6/NM00031.ps2 first; attract mode is enough):
 #   tools/swing_capture.py capture --player 1 --frames 900 --out work/captures/swing_p1.json [--fighter-struct]
 #   tools/swing_capture.py summary work/captures/swing_p1.json --char work/dvd/ex/a5/0158.bin
+#   tools/swing_capture.py replay --player 1 --out work/captures/swing_replay1.json   (the springs under a Standard bout's K.O.
+#                                                     replay, frames by the phase's time; right after the emulator)
+#   tools/mech_capture.py capture --fighters 5,0x11 --weapons 2,5 --ticks 2400 --out work/captures/mech_attract3.json
+#                                                     (the weapon mechanisms of Voldo and Nightmare, 1 / 2: --weapons 0,0, 2 with
+#                                                     --poke; replay: SC3_MECH_CAPTURE, tests/test_weapon_mech.gd)
+#   tools/motion_capture.py capture --world --a5 work/dvd/ex/a5 --pads tools/pad_scenarios.json:tip_wall --out work/captures/tip_wall.sc3cap
+#                                                     (and tip_staff, tip_grass: the weapon tips' words, SC3_STEPS_CAPTURE;
+#                                                     guard_impact: the hit types 0xc / 0x12, docs/09 9.3, a one-step check and a
+#                                                     free run of test_motion_vm.gd)
 #   tools/sprite_capture.py capture --frames 2400 --out work/captures/sprite_attract3.json   (the fighter sprite system: every
 #                                                     particle array / group / emitter task, the particle pools, the 1010 points,
 #                                                     both fighters' matrices and ids, dt; replay: SC3_SPRITE_CAPTURE make test-godot)
+#   tools/sprite_capture.py capture --build B03 --frames 1700 --force work/dvd/ex/a5 --calls '1010,23;1010,9;1018;1029,64;...'
+#                                                     --out work/captures/sprite_forced1.json
+#                                                     (the calls no bout makes, 1018's flash and ribbons, 1029's bursts: rewrites the
+#                                                     scripts in RAM as `commands --force` does, restart the emulator after it; the
+#                                                     save states taken under it: work/captures/states_flash/g_*.p2s, extracted by
+#                                                     state_capture.py, SC3_DRAW_STATES on test_draw_records.py -k mirrored
+#                                                     -k newest_sprite -k rebuilt (the rewinds of its many ribbons do not end in a
+#                                                     reasonable time) and on tests/test_fighter_fx.gd)
 #   tools/sprite_capture.py capture --build B03 --frames 3000 --out work/captures/effect_attract3.json --shots work/captures/effect_shots
 #                                                     (the same plus the hit effects' tasks, dimming and factors, window shots of
 #                                                     new waves / lights; replay: SC3_EFFECT_CAPTURE on tests/test_effect_capture.gd)
@@ -75,6 +92,9 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #   tools/sound_capture.py voices --seconds 330 --out work/captures/voices_attract1.json   (the key-ons asleep, the bank engine and
 #                                                     the 48 voices, 05 5.1 "The voices"; --play: a Standard run; replay:
 #                                                     SC3_VOICE_CAPTURE on tests/test_voice_mix.gd)
+#   tools/sound_capture.py music --out work/captures/music_scenes1.json   (the music's stream over the scene changes, 05 5.1 "When a
+#                                                     scene's music starts": the attract, a training game to the ranking screen, a
+#                                                     challenger's window; replay: SC3_MUSIC_CAPTURE on tests/test_music_scenes.gd)
 #   tools/legend_rules_capture.py capture --out work/captures/legend_rules1.json   (a Legend bout's masks, battle rules, ability
 #                                                     blocks and lives on given stats, 04 2.2.2; replay: SC3_LEGEND_CAPTURE on
 #                                                     tests/test_legend.gd)
@@ -161,12 +181,20 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     --player 2 --seconds 1100 --exp 800000 (EXP set in battle 8, for the
 #                                                     registration) --ends perfect,ring,lost,hurt,lost,time,perfect,perfect;
 #                                                     `legend_names1.json` / `legend_names2.json`: --karma --fight 5 --cuts (Start
-#                                                     on the summary's states) --seconds 1000 --exp 1500000 --ends perfect,ring,hurt
+#                                                     on the summary's states) --seconds 1000 --exp 1500000 --ends perfect,ring,hurt;
+#                                                     `legend_skills1.json`: --skills --karma --fight 40 --seconds 420 (the skills on
+#                                                     the screen, every skill's chance written to 1: SC3_SKILL_CAPTURE
+#                                                     test_skill_display.gd, docs/06 12.1)
 #   tools/petal_capture.py capture --stage 20 --frames 900 --out work/captures/petals_0358.json   (--stage 29: petals_0508.json)
 #                                                     (the cherry blossoms of the next attract bout, forced to the stage, from
 #                                                     the load on: the tasks' blocks, the shadows' light words, the view, the wind;
 #                                                     start it right after the emulator; `summary FILE`; replay: SC3_PETAL_CAPTURE
 #                                                     tests/test_petals.gd)
+#   tools/petal_capture.py state --stage 20 --seen 4 --slot 10 --out work/captures/states_petals/p0358b.p2s
+#                                                     (a save state with that many petals on the picture, `--slot` the emulator's
+#                                                     own slot it goes through: put its files back after; then `state_capture.py
+#                                                     extract ... --a4-dir`, tests/render_state.gd, test_petal_capture.py with
+#                                                     SC3_PETAL_STATES)
 #   tools/motion_capture.py capture --a5 work/dvd/ex/a5 --a1 work/dvd/ex/a1 --ai --world --frames 5000 --timeout 1500 \
 #       --out work/captures/ai_attract4.sc3cap       (the attract's bouts with the computer players' state: both brains, the AI
 #                                                     generators' indices, the pad histories and move memory, the libc rand

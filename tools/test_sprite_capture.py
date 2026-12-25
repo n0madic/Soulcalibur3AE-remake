@@ -5,6 +5,7 @@ remake/tests/test_fighter_fx.gd, SC3_SPRITE_CAPTURE).
     python3 -I tools/test_sprite_capture.py
 """
 import base64
+import io
 import os
 import struct
 import sys
@@ -160,6 +161,33 @@ class PoolTests(unittest.TestCase):
     def test_calls_of_no_pack(self):
         self.assertEqual(C.parse_calls('5007,0,0x3c00,-16384;5009,1,0x4000'), [(5007, 0, 0x3c00, -16384), (5009, 1, 0x4000)])
         self.assertEqual(C.parse_calls(''), [])
+
+    def test_forced_calls_of_a_capture(self):
+        # the forcer runs inside the capture's loop, before the frame's first read
+        class Stepped(Exception):
+            pass
+
+        class Fake:
+            def step(self, pine):
+                raise Stepped
+
+        order = []
+
+        def manager(*_):
+            order.append('manager')
+            return 0x786c00
+
+        def read(_pine, at, size):
+            order.append(at)
+            return bytes(size)
+
+        with mock.patch.object(C, 'read', read), mock.patch.object(C, 'wait_manager', manager):
+            self.assertRaises(Stepped, C.capture, None, 'B03', 1, 5.0, forcer=Fake())
+        # regression: the class table read before the game was loaded was all zeros
+        self.assertEqual(order[:2], ['manager', C.addrs('B03')['classes']])
+        for argv in (['--force', 'a5'], ['--force', 'a5', '--calls', '1018', '--pads', 'f:n']):
+            with mock.patch.object(sys, 'stderr', io.StringIO()):
+                self.assertRaises(SystemExit, C.main, ['x', 'capture', '--out', 'o.json'] + argv)
 
     def test_a_booting_game_has_no_pool_yet(self):
         # regression: a capture started with the emulator read the manager as 0 and took 400 s of no frames at 0x1a0

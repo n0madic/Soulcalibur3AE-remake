@@ -38,6 +38,7 @@ const BANK_MIRRORED := 5                  # the mirrored slots 8 .. 12 hold the 
 const STAND := 0.945                      # body point height over the floor (+0x4454 at a round start)
 const FLAG_GRAVITY := 0x1f                # status flag (+0x238f): gravity acts on the vertical inertia
 const F_SPRING_RESET := 0x22a0            # the springs' reset request (FUN_001e8f60 sets it, the 2nd task takes it: `take_spring_reset`)
+const F_WEAPON_SCALES := 0x1660       # the weapon slots' scale vectors, 0x10 a slot (FUN_001e9258)
 const RESET_SLOTS := [0x1dc0, 0x1df0, 0x1e20, 0x1e50, 0x1e80, 0x1eb0, 0x1ee0, 0x1f10]   # round_init: 8 points (0, 0, 0, 1)
 const CONTACT_BYTES := 0xe0               # round_init: the contact block +0x1f30 .. +0x200f (0xc0 memset, then +0xc0 .. +0xdc)
 const RESET_VALUES := [[0xb, 0], [0, 1], [1, 1], [3, 0], [4, 0], [2, 0], [7, 1], [8, 1], [9, 0], [10, 0], [0x12, 0], [0x1d, 0],
@@ -220,7 +221,7 @@ func _spawn(fi: int, o: int, slot: int, fid: int, res: int, pos: Vector3, facing
 			m.wf(fi + 0x5330 + 0x10 * i + 4 * c, 1.0)
 	for i in 9:
 		for c in 4:
-			m.wf(fi + 0x1660 + 0x10 * i + 4 * c, 1.0)
+			m.wf(fi + F_WEAPON_SCALES + 0x10 * i + 4 * c, 1.0)
 	for i in 14:                                   # blend channels: no ramp
 		m.wf(fi + 0x2634 + 4 * i, -1.0)
 	for a in [0x2608, 0x260c, 0x2630, 0x3a00, 0x3a04, 0x3a38, 0x3aa0, 0x3aa4, 0x3aa8, 0x4348, 0x434c, 0x4350]:
@@ -365,7 +366,7 @@ static func round_init(vm: MotionVM, fi: int) -> void:
 			m.wf(fi + 0x52f0 + 0x10 * i + 4 * c, 1.0)
 			m.wf(fi + 0x5310 + 0x10 * i + 4 * c, 1.0 if c == 3 else 0.0)
 			m.wf(fi + 0x5330 + 0x10 * i + 4 * c, 1.0)
-			m.wf(fi + 0x1660 + 0x10 * i + 4 * c, 1.0)
+			m.wf(fi + F_WEAPON_SCALES + 0x10 * i + 4 * c, 1.0)
 	m.w32(fi + 0x4270, 0)
 	m.w8(fi + 0x22c5, 0)
 	var face: FaceCtl = vm.faces_of.get(fi)
@@ -424,10 +425,14 @@ static func _clear_state(vm: MotionVM, fi: int) -> void:
 ## spring's states (FUN_001cfe08 on each spring list) and is cleared, and that frame runs 10 collision passes instead of 1
 ## (SwingSystem.settle; the host runs the passes).  True when a request was taken.  [C code]
 func take_spring_reset() -> bool:
-	if m.s32(f + F_SPRING_RESET) == 0:
+	if not spring_reset_pending():
 		return false
 	m.w32(f + F_SPRING_RESET, 0)
 	return true
+
+
+func spring_reset_pending() -> bool:
+	return m.s32(f + F_SPRING_RESET) != 0
 
 
 ## FUN_001e3818 [B03 0x1e3330] (x, y, z, facing): FUN_001e3670 [B03 0x1e3188] puts the position and body point (+0x4420,
@@ -548,7 +553,7 @@ func mech_ctl(skeleton: Skeleton3D, records: Array) -> WeaponMech:
 func weapon_scales() -> Array:
 	var out := []
 	for i in 9:
-		var a := f + 0x1660 + 0x10 * i
+		var a := f + F_WEAPON_SCALES + 0x10 * i
 		out.append(Vector3(m.f32(a), m.f32(a + 4), m.f32(a + 8)))
 	return out
 

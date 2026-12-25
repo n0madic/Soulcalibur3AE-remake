@@ -927,8 +927,8 @@ func _voice_lines(d: Dictionary) -> void:
 ## A preview's sc3_fighter_task_2nd_hitreact (A10 0x1dacc0), which runs in the select: its clip players set DAT_00523a20[side]
 ## every frame (FUN_001decd8 / FUN_001dee50 after the 1ST task clears it) and the world is stopped (SelectPreview.select_globals),
 ## so the task skips the hit reaction and runs its tail: the fingers' clocks, the mechanisms' switch, the face controller, the
-## springs on `wind` (sc3_collision_pass: 10 passes on the spawn's reset request; the chained weapons' modes are not set in
-## scene 0xb, HitReact.spring_modes) and the weapon slots' scales; then the mechanisms' pose on the camera (FighterRig.after_world).
+## weapon slots' scales and the pass (sc3_collision_pass: 10 times on the spawn's reset request): the mechanisms on the camera
+## (FighterRig.after_world), then the springs on `wind` (the chained weapons' modes are not set in scene 0xb, HitReact.spring_modes).
 ## [C code]
 func _task_2nd(d: Dictionary, wind: Vector3) -> void:
 	var rig: FighterRig = d.rig
@@ -936,8 +936,8 @@ func _task_2nd(d: Dictionary, wind: Vector3) -> void:
 	if not fm.task_2nd.react(fm.f):
 		return
 	fm.task_2nd.tail(fm.f)
-	rig.swing_frame(wind, _spring_floor, fm.take_spring_reset())
 	rig.after_world(camera.global_position)
+	rig.swing_frame(wind, _spring_floor, fm.take_spring_reset())
 
 
 ## The springs' floor under a preview (FUN_001c28d8 on the loaded collision table): the previewed stage's while one is in (its

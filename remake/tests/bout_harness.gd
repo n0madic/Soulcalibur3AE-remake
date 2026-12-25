@@ -251,3 +251,70 @@ static func stage_table(name: String) -> PackedByteArray:
 static func look_state(m: EeMem, f: int) -> Dictionary:
 	return {c12 = m.s16(f + LOOK_STATE + 2), c14 = m.s16(f + LOOK_STATE + 4), c18 = m.f32(f + LOOK_STATE + 8),
 			c1c = m.f32(f + LOOK_STATE + 0xc), c20 = m.f32(f + LOOK_STATE + 0x10)}
+
+
+## A collision table (formats/stage-geometry.md 6) of one 20 m column and cell: a floor at y 0 of surface class `floor_class` and a wall at x = 2
+## facing -x of surface class `wall_class`.
+static func push_table(wall_class: int, floor_class := 7) -> PackedByteArray:
+	var t := PackedByteArray()
+	t.resize(0x30 + 0x10 + 2 * 0x40 + 4 * 0x40)
+	for k in 7:
+		t.encode_float(4 * k, [20.0, -10.0, -10.0, 10.0, 10.0, 20.0, 20.0][k])
+	t.encode_u16(0x1c, 1)
+	t.encode_u16(0x1e, 4)
+	t.encode_u16(0x20, 2)
+	t.encode_u16(0x22, 0x0301)
+	t.encode_u32(0x24, t.size())
+	for k in 5:
+		t.encode_u16(0x30 + 2 * k, [0, 1, 1, 1, 2][k])
+	for c in 2:
+		var o := 0x40 + 0x40 * c
+		t.encode_float(o, -10.0)
+		t.encode_float(o + 4, 10.0)
+		t.encode_u16(o + 8, 2 * c)
+		t.encode_u16(o + 10, 2 * c + 1)
+		t.encode_u16(o + 12, 0xffff)
+	var tris := [[Vector3(-10, 0, -10), Vector3(10, 0, -10), Vector3(10, 0, 10)], [Vector3(-10, 0, -10), Vector3(10, 0, 10), Vector3(-10, 0, 10)],
+			[Vector3(2, -1, -10), Vector3(2, 3, -10), Vector3(2, 3, 10)], [Vector3(2, -1, -10), Vector3(2, 3, 10), Vector3(2, -1, 10)]]
+	for i in 4:
+		var o := 0xc0 + 0x40 * i
+		for v in 3:
+			for c in 3:
+				t.encode_float(o + 0x10 * v + 4 * c, tris[i][v][c])
+		var floor := i < 2
+		t.encode_u32(o + 0xc, floor_class << 3 if floor else wall_class << 3 | 1)
+		t.encode_u32(o + 0x1c, 1 if floor else 0)
+		var n := Vector3.UP if floor else Vector3.LEFT
+		for c in 3:
+			t.encode_float(o + 0x30 + 4 * c, n[c])
+		t.encode_float(o + 0x3c, 0.0 if floor else 2.0)
+	return t
+
+
+static var _tables := {}                   # captured_table's: polygon offset in a collision table -> the table
+
+## The captured stage's collision table put into a captured frame's memory: the stage (its table at the captured header address) is
+## the file of the extracted a4 folder `a4_dir` whose table (chunk 1, up to its payload) puts the polygons where DAT_00426a1c points
+## (the variants of a stage share one table).  -> that offset, -1 without the folder or a table that fits.
+static func captured_table(m: EeMem, a4_dir: String) -> int:
+	var grid := MotionVM.g(StagePush.GRID)
+	if a4_dir == "" or not m.has(grid, 0x10) or m.u32(grid) == 0:
+		return -1
+	var off := m.u32(grid + 0xc) - m.u32(grid)
+	if _tables.is_empty():
+		for fn in DirAccess.get_files_at(a4_dir):
+			if not fn.ends_with(".bin"):
+				continue
+			var b := FileAccess.get_file_as_bytes("%s/%s" % [a4_dir, fn])
+			if b.size() < 16 or b.decode_u32(12) > b.size() or b.decode_u32(12) < b.decode_u32(8):
+				continue
+			var c := b.slice(b.decode_u32(8), b.decode_u32(12))
+			if c.size() < 0x30 or c.decode_u16(0x22) != 0x0301:
+				continue
+			var t := 0x30 + 0x10 * c.decode_u16(0x1c) + 0x40 * c.decode_u16(0x20)
+			if not _tables.has(t):
+				_tables[t] = c.slice(0, c.decode_u32(0x24))
+	if not _tables.has(off):
+		return -1
+	m.add(m.u32(grid), _tables[off])
+	return off

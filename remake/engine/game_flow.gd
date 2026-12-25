@@ -179,7 +179,7 @@ const CONTINUE_STEP := 0x5a                # FUN_001ae260: 90 frames a count
 const CONTINUE_LOCK := 10                  # DAT_005231cc: frames after a step before a button may speed the count
 const CONTINUE_FAST := 8                   # a button (PAD_BUTTONS) steps the count at once below 8
 const GAME_OVER_FADE := 0x1e
-const CHALLENGE_FRAMES := 0x14a            # FUN_001a88d8: frames from a challenger's start to the versus battle
+const CHALLENGE_FRAMES := 0x14a            # FUN_001a88d8: frames from a challenger's window's first to the versus battle's start
 const JOIN_FRAMES := 0x77                  # sc3_modeselect_versus_join: the versus battle once its count is past this
 
 # The music (docs/05 5.1 "The music outside the battle"; A10 addresses, B03 in brackets).  [C code]
@@ -479,6 +479,9 @@ func step(held: PackedInt32Array, coins := PackedInt32Array([0, 0])) -> void:
 		screen.dim_step()                          # FUN_001a60c8, which the scenes' updates call first
 	if next_scene >= 0:
 		fade_frame += 1
+		if fade_frame == 1:
+			_words()
+			_scene_sounds(next_scene)
 		if not screen.dimming:
 			_start(next_scene)
 			_tasks()
@@ -501,10 +504,11 @@ func _tasks() -> void:
 		xfade.frame_end()
 
 
-## The words the sound code reads outside a bout (Bgm.scene / attract / attract_sound / lock): the scene DAT_0041ad08, an attract
-## game DAT_00419d1c, SOUND IN ATTRACT MODE, the result lock DAT_00419d4c (a challenger's window).
+## The words the sound code reads outside a bout (Bgm.scene / attract / attract_sound / lock): the scene DAT_0041ad08, which is the
+## next one from the dim's first step on, an attract game DAT_00419d1c, SOUND IN ATTRACT MODE, the result lock DAT_00419d4c (a
+## challenger's window).
 func _words() -> void:
-	bgm.scene = scene
+	bgm.scene = next_scene if next_scene >= 0 and fade_frame > 0 else scene
 	bgm.attract = mode in ATTRACT_MODES
 	bgm.attract_sound = settings.attract_sound
 	bgm.lock = challenger >= 0
@@ -566,6 +570,26 @@ static func select_music(g: Bgm) -> void:
 static func menu_sliders(g: Bgm) -> void:
 	g.buses.set_slider(0.0, SoundBus.SLIDERS - 1, 1, g.locked())
 	g.buses.set123(1.0, 1.0, 1.0, g.locked())
+
+
+## What the init of scene `id` does to the music and the sounds.  The init runs in the scene's first frame, the one after the
+## goto and the first of its dim; only the update waits for the dim (FUN_001a60c8) [C code FUN_00192768; C capture: the attract's
+## voices stop on the match reset's frame (voices_attract1.json), the mode select's slider 4 is at 0 on the scene word's first
+## frame (sound_state1.json)].  The music asked for in an update waits with it: Project Soul's jingle, scene 0x10's track, the
+## staff roll's.  Regression: the port did all of it after the dim, so the results' music came 19 frames late and an attract
+## bout's voices rang on under the dim.
+func _scene_sounds(id: int) -> void:
+	bgm.drop_load()
+	match id:
+		NAMCO, TITLE, RANKING:                     # FUN_0019b618, FUN_0019bad8, FUN_0019b9e8: FUN_0019a410
+			_sound_reset()
+		MODE_SELECT:
+			select_music(bgm)
+		LOAD:                                      # the select's set-up: its music unless it comes from scene 7 (or 0x30)
+			if scene != MODE_SELECT:
+				select_music(bgm)
+		RESULTS:
+			bgm.play(RESULTS_TRACK)                # ResuMana's init (FUN_002bc400 [B03 0x2bbe48])
 
 
 ## FUN_0019a860 (the end of sc3_match_state_reset FUN_0019a4d8, which FUN_0019a410 runs at the inits of the scenes NAMCO, TITLE
@@ -653,7 +677,8 @@ func _start(id: int) -> void:
 	repeat_timing = Pad.REPEAT_MENU if id == MODE_SELECT or id == LOAD else Pad.REPEAT_DEFAULT
 	match id:
 		BOOT, SETUP, NAMCO, TITLE, RANKING:
-			_sound_reset()
+			if id == BOOT or id == SETUP:          # their updates' FUN_0019a860; the others' runs in their inits, `_scene_sounds`
+				_sound_reset()
 			if id == RANKING or id == BOOT:            # sc3_match_state_reset (FUN_0019b9e8 -> FUN_0019a410; the boot's)
 				battle_words = {}
 				prompts.mode = CreditPrompts.ATTRACT
@@ -664,11 +689,7 @@ func _start(id: int) -> void:
 			menu = MENU_START
 			menu_seconds = MENU_SECONDS
 			menu_frames = 0
-			select_music(bgm)
 			_sort_legend()                         # sc3_scene07_init_modeselect (FUN_00293cf8)
-		LOAD:                                      # the select's set-up: its music unless it comes from scene 7 (or 0x30)
-			if previous != MODE_SELECT:
-				select_music(bgm)
 		PASSWORD:                                  # FUN_0019bf88 in mode 1: the human's VS name entry (FUN_001a2668)
 			password_kind = int(ending != 0)       # ... and DAT_00419d0e by DAT_00522ad8 (its picture, OVER_PICTURES)
 			if mode == MODE_STANDARD and player >= 0 and not human_pick.is_empty():
@@ -685,7 +706,6 @@ func _start(id: int) -> void:
 				results_title = ResultsScreen.title_window(results_kind())
 				summary = LegendSummary.new(legend_run, self)
 				summary.save_path = legend_save_path
-			bgm.play(RESULTS_TRACK)                # ResuMana's init (FUN_002bc400)
 		STAFF:
 			staff = StaffRoll.new(staff_records if not staff_records.is_empty() else StaffRoll.shipped_script(), mode)
 			bgm.set_volume(STAFF_LEVEL)            # once the roll's files are in (its state 0 -> 1)
@@ -773,9 +793,10 @@ func _update() -> void:
 		BATTLE:
 			if challenger >= 0:
 				_challenge_window()
-				challenge_frame += 1
-				if challenge_frame >= CHALLENGE_FRAMES:
-					_start_versus()
+				if challenge_frame == CHALLENGE_FRAMES:    # DAT_0041a0d8, 0 on the start's own frame (regression: one frame
+					_start_versus()                        # early) [C code; C capture music_scenes1.json]
+				else:
+					challenge_frame += 1
 			else:
 				_battle_phase()
 
@@ -1008,7 +1029,7 @@ func attract_bout() -> void:
 	mode = int(b.mode)
 	kind = int(b.battle_kind)
 	launch = b
-	_sound_reset()
+	_sound_reset()                                     # FUN_0019d150, which the title's own update runs
 	goto(BATTLE)
 
 
@@ -1153,10 +1174,12 @@ func take_launch() -> Dictionary:
 ## training takes both picks (`bout.sides`, the player's and the computer's that the player chose) and the stage, the player
 ## against the computer with the game's Training object.  `bout.starts`: where the cursors stood (`cursors`).  The select's exit
 ## (FUN_00264ac8) takes the slider 4 to 0 in 20 frames and closes the curtain (FUN_001f1b20); the choices wait in
-## `select_exit` until it is closed (`_select_launch`).
+## `select_exit` until it is closed (`_select_launch`).  The music stops with the exit's first frame (FUN_0027da88 [B03 0x27d4d0];
+## regression: it played on until the battle load's jingle) [C code; C capture music_scenes1.json: 31 frames before scene 8].
 func select_done(bout: Dictionary) -> void:
 	if scene != LOAD or not select_exit.is_empty():
 		return
+	bgm.stop()
 	bgm.buses.set_slider(0.0, SoundBus.SLIDERS - 1, SELECT_OUT_FRAMES, bgm.locked())
 	curtain.start(0)                                   # DAT_0041a760 = 0, FUN_001f1b20(0x3934e0, &DAT_0041a760)
 	select_exit = bout
@@ -1460,7 +1483,8 @@ func game_over() -> void:
 	goto(PASSWORD)
 
 
-## FUN_001ae588 [B03 0x1ae5c8] at scene 0x10's frame 3 (without a password, the console's DAT_00469035, never set here): the music
+## FUN_001ae588 [B03 0x1ae5c8] at scene 0x10's frame 3 without a password (DAT_00469035 0: after a game over, or with the operator's
+## BARCODE & PASSWORD off, which the port takes it as after a cleared run too; docs/03 "Scene 0x10's picture"): the music
 ## PASSWORD_TRACKS[kind] at MUSIC_LEVEL straight on the stream (FUN_00276b40: no gate), the GAME OVER letters (FUN_001f7c88,
 ## BattleText.game_over: the narrator's line 2) and the play-time counters (FUN_0026ba00, not ported).  [C code]
 func _password_setup() -> void:
@@ -1916,6 +1940,7 @@ func end_game() -> void:
 ## fade's share is drawn from its first step only).  Not the game's: the cabinet has no way out of a game in hand.
 func start_title() -> void:
 	_start(TITLE)
+	_scene_sounds(TITLE)
 	screen.start(0.0, 0.0, 0.0, ScreenFade.FROM_COLOR, FADE_IN)
 	screen.shown = screen.level
 

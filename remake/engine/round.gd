@@ -97,7 +97,7 @@ const RECORD_DRAWS := 0x51c2
 const RECORD_LOSSES := 0x51c4
 const FIGHT_COUNT := 2                    # operator setting FIGHT COUNT (default 2 rounds to win)
 # The battle start (docs/03 2.4.1 "The battle start"; B03 sc3_phase6_handler 0x1a9788, sc3_phase7_handler 0x1a9d30).
-const F_ENTER := 0x231c                   # fighter: still to enter (1, or -1 once phase 6 / 7 passed it; [open] what tells them apart), 0 not
+const F_ENTER := 0x231c                   # fighter: still to enter (1, or -1 once phase 6 / 7 passed it; no reader tells them apart), 0 not
 const F_READY := 0x3de4                   # fighter: its files are in (sc3_fighter_ready: 1); the stage intro waits for both
 const F_FILES_IN := 0x5360                # fighter: 5 once its files are in (FUN_001e1ed8 needs it)
 const FILES_IN := 5
@@ -306,6 +306,9 @@ var screen: ScreenFade                    # the game's screen fades (GameFlow.sc
 var xfade := CrossFade.new()              # the picture cross-fade X-Fade (GameFlow.xfade in a bout of the arcade): the bout steps it
 var jingle_task := -1                     # phase 5's victory jingle task (FUN_001b2b20): -1 none, else its flag +0x50 (1: the track
                                           # comes back at its end)
+var legend_stats: Array = []               # a Legend bout's stats: [the human's, the computer's] (Bout.legend)
+var skills: SkillDisplay = null            # DispSkEx, a Legend bout's names of the skills that acted (Bout.world_step steps it)
+var entrance_skills: LegendResult.Skills = null   # DispSkil, a Legend bout's panel of the entering fighter's skills
 var text: BattleText                      # the battle's big texts (the round call, K.O., the results) and their sounds
 var victory_view := 0                     # phase 5: the director's mode its frame 0 set (VIEW_VICTORY / VIEW_DRAW), 0 none: the host's
 var victory_fighter := 0                  # VIEW_VICTORY's fighter and camera record (FUN_00220778(fighter, 10, 0, id, 0))
@@ -531,6 +534,8 @@ func step() -> void:
 		_replay_task()
 		_jingle_step()
 	text.step()                                         # the texts' tasks, children of the battle task [L: after the replay's]
+	if entrance_skills != null:
+		entrance_skills.step()
 	_text_sounds()
 	xfade.step()                                        # the X-Fade tasks (priority 20000): after the battle task's phase [C capture]
 	xfade.frame_end()
@@ -696,6 +701,8 @@ func release() -> void:
 	on_match_end = Callable()
 	on_result_task = Callable()
 	result_task = null
+	skills = null
+	entrance_skills = null
 	on_eyelids = Callable()
 	step_fighters = Callable()
 	load = null
@@ -817,7 +824,7 @@ func special_motion(f: int, id: int, variant := 0) -> void:
 ## and the HUD and starts the director's mode 1 (the a4 camera track, the host's); frame 1 turns the first flag still at 1 to -1; frame 3 the intro flag; frame 40 the
 ## narrator; every frame the stage's music title.  Past frame 20, with both fighters ready and no stop, a human side's Start skips
 ## to twice the length; at the length (360) phase 7 and `stop_system`.  Not ported [L]: the shadow and fade globals, the camera
-## views' set-up FUN_00223ca0, the effect resets FUN_002101a8 and the per-fighter set-up FUN_001aa788 of frame 4 (FUN_00236bf0).
+## views' set-up FUN_00223ca0 and the per-fighter set-up FUN_001aa788 of frame 4 (FUN_00236bf0).
 func stage_intro() -> void:
 	var t := vm.gs32(G_PHASE_TIME)
 	var mode := vm.gs16(HitReact.G_MODE_ID)
@@ -857,6 +864,7 @@ func stage_intro() -> void:
 	var stage := vm.gs32(G_STAGE) & 0xff
 	if stage < MUSIC_TITLES.size():
 		music_title = MUSIC_TITLE_MISSION if mode == MODE_MISSION else MUSIC_TITLES[stage]
+	_clear_effects()                                    # FUN_002101a8 x 3 [B03], every frame: no standing effects either
 	var hold := vm.gs32(G_HOLD)
 	if vm.gs32(G_RESULT_LOCK) != 0 or t <= STAGE_INTRO_WAIT or not ready():
 		return
@@ -895,8 +903,8 @@ func ready() -> bool:
 ## director turns to it at its frame 1 (mode 2, `entering`); after 240 frames its flag is 0 and the next one enters; with none
 ## left the counter jumps to the length.  A human side's Start clears both flags.  At 480 phase 1.  Frame 0 fades the BGM to
 ## BGM_ENTRANCES with the sliders SLIDER_ENTRANCES and sets the round up (FUN_001aef60(1)), which starts the world
-## (`world_start`).  Each entrance's start cross-fades (FUN_0014e368(30), CrossFade) [C code].  Not ported [L]: the Legend mode's
-## `Karman` panel (32 or 378, 32).
+## (`world_start`).  Each entrance's start cross-fades (FUN_0014e368(30), CrossFade) and, in the Legend mode, shows the panel of
+## the fighter's skills (DispSkil, `entrance_skills`: LegendResult.Skills) until it ends.  [C code]
 func entrances() -> void:
 	var t := vm.gs32(G_PHASE_TIME)
 	if t == 0:
@@ -904,6 +912,7 @@ func entrances() -> void:
 		_sliders(SLIDER_ENTRANCES)
 		stop_system()
 		_round_setup(true)                                   # FUN_001aef60(1): the world runs from here
+		_clear_effects()                                     # FUN_002101a8 x 3 [B03]: the standing effects too, until phase 1
 		m.w32(MotionVM.g(G_ENTER_STATE), 0)
 		m.w32(MotionVM.g(G_ENTER_NEXT), 1 if m.s32(fighters[0] + F_ENTER) == 0 else 0)
 		m.w32(MotionVM.g(G_ENTER_COUNT), 0)
@@ -917,6 +926,7 @@ func entrances() -> void:
 		m.w32(MotionVM.g(G_ENTER_STATE), 2)
 	var state := vm.gs32(G_ENTER_STATE)
 	if state == 2:
+		entrance_skills = null
 		m.w32(MotionVM.g(G_PHASE_TIME), vm.gs32(G_HOLD))
 	elif state == 0 or state == 1:
 		if state == 0:
@@ -928,6 +938,10 @@ func entrances() -> void:
 			special_motion(f, 0x1000)
 			m.wf(f + 0x4198, 0.0)
 			m.wf(f + 0x41a0, 0.0)
+			entrance_skills = null
+			if vm.gs16(HitReact.G_MODE_ID) == MODE_LEGEND and not legend_stats.is_empty():   # DAT_005231c4
+				var slot := m.s8(f + MotionVM.F_SLOT)
+				entrance_skills = LegendResult.Skills.entrance(legend_stats[int(slot != vm.gs8(G_HUMAN_SIDE))], slot)
 		if vm.gs32(G_ENTER_COUNT) == 1:
 			entering = f
 		m.w32(MotionVM.g(G_ENTER_COUNT), vm.gs32(G_ENTER_COUNT) + 1)
@@ -936,12 +950,14 @@ func entrances() -> void:
 			m.w32(MotionVM.g(G_ENTER_COUNT), 0)
 			m.w32(MotionVM.g(G_ENTER_NEXT), vm.gs32(G_ENTER_NEXT) + 1)
 			m.w32(MotionVM.g(G_ENTER_STATE), 0)
+			entrance_skills = null
 	if vm.gs32(G_RESULT_LOCK) != 0:
 		return
 	if _skip(0, vm.gs32(G_HOLD)) or _skip(1, vm.gs32(G_HOLD)):
 		for g in fighters:
 			m.w32(g + F_ENTER, 0)
 	if vm.gs32(G_PHASE_TIME) >= ENTRANCES:
+		entrance_skills = null
 		set_phase(1)
 
 
@@ -1088,6 +1104,7 @@ func intro() -> void:
 		if ai != null:
 			ai.load_missing()                             # FUN_001aa7c8: the command file of a side phase 0xa reloaded
 		stop_sides()
+		_clear_effects()                                  # FUN_002101a8 x 3 [B03]; the round set-up restarts the standing effects
 		m.w16(MotionVM.g(G_ROUND_SHOWN), vm.gs32(G_ROUND))   # FUN_001aef60(1)
 		_round_setup(true)
 		for f in fighters:                                # FUN_001e1c20(f, 1): both drawn again
@@ -1104,6 +1121,8 @@ func intro() -> void:
 			for f in fighters:
 				add_round_win(f, -1)
 	elif t == 1:
+		if vm.gs16(HitReact.G_MODE_ID) == MODE_LEGEND:
+			skills = SkillDisplay.new(vm)                 # FUN_002bbab8 x 2
 		replay.start()                                    # FUN_001b1e50
 	elif t == Ai.FILE_FRAMES and ai != null:
 		ai.file_in()                                      # ... in (the loader's task FUN_00234df0)
@@ -1416,7 +1435,7 @@ func input_clear() -> void:
 ## RING_RESULT flies back) has its life bar emptied and, while the HUD is shown (G_HUD), the ring out's bit set, so the HUD's
 ## feed breaks the rest of the bar off as a jolting chip (BoutHud.chip_kind, `_chip`).  [C code; C capture: the bar 0 from
 ## phase 3's frame 0 on in motion_pads3.json set 0 (42.8 -> 0), motion_attract1.json and motion_attract3.json set 15
-## (240 -> 0), all attract bouts, whose HUD is off: the bit is from the code alone; a free run of motion_pads3.json set 0
+## (240 -> 0), all attract bouts, whose HUD is off, and with the HUD on, the bit too, in legend_ring_words.json; a free run of motion_pads3.json set 0
 ## from fight frame 640 (test_motion_vm.gd, SC3_FREE_DIFF=804) holds the game's bar and bits there, 42.8 for 0 without it]
 func ring_out_bars() -> void:
 	for f in fighters:
@@ -1572,6 +1591,7 @@ func replay_narration() -> bool:
 
 ## FUN_00210690(pool, 0 / P1 / P2): the effect tasks of the shared groups and of each side's (the host's, `on_effects_clear`).
 func _clear_effects() -> void:
+	skills = null                                       # DispSkEx's watchers stand in the shared group
 	if on_effects_clear.is_valid():
 		for f in [0, fighters[0], fighters[1]]:
 			on_effects_clear.call(f)
@@ -1628,6 +1648,7 @@ func next_round() -> void:
 	var t := vm.gs32(G_PHASE_TIME)
 	if t == 0:
 		m.w16(MotionVM.g(G_HUD), 0)                      # FUN_001ade70: the HUD off until the next round's intro
+		_clear_effects()                                 # FUN_002101a8 x 3 [B03]
 		_round_flags_off()
 		bgm.fade(-1.0, BGM_RESULT, BGM_FADE, false)
 		_sliders(SLIDER_RESULT)

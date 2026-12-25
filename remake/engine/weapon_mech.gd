@@ -20,6 +20,10 @@ extends RefCounted
 ## The switch: the script values 35 / 36 (fighter +0x2574 + 2 i) set the scissors' mode of the joint 21 / 22 (1..4, other values
 ## leave it), 37 / 38 the spin's mode (0..2).  dt = DAT_0039956c (1 / 59.94).  The kind-15 / 16 rows scaling by the parent's
 ## weapon-slot vector (FUN_001cb178) is 1 for the weapons that have these bones (parents outside its ranges).
+## The pass has taken the weapon's scale out of the parents, so a mechanism stands at its unscaled place and turns on unit axes;
+## then the axes of the weapon block's first nine matrices are scaled (`late`: the bones past them stay at 1).  The skeleton's
+## buki_N keep their scale, so the local poses take it out.  Every step is computed in the EE's arithmetic (StageAnim.chop,
+## fpu_add, VuTrig), equal to the game's words on the captures of tools/mech_capture.py.
 
 const MECH_DT := 0x39956c
 const VALUES := [35, 36]                 # DAT_004c4268: the scissors of joint 21 / 22
@@ -38,6 +42,7 @@ const EPS := 9.999999e-13
 
 var vm: MotionVM
 var m: EeMem
+var recorded := false                    # the K.O. replay's pass (mode 1): it scales the weapon slots alone, no nested bone
 var objs: Array = []                     # [{bone, parent, kind, rest: Quaternion, t, a, b, side, direct, state...}]
 
 
@@ -50,7 +55,7 @@ func _init(machine: MotionVM, skeleton: Skeleton3D, records: Array) -> void:
 			continue
 		var o := {bone = b, parent = skeleton.find_bone(String(r.parent)) if r.parent != null else -1, kind = int(r.kind),
 				rest = Quaternion(r.rot[0], r.rot[1], r.rot[2], r.rot[3]).normalized(), t = Vector3(r.t[0], r.t[1], r.t[2]),
-				a = float(r.a), b = float(r.b), side = int(r.side), direct = bool(r.direct)}
+				a = float(r.a), b = float(r.b), side = int(r.side), direct = bool(r.direct), late = bool(r.get("late", false))}
 		match o.kind:
 			16:
 				o.count = 0
@@ -87,21 +92,25 @@ func switch(f: int) -> void:
 ## `camera` the camera's position).
 func update(f: int, skeleton: Skeleton3D, place: Transform3D, opp_head: Vector3, camera := Vector3.ZERO) -> void:
 	var dt := vm.gf(MECH_DT, 0.01668335)
+	var scales := {}                                    # a mechanism's bone -> its scale in the skeleton
 	for o in objs:
 		var local := Transform3D(Basis(o.rest), o.t)
+		var of_parent: Vector3 = scales.get(o.parent, skeleton.get_bone_pose_scale(o.parent) if o.parent >= 0 else Vector3.ONE)
 		match o.kind:
 			16:
 				local.basis = local.basis * StageAnim.rot_y(_lid(o))
 			17:
-				local = _stare(f, o, skeleton, place, local, opp_head, camera)
+				local = _stare(f, o, skeleton, place, local, of_parent, opp_head, camera)
 			19:
 				local.basis = local.basis * Basis(Vector3.RIGHT, _spin(o, dt) * TAU)
 			20:
 				var p := _cut(o, dt)
 				if p != 0.0:
-					local.basis = local.basis * Basis(Vector3.UP, sin(p * TAU) * o.a * o.open * TAU)
-		skeleton.set_bone_pose_position(o.bone, local.origin)
+					local.basis = local.basis * Basis(Vector3.UP, _mul(_mul(VuTrig.sin_t(p), o.a), o.open) * TAU)
+		scales[o.bone] = Vector3.ONE if o.late or recorded else of_parent
+		skeleton.set_bone_pose_position(o.bone, local.origin / of_parent)
 		skeleton.set_bone_pose_rotation(o.bone, local.basis.get_rotation_quaternion())
+		skeleton.set_bone_pose_scale(o.bone, scales[o.bone] / of_parent)
 
 
 ## FUN_001d23e0: the lid's angle (turns).
@@ -109,35 +118,33 @@ static func _lid(o: Dictionary) -> float:
 	o.count += 1
 	var k: int = o.count
 	if k <= LID_BLINK:
-		return EeMem.f((cos(float(k & 15) / 16.0 * TAU) + 1.0) * 0.5 * o.a)
+		return _mul(_mul(StageAnim.fpu_add(VuTrig.cos_t(float(k & 15) * 0.0625), 1.0), 0.5), o.a)
 	if k > LID_PERIOD:
 		o.count = -1
 	return o.a
 
 
-## FUN_001d2a08: the spin's angle (turns) after this frame's step.
+## FUN_001d2a08: the spin's angle (turns) after this frame's step, in the EE's FPU arithmetic (it cuts, never rounds).
 static func _spin(o: Dictionary, dt: float) -> float:
 	var a: float = o.angle
 	var v: float = o.speed
 	match int(o.mode):
 		0:
-			if v > 0.0 and a + v * SPIN_AHEAD[0] < 1.0 and a + v * SPIN_AHEAD[1] >= 1.0:
+			if v > 0.0 and StageAnim.fpu_add(a, _mul(v, SPIN_AHEAD[0])) < 1.0 \
+					and StageAnim.fpu_add(a, _mul(v, SPIN_AHEAD[1])) >= 1.0:
 				o.mode = 4
-				v = EeMem.f(v * SPIN_COAST)
+				v = _mul(v, SPIN_COAST)
 		1:
-			var top := EeMem.f(dt * SPIN_SLOW[0])
-			if v < top:
-				v = minf(EeMem.f(v + dt * SPIN_SLOW[1]), top)
-			elif v > top:
-				v = maxf(EeMem.f(v - dt * SPIN_SLOW[1]), top)
+			v = _ease(v, _mul(dt, SPIN_SLOW[0]), _mul(dt, SPIN_SLOW[1]))
 		2:
-			var top := EeMem.f(dt * SPIN_FAST[0])
+			var top := _mul(dt, SPIN_FAST[0])
 			if v < top:
-				v = minf(EeMem.f(v + dt * SPIN_FAST[1]), top)
+				v = _ease(v, top, _mul(dt, SPIN_FAST[1]))
 		4:
 			if v > 0.0:
-				v = EeMem.f(v * SPIN_COAST)
-				if a + v >= 1.0 and a + v <= v + 1.0:
+				v = _mul(v, SPIN_COAST)
+				var to := StageAnim.fpu_add(a, v)
+				if to >= 1.0 and to <= StageAnim.fpu_add(v, 1.0):
 					a = 0.0
 					v = 0.0
 					o.mode = 0
@@ -146,55 +153,66 @@ static func _spin(o: Dictionary, dt: float) -> float:
 			v = 0.0
 			o.mode = 0
 	o.speed = v
-	o.angle = _wrap(EeMem.f(a + v))
+	o.angle = _wrap(StageAnim.fpu_add(a, v))
 	return o.angle
 
 
 ## FUN_001d2df0: the scissor's phase (turns) after this frame's step.
 static func _cut(o: Dictionary, dt: float) -> float:
 	var p: float = o.phase
-	var step := EeMem.f(dt * CUT_RATE)
+	var step := _mul(dt, CUT_RATE)
+	var ahead := StageAnim.fpu_add(p, step)
 	match int(o.mode):
 		0:
 			pass
 		1:
-			p = _wrap(EeMem.f(p + step))
-			if o.open > CUT_OPEN:
-				o.open = maxf(CUT_OPEN, EeMem.f(o.open - CUT_STEP))
-			elif o.open < CUT_OPEN:
-				o.open = minf(CUT_OPEN, EeMem.f(o.open + CUT_STEP))
+			p = _wrap(ahead)
+			o.open = _ease(o.open, CUT_OPEN, CUT_STEP)
 		2, 3:
 			if o.direct:
-				p = maxf(0.0, EeMem.f(p - step)) if o.mode == 2 else minf(0.25, EeMem.f(p + step))
+				p = maxf(0.0, StageAnim.fpu_add(p, -step)) if o.mode == 2 else minf(0.25, ahead)
 				o.open = 1.0
 			else:
 				var goal := 0.0 if o.mode == 2 else 0.5
 				if p != goal:
-					p = goal if p < goal and p + step >= goal else _wrap(EeMem.f(p + step))
-				o.open = minf(1.0, EeMem.f(o.open + CUT_STEP)) if o.open < 1.0 else 1.0
+					p = goal if p < goal and ahead >= goal else _wrap(ahead)
+				o.open = _ease(o.open, 1.0, CUT_STEP) if o.open < 1.0 else 1.0
 		4:
 			if p == 0.25 or p == 0.75:
 				o.mode = 0
-			elif p < 0.25 and p + step >= 0.25:
+			elif p < 0.25 and ahead >= 0.25:
 				p = 0.25
 				o.mode = 0
-			elif p < 0.75 and p + step >= 0.75:
+			elif p < 0.75 and ahead >= 0.75:
 				p = 0.75
 				o.mode = 0
 			else:
-				p = _wrap(EeMem.f(p + step))
+				p = _wrap(ahead)
 		_:
 			p = 0.0
 	o.phase = p
 	return p
 
 
-## FUN_001d2698: the stare (local pose under the parent).
-func _stare(f: int, o: Dictionary, skeleton: Skeleton3D, place: Transform3D, local: Transform3D, opp_head: Vector3,
-		camera: Vector3) -> Transform3D:
+## The product of two float32 values on the EE's FPU (`k`: a constant of the code, the float32 next to the literal).
+static func _mul(v: float, k: float) -> float:
+	return StageAnim.chop(v * EeMem.f(k))
+
+
+## v one `step` nearer to `goal`, which it never passes.
+static func _ease(v: float, goal: float, step: float) -> float:
+	var to := EeMem.f(goal)
+	if v < to:
+		return minf(StageAnim.fpu_add(v, EeMem.f(step)), to)
+	return maxf(StageAnim.fpu_add(v, -EeMem.f(step)), to) if v > to else v
+
+
+## FUN_001d2698: the stare (local pose under the parent, whose scale is taken out).
+func _stare(f: int, o: Dictionary, skeleton: Skeleton3D, place: Transform3D, local: Transform3D, of_parent: Vector3,
+		opp_head: Vector3, camera: Vector3) -> Transform3D:
 	if vm.gs16(MotionVM.G_MODE) != 1 or o.parent < 0:
 		return local
-	var parent := place * skeleton.get_bone_global_pose(o.parent)
+	var parent := place * skeleton.get_bone_global_pose(o.parent) * Transform3D(Basis.from_scale(Vector3.ONE / of_parent), Vector3.ZERO)
 	var world := parent * local
 	var v := Vector3.ZERO
 	var phase := vm.gs32(MotionVM.G_PHASE)
@@ -218,6 +236,6 @@ func _stare(f: int, o: Dictionary, skeleton: Skeleton3D, place: Transform3D, loc
 ## FUN_0012f688(x, 1): x wrapped into [0, 1).
 static func _wrap(x: float) -> float:
 	if x >= 0.0:
-		return x - float(int(x)) if x >= 1.0 else x
+		return StageAnim.fpu_add(x, -float(int(x))) if x >= 1.0 else x
 	var n := -x
-	return 1.0 - (n - float(int(n))) if n >= 1.0 else 1.0 - n
+	return StageAnim.fpu_add(1.0, -(StageAnim.fpu_add(n, -float(int(n))) if n >= 1.0 else n))

@@ -31,6 +31,8 @@ after each shot (`shots`): the game's look of the hit effects beside the port's 
 
     python3 -I tools/sprite_capture.py capture --frames 600 --out work/captures/sprite_attract1.json [--build B03]
         [--shots work/captures/effect_shots --max-shots 12]
+    python3 -I tools/sprite_capture.py capture --force work/dvd/ex/a5 --calls "1010,23;1010,9;1018;1029,64" --frames 1500 \
+        --out work/captures/sprite_forced1.json    (the calls no bout makes: 1018's flash and ribbons, 1029's bursts)
     python3 -I tools/sprite_capture.py commands --frames 1200 --out work/captures/commands_attract1.json
         (the tasks of the motion commands 5000 .. 6027, COMMAND_EFFECTS, with the matrices and the rand state: capture_commands)
     python3 -I tools/sprite_capture.py commands --force work/dvd/ex/a5 --stage 30 --every 200 \
@@ -262,13 +264,14 @@ def window_id():
     return int(out or 0)
 
 
-def capture(pine, build, frames, timeout, shots_dir=None, max_shots=0, shot_kinds=SHOT_KINDS) -> dict[str, Any]:
+def capture(pine, build, frames, timeout, shots_dir=None, max_shots=0, shot_kinds=SHOT_KINDS, forcer=None) -> dict[str, Any]:
+    """The capture above; with `forcer` (force_commands.Forcer, B03) the fighters' scripts call its commands all the time."""
     A = addrs(build)
     kind_of = kinds(build)
     effect_of = effect_kinds(build)
     p1, p2 = FIGHTERS[build]['fighters']
+    manager = wait_manager(pine, A['manager'], timeout)       # before it a booting game has no executable in memory either
     table = read(pine, A['classes'], CLASSES * CLASS_SIZE)
-    manager = wait_manager(pine, A['manager'], timeout)
     base = pool_base(manager)
     ctx = u32(read(pine, A['ctx_ptr'], 4), 0)
     ids = read(pine, p1 + F_ID, 8) + read(pine, p2 + F_ID, 8)
@@ -277,7 +280,11 @@ def capture(pine, build, frames, timeout, shots_dir=None, max_shots=0, shot_kind
     window = window_id() if shots_dir and max_shots > 0 else 0
     if shots_dir:
         os.makedirs(shots_dir, exist_ok=True)
+    forced = 0.0
     while len(out) < frames and time.time() - t0 < timeout:
+        if forcer and time.time() - forced > FORCE_EVERY:
+            forcer.step(pine)
+            forced = time.time()
         b = Batch()
         b.add('c0', p1 + F_COUNTER, 4)
         b.add('pool', base, TASKS * TASK_SIZE)
@@ -584,6 +591,10 @@ def main(argv):
     c.add_argument('--aura', default='', help="hold P1's stun value at these levels in turn (the stun aura's 5 and 6, which no pad reaches)")
     c.add_argument('--pads', metavar='FILE:NAME', help="capture that scenario's scripted bout (tools/pad_script.py, B03; start it "
                    "before the emulator's first bout), to its end")
+    c.add_argument('--force', metavar='A5_DIR', help="rewrite the fighters' motion scripts in RAM to make the calls of --calls all the "
+                   'time (B03, tools/force_commands.py, as `commands`)')
+    c.add_argument('--calls', default='', help="with --force: the calls, as in `commands` ('1010,23;1018;1029,64')")
+    c.add_argument('--every', type=int, default=0, help='with --force: rewrite one run of calls in so many (force_commands.EVERY)')
     k = sub.add_parser('commands', help="the motion commands' effect tasks (B03), the frames with one alone")
     k.add_argument('--frames', type=int, default=1200)
     k.add_argument('--timeout', type=float, default=600.0)
@@ -605,9 +616,14 @@ def main(argv):
             summary(json.load(f))
         return 0
     forcer = None
-    if a.cmd == 'commands' and a.force:
+    if a.force:
+        if a.cmd == 'capture' and not a.calls:
+            ap.error('capture --force needs --calls')
+        if a.cmd == 'capture' and a.pads:
+            ap.error('capture --force goes without --pads')
         from force_commands import EVERY, Forcer  # numpy: only here
-        forcer = Forcer(a.force, [int(x) for x in a.ids.split(',') if x], parse_calls(a.calls), a.every or EVERY)
+        ids = [int(x) for x in a.ids.split(',') if x] if a.cmd == 'commands' else []
+        forcer = Forcer(a.force, ids, parse_calls(a.calls), a.every or EVERY)
     pine = Pine()
     try:
         if a.cmd == 'commands':
@@ -623,7 +639,9 @@ def main(argv):
             held = charge_pine(pine) if a.charge else pine
             if a.aura:
                 held = HeldAura(pine, FIGHTERS[a.build]['fighters'][0], [int(x) for x in a.aura.split(',')])
-            cap = capture(held, a.build, a.frames, a.timeout, a.shots, a.max_shots, tuple(a.shot_kinds.split(',')))
+            cap = capture(held, a.build, a.frames, a.timeout, a.shots, a.max_shots, tuple(a.shot_kinds.split(',')), forcer)
+            if forcer:
+                cap['calls'] = forcer.calls
     finally:
         pine.close()
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)

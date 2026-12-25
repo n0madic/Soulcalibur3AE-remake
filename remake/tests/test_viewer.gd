@@ -629,7 +629,50 @@ func _spring_reset_checks(w: BoutViewer) -> void:
 	check(w.swing_resets == before + 1, "and settles P1's springs once (%d)" % (w.swing_resets - before))
 	w._swing_frame()
 	check(w.swing_resets == before + 1, "no request: no settle on the next frame")
+	_mech_pass_checks(w)
 	_spring_toggle_checks(w)
+
+
+class CountedMech extends WeaponMech:
+	var passes := 0
+
+	func update(_f: int, _skeleton: Skeleton3D, _place: Transform3D, _opp: Vector3, _camera := Vector3.ZERO) -> void:
+		passes += 1
+
+
+## The mechanisms run in every pass of the springs: 10 in the tick of a reset request, once in any other and under the K.O.
+## replay (regression: once in the reset's tick too, and none under the replay); the weapon's scale of a 2ND task shows from the
+## next pose on (regression: a frame early).
+func _mech_pass_checks(w: BoutViewer) -> void:
+	var r: FighterRig = w.rigs[0]
+	var kept := r.mech
+	var m: EeMem = w.bout.m
+	var mech := CountedMech.new(r.fm.vm, r.skeleton, [])
+	r.mech = mech
+	var runs := []
+	for step in [[1, false], [1, false], [0, false], [0, true]]:      # the request, the same one before the springs took it, none, frozen
+		m.w32(r.fm.f + FighterMotion.F_SPRING_RESET, step[0])
+		mech.passes = 0
+		r.after_world(Vector3.ZERO, step[1])
+		runs.append(mech.passes)
+	check(runs == [SwingSystem.SETTLE_PASSES, 1, 1, 1], "the mechanisms' passes by tick %s" % [runs])
+	r.mech = kept
+	var b := r.skeleton.find_bone("buki_1")
+	var scale: Array = r.fm.weapon_scales()
+	if b < 0 or scale.is_empty():
+		print("weapon scale check skipped (no weapon)")
+		return
+	var shown := r.skeleton.get_bone_pose_scale(b)
+	var at := r.fm.f + FighterMotion.F_WEAPON_SCALES
+	var word := m.f32(at)
+	m.wf(at, word * 2.0)
+	r.after_world(Vector3.ZERO)
+	check(r.skeleton.get_bone_pose_scale(b) == shown, "a new weapon scale waits for the next pose")
+	r._scale_weapon()
+	check(r.skeleton.get_bone_pose_scale(b).is_equal_approx(shown * Vector3(2.0, 1.0, 1.0)), "which shows it (%s, before %s)" % [
+			r.skeleton.get_bone_pose_scale(b), shown])
+	m.wf(at, word)
+	r._scale_weapon()
 
 
 ## Regression: key F turned both fighters' springs off, but turning them on again settled only the command line's fighter's, so
@@ -730,6 +773,18 @@ func _spins(w: BoutViewer) -> void:
 			Quaternion.IDENTITY), "three frames of -0.4 turns a second (%s, want %s)" % [r.skeleton.get_bone_pose_rotation(1), want])
 	r.replay(pose, pose, 0.0)
 	check(r.skeleton.get_bone_pose_rotation(1).is_equal_approx(want), "the replay's pose leaves the gear at its angle")
+	var turned := Quaternion(Vector3.UP, 0.5)              # slot 87 (engine bone 85) is the last one recorded
+	for b in 2:
+		r.skeleton.set_bone_pose_rotation(b, turned)
+	for last in [[84, true], [85, false]]:
+		var index := []
+		index.resize(last[0])
+		index.append_array(["mune2", "mune2_spin3"])
+		r.skeleton.set_bone_pose_rotation(1, turned)
+		var live := FighterRig.live_bones(r.skeleton, index)
+		FighterRig.replay_pose(r.node, r.skeleton, pose, pose, 0.0, live)
+		check(live.has(1) != last[1] and not live.has(0) and r.skeleton.get_bone_pose_rotation(1).is_equal_approx(
+				Quaternion.IDENTITY if last[1] else turned), "engine bone %d %s the record" % [last[0] + 1, "from" if last[1] else "not from"])
 	r.node.free()
 
 
@@ -857,12 +912,15 @@ func _replay_checks() -> void:
 	var p2_x := []
 	var star: FxStar = null                                # the stream's command 5000
 	var orders := 0                                        # ticks whose still view has the bout camera's order of the fighters
+	var live := _live_checks(w)
+	var stepped: int = w.bout.world.feet.frame
 	n = 0
 	while r.phase() == 4 and n < 1000:
 		if n == 10 and w.audio.narrator_busy():
 			talking = true
 			w.audio.room.stop_stream(BoutSound.NARRATOR)                       # its line ends here (this loop runs no audio frames)
 		w._vm_tick()
+		_live_step(w, live)
 		if n % 20 == 0:
 			eyes.append(CameraBlend.transform(m, BoutCameras.DIRECTOR_AT).origin)
 			p2_x.append(w.rigs[1].node.global_position.x)
@@ -883,6 +941,10 @@ func _replay_checks() -> void:
 			orders += 1 if m.u32(still + 0x2e8) == m.u32(w.cameras.throw_cam.d.view(0) + 0x2e8) and m.u32(still + 0x2e8) != 0 else -1000
 		n += 1
 	check(orders > 50, "the still view keeps the bout camera's left and right fighter (%d)" % orders)
+	check(live.size() == 2, "both fighters have springs")
+	check(w.bout.world.feet.frame - stepped == n, "the feet step in every frame of the replay (%d of %d)" % [w.bout.world.feet.frame - stepped, n])
+	for k in live:
+		check(live[k][0] > 0.0005, "P%d's springs run under the K.O. replay (%.5f m)" % [k + 1, live[k][0]])
 	check(r.phase() == 5 and not w.cameras.replay_cam and w.cameras.throw_cam.d.view(ThrowCamera.REPLAY_VIEW) == 0, "phase 5: the bout's cameras back")
 	if own:                                                # regression: the check ran on the tick of the request, before the viewer
 		check(voiced.size() == 1 and voiced[0][1] == 0 and voiced[0][3] == RoundFlow.REPLAY_VOICE_ENTRY and heard == voiced[0][2] + VoiceMix.COPY_BUSY
@@ -917,6 +979,32 @@ func _replay_checks() -> void:
 	_replay_stop_checks(w)
 	w.queue_free()
 	BoutViewer.next_bout = null
+
+
+## The springs under the K.O. replay: side -> [the largest move of a particle in one tick, each spring's particle].
+func _live_checks(w: BoutViewer) -> Dictionary:
+	var out := {}
+	for k in 2:
+		var r: FighterRig = w.rigs[k]
+		if r.swing == null:
+			continue
+		out[k] = [0.0, {}]
+		var bones := FighterRig.live_bones(r.skeleton, r.extras.get("sc3_bone_index", []))
+		check(r.swing.springs.all(func(s) -> bool: return not r.swing_bones.has(s.bone) or bones.has(r.swing_bones[s.bone])),
+				"every spring of P%d is left out of the recorded pose" % [k + 1])
+		check(["koshi", "te_r", "atama", "buki_1"].all(func(nm: String) -> bool: return not bones.has(r.skeleton.find_bone(nm))),
+				"the body and the weapon come from the record")
+	return out
+
+
+func _live_step(w: BoutViewer, live: Dictionary) -> void:
+	w._swing_frame()
+	for k in live:
+		var r: FighterRig = w.rigs[k]
+		for s in r.swing.springs:
+			if live[k][1].has(s.bone):
+				live[k][0] = maxf(live[k][0], s.P.distance_to(live[k][1][s.bone]))
+			live[k][1][s.bone] = s.P
 
 
 ## What a drawn frame of several ticks shows is what its last tick left (frame_steps: the picture's work on the last step only).

@@ -180,7 +180,7 @@ const NAME_PALETTE := 14
 const NAME_X := [-244.0, 246.0]
 const NAME_Y := 9.0
 const NAME_BAR_Y := 7.0
-const NAME_BARS := [Color(0x30 / 255.0, 0x30 / 255.0, 0xcc / 255.0), Color(0x30 / 255.0, 0x30 / 255.0, 0xcc / 255.0)]
+const NAME_BARS := [0xcccc3030, 0x80cc3030]      # ABGR words, the lower bar's and the upper's
 const MODE_NO_NAMES := 0xf
 
 # The battle start's texts (RoundFlow.stage_intro / _skip; docs/03 2.4.1 "The battle start"), drawn whatever the HUD flag
@@ -970,6 +970,14 @@ func _number(s: int, x: float, bottom: float, measure: String, draw_fmt: String,
 		sf.draw_run(_text, r, r.modulate)
 
 
+## The two bars behind a name at `x`, `w` wide in a font `h` high (FUN_00123a60 -> FUN_001234e0, blend 0x44), [rectangle, colour]:
+## see-through, 0.8 and 0.5 of the GS's full alpha.
+static func name_bars(x: float, w: float, h: float) -> Array:
+	var y := TOP.y + NAME_BAR_Y + h * 0.59999996
+	return [[Rect2(x, y, w, h * 0.19999999), abgr(NAME_BARS[0])],
+			[Rect2(x, y - (h * 0.099999994 + 1.0), w, h * 0.099999994), abgr(NAME_BARS[1])]]
+
+
 func _draw_name(s: int) -> void:
 	var text: String = names[s]
 	var size := sf.measure(text, SysFont.SMALL, true, NAME_SCALE)
@@ -980,9 +988,8 @@ func _draw_name(s: int) -> void:
 		w = NAME_FIT
 	var x: float = TOP.x + NAME_X[s] - (w if s == 1 else 0.0)
 	var h := size.y
-	var bar_y := TOP.y + NAME_BAR_Y + h * 0.59999996
-	_text.draw_rect(Rect2(x, bar_y, w, h * 0.19999999), NAME_BARS[0])
-	_text.draw_rect(Rect2(x, bar_y - (h * 0.099999994 + 1.0), w, h * 0.099999994), NAME_BARS[1])
+	for bar in name_bars(x, w, h):
+		_text.draw_rect(bar[0], bar[1])
 	sf.draw(_text, text, Vector2(x, TOP.y + NAME_Y), SysFont.SMALL, true, NAME_PALETTE, Color.WHITE, Vector2(sx, NAME_SCALE.y))
 
 

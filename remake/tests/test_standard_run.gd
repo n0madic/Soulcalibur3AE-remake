@@ -31,6 +31,9 @@ func _initialize() -> void:
 	var cap := OS.get_environment("SC3_RESULTS_CAPTURE")
 	if cap != "":
 		_results_capture(cap)
+	cap = OS.get_environment("SC3_LADDER_CAPTURE")
+	if cap != "":
+		_ladder_capture(cap)
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
 
@@ -39,6 +42,35 @@ func check(cond: bool, what: String) -> void:
 	if not cond:
 		failures += 1
 		print("FAIL: ", what)
+
+
+## The run's words of the game's save states (tools/credit_capture.py ladder): the opponents it met are the course's by the port's
+## rule, the ninth by the clock and the score of its fight (the state holds both as they stand, so only one of battle 9's fight
+## phase tells it), and the costumes none of the human's.
+func _ladder_capture(path: String) -> void:
+	var states: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	check(states is Array and not states.is_empty(), "the ladder capture %s reads" % path)
+	var met := 0
+	for st in (states if states is Array else []):
+		var run := _run([0.0])
+		run.human = int(st.human)
+		run.human_k = int(st.human_k)
+		run.course = int(st.course)
+		run.fight_count = int(st.fight_count)
+		run.clock = PackedInt32Array(st.clock)
+		run.score = float(st.score)
+		for n in range(1, int(st.battle) + 1):
+			run.battle = n
+			var want := int(st.opponents[n - 1])
+			check(run.opponent() == want & 0x7f and run.boss == (want & 0x80 != 0),
+					"course %d battle %d: the game 0x%02x, the port 0x%02x" % [run.course, n, want, run.opponent()])
+			var k := int(st.costumes[n - 1])
+			check(k == 0 if n >= StandardRun.BATTLES - 1 else k < StandardRun.COSTUMES and k != run.human_k,
+					"course %d battle %d: costume %d" % [run.course, n, k])
+			met += 1
+		if int(st.battle) == StandardRun.BATTLES:
+			check(run.final_id == int(st.final), "the final opponent 0x%02x" % int(st.final))
+	print("ladder capture: %d battles of %d states" % [met, states.size()])
 
 
 ## A run whose draws come from `draws` in turn.

@@ -26,6 +26,11 @@ computer's ring-out flag 0x33 set (a won ring out), `time` with nothing written 
 time up): the soul-point rows 1, 2 and 13 of docs/04 2.2.2; `lost` with the human's own ring-out flag set (the battle lost).
 `--player 2` joins and plays on the second pad: the human is side 1.
 
+`--skills` keeps the skills' tasks of a bout (docs/06 12.1): the entrances' panel DispSkil (0x4b6ec0), the watchers DispSkEx
+(0x4b6b30) with their displays (0x4b6b60, walked down the task list from each watcher) and both fighters' ability events; with
+`--fight` it also writes both fighters' ability fields (motion_capture.ABILITIES, every chance 1.0) during the fight, so that
+the skills act often.
+
 Every frame also keeps the dim's words (`dim`: DAT_00421d88, the brightness DAT_0041a75c, the display hold DAT_00398f5c, both
 fighters' frame counters): the next battle's dim FUN_001acce8.  After the last battle the capture follows scene 0x36: the summary
 RankKarm (0x4b6d10), its name entry NameEntr (0x4b69b0, typed from the script TYPED) and the ranking name entry's words of both
@@ -39,6 +44,7 @@ the summary's pictures (the slot is written over).
     python3 -I tools/legend_capture.py capture --karma --fight 20 --player 2 --out work/captures/legend_player2.json
     python3 -I tools/legend_capture.py capture --karma --fight 6 --player 2 --seconds 900 --exp 800000 \
         --ends perfect,ring,lost,hurt,lost,time,perfect,perfect --out work/captures/legend_player2_full.json
+    python3 -I tools/legend_capture.py capture --skills --karma --fight 40 --seconds 400 --out work/captures/legend_skills1.json
     python3 -I tools/legend_capture.py reduce <raw samples json> --out work/captures/legend_screens1.json
     python3 -I tools/legend_capture.py summary work/captures/legend_screens1.json
 """
@@ -92,6 +98,10 @@ RESCAN_POLLS = 6
 RUN_POLLS = 15
 VT_MSGMAN, VT_KARMA_TEXT = 0x4bc4a8, 0x4bc478
 KARMA_VTABLES = {VT_MSGMAN: 'msgman'}
+VT_WATCHER, VT_SKILLS_SHOWN, VT_SKILL_PANEL = 0x4b6b30, 0x4b6b60, 0x4b6ec0
+SKILL_VTABLES = {VT_WATCHER: 'watcher', VT_SKILL_PANEL: 'panel'}
+SKILL_FLAGS = 22                         # a display's flag bytes from +0x5f
+ABILITY_EVENTS = 0x26f0 + 4               # the ability block +0x26f0: this frame's events +4, the pending ones +8
 T_NEXT, T_DEPTH = 0x0, 0xf               # the task list in run order: a task's children follow it, deeper
 CHILDREN = 8
 STATS, STATS_HEAD, STATS_SIZE = 0x46c8, 0x2c, 0x7d4
@@ -222,6 +232,24 @@ def decode_karma_text(addr: int, t: bytes) -> list:
             + list(struct.unpack_from('<5f', t, 0x80)) + [s32(t, 0x94), f32(t, 0x98), f32(t, 0x9c), s32(t, 0xa0), name])
 
 
+def decode_watcher(t: bytes) -> list:
+    """DispSkEx: its side +0x50 (0 the human's fighter, 1 the computer's), the timer +0x2c."""
+    return [t[0x50], f32(t, 0x2c)]
+
+
+def decode_shown(t: bytes) -> list:
+    """A display of DispSkEx: the slot +0x5e, the side +0x5d, the state +0x5c, the timer +0x2c, the place +0x50 / +0x54, the alpha
+    +0x58, the rows whose flag byte (+0x5f ..) is set."""
+    return [t[0x5e], t[0x5d], t[0x5c], f32(t, 0x2c), f32(t, 0x50), f32(t, 0x54), f32(t, 0x58),
+            [k for k in range(SKILL_FLAGS) if t[0x5f + k]]]
+
+
+def decode_panel(t: bytes) -> list:
+    """DispSkil: the place +0x50 / +0x54, the row step +0x58, the title +0x5c, whose skills +0x60, the timer +0x2c, the grades
+    +0x64 .. +0x6d."""
+    return [f32(t, 0x50), f32(t, 0x54), f32(t, 0x58), s32(t, 0x5c), s32(t, 0x60), f32(t, 0x2c), list(t[0x64:0x6e])]
+
+
 def stats_words(block: bytes, battle: int) -> bytes:
     """Of the statistics block: the frame words +0x46c8 .. +0x46f3 and the record of `battle`."""
     at = RECORDS - STATS + RECORD_SIZE * battle
@@ -253,7 +281,7 @@ class Folder:
         for k in ('legend', 'run', 'table', 'stats'):  # kept where they change: the last one at or before a frame holds
             if k in s and s[k] != self.last.get(k):
                 f[k] = self.last[k] = s[k]
-        for k in ('msgman', 'texts'):                  # KARMANBO's states in poll order
+        for k in ('msgman', 'texts', 'skills', 'panel', 'events'):   # KARMANBO's and the skills' states in poll order
             if k in s:
                 states = f.setdefault(k, [])
                 if s[k] not in states:
@@ -328,16 +356,23 @@ def fight_writes(end: str, phase: int, over: bool, killed: bool, keep: bool, fla
     return out
 
 
+def ability_writes() -> list[tuple[int, int]]:
+    """--skills: both fighters' ability fields as motion_capture's --ability writes them."""
+    from motion_capture import ABILITIES, ABILITY_BLOCK
+    return [(f + ABILITY_BLOCK + 4 * k, float_word(v)) for f in FIGHTERS for k, v in enumerate(ABILITIES)]
+
+
 class Driver:
     """The PINE side: pads, free play, the task scan and the polls."""
 
-    def __init__(self, pine, karma=False, player=0):
+    def __init__(self, pine, karma=False, player=0, skills=False):
         from pine_dump import WRITE32
         self.p = pine
         self.write32 = WRITE32
         self.tracked: dict[int, str] = {}
         self.folder = Folder()
         self.karma = karma
+        self.skills = skills
         self.player = player                             # the side whose pad joins and plays
         self.queued = 0
         self.presses: list[tuple[int, int]] = []         # (frame, bits) of the screens' presses
@@ -371,7 +406,8 @@ class Driver:
             o = i * TASK_SIZE
             if struct.unpack_from('<H', pool, o + T_FLAGS)[0] == FREE:
                 continue
-            k = (vtables or ({**VTABLES, **KARMA_VTABLES} if self.karma else VTABLES)).get(u32(pool, o + T_VTABLE))
+            k = (vtables or {**VTABLES, **(KARMA_VTABLES if self.karma else {}), **(SKILL_VTABLES if self.skills else {})}).get(
+                u32(pool, o + T_VTABLE))
             if k:
                 found[base + o] = k
         if vtables:
@@ -399,8 +435,9 @@ class Driver:
             self.hold(0, 0.4, 'mode')
         return self.menu() == want
 
-    def children(self, addr: int, parent: bytes) -> dict:
-        """The text tasks under MsgMan at `addr`: the tasks after it in the list while they are deeper."""
+    def children(self, parent: bytes, vtable: int = VT_KARMA_TEXT) -> dict:
+        """The tasks of the class `vtable` under the task `parent` (KARMANBO's texts under MsgMan): the tasks after it in the list
+        while they are deeper."""
         out = {}
         nxt = u32(parent, T_NEXT)
         for _ in range(CHILDREN):
@@ -409,7 +446,7 @@ class Driver:
             t = self.read(nxt, TASK_SIZE)
             if t[T_DEPTH] <= parent[T_DEPTH]:
                 break
-            if u32(t, T_VTABLE) == VT_KARMA_TEXT:
+            if u32(t, T_VTABLE) == vtable:
                 out[nxt] = t
             nxt = u32(t, T_NEXT)
         return out
@@ -467,17 +504,27 @@ class Driver:
             b.add('table', TABLE, TABLE_SIZE)
         if self.karma:
             b.add('stats', FIGHTERS[self.player] + STATS, STATS_SIZE)
+        if self.skills:
+            for k, f in enumerate(FIGHTERS):
+                b.add('events%d' % k, f + ABILITY_EVENTS, 8)
         b.add('fr2', FRAMES, 4)
         r = b.run(self.p)
         tasks = {}
         windows = Batch()
         msgman = None
+        watchers, panel = [], None
         for a, kind in self.tracked.items():
             t = r[a]
             if struct.unpack_from('<H', t, T_FLAGS)[0] == FREE:
                 continue
             if self.karma and kind == 'msgman' and u32(t, T_VTABLE) == VT_MSGMAN:
                 msgman = (a, t)
+                continue
+            if self.skills and SKILL_VTABLES.get(u32(t, T_VTABLE)) == kind:
+                if kind == 'watcher':
+                    watchers.append(t)
+                else:
+                    panel = decode_panel(t)
                 continue
             if VTABLES.get(u32(t, T_VTABLE)) != kind:
                 continue
@@ -506,11 +553,19 @@ class Driver:
         if self.karma:
             s['stats'] = r['stats'].hex()
             if msgman:
-                texts = self.children(*msgman)
+                texts = self.children(msgman[1])
                 if u32(self.read(FRAMES, 4)) == u32(r['fr']):
                     s['msgman'] = decode_msgman(msgman[1])
                     s['texts'] = [decode_karma_text(a, t) for a, t in sorted(texts.items())]
                 self.queued = s32(msgman[1], 0xb4)
+        if self.skills:
+            s['events'] = [list(struct.unpack('<2I', r['events%d' % k])) for k in range(2)]
+            if panel:
+                s['panel'] = panel
+            if watchers:
+                shown = [[decode_watcher(w), [decode_shown(t) for t in self.children(w, VT_SKILLS_SHOWN).values()]] for w in watchers]
+                if u32(self.read(FRAMES, 4)) == u32(r['fr']):
+                    s['skills'] = sorted(shown)
         self.folder.add(s)
         return s
 
@@ -672,6 +727,8 @@ class Driver:
                 out = end in ('ring', 'lost') and over and g[3] not in killed
                 flags = u32(self.read(FIGHTERS[out_side(end, self.player)] + F_RING_OUT, 4)) if out else 0
                 writes = fight_writes(end, g[4], over, g[3] in killed, fight > 0, flags, self.player)
+                if self.skills and fight and not over:
+                    writes = writes + ability_writes()
                 if writes:
                     self._write(writes)
                 if over:
@@ -727,6 +784,7 @@ def main(argv):
     c.add_argument('--seconds', type=float, default=160.0, help='the polling time from the first battle on')
     c.add_argument('--out', required=True)
     c.add_argument('--karma', action='store_true', help='also KARMANBO\'s statistics, queue and texts')
+    c.add_argument('--skills', action='store_true', help='also the skills\' tasks; with --fight both fighters\' ability fields raised')
     c.add_argument('--fight', type=float, default=0.0, help='seconds of random pads a bout before the computer\'s life is 1.0')
     c.add_argument('--ends', default='perfect', help='how the battles end, in turn, comma-separated: %s' % ', '.join(ENDS))
     c.add_argument('--player', type=int, choices=(1, 2), default=1, help='the player that joins')
@@ -746,7 +804,7 @@ def main(argv):
         if not set(ends) <= set(ENDS):
             ap.error('--ends: unknown name in %s' % a.ends)
         p = connect()
-        d = Driver(p, a.karma, a.player - 1)
+        d = Driver(p, a.karma, a.player - 1, a.skills)
         d.cuts = a.cuts
         if a.shots:
             os.makedirs(a.shots, exist_ok=True)

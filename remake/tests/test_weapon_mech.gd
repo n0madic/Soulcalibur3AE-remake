@@ -8,8 +8,15 @@ extends SceneTree
 ## (accelerate, ease, coast to a stop at the full turn), the scissor modes (snip, open, stop at a quarter), the switch by the
 ## values 35..38, the stare turns toward the opponent within its limit.  With res://assets/fighter_0032.glb (Voldo, weapon
 ## 0400): its sc3_mech holds two spins and four scissors, grouped by the joints buki_1 / buki_2.
+## With SC3_MECH_CAPTURE=<tools/mech_capture.py jsons, comma-separated>: every mechanism object of the captured bouts one tick at a
+## time from the game's words of the tick before (state bit for bit, matrix within MATRIX_OFF / STARE_OFF); SC3_MECH_VERBOSE=N prints the first N
+## differences.
 
 const DT := 0.01668335
+const MATRIX_OFF := 5e-6                   # a captured matrix's words: the EE's quaternion products cut their bits, Godot's round
+const STARE_OFF := 3e-5                    # ... a stare's: its axis and angle lose more bits where the eye looks at the target or away
+const EARLY_OFF := 1e-5                    # a mechanism further from its place under the parent was read before the pass
+const CLASSES := {0x4b28a8: 15, 0x4b2888: 16, 0x4b2868: 17, 0x4b2848: 19, 0x4b2828: 20}   # an object's +0x18 -> the bone kind
 
 var failures := 0
 
@@ -17,7 +24,11 @@ var failures := 0
 func _process(_delta: float) -> bool:      # skeletons update their global poses only inside the tree
 	_switch_and_modes()
 	_stare()
+	_scaled()
+	_cuts()
 	_real()
+	for p in OS.get_environment("SC3_MECH_CAPTURE").split(",", false):
+		_capture(p)
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
 	return true
@@ -127,6 +138,162 @@ func _stare() -> void:
 	vm.m.w16(MotionVM.g(MotionVM.G_MODE), 2)
 	wm.update(f, sk, Transform3D.IDENTITY, Vector3(0.1, 0.0, 3.0))
 	check(sk.get_bone_pose_rotation(1).is_equal_approx(Quaternion.IDENTITY), "no stare outside mode 1")
+	sk.free()
+
+
+## A weapon scaled by 1.05 (Voldo's): the pass runs without the scale, so the nested bones stand at their unscaled offsets, and it
+## scales the axes of the block's first nine matrices again (regression: the offsets were scaled with the hand's bone, and the bones
+## past the ninth drawn at the scale).
+func _scaled() -> void:
+	var scale := Vector3.ONE * 1.05
+	var sk := _skeleton(["spin", "cut", "far"])
+	sk.set_bone_parent(2, 1)
+	sk.set_bone_parent(3, 1)
+	sk.set_bone_pose_scale(0, scale)
+	var wm := WeaponMech.new(_vm(), sk, [_rec("spin", 19, "buki_1", 0.0, 0.0, 0), _rec("cut", 20, "spin", 0.05, 0.0, 0),
+			_rec("far", 20, "spin", 0.05, 0.0, 0).merged({"late": true})])
+	wm.update(MotionVM.P1, sk, Transform3D.IDENTITY, Vector3.ZERO)
+	for want in [[1, 0.1, scale], [2, 0.2, scale], [3, 0.2, Vector3.ONE]]:
+		var t := sk.get_bone_global_pose(want[0])
+		check(absf(t.origin.length() - want[1]) < 1e-6, "%s %.3f m from the hand's bone (%s)" % [sk.get_bone_name(want[0]), want[1], t.origin])
+		check(t.basis.get_scale().is_equal_approx(want[2]), "%s at the scale %s (%s)" % [sk.get_bone_name(want[0]), want[2], t.basis.get_scale()])
+	sk.free()
+
+
+## One captured step of a braking spin (mech_attract2.json): the EE's FPU cuts the bits a rounding port gets wrong.
+func _cuts() -> void:
+	var sk := _skeleton(["spin"])
+	var wm := WeaponMech.new(_vm(), sk, [_rec("spin", 19, "buki_1", 0.0, 0.0, 0)])
+	var spin: Dictionary = wm.objs[0]
+	spin.merge({angle = EeMem.f(0.43154072761536), speed = EeMem.f(0.06416672468185), mode = 4}, true)
+	wm.update(MotionVM.P1, sk, Transform3D.IDENTITY, Vector3.ZERO)
+	check(spin.speed == EeMem.f(0.06095838546753) and spin.angle == EeMem.f(0.49249911308289),
+			"the speed and the angle of the game's step (%s, %s)" % [spin.speed, spin.angle])
+	sk.free()
+
+
+## A captured mechanism object (0x40 bytes) as a record of `WeaponMech`; `side` from the addresses the switch writes through.
+static func _object(o: PackedByteArray, addr: int, fighter: Dictionary) -> Dictionary:
+	var kind: int = CLASSES[o.decode_u32(0x18)]
+	var side := -1
+	for k in 2:
+		if int(fighter.spins[k]) == addr:
+			side = k
+		for j in 8:
+			if int(fighter.scissors[8 * k + j]) == addr:
+				side = k
+	var at := 0x34 if kind == 20 else 0x30
+	return {"bone": "bone", "kind": kind, "parent": "buki_1", "rot": [o.decode_float(0x20), o.decode_float(0x24), o.decode_float(0x28),
+			o.decode_float(0x2c)], "t": [o.decode_float(0), o.decode_float(4), o.decode_float(8)], "a": o.decode_float(at), "b": 0.0,
+			"side": side, "direct": kind == 20 and o.decode_s16(0x3c) != 0,
+			"late": o.decode_s16(0x10) - int(fighter.get("block", o.decode_s16(0x10))) >= WeaponAttach.SCALED_BONES}
+
+
+## The words of the object's state: {field: value}.
+static func _state(o: PackedByteArray) -> Dictionary:
+	match CLASSES[o.decode_u32(0x18)]:
+		16:
+			return {count = o.decode_s32(0x34)}
+		17:
+			return {limit = o.decode_float(0x30), cos = o.decode_float(0x34)}
+		19:
+			return {angle = o.decode_float(0x30), speed = o.decode_float(0x34), mode = o.decode_s32(0x38)}
+		20:
+			return {phase = o.decode_float(0x30), open = o.decode_float(0x38), mode = o.decode_s16(0x3e)}
+	return {}
+
+
+static func _matrix(text: String) -> Transform3D:
+	var b := Marshalls.base64_to_raw(text)
+	var row := func(k: int) -> Vector3: return Vector3(b.decode_float(16 * k), b.decode_float(16 * k + 4), b.decode_float(16 * k + 8))
+	return Transform3D(Basis(row.call(0), row.call(1), row.call(2)), row.call(3))
+
+
+func _capture(path: String) -> void:
+	var cap: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not cap is Dictionary or not (cap as Dictionary).has("frames"):
+		check(false, "%s: not a tools/mech_capture.py capture" % path)
+		return
+	var vm := _vm()
+	var sk := _skeleton(["bone", "atama"])
+	sk.set_bone_parent(2, -1)
+	var shown := OS.get_environment("SC3_MECH_VERBOSE").to_int()
+	var n := {}                                                     # kind -> [steps, states equal, matrices equal, moving]
+	var worst := 0.0
+	var modes := {}
+	var early := 0                                                 # objects read before the tick's pass wrote them
+	var late := 0                                                  # ... whose script value changed between its switch and the read
+	for i in range(1, cap.frames.size()):
+		var fr: Dictionary = cap.frames[i]
+		var was: Dictionary = cap.frames[i - 1]
+		if int(fr.counter) != int(was.counter) + 1 or int(fr.bout) != int(was.bout):
+			continue
+		vm.m.w16(MotionVM.g(MotionVM.G_MODE), int(fr.mode))
+		vm.m.w16(MotionVM.g(0x419d1e), int(fr.game_mode))
+		vm.m.w32(MotionVM.g(MotionVM.G_PHASE), int(fr.phase))
+		vm.m.w32(MotionVM.g(0x419e38), int(fr.stare))
+		vm.m.w32(MotionVM.g(WeaponMech.MECH_DT), int(fr.dt))
+		var eye := Marshalls.base64_to_raw(fr.eye)
+		for s in 2:
+			var me: Dictionary = fr.fighters[s]
+			if me.addrs != was.fighters[s].addrs:
+				continue
+			for j in me.addrs.size():
+				var o := Marshalls.base64_to_raw(me.objects[j])
+				var old := Marshalls.base64_to_raw(was.fighters[s].objects[j])
+				var rec := _object(o, int(me.addrs[j]), me)
+				var kind: int = rec.kind
+				var wm := WeaponMech.new(vm, sk, [rec])
+				var obj: Dictionary = wm.objs[0]
+				obj.rest = Quaternion(rec.rot[0], rec.rot[1], rec.rot[2], rec.rot[3])
+				obj.merge(_state(old), true)
+				var place := _matrix(me.slots[j][1])                # the parent as drawn: the pass ran on it at scale 1
+				var axes := place.basis.get_scale()
+				sk.set_bone_pose_scale(0, axes)
+				place.basis = place.basis * Basis.from_scale(Vector3.ONE / axes)
+				sk.set_bone_pose_rotation(2, (place.basis.inverse() * _matrix(me.head).basis).get_rotation_quaternion())
+				var game := _matrix(me.slots[j][0])
+				if (place * obj.t).distance_to(game.origin) > EARLY_OFF:       # still the slot of three ticks ago
+					early += 1
+					continue
+				var want := _state(o)
+				var same := false
+				for values in [me.values, was.fighters[s].values]:              # the second: --poke wrote after the tick's switch
+					if values == was.fighters[s].values and values != me.values:
+						late += 1
+					obj.merge(_state(old), true)
+					for k in 4:
+						vm.m.w16(MotionVM.P1 + MotionVM.F_VALUES + 2 * (35 + k), int(values[k]))
+					wm.switch(MotionVM.P1)
+					for k in SwingSystem.SETTLE_PASSES if int(fr.counter) == 1 else 1:   # the round's reset request
+						wm.update(MotionVM.P1, sk, place, _matrix(fr.fighters[1 - s].target).origin,
+								Vector3(eye.decode_float(0), eye.decode_float(4), eye.decode_float(8)))
+					same = want.keys().all(func(w: String) -> bool: return obj[w] == want[w])
+					if same or me.values == was.fighters[s].values:
+						break
+				var got := place * sk.get_bone_global_pose(1)
+				var off := 0.0
+				for r in 3:
+					off = maxf(off, (got.basis[r] - game.basis[r]).abs()[(got.basis[r] - game.basis[r]).abs().max_axis_index()])
+				off = maxf(off, (got.origin - game.origin).length())
+				var bound := (STARE_OFF if kind == 17 else MATRIX_OFF) + axes[axes.max_axis_index()] - axes[axes.min_axis_index()]
+				var row: Array = n.get_or_add(kind, [0, 0, 0, 0])
+				row[0] += 1
+				row[1] += int(same)
+				row[2] += int(off <= bound)
+				row[3] += int(want != _state(old))
+				worst = maxf(worst, off)
+				if kind >= 19:
+					modes[[kind, want.mode]] = int(modes.get([kind, want.mode], 0)) + 1
+				if (not same or off > bound) and shown > 0:
+					shown -= 1
+					print("  counter %d P%d object %d kind %d values %s: was %s game %s port %s, matrix off %s" % [int(fr.counter), s + 1, j, kind,
+							me.values, _state(old), want, want.keys().map(func(w: String) -> Variant: return obj[w]), off])
+	print("%s: steps, equal states, equal matrices, state changes by kind %s; modes %s; worst matrix %s; read early %d, poked late %d" % [
+			path.get_file(), n, modes, worst, early, late])
+	check(not n.is_empty(), "%s: mechanisms in the capture" % path.get_file())
+	for kind in n:
+		check(n[kind][1] == n[kind][0] and n[kind][2] == n[kind][0], "%s: kind %d every step (%s)" % [path.get_file(), kind, n[kind]])
 	sk.free()
 
 

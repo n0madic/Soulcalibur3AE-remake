@@ -401,6 +401,7 @@ func legend(stats: Array, human := 0, rank := 0) -> void:
 	Legend.max_life(vm, h, stats[0])
 	Legend.max_life(vm, c, stats[1])
 	round.on_round = func() -> void: Legend.round_setup(vm, h, c, stats)
+	round.legend_stats = stats
 	round.on_round.call()
 	karma = LegendKarma.new(h)                          # FUN_002fcb20, at the battle's start
 
@@ -805,6 +806,8 @@ func world_step() -> void:
 			var walkers := sides.filter(func(s: FighterMotion) -> bool: return not solo or s.f == human)
 			for s in walkers:
 				world.feet.contacts(s.f)
+			for s in walkers:
+				world.feet.weapon(s.f)
 			world.feet.tick(walkers.map(func(s: FighterMotion) -> int: return s.f))
 	seen.clear()
 	if sides.size() == 2:
@@ -816,7 +819,11 @@ func world_step() -> void:
 			BattleStats.frame_end(vm, round.fighters[0], round.fighters[1])
 		if feet and ai != null and not solo:            # its dispatcher (FUN_001ddc58: this order)
 			ai.feet_step(world.resolve.ready)
+		if round.skills != null:                        # the effects' master (priority 500) behind the feet task: this frame's
+			round.skills.step()                         # ability events, which the scene's update clears
 		scene_update()
+		if round.frozen() and world.feet != null:       # the K.O. replay: the 1ST tasks on the matrices its step restored
+			world.feet.replay_frame(sides.map(func(s: FighterMotion) -> int: return s.f))
 	for s in sides:
 		hits.record(s.side, m.region(s.f))
 

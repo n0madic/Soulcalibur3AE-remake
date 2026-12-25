@@ -227,8 +227,9 @@ Other per-fighter inits: `FUN_00231700(f)` (`FUN_0022d5a0`, `FUN_00236f90` /
 `FUN_00231828(side)` (the mood seeding `FUN_0022d8a8` + `FUN_00242800`).
 
 **Where it runs in the frame.** The bout's feet task `FUN_001ddc58` (priority 0x15e, after the world step) calls, in order: the points the stage's occluders keep in view, both fighters' deferred
-opponent flags and an attacker's copy of the other's contact frames (`06` 12.1 "The feet task"), the statistics `FUN_002fbe50`, the feet `FUN_001bcec8` / `FUN_00281778`, then - only when `DAT_00419838` is 0, the count `+0x28` is above 2
-and `sc3_fighter_ready(f, 1)` holds for both fighters - `FUN_001a4210` when the mode is 0x14 (dead in the arcade), then, unless
+opponent flags and an attacker's copy of the other's contact frames (`06` 12.1 "The feet task"), the statistics `FUN_002fbe50`, then - only when `DAT_00419838` is 0, the count `+0x28` is above 2
+and `sc3_fighter_ready(f, 1)` holds for both fighters - the feet `FUN_001bcec8` and the weapon tips `FUN_00281778` of both (`06` 8.0.10) [corrected 2026-12-25:
+named before the test], `FUN_001a4210` when the mode is 0x14 (dead in the arcade), then, unless
 `DAT_00419702` is 2, `FUN_00237a00(f)` for each fighter whose `+0x238e` (status flag 0x1e) is set, then the life bars `FUN_002dfca0`.
 `FUN_00237a00` -> the dispatcher `FUN_00237a48(0x452740 + side x 0xd0, f)` (table of 3.3). The dispatcher keeps the last control type
 in the side object's `+0x30 + side x 4` and clears the word two slots later when it changes; the types 5 .. 0x2c and 0x42 .. 0x66 go to
@@ -1792,7 +1793,9 @@ one); its state 4 with `DAT_004556e8` set also takes a player's input away in ph
 are dead in the arcade.  Checked against the game: the rule gives the captured `+0x238e` on every frame of the phases 0 / 1 / 2 / 3 / 5 of `ai_attract3.json`,
 `ai_standard1.json` and `ai_training2.json` (27,980 fighter frames, 728 of them a winner's input in phase 3; the round result, the void flag and the life of the frame before,
 since the 2ND task and the world step write them after the 1ST task); phase 7 of `ai_standard1.json` is consistent with it (P1's flag set for 240 frames, one entrance's
-length; `DAT_0041a888` is not captured).  From the code only: a player's winning side in phase 5 (every captured phase-5 flag is 0: no player won a captured round), the
+length; `DAT_0041a888` is not captured).  A player's winning side in phase 5 (2026-12-25, `work/captures/legend_skills_wins.json`, Legend battles P1 won): his flag is
+set and the loser's clear on 6,033 of the 6,034 phase-5 frames read from the phase's frame 1 on; the other is a battle's last frame, polled between the flag's clear
+and the winner's byte going back to -1 [C capture].  From the code only: the
 a3 scenes' phases, rule 0x4f in phase 1, mode 0x14's load and the scenes other than 8.
 
 **The input cleared at the round's end** (`FUN_001aba88` [B03 0x1abac8], from `sc3_phase3_round_end` [B03 0x1abba8] on phase 3's frame 0) [C code + capture, 2026-12-11].
@@ -1810,7 +1813,8 @@ After the clear `FUN_001e5cd8` [B03 0x1e57f0] runs on P1, then P2 [C code, both 
 object `DAT_00422d64` [B03], an empty function in A10 and B03; a rung-out one (`+0x39d8` = 3; Night Terror's ring out is 8 and flies back, 06 section 2) has its life bar
 `+0x3a18` set to 0 and, while the HUD flag `DAT_00419818` [B03] is set, bit 0 of its HUD bits `+0x3a1c` (05 4.4 "The life bar": the feed breaks the rest of the bar off
 as a jolting chip).  Captured [C]: the bar is 0 from phase 3's frame 0 in `motion_pads3.json` set 0 (42.8 -> 0), `motion_attract1.json` and `motion_attract3.json` set 15
-(240 -> 0); all of them attract bouts, whose HUD is off, so the bit is from the code alone (no capture has a ring out with the HUD on).  Ported: `RoundFlow.ring_out_bars`
+(240 -> 0); all of them attract bouts, whose HUD is off, and with the HUD on in a Legend battle won by a ring out (2026-12-25, `work/captures/legend_ring_words.json`):
+the bar 240 -> 0 and the bit set on phase 3's frame 0, the bit gone on frame 1.  Ported: `RoundFlow.ring_out_bars`
 (2026-12-12; before, the port left the bar where it stood): a free run of `motion_pads3.json` set 0 from fight frame 640 (`SC3_FREE=0 SC3_FREE_FROM=640
 SC3_FREE_DIFF=804`) holds the game's `+0x3a18` / `+0x3a1c` on phase 3's frame 0 (without the port: 42.8 for the game's 0).  Phase 3's frame 0 also copies `DAT_0041a640` / `0x41a648` -> `0x41a650` / `0x41a658`, the midpoint that the later rounds stand
 around (`06` 2.3 "The kept midpoint"; ported 2026-12-23), and calls `FUN_001995d0(0x419754, 6)` and `FUN_00255658` [B03], which close the pause controller's

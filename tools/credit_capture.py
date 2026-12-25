@@ -26,6 +26,8 @@ and CONTINUE? run out) and `cleared` after a run's results.
     python3 -I tools/credit_capture.py capture --out work/captures/credit_standard1.json --shots work/captures/credit_shots
     python3 -I tools/credit_capture.py capture --game-over --state 10 --out work/captures/game_over1.json --shots work/captures/game_over
     python3 -I tools/credit_capture.py summary work/captures/credit_standard1.json
+    python3 -I tools/credit_capture.py ladder --out work/captures/ladder_standard1.json STATE.p2s ...
+        (the Standard run's words of save states taken in it, for remake/tests/test_standard_run.gd SC3_LADDER_CAPTURE)
 """
 from __future__ import annotations
 
@@ -51,6 +53,14 @@ LAYOUT = 0x522af0
 F_SIDE = 0x22c6
 SCENE_TITLE, SCENE_RANKING, SCENE_RESULTS, SCENE_OVER = 6, 0xa, 0x36, 0x10
 PICTURES = {0x1d: 'logo_adx', 0xd: 'logo_namco', 0x24: 'logo_psoul', SCENE_OVER: 'game_over'}
+AFTER_RESULTS = 120.0                    # the seconds a run with --state follows after the results, up to the cleared run's scene 0x10
+# The Standard run's words (docs/04-content-tables.md 2.2.3): the course, the final opponent, the Legend boss flag, the battle, its
+# opponents' and costumes' caches, the operator's FIGHT COUNT <STANDARD>, and the human's block (its pointer; the id and the costume of
+# the pick, the clock struct, the score).
+COURSE, FINAL, BOSS, BATTLE = 0x41a1ee, 0x41a1ef, 0x41a1f0, 0x41a0dc
+OPPONENTS, COSTUMES, RUN_BATTLES, FIGHT_COUNT = 0x540980, 0x540989, 9, 0x55b758
+HUMAN = 0x4197d0
+F_PICK, F_CLOCK, CLOCK_WORDS, F_SCORE = 0x2368, 0x517c, 7, 0x4e84
 PICTURE_AGE = 100                        # vsyncs into such a scene before its picture (its fade in is 60 frames at most)
 PHASE_INTRO, PHASE_FIGHT, PHASE_CONTINUE, PHASE_ENDING = 1, 2, 8, 0x19
 BLINK_MASK, BLINK_ON, STEP_SHIFT = 0x3f, 0x30, 6
@@ -155,6 +165,7 @@ class Driver(R.Driver):
         self.shots_dir = shots_dir
         self.window = 0
         self.state_slot = state_slot
+        self.full = bytes(4)                                   # the most life the human had (_keep_life)
         self.cleared = False                                   # the results have been seen: scene 0x10 comes after a cleared run
         self.state_at = (None, 0)                              # ((scene, kind, phase), the vsync count first seen at)
 
@@ -234,6 +245,14 @@ class Driver(R.Driver):
             self.free()
             self.sample('attract')
 
+    def _keep_life(self, fighter):
+        """Puts a fighter's life back to the most it had."""
+        life = self.read(fighter + L.F_LIFE, 4)
+        if L.f32(life) >= L.f32(self.full):
+            self.full = life
+        else:
+            self._write([(fighter + L.F_LIFE, L.u32(self.full))])
+
     def run_with_continue(self, seconds, lose_first=False, game_over=False):
         """A Standard run up to its results (`lose_first`: the human loses the first bout and continues; `game_over`: loses it and
         lets CONTINUE? run out, the run's end scene 0x10); the capture."""
@@ -275,6 +294,8 @@ class Driver(R.Driver):
                 fighter = L.FIGHTERS[1 - human if lost else human]
                 if L.f32(self.read(fighter + L.F_LIFE, 4)) > 1.0:
                     self._write([(fighter + L.F_LIFE, L.ONE)])
+                if lost:                                         # the human does not lose a bout of the run on the way
+                    self._keep_life(L.FIGHTERS[human])
                 self.pad((L.PAD_A | L.PAD_RIGHT if polls % 6 < 3 else 0) if lost else 0)
             else:
                 self.pad(0)
@@ -282,9 +303,22 @@ class Driver(R.Driver):
             if s['scene'] == SCENE_RESULTS and left is None:
                 log.info('results')
                 left = time.time()
-            elif left is not None and time.time() - left > 5.0 and s['scene'] != SCENE_RESULTS:
-                break
+            elif left is not None and s['scene'] != SCENE_RESULTS:
+                over = over or time.time()                       # scene 0x10 follows, at once or after the name entry
+                if 'cleared' in self.taken or time.time() - over > (AFTER_RESULTS if self.state_slot else 5.0):
+                    break
         return reduce(self.samples, self.shots)
+
+
+def ladder(ee):
+    """The Standard run in a save state's EE memory: its course, opponents, costumes, the human's pick, clock and score."""
+    human = struct.unpack_from('<I', ee, HUMAN)[0]
+    pick = struct.unpack_from('<2h', ee, human + F_PICK)
+    return {'course': ee[COURSE], 'final': ee[FINAL], 'boss': ee[BOSS], 'battle': struct.unpack_from('<i', ee, BATTLE)[0],
+            'opponents': list(ee[OPPONENTS:OPPONENTS + RUN_BATTLES]), 'costumes': list(ee[COSTUMES:COSTUMES + RUN_BATTLES]),
+            'fight_count': ee[FIGHT_COUNT], 'human': pick[0], 'human_k': pick[1],
+            'clock': list(struct.unpack_from('<%di' % CLOCK_WORDS, ee, human + F_CLOCK)),
+            'score': struct.unpack_from('<f', ee, human + F_SCORE)[0]}
 
 
 def main(argv):
@@ -299,6 +333,9 @@ def main(argv):
     c.add_argument('--state', type=int, default=0, metavar='SLOT', help='take the pictures from save states in this slot')
     c.add_argument('--attract-only', action='store_true', help='stop after the attract (no Start, no run)')
     c.add_argument('--out', required=True)
+    w = sub.add_parser('ladder')
+    w.add_argument('states', nargs='+')
+    w.add_argument('--out', required=True)
     m = sub.add_parser('summary')
     m.add_argument('capture')
     a = ap.parse_args(argv)
@@ -307,6 +344,10 @@ def main(argv):
         with open(a.capture) as fh:
             for line in summary(json.load(fh)):
                 print(line)
+        return 0
+    if a.cmd == 'ladder':
+        with open(a.out, 'w') as fh:
+            json.dump([ladder(members(path)['eeMemory.bin']) for path in a.states], fh)
         return 0
     if a.shots:
         os.makedirs(a.shots, exist_ok=True)

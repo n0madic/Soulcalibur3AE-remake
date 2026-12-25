@@ -523,9 +523,9 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   set (`fx_0000.glb`, a2/0000, `extras.sc3_fx_pack`, read from the glb's node under the scene root) in the fighter's palette and hue (`viewer_0008_stage0102_weapon_trail_b_a_0_15s_0_2s_0_25s_off.png`:
   Mitsurugi's B and A), added by its vertex alpha (the game's ALPHA 0x48, Cs As + Cd; Abyss's and Night Terror's mode 0: 0x44, a
   mix), so a trail dims as it fades (`tests/render_trail.gd` with a display); without `fx_0000.glb` they are not drawn. The fighters' effects (the strip, the sprite system's
-  billboards and quads, the inhale, the floor dust, the weapon glare) draw on material priority 1 (`StageFx.EFFECT_PRIORITY`):
+  billboards and quads, the inhale, the floor dust, the weapon glare) and the stage's own draw on material priority 5 (`StageFx.EFFECT_PRIORITY`):
   Godot sorts the transparent pass by priority first and the stage's blended nodes carry a growing `sorting_offset`, so on priority 0
-  the sky planes, water and glow layers were drawn after them and covered or dimmed them (`tests/test_fighter_fx.gd`). The sprite system of commands 1020 / 1025 and the trails'
+  the sky planes, water and glow layers were drawn after them and covered or dimmed them (`tests/test_fighter_fx.gd`, `test_stage_fx.gd`). The sprite system of commands 1020 / 1025 and the trails'
   modes >= 8 (`engine/fighter_sprites.gd`, `FighterSprites`; FUN_0020c588 with the default emitter, kinds 0..13 and 17): particles
   spawned along the bones' (weapon: the blade's tip-to-base) movement since last frame, rising and drifting by the class's force,
   with life, animation cell, turn and alpha channels, drawn as additive world billboards of the effect set's cell sheets
@@ -617,7 +617,8 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
 * Texture filter: the fighters and the stages sample their textures bilinearly on the base level where their descriptors' TEX1 is
   0x61; the mip-mapped descriptors (two fighter draws, 561 stage textures) sample their own MIPTBP levels at the GS's LOD from the
   view depth and TEX1's K / L (`engine/stage_mips.gd`, `docs/formats/model.md` 2.2 "The mip levels"); the sampling at that level is
-  Godot's bilinear filter, and the picked level is not compared with a game picture.
+  Godot's bilinear filter, and the picked level is compared with the game only through the whole pictures of 26 stages
+  (medians of 3 levels at most, `tools/test_state_capture.py`).
 * Stage glow (node record kind 6): the packet FUN_00171aa8 pass for pass (`engine/stage_glow.gd`, equal to the game's pictures within
   about a level on every pair, `docs/formats/stage-geometry.md` 3.1).  The five stages whose glow tests an alpha above full (AREF
   129 .. 255 on 0428, 0488, 0606, 0778, 0792) glow where their alpha-writing draws last wrote As >= AREF outside the fighters' shadows
@@ -656,10 +657,11 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   computer, default the same): the bout half of the mode runs (`engine/legend.gd`, `engine/battle_rules.gd`, `Bout.legend`; game mode 0x1b, one round,
   50 s, the maximum life of the Life skill, the skills as ability fields and as the battle rules Regeneration / Poison with their life
   change and puffs; `docs/04` 2.2.2); the skill masks, rules, ability blocks, lives and the life rate match a captured Legend bout bit for
-  bit (`SC3_LEGEND_CAPTURE`, `tests/test_legend.gd`; the puffs' look is not checked); the console-only flashes of the rules 0x15 / 0x53
+  bit (`SC3_LEGEND_CAPTURE`, `tests/test_legend.gd`; the puffs' look compared by eye with save states); the console-only flashes of the rules 0x15 / 0x53
   are logged only, and the life bar's colour under rule 0x53 (FUN_001eadc8's second half) is not drawn. The bout's bonus texts and combo bonus run (`engine/legend_karma.gd`, `viewer/legend_karma_hud.gd`, docs/06 12.2;
-  equal to a captured run, `SC3_KARMA_CAPTURE`, `tests/test_legend_karma.gd`; the drawing is not compared with the game) and the
-  soul points count the battle's statistics; the skill display (`DispSkEx`) is not drawn. The run has no password / 2D code. Its
+  equal to a captured run, `SC3_KARMA_CAPTURE`, `tests/test_legend_karma.gd`; the texts' look compared by eye with save states) and the
+  soul points count the battle's statistics; the skills show as in the game, each fighter's own at his entrance and those that act in the fight
+  (`engine/skill_display.gd`, docs/06 12.1; equal to a captured run, `SC3_SKILL_CAPTURE`, `tests/test_skill_display.gd`). The run has no password / 2D code. Its
   screens are drawn: the
   intro is the bout's load (both sides' Lv and Diagrams, `engine/legend_load.gd`, and the help window, `engine/load_help.gd`; training's
   load shows its own help window), then BATTLE RESULT with the status points and the change screen (`engine/legend_result.gd`,

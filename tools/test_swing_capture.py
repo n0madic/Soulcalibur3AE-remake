@@ -241,6 +241,24 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(C.runs(cs), [0, 0, 0, 1, 1, 1, 1])
         self.assertEqual(C.runs([8, 9, 0, 1, 0]), [0, 0, 1, 1, 2])
 
+    def test_the_replay_counts_the_phases_time_and_ends_with_the_phase(self):
+        # the fighters' counters stand still under the K.O. replay: the layout's `clock` names the frames, and `phases` ends the run
+        class Phase(FakePine):
+            """Every sample sees the next (phase, time) of `seq`."""
+            seq: list = []
+
+            def call(self, payload):
+                if self.seq:
+                    self.put(B['phase'], struct.pack('<II', *self.seq.pop(0)))
+                return super().call(payload)
+
+        pine = world(Phase())
+        lay = dict(C.discover(pine, 'B03', 1, poll=0.01), clock=B['phase'] + 4)
+        pine.seq = [(4, 7), (4, 7), (4, 8), (4, 9), (5, 0), (4, 1)]
+        frames, torn = C.capture(pine, lay, 100, 5.0, phases=(C.REPLAY_PHASE,))
+        self.assertEqual(([f['counter'] for f in frames], torn), ([7, 8, 9], 0))
+        self.assertEqual(pine.seq, [(4, 1)])                 # nothing is read after the phase
+
     def test_a_sample_read_before_the_commit_is_read_again(self):
         # regression: 5-12 % of every capture's kept samples held a matrix array of another pass; the capture took the
         # counter's first read with P == N and never looked at the array

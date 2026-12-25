@@ -363,8 +363,9 @@ def replay_hook(pad, before: int = 0):
     return hook
 
 
-def replay(pine, build: str, timeout: float) -> list[dict[str, Any]]:
-    """The K.O. replay of a Standard run's first round, which the player wins on the opponent's last point of life."""
+def won_round(pine, build: str, timeout: float):
+    """A Standard run's first round, which the player wins on the opponent's last point of life, played up to its end (the phases 3 /
+    4 before a K.O. replay); -> its legend_capture.Driver, the pad let go."""
     import legend_capture as L
     from results_capture import Driver
     d = Driver(pine)
@@ -388,6 +389,12 @@ def replay(pine, build: str, timeout: float) -> list[dict[str, Any]]:
         d.pad(L.PAD_A | L.PAD_RIGHT if fight and polls % 6 < 3 else 0)
         d.free()
     d.pad(0)
+    return d
+
+
+def replay(pine, build: str, timeout: float) -> list[dict[str, Any]]:
+    """The K.O. replay of `won_round`."""
+    d = won_round(pine, build, timeout)
     return capture(pine, build, 1 << 30, timeout, director=True, keep_all=True, vsync=True, delay=REPLAY_DELAY, settle=True,
                    hook=replay_hook(d.pad, REPLAY_NONE))
 

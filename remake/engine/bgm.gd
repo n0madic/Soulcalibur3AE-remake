@@ -15,8 +15,9 @@ extends RefCounted
 ## reads the bout's memory and the bout steps it), or a stand-alone bout's.  Outside a bout (`vm` null) the gate, the result lock
 ## and the operator's level are the flow's words `scene`, `attract`, `attract_sound`, `lock` and `level`.  A start first prepares
 ## the stream (CRI ADXT's statuses 1, reading, and 2, decoding the header; no ramp, `busy` already): a file of bgm.afs PREP_READ
-## frames in 1 and PREP_DECODE in 2, a file read into memory (`play_memory`, the jingle) PREP_MEMORY in 2, then 3, playing
-## [L: the frames seen live, work/captures/sound_state1.json; the DVD's read time decides them on the board].  The ramp's
+## frames in 1 and PREP_DECODE in 2, one in memory (`play_memory`, the jingle) PREP_MEMORY and PREP_DECODE, then 3, playing
+## [C capture music_scenes1.json; the DVD's read time decides them on the board, L].  `play_memory`'s file is first read whole
+## (LOAD_FRAMES), while the stream plays on.  The ramp's
 ## frame-skip factor DAT_0039955a + 1 [B03 0x398f5a] is 1 (the port's fixed step; live 0 throughout that capture) [C].  The slider
 ## FUN_00278be8(0) [B03 0x278630] of the output is 1.0: no code sets slider 0 (FUN_00278b90's callers [B03 0x2785d8] set the
 ## sliders 1 .. 4, FUN_00278b50 resets all five to 1.0) [C code].  The sound engine's buses and sliders ride on this object
@@ -45,8 +46,9 @@ const PLAYEND := 5                        # ... played to its end
 const CHALLENGER := 0x158                 # FUN_0027cfe0: this track also keys on CHALLENGER_LINE ...
 const CHALLENGER_LINE := 0x1a             # ... (FUN_0027c8c8(0, 0x1a) [B03 0x27c310]: the global bank's sub-bank 0 entry 0x1a, gated)
 const PREP_READ := 4                      # the frames a start of bgm.afs reads (status 1), ...
-const PREP_DECODE := 3                    # ... then decodes (status 2); a file in memory decodes PREP_MEMORY frames [L]
-const PREP_MEMORY := 4
+const PREP_DECODE := 3                    # ... then decodes (status 2)
+const PREP_MEMORY := 1                    # ... the same of a file in memory: PREP_MEMORY frames in status 1, PREP_DECODE in 2
+const LOAD_FRAMES := 5                    # the frames the task loadbgm reads track 0x62 (`play_memory`) [C capture, the board's L]
 const RESTART_FRAMES := 0xb4              # FUN_001a6a80: the restarted track rises from 0 in 180 frames
 
 var vm: MotionVM                          # the bout whose memory holds the gate's, the lock's and the level's words; null outside one
@@ -67,6 +69,8 @@ var file := NONE                          # what the stream plays: a bgm.afs ind
 var status := STOPPED
 var prepare := 0                          # the frames the stream has been in the status READING / DECODING
 var memory := false                       # the file plays from memory (no read)
+var loading := NONE                       # the file the task loadbgm reads into memory for `play_memory`, NONE without one
+var load_frame := 0                       # ... its frames gone
 var serial := 0                           # +1 at each start: the host restarts its player
 var lines: Array[int] = []                # the sub-bank 0 entries the starts asked for (CHALLENGER_LINE), drained by `take_lines`
 var buses := SoundBus.new()               # the sound engine's buses and sliders (the operator's levels: the port's default 7)
@@ -132,13 +136,22 @@ func play_event(id: int) -> void:
 	_level(1.0)
 
 
-## FUN_0027d080(buffer, id) [B03 0x27cac8]: the bgm.afs file `id` that the task loadbgm (FUN_0027d060) read into memory, played
-## from there (sc3_onmembgm) at the level 1.0; `track` stays.  The port plays the file itself.
+## FUN_0027d060(buffer, id, 0) [B03 0x27caa8] and FUN_0027d080(buffer, id) [0x27cac8]: the task loadbgm reads the bgm.afs file
+## `id` into memory and a second task (0x276908) starts it from there (sc3_onmembgm) once it is in, LOAD_FRAMES on; until then
+## the stream plays what it played, at the level 1.0 at once and without its fade.  `track` stays.  The tasks end with their
+## scene (`drop_load`).  Regression: the port cut the old music at once.  The port plays the file itself.
+## [C code; C capture music_scenes1.json]
 func play_memory(id: int) -> void:
 	if not allowed():
 		return
-	_start(id, true)
+	loading = id
+	load_frame = 0
 	_level(1.0)
+
+
+## The scene that asked for `play_memory` ends, its tasks with it.
+func drop_load() -> void:
+	loading = NONE
 
 
 ## FUN_00276b40(file, 0) [B03 0x276588] called directly (phase 5's victory jingle FUN_001b2b20, scene 0x10's FUN_001ae588): the
@@ -175,7 +188,7 @@ func fade(from: float, to: float, frames: int, stop: bool) -> void:
 	if from >= 0.0:
 		volume = EeMem.f(minf(from, FADE_MAX))
 	target = volume if to < 0.0 else EeMem.f(minf(to, FADE_MAX))
-	step_size = EeMem.f((target - volume) / float(frames))
+	step_size = EeMem.f(SoundBus.add(target, -volume) / float(frames))
 	if absf(step_size) <= EPS:
 		volume = target
 		step_size = 0.0
@@ -193,21 +206,32 @@ func take_lines() -> Array[int]:
 ## (`level_step`) and the sliders (SoundBus.frame, after FUN_00276850 in sc3_sound_frame).
 func step() -> void:
 	buses.tasks()
+	load_step()
 	prepare_step()
 	level_step()
 	buses.frame()
 
 
-## The stream's preparing statuses: READING for PREP_READ frames (the start's own frame the first), then DECODING for PREP_DECODE
-## (PREP_MEMORY from memory), then PLAYING, whose first frame already ramps [L].
+## The read of `play_memory`'s file, the call's own frame the first, then its start.
+func load_step() -> void:
+	if loading == NONE:
+		return
+	load_frame += 1
+	if load_frame > LOAD_FRAMES:
+		_start(loading, true)
+		loading = NONE
+
+
+## The stream's preparing statuses: READING for PREP_READ frames (PREP_MEMORY from memory; the start's own frame the first), then
+## DECODING for PREP_DECODE, then PLAYING, whose first frame already ramps [L].
 func prepare_step() -> void:
 	if status != READING and status != DECODING:
 		return
 	prepare += 1
-	if status == READING and prepare > PREP_READ:
+	if status == READING and prepare > (PREP_MEMORY if memory else PREP_READ):
 		status = DECODING
 		prepare = 1
-	elif status == DECODING and prepare > (PREP_MEMORY if memory else PREP_DECODE):
+	elif status == DECODING and prepare > PREP_DECODE:
 		status = PLAYING
 
 
@@ -216,7 +240,7 @@ func prepare_step() -> void:
 func level_step() -> void:
 	if status != PLAYING or absf(step_size) <= EPS:
 		return
-	volume = EeMem.f(clampf(EeMem.f(volume + step_size), 0.0, VOLUME_MAX))
+	volume = clampf(SoundBus.add(volume, step_size), 0.0, VOLUME_MAX)   # the EE's add.s [C capture music_scenes1.json]
 	if (step_size > 0.0 and target <= volume) or (step_size < 0.0 and volume <= target):
 		step_size = 0.0
 		volume = target
@@ -253,7 +277,7 @@ func out_vol() -> int:
 func _start(f: int, mem := false) -> void:
 	file = f
 	memory = mem
-	status = DECODING if mem else READING
+	status = READING
 	prepare = 0
 	serial += 1
 

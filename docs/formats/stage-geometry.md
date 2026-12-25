@@ -1181,7 +1181,7 @@ state renders; `tests/test_draw_layers.gd` `_no_lod`, `tests/test_select_preview
 pictures with and without the LODs are equal pixel for pixel, so they were not the temple's changes, and so are the 426
 pictures of the 25 strong-hit and 7 glow states (11 of them differ in 1 or 2 pixels between two runs of the same code: 0606's
 glow pair from run to run, 0428's against the run before); the comparisons with the game's pictures (`SC3_STATE_RENDER`,
-`SC3_GLOW_PAIRS`) pass as before [C render]. The fighters' effects (weapon trails, sprite system, inhale, floor dust, weapon glare) go out on material priority 1 (`StageFx.EFFECT_PRIORITY`), after all of them (on priority 0 those layers were drawn over the effects). `remake/engine/stage_anim.gd` (`StageAnim`) runs the stream every frame: with the programs removed it reproduces the baked rest
+`SC3_GLOW_PAIRS`) pass as before [C render]. The effects, the fighters' (weapon trails, sprite system, inhale, floor dust, weapon glare) and the stage's own, go out on material priority 5 (`StageFx.EFFECT_PRIORITY`), after all of them (on priority 0 those layers were drawn over the effects). `remake/engine/stage_anim.gd` (`StageAnim`) runs the stream every frame: with the programs removed it reproduces the baked rest
 matrix of every node of 0102 and 0000 (`tests/test_stage_anim.gd`); with them the 0102 ships rock, the Clock Tower's bells,
 chains and gears move, and the gate roof of 0102 hides from a high camera (`docs/samples/remake/
 viewer_0008_stage0040_0102_stage_anim_0s_3s_diff.png`, `viewer_0008_stage0102_wide_stage_anim_off_on.png`).
@@ -1348,7 +1348,11 @@ states' records so; the port draws them at the view depth whose plain Z is the g
 both sides), the petals, the rain, the billboards, the select's smoke and the sprite system's sprites and streaks, and the glare's strips (its
 flash held as FUN_00110d30 holds it, `engine/weapon_glare.gd`); the billboards take their size in view space, which the camera
 projects as the game's factors do.  The sorted sprites are ordered within each group (`FighterSprites.sort_order`), not across
-groups.
+groups.  **The effects' order** [C code: no constructor of a stage effect writes the task's `+0x5a`; C state: the header `+0xa` is 1 on
+every stage draw of types 3, 5 and 9 in the save states, on 20 stages]: the stage's own effects go through that table as the
+fighters' do, so after the stage's and the fighters' blended layers, and only the depth hides them: the port draws both at
+`StageFx.EFFECT_PRIORITY` [corrected 2026-12-25: the stage's own were taken for a part of it, on priority 0, and its blended
+layers covered them; `tests/test_stage_fx.gd` `_draw_order`].
 
 **Lens flare** (type 4, FUN_0015a7b8, update FUN_0015ac70): the sun is point 0 of the record (default (0, 100, 0)), carried by the
 scene's instance motion `M^-1` when there is one. The frame loop (sc3_frame) projects it (FUN_00120cc0) and, after drawing, reads
@@ -1481,6 +1485,12 @@ Port: `remake/engine/petals.gd` (`Petals`), stepped by `StageFx`.  *Checked* (`r
 two attract bouts from their load to their fight, `petals_0358.json` and `petals_0508.json`: all 45,005 steps of a petal between
 two frames (wind, speed, fall, floor, alpha, Z scale, angles, landing, depth), the 1,929 of a shadow, the light and the spawner of
 1,232 frames and the places of the 95 petals that started in them equal the game [C capture, 2026-12-25].
+*On the picture* [C state, 2026-12-25]: a petal is small, 13 .. 32 m away and a few pixels.  In the save state `p0358b` (a fight on
+0358, `petal_capture.py state`) three packets of the picture's frame fall inside it; the port's petals, drawn from those packets on its own
+stage (`tests/render_state.gd`, the variant `petals`), add 1,200 and 1,762 levels around the two in front of the painted wall,
+the game 1,316 and 1,750, and both show nothing of the third, behind it (`tools/test_petal_capture.py` with `SC3_PETAL_STATES`).
+The first of the two was missing in the port until its stage effects drew after the stage's blended layers ("The effects' order"
+above); on 0508 (`p0508`) one petal stands on the same pixel in both, under the stage's glow.
 The modes 10 / 0x10, in which the game never sets the box and the pair, are left out (the arcade does not run them).
 
 Port (`remake/engine/stage_fx.gd`, `extras.sc3_stage_fx`, `viewer_0008_stage0216_lens_flare.png`; particles, rain, wisps, rocks and
@@ -1760,8 +1770,8 @@ threshold `above` 2, `StageTex.bind` puts the cutoff on them (the meta `sc3_cuto
 fragments below it, on the alpha a node's weight has faded (3.2: the weight scales the vertex alpha, before the GS) [L]. [corrected 2026-12-21: the test was a >= 2 / 128, so the texels at 2 (4,162
 of the opaque descriptors, 20,171 of the blended ones on the 65 stages) were drawn, and a blend had none, port]. On 96 lit views
 of sixteen stages the blends' test changes 207,115 pixels by at most 12 levels, all but 58 (one level each) where a tested draw
-has a fragment below 3 / 128, and the opaque ones' 492 pixels, by up to 195 [C render: rest pose of the nodes' first frame, no effects; not compared with a picture of the
-game]. **Vertex alphas above 0x80** [C data; port, 2026-12-22]: 109 materials of 15 stages (0000, 0074, 0202, 0216, 0223, 0270, 0310,
+has a fragment below 3 / 128, and the opaque ones' 492 pixels, by up to 195 [C render: rest pose of the nodes' first frame, no effects;
+the stage's pixels of the game's save states are compared since, median differences of 3 levels at most on 26 stages, `tools/test_state_capture.py` `scene`]. **Vertex alphas above 0x80** [C data; port, 2026-12-22]: 109 materials of 15 stages (0000, 0074, 0202, 0216, 0223, 0270, 0310,
 0324, 0331, 0358, 0372, 0428, 0660, 0674, 0778) have some, up to 255. Godot's import clips COLOR_0 at 1, so the export divides a
 material's alphas by a factor named in `extras.sc3_stage_tex.alpha_scales` (`sc3_gltf.scale_bright_alphas`: 255 over a whole number
 of steps, an alpha of 1 comes back exactly) and the shaders multiply it back [corrected: "Open: the export clips a vertex alpha
@@ -1779,7 +1789,7 @@ above 0x80 is clipped to 1"]. The title's shards had lacked half of their gloss.
 Godot's blend_mul multiplies the frame's alpha too, where the glow's marks are. No other stage texture that is blended goes
 above 0x80, nor any of the effect objects' 445.
 
-**Coplanar opaque draws** (2026-12-11) [C code for the rule; C render for the port; not compared with a picture of the game]:
+**Coplanar opaque draws** (2026-12-11) [C code for the rule; C render for the port; the stages' pixels of the game's save states are compared since, median differences of 3 levels at most on 26 stages, `tools/test_state_capture.py` `scene`, 0202 and 0674 among them]:
 with ZTST GEQUAL a later draw at the same Z replaces an earlier one, so where two opaque packets lie on one plane the later one
 in the stream shows, and if the stage's packets take the effects' 24-bit Z (`3.3` "The effects' depth": one unit is
 w² / 2.1e7 m, 0.5 mm at 100 m, 5 cm at 1000 m; the VU1 model programs' Z is not read) it ties the nearly coplanar ones as
@@ -1983,7 +1993,7 @@ object's draw method), 0x1000000 / 0x2000000 the constant blocks of FUN_0010ae80
   it back [corrected 2026-12-21, port: 0216's node 11,
   (1.3, 1.2, 1.1), drew as (1, 1, 1); 192,601 vertices of 1,615 materials on 49 of the 65 stages, the env passes, which read no
   colour, apart; the imported colours are within 0.5 of the GS's units (128 = 1) of the packets' now, C data; lit pixels up to 128
-  levels brighter, darker ones where the layer subtracts, 0792's, C render, not compared with a picture of the game]. Another glTF
+  levels brighter, darker ones where the layer subtracts, 0792's, C render; the stages' pixels of the game's save states are compared since, median differences of 3 levels at most on 26 stages, `tools/test_state_capture.py` `scene`, 0216 and 0792 among them]. Another glTF
   viewer shows these materials darker by their factor. `remake/engine/stage_shade.gd` (`StageShade`) gives every stage material
   but the env passes and `Cd x As` a shader that reads its state from a float texture, evaluates `A + sum C_i max(n . d_i, 0)` per
   vertex in world space (FighterLight.constants on the block of channel 0, which the viewer now evaluates every frame with the
@@ -2096,7 +2106,7 @@ then ntri  x 64 B  polygons     { 3 x { f32 x, y, z; u32 attr },  f32 nx, ny, nz
   of the sprite system FUN_002139e8 (scale 0.1, 7 frames) on a bone set drawn by libc rand: 0x1d kind 10 colour 0x90 and 0x3e
   kind 10 colour 0x40 on a set of 0x4c4408 (2, 3, 4, 5, 6, 7, 10, 11, 14, 15, 19; rand % 11), 0x1e kind 3 on a set of 0x4c4420
   (the first eight, rand & 7) with a colour of 0x4c4430 (96, 32, 64; rand % 3) [C code, 2026-11-22; the remake:
-  `engine/battle_rules.gd`, the puffs `FighterFx.puff`; no capture: the look of the puffs is not checked]. The setters are
+  `engine/battle_rules.gd`, the puffs `FighterFx.puff`; the look equals two save states of a bout with the rules poked, by eye, 2026-12-25]. The setters are
   FUN_00302158 (one slot, which the Legend mode's skills FUN_003004a0 use: skills 0xf / 0x13 add only rules 0x1e / 0x1d) and
   FUN_00304bb8 (a whole list: the lists of table 0x4c8868 through FUN_00201bf0, and the arena records through FUN_00304c98);
   DAT_0041a1f4 says some rule is set (cleared by `sc3_set_game_mode` and the Legend mode's init FUN_002fe588). A list sets up the
@@ -2249,7 +2259,7 @@ the ranking the stage steps first and they take the same frame's [C live: the or
   of `StageShade`'s, port]. 18 of them are in nodes drawn at the start: a weapon on 0442's table, the poles, trims and crests of
   0488's banners and 0660's sword were too dark, by up to 74 levels; the other 80 are in nodes hidden there [C render: 20 close
   views of the three stages equal, pixel for pixel, those with the overrides put back by hand;
-  not compared with a picture of the game]. 35 of the 98 have the game's mip levels. `tests/test_stage_anim.gd` `_skinned_overrides`, `tests/test_draw_layers.gd`
+  the stages' pixels of the game's save states are compared since, median differences of 3 levels at most on 26 stages, `tools/test_state_capture.py` `scene`, 0442 and 0660 among them]. 35 of the 98 have the game's mip levels. `tests/test_stage_anim.gd` `_skinned_overrides`, `tests/test_draw_layers.gd`
   `_stage_skinned_all`.
 * **Node matrices: rest pose only** (3.2): `a4_parse.node_streams` walks both node streams and `draw_mesh` places every packet by its
   node's rest matrix (positions `p x M`, normals by its normalised rows or left as they are, 3.2 "A rigid node's normals"). Before that the exporter treated packets as world space and

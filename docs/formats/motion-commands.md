@@ -23,7 +23,8 @@ Evidence tags: **C** confirmed (field writes and call targets read in the decomp
   packs call too and which so run in arcade bouts; all three are ported (`MotionCmd`): 4050, Lizardman's pack 0632, finds the weight
   tables of his weapon files empty and writes nothing, and 4023 writes its event word, which only the pose step of the battle phases
   0x16 / 0x17 reads (A10 FUN_001df448, the pose evaluator's flag; no reader in an arcade bout) [C code + data; 4023 ported 2026-11-22].
-  Not in the table [open]: the a3 scenes' command ids 61, 64, 66, 2026, 2028, 5003, 5004, 5006, 5013, 5014, 5018 and 6021.  5003 runs, at argc 3 only (the id included), FUN_002e97b8(a, b) [B03], which moves the mode
+  Not in the table: the a3 scenes' command ids 61, 64, 66, 2026, 2028, 5003, 5004, 5006, 5013, 5014, 5018 and 6021.  No scene the arcade plays (the
+  ending's 0x4b / 0x4c) calls any of them, and of the exhibitions' 0xa0 / 0xa1 only 5003 (2026-12-25) [C data; corrected: "[open]"].  5003 runs, at argc 3 only (the id included), FUN_002e97b8(a, b) [B03], which moves the mode
   words +0x50 / +0x64 of the object DAT_00540964 [B03] when it exists (not ported, logged); the martial-arts demos call it as 5003 (2,
   1, 512), argc 4, so there it does nothing [C code, 2026-12-08].  Query 27 (0x1b, 18 calls in 10 scenes) is the language word, 0 in the arcade (section 4 "misc",
   2026-11-21).
@@ -891,7 +892,9 @@ Typical patterns (fighter Mitsurugi):
     ramp** FUN_00213b90 [B03 FUN_002136a8 / FUN_002136f0; C code, 2026-12-24]: a task of the side's effect group 2 side + 4 that waits 160
     frames, then writes the render context's `+0x410` (`root-a4.md` 4.1 "The brightness word") every frame, 1 (1 - x) + 0.2 x with x + 1/60
     a frame up to 1, and goes on until the group is killed (1019, 1031, a reset); the frame's end sets the word back to 1, so only
-    the effects whose tasks run after it darken, where the port (`FighterFx.brightness`) darkens all [port]; and DAT_0043f7e4 = 1
+    the effects whose tasks run after it darken [C states: sprites of one frame at 1 beside others at the ramp's value, and with
+    several ramps each at the last one's before it, `draw_records.brightness_words`], where the port (`FighterFx.brightness`)
+    darkens all [port]; and DAT_0043f7e4 = 1
     (FUN_0020ffc0) [corrected: not "set life to 0 with fade"].  Every pack has one script with 1029, a bank-1 motion with the clip
     0x3002, which no script and no constant of the code starts [L: not reached in the arcade]:
     `docs/samples/remake/viewer_0008_stage0102_bursts_1029_motion0x129_at_t20_t24_t30_t45_t70.png` (injected at frame 20 of 0x129).
@@ -938,8 +941,17 @@ Typical patterns (fighter Mitsurugi):
     - frames read inside an array's update, which PINE allows: the head is written first, the particles after, and the EE can
       stay stopped there for a whole PINE call.
 
-    The attract bouts showed no 1018 / 1029 (their bursts, the flash and the ribbon strips' geometry are not checked) and the
-    capture has no draw records.
+    **1018 / 1029 and the kinds no bout showed** [C capture + states, 2026-12-25; corrected: "checked since on forced calls
+    (`SC3_COMMAND_CAPTURE`)", which holds none of them]: no attract bout calls them, so `work/captures/sprite_forced1.json`
+    (`sprite_capture.py capture --force work/dvd/ex/a5 --calls ...`: attract bouts whose scripts are rewritten to call 1018, 1029 and 1020 / 1025
+    with the other kinds) runs through the same check: 209,701 particle steps without a failure (0x9 3,187, 1029's 0x37 18,784 and
+    0x38 179,173, the classes 0x6, 0x17, 0x1e, 0x33, 0x34, 0x12, 0x1b, 0x15, 0xd, 0xb, 0x5, 0x2, 0x19, 0x3b, 0x2c, 0x1f, 0x22 and
+    0xc* too), 7,018 new particles within their class's life, size and speed, 1018's flash one particle of the flags 0x1001005 on
+    the 1010 point, its ribbons 8 on set 0x5a, and 45 brightness words under 1, each one of 1029's ramp. What they draw: the save
+    states `work/captures/states_flash/g_0..5` (`SC3_DRAW_STATES`): the flash's 13 draws of type 22 are their records, 12 vertices
+    each within 0.09 pixel, GS Z, UV corners and colour equal (`draw_records.newest_mirrored`); the 1,438 sprites of 1029's class
+    0x38 and the others on the screen are their packets; the 183 bursts' 8,784 vertices, which the game writes in the camera's
+    frame, are the port's `burst_triangles` of the same particles within 4 um (`test_fighter_fx.gd` `_state_bursts`).
 * **1031 / 1032** (cases 0x407 / 0x408, no arguments) [C code, 2026-11-24; ported, `FighterFx.clear_side` / `standing`,
   `engine/inhale_fx.gd`; corrected: "overlay control" H]. Both also run from the round flow (`06-combat-logic.md` 2: phase 4's
   frame 0, phase 5's draw, phase 0x1d) and from every fighter reset FUN_001e3d88 [B03 0x1e38a0] (FUN_001d6918's end:
@@ -1908,8 +1920,9 @@ fighter, and its three motions 0x10e4 .. 0x10e6 are played only by script 0x1047
   (FUN_0020c140, class 23, draw type 22), its quads (FUN_0020f648, classes 0x18 / 0x1d) and bursts (FUN_00208650: 1029); the
   array update FUN_0020dd90 is decoded and not reached, the depth of the sprites (+0x38) and streaks (+0x1f / +0x28) is ported (`GsDepth`, `stage-geometry.md` 3.3),
   and the emulator captures check the particles' motion (section 5, Capture), class 5's floor bounces among it (79 in `sprite_attract3.json`), and the save
-  states' packets their drawing ("The strong hit's light") [corrected 2026-12-24: "not their drawing", "nor class 5's floor bounce"]; 1018 / 1029 are in no
-  capture. The descriptors 0x43e100 (sprite 26 through the 4 x 4 table) and 0x43e160
+  states' packets their drawing ("The strong hit's light") [corrected 2026-12-24: "not their drawing", "nor class 5's floor bounce"]; 1018 / 1029, in no
+  attract bout, are checked on forced calls, their particles (`SC3_SPRITE_CAPTURE` on `sprite_forced1.json`) and their drawing
+  (`SC3_DRAW_STATES` on `states_flash`). The descriptors 0x43e100 (sprite 26 through the 4 x 4 table) and 0x43e160
   (sprite 27, a 2 x 2 sheet, through the 4 x 4 table) cut cells that do not match their sheets: so the image's rows have it, which the port's equal
   (`SC3_B03_IMAGE`) [C data; corrected: H]. The trails' hit colours (flags 2) are unreachable (section 5 "Trail colours") [corrected: "open"].
 * ~~The camera shakes' own open ends: command 17 and the slams' scripts not captured, the eye the spark mesh leaves shaken~~ closed 2026-12-23

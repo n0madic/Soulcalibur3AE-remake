@@ -17,6 +17,8 @@ particle swings, and the children are blended with the clip.
 
     python3 -I tools/swing_capture.py capture --player 1 --frames 600 --out work/captures/swing_p1.json [--build B03] [--fighter-struct]
         [--poke 0x257c:2:8]    (written into the fighter object before every read: Ivy's value 4 = 8, joint mode 2)
+    python3 -I tools/swing_capture.py replay --player 1 --out work/captures/swing_replay1.json      (right after the emulator)
+        the springs under a K.O. replay (battle phase 4) of a Standard bout, by the phase's time: the fighters' own counters stand still
     python3 -I tools/swing_capture.py summary work/captures/swing_p1.json [--char <a5>/0008.bin]
 """
 import argparse
@@ -54,6 +56,7 @@ JOINT_EPS = 1e-6                                        # FUN_001d01b0: at a wei
 SYNC_TOL = 2e-5                                         # a committed spring vs its matrix, metres (test_swing.gd's SYNC_TOL)
 WRITE_OPS = {1: WRITE8, 2: WRITE16, 4: WRITE32}         # --poke's sizes
 LOST = ('gone', 'array')                                # reject's reasons that say the layout is no longer the fighter's
+REPLAY_PHASE = 4                                        # the battle phase of the K.O. replay
 LOST_LIMIT = 300                                        # that many in a row end the capture (the bout is over)
 
 
@@ -177,8 +180,9 @@ FIGHTER_SIZE = 0x1e180                                   # stride P1 -> P2 (docs
 def sample_batch(layout, fighter_struct=False):
     B = BUILDS[layout['build']]
     f = layout['fighter']
+    clock = layout.get('clock', f + F_COUNTER)           # the word that names the frame
     b = Batch()
-    b.add('counter0', f + F_COUNTER, 4)
+    b.add('counter0', clock, 4)
     if fighter_struct:                                   # whole fighter object (pose, motion state, positions)
         b.add('fighter', f, FIGHTER_SIZE)
     b.add('fstate', f + F_RESET, F_PAUSE + 4 - F_RESET)
@@ -199,7 +203,7 @@ def sample_batch(layout, fighter_struct=False):
         b.add('collider_%x' % a, a, COLLIDER_SIZE)
     if layout.get('joints'):
         b.add('joint_ctl', layout['ctx'] + CTX_JOINT_MODE, CTX_JOINT_WEIGHT + 4 - CTX_JOINT_MODE)
-    b.add('counter1', f + F_COUNTER, 4)
+    b.add('counter1', clock, 4)
     return b
 
 
@@ -278,13 +282,14 @@ def parse_poke(text) -> tuple[int, int, int]:
     return off, size, value
 
 
-def capture(pine, layout, frames, timeout, fighter_struct=False, dropped=None, pokes=()):
+def capture(pine, layout, frames, timeout, fighter_struct=False, dropped=None, pokes=(), phases=()):
     """Up to `frames` samples `reject` passes, one per counter value of a run, in the order read; the counter `+0x4388`
     restarts every round (docs/09), and a counter below the last kept one starts a new run (`runs`) whose values count afresh.
     Returns them and the number of rejected reads (reads, not frames: a counter that never gives a clean sample counts on
     every read).  `dropped` (a dict) takes per reason the reads, the distinct counter values and the first and last rejected
     read's counter and battle phase; LOST_LIMIT reads of LOST in a row end the capture.  `pokes` (parse_poke) are written
-    into the fighter object before every read (data pages only: PCSX2x6 dies on a PINE write into compiled code)."""
+    into the fighter object before every read (data pages only: PCSX2x6 dies on a PINE write into compiled code).  With `phases`
+    the capture ends when the battle's phase is none of them."""
     batch = sample_batch(layout, fighter_struct)
     seen, out, t0, torn, lost = set(), [], time.time(), 0, 0
     stats = {}
@@ -292,6 +297,8 @@ def capture(pine, layout, frames, timeout, fighter_struct=False, dropped=None, p
         for off, size, value in pokes:
             pine.call(bytes([WRITE_OPS[size]]) + struct.pack('<I', layout['fighter'] + off) + value.to_bytes(size, 'little'))
         blocks = batch.run(pine)
+        if phases and u32(blocks['phase'], 0) not in phases:
+            break
         n = u32(blocks['counter0'], 0)
         if out and n < out[-1]['counter']:
             seen.clear()
@@ -312,6 +319,19 @@ def capture(pine, layout, frames, timeout, fighter_struct=False, dropped=None, p
     if dropped is not None:
         dropped.update({k: dict(v, counters=len(v['counters'])) for k, v in stats.items()})
     return out, torn
+
+
+def replay(pine, build, player, timeout) -> dict[str, Any]:
+    """The springs of a fighter under a K.O. replay: the capture's dict, its frames those of battle phase 4."""
+    from camera_capture import won_round
+    won_round(pine, build, timeout)
+    phase, t0 = BUILDS[build]['phase'], time.time()
+    while u32(read(pine, phase, 4), 0) != REPLAY_PHASE and time.time() - t0 < timeout:
+        time.sleep(0.002)
+    layout = dict(discover(pine, build, player, poll=0.1), clock=phase + 4)
+    dropped = {}
+    frames, torn = capture(pine, layout, 1 << 30, timeout, dropped=dropped, phases=(REPLAY_PHASE,))
+    return dict(layout=layout, torn=torn, dropped=dropped, pokes=[], frames=frames)
 
 
 def runs(counters) -> list[int]:
@@ -431,6 +451,11 @@ def main(argv):
     c.add_argument('--poke', action='append', type=parse_poke, default=[], metavar='OFFSET:SIZE:VALUE',
                    help='written into the fighter object before every read (repeatable)')
     c.add_argument('--out', required=True)
+    r = sub.add_parser('replay')
+    r.add_argument('--player', type=int, default=1, choices=(1, 2))
+    r.add_argument('--timeout', type=float, default=420.0)
+    r.add_argument('--build', default='B03', choices=[k for k in BUILDS if 'phase' in BUILDS[k]])
+    r.add_argument('--out', required=True)
     s = sub.add_parser('summary')
     s.add_argument('path')
     s.add_argument('--char')
@@ -447,6 +472,12 @@ def main(argv):
             json.dump(dict(layout=layout, torn=torn, dropped=dropped, pokes=a.poke, frames=frames), f)
         print('%d frames, %d torn %s -> %s' % (len(frames), torn, {k: v['reads'] for k, v in dropped.items()}, a.out),
               file=sys.stderr)
+    elif a.cmd == 'replay':
+        cap = replay(Pine(), a.build, a.player, a.timeout)
+        os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+        with open(a.out, 'w') as f:
+            json.dump(cap, f)
+        print('%d frames, %d torn -> %s' % (len(cap['frames']), cap['torn'], a.out), file=sys.stderr)
     else:
         summary(load(a.path), a.char)
     return 0

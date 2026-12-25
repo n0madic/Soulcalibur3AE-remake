@@ -411,8 +411,12 @@ func _shared() -> void:
 	g.attract_sound = false
 	check(not g.allowed(), "an attract bout without it: not allowed")
 	g.attract = false
+	g.file = 7
 	g.play_memory(0x62)
-	check(g.file == 0x62 and g.track == 0 and g.volume == 1.0, "play_memory: the file at 1.0, the track word kept")
+	check(g.file == 7 and g.loading == 0x62 and g.volume == 1.0, "play_memory: the old file plays on at 1.0 while the read runs")
+	for _i in Bgm.LOAD_FRAMES + 1:
+		g.step()
+	check(g.file == 0x62 and g.memory and g.loading == Bgm.NONE and g.track == 0, "... then the file, the track word kept")
 	g.lock = true
 	g.set_volume(0.5)
 	g.fade(-1.0, 0.0, 30, true)
@@ -436,8 +440,8 @@ func _shared() -> void:
 	b.dispose()
 
 
-## The stream's preparing statuses (CRI ADXT 1 / 2, live sound_state1.json): a file of bgm.afs 4 frames reading (the start's own
-## frame the first), 3 decoding, then playing; a file in memory 4 decoding; busy all along, no ramp before PLAYING; the player starts
+## The stream's preparing statuses (CRI ADXT 1 / 2, live music_scenes1.json): a file of bgm.afs 4 frames reading (the start's own
+## frame the first), 3 decoding, then playing; a file in memory 1 and 3, after the 5 frames of its read; busy all along, no ramp before PLAYING; the player starts
 ## the file once it plays.
 func _prepare() -> void:
 	var g := Bgm.new()
@@ -450,14 +454,25 @@ func _prepare() -> void:
 		check(g.busy(), "busy while preparing (frame %d)" % i)
 	check(seen == [1, 1, 1, 1, 2, 2, 2, 3, 3], "bgm.afs: 4 frames of 1, 3 of 2, then 3 (%s)" % [seen])
 	check(_near(g.volume, 1.0 - 2.0 * (0.5 / 10.0)), "the fade ramps from the first frame of 3 only (%f)" % g.volume)
+	var was := g.serial
 	g.play_memory(4)
 	seen = []
-	for i in 6:
+	for i in 11:
 		g.step()
 		seen.append(g.status)
-	check(seen == [2, 2, 2, 2, 3, 3], "from memory: 4 frames of 2, then 3 (%s)" % [seen])
+		check((g.serial == was) == (i < Bgm.LOAD_FRAMES), "the old file until the read is over (frame %d)" % i)
+	check(seen == [3, 3, 3, 3, 3, 1, 2, 2, 2, 3, 3], "from memory: the read's 5 frames, 1 frame of 1, 3 of 2, then 3 (%s)" % [seen])
+	g.play_memory(5)
+	g.drop_load()
+	for i in 11:
+		g.step()
+	check(g.file == 4 and g.status == Bgm.PLAYING, "a read ends with its scene")
 	g.jingle(Bgm.JINGLE)
-	check(g.status == Bgm.DECODING and g.memory, "the load's jingle plays from memory")
+	seen = []
+	for i in 5:
+		g.step()
+		seen.append(g.status)
+	check(seen == [1, 2, 2, 2, 3] and g.memory, "the load's jingle plays from memory at once (%s)" % [seen])
 	g.play(5)
 	g.finished()
 	check(g.status == Bgm.PLAYEND and not g.busy(), "a missing file ends the start while it prepares")

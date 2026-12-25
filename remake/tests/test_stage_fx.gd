@@ -46,6 +46,26 @@ func _stored_bytes() -> void:
 	check([got[256].r8, got[256].g8, got[256].b8, got[256].a8] == [255, 0, 38, 126], "held in 0 .. 255 and cut (%s)" % got[256])
 
 
+## The stage's own effects go out after its blended layers, as the fighters' do: every mesh `bind` makes takes EFFECT_PRIORITY
+## (0358's petals were drawn under the wall painting behind them; the state states_petals/p0358b shows both of them on it).
+func _draw_order() -> void:
+	var m := [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+	var pts := [[1.5, 1.5, 1.0, 1, 0, 0, 0, 0], [0.25, 2.5, 0.0, 1, 0, 0, 0, 0], [1.0, 1.0, 0.0, 1, 0, 0, 0, 0], [2.0, 1.0, 0.0, 1, 0, 0, 0, 0]]
+	var made := {StageFx.TYPE_PETALS: 1, StageFx.TYPE_FIREFLY: 1, StageFx.TYPE_WISP: 2, StageFx.TYPE_CASCADE: 2, StageFx.TYPE_SPLASH: 3,
+			StageFx.TYPE_SNOW: 1, StageFx.TYPE_BREATH: 1, StageFx.TYPE_RAIN: 2, StageFx.TYPE_SHEET: 1, StageFx.TYPE_WATER: 3,
+			StageFx.TYPE_GRASS: 1}
+	for type in made:
+		var fx := StageFx.new({objects = [{type = type, a = 3.0, b = 1.0, textures = [-1, -1, -1], matrix = m, points = pts}]}, -1, 5)
+		var host := Node3D.new()
+		fx.bind(host)
+		var drawn := host.get_children().filter(func(n): return n is GeometryInstance3D)
+		check(drawn.size() == made[type], "type %d: %d meshes" % [type, drawn.size()])
+		for mi in drawn:
+			check(mi.material_override.render_priority == StageFx.EFFECT_PRIORITY, "type %d draws after the stage's blended layers: %d"
+					% [type, mi.material_override.render_priority])
+		host.free()
+
+
 ## The render context's brightness word: one global uniform of the project, held in 0 .. 1, which the shaders' colour functions take
 ## (tests/render_fx_layers.gd draws them) and the lens flares' sprites.
 func _brightness() -> void:
@@ -78,6 +98,7 @@ func _unit_tests() -> void:
 	_water()
 	_cascade()
 	_grass()
+	_draw_order()
 	# sun sprite: above 0.5 alpha = v, scale 1; at 0.5 the curves meet (alpha sin(1) = 0.5 + 0.5, scale 0.25 + 0.75 sin(1/4))
 	check(StageFx.sun_alpha_scale(0.8) == Vector2(0.8, 1.0), "visible sun")
 	var a := StageFx.sun_alpha_scale(0.5)

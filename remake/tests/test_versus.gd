@@ -72,7 +72,7 @@ func _standard() -> GameFlow:
 ## `f` challenged by side 1 and through the stop into the versus select, the picks made.
 func _into_versus(f: GameFlow) -> void:
 	_step(f, [0, GameFlow.PAD_START])
-	_step(f, IDLE, GameFlow.CHALLENGE_FRAMES + GameFlow.FADE + ScreenFade.DIM_TAIL + 2)
+	_step(f, IDLE, GameFlow.CHALLENGE_FRAMES + GameFlow.FADE + ScreenFade.DIM_TAIL + 3)
 	f.select_done({"picked": BoutSetup.files("x", "", ""), "humans": [true, true], "sides": [{"id": 1, "k": 0}, {"id": 6, "k": 2}]})
 	_step(f, IDLE, Curtain.CLOSE_STEPS + 2)   # the select's exit closes the curtain
 
@@ -97,8 +97,8 @@ func _challenge() -> void:
 	# FUN_0019e7f8 sets mode 0xd without sc3_set_game_mode (the clock not cleared); the resumed battle's match reset
 	# FUN_001b1060 restores the copy of the last match decision, so the stopped bout's time is dropped
 	check(f.run.clock == before and f.run.clock[StandardRun.C_SECONDS] != 44, "the run's clock stays the battle's start")
-	_step(f, IDLE, GameFlow.CHALLENGE_FRAMES - 2)
-	check(f.next_scene < 0 and f.challenger == 1, "the stop lasts 0x14a frames")
+	_step(f, IDLE, GameFlow.CHALLENGE_FRAMES - 1)
+	check(f.next_scene < 0 and f.challenger == 1, "the stop lasts 0x14a frames after its first (regression: 0x149)")
 	_step(f)
 	check(f.next_scene == GameFlow.LOAD and f.mode == GameFlow.MODE_VERSUS and f.champion == 0, "then the versus select")
 	check(f.saved.mode == GameFlow.MODE_STANDARD and f.saved.run.battle == 3 and f.challenger == -1, "the run is kept")
@@ -325,7 +325,7 @@ func _cursors() -> void:
 	f.cursors = [{"code": 1, "k": 4}, {"code": 7, "k": 2}]
 	_step(f, [0, GameFlow.PAD_START])
 	check(f.cursors == [{"code": 1, "k": 4}, Roster.new_start(1)], "a challenger's own new start, the player's cell kept (%s)" % [f.cursors])
-	_step(f, IDLE, GameFlow.CHALLENGE_FRAMES + GameFlow.FADE + ScreenFade.DIM_TAIL + 2)
+	_step(f, IDLE, GameFlow.CHALLENGE_FRAMES + GameFlow.FADE + ScreenFade.DIM_TAIL + 3)
 	var left := [{"code": 1, "k": 4}, {"code": 6, "k": 2}]
 	f.select_done({"picked": BoutSetup.files("x", "", ""), "humans": [true, true], "starts": left,
 			"sides": [{"id": 1, "k": 4}, {"id": 6, "k": 2}]})
@@ -453,7 +453,7 @@ func _texts() -> void:
 	var f := _standard()
 	_step(f, [0, GameFlow.PAD_START])
 	check(arc.screen_text(f) == "", "the stop has no screen text: the flow's banner")
-	_step(f, IDLE, GameFlow.CHALLENGE_FRAMES + GameFlow.FADE + ScreenFade.DIM_TAIL + 2)
+	_step(f, IDLE, GameFlow.CHALLENGE_FRAMES + GameFlow.FADE + ScreenFade.DIM_TAIL + 3)
 	f.select_done({"picked": BoutSetup.files("x", "", ""), "humans": [true, true], "sides": [{"id": 1, "k": 0}, {"id": 6, "k": 2}]})
 	_step(f, IDLE, Curtain.CLOSE_STEPS + 2)   # the select's exit closes the curtain
 	f.battle_words = {"phase": 2, "result": 0, "hud": true}

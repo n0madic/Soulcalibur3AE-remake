@@ -47,14 +47,18 @@ func _fit() -> void:
 
 ## This frame's draws of `text` (null: none).
 func show_frame(text: BattleText) -> void:
+	show_draws(text.ordered() if text else [])
+
+
+## `draws` in their order: {sprite}, {tri}, {kanji} or {text}.
+func show_draws(draws: Array) -> void:
 	var batches := []
-	if text:
-		for d in text.ordered():
-			var b: int = SysFont.BLEND_ADD if d.has("sprite") else int(d.tri.blend) if d.has("tri") \
-					else SysFont.BLEND_MIX if d.has("kanji") else int(d.text.blend)
-			if batches.is_empty() or batches[-1][0] != b:
-				batches.append([b, []])
-			batches[-1][1].append(d)
+	for d in draws:
+		var b: int = SysFont.BLEND_ADD if d.has("sprite") else int(d.tri.blend) if d.has("tri") \
+				else SysFont.BLEND_MIX if d.has("kanji") else int(d.text.blend)
+		if batches.is_empty() or batches[-1][0] != b:
+			batches.append([b, []])
+		batches[-1][1].append(d)
 	while _layers.size() < batches.size():
 		var l := Layer.new()
 		l.view = self

@@ -109,7 +109,9 @@ WORLD_FIGHTER = [(0x0000, 0x0ba0), (0x1540, 0x1560), (0x1940, 0x20b0), (0x22c0, 
                  (0x4250, 0x4640), (0x5250, 0x5370), (0x54d0, 0x5cd0), (0x94d0, 0x9cd0), (0xd4d0, 0xdcd0)]
 # (the pose object's leg chains and plants +0x1d60 .. +0x1f30 and the feet's plant state +0x4540 .. +0x4640 since motion_world3:
 # 06-combat-logic.md 8.0.6)
-WORLD_GLOBAL = GLOBAL_RANGES + [(0x424a90, 0x424e00), (0x425be0, 0x426a60)]
+WORLD_GLOBAL = GLOBAL_RANGES + [(0x424a90, 0x424e00), (0x425be0, 0x426a60), (0x465cb8, 0x465cc8), (0x53c910, 0x53c930)]
+# (the last two: the weapon tip's wall and grass frames and last places, FUN_00281d30, 06-combat-logic.md 8.0.10; captures since
+# 2026-12-25 hold them)
 # --ai (A10 addresses like GLOBAL_RANGES): the AI generators' indices 0x44c300 / 0x44c304 and both brains 0x44c328 + side x
 # 0x1ad8; the pad histories 0x452d40 + side x 0xd0, the per-side fighter words 0x452ee8 + side x 0x14, the move memory 0x452f30
 # (2 sides x 0x180 + 0x18); the libc rand state 0x4b0b90 (07-fighter-state-and-move-system.md 1.6)

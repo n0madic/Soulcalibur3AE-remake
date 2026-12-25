@@ -459,7 +459,7 @@ calls are dead code.
 
 **Mode 2, the round start** (FUN_00220778 case 2; ported from the code only, its arguments from the listing A10 0x2209d8 ..
 0x220e14 [L]; C capture `intro_standard1.json`: phase 7's entrances hold sub-camera 3, a StareCamera (B03 vtable 0x4b35e8),
-alone at weight 1 for 479 frames, its eye not captured): slot 3 is cleared and sub-camera 3 becomes a fresh StareCamera (camera type 4, vtable 0x4b3be8, init
+alone at weight 1 for 479 frames; its eye equals the game step by step since, `SC3_SCENES_CAPTURE`): slot 3 is cleared and sub-camera 3 becomes a fresh StareCamera (camera type 4, vtable 0x4b3be8, init
 FUN_002283b0) alone with weight 1. The StareCamera's update FUN_002285d0 aims at its fighter's matrix slot +0x1c4 (mode +0x238
 = 0) or moves the target against the fighter's root step +0x4390 / +0x4394 (mode 1), counts +0x230 up to +0x234 and then stops
 every velocity and acceleration (+0x180 .. +0x1b4), which the base FUN_00132b20 integrates. The director's fourth argument picks
@@ -1160,7 +1160,7 @@ Each line's width (`FUN_002cf818`) resets the text state (`FUN_00190990`), sets 
 Japanese (`FUN_001906e8`) [C code, 2026-11-24; `GameWindow.line_size` = `SysFont.advance`; corrected: "the widths by the fonts' measure, L"].  A text with a character above 0x7f (a Japanese text) is measured and drawn by the
 second engine (4.3) as a whole, as `FUN_002d0508` switches it.
 
-**Styles 1 and 6** (2026-11-24) [C code + data; not compared with a capture].  The style's case of `FUN_002c74b0` puts another
+**Styles 1 and 6** (2026-11-24) [C code + data; equal by eye to the game's windows of save states, 2026-12-25].  The style's case of `FUN_002c74b0` puts another
 panel under the same frame and text (the text measured and drawn at the block's scale `+0x3c` / `+0x40`, `FUN_002d0218`); every
 piece follows the panel's draw rectangle (`+0xd4 .. +0xe0`, the fraction above) and its alpha (`+0xd0`):
 
@@ -1356,7 +1356,7 @@ trophy count (pawn .. king), 12 .. 14 three medals (orange, blue, green), 15 .. 
 | `Trophy` x 2 | `FUN_002de120` / `FUN_002de370` | a win count with its chess piece |
 | `Karman` x 2 | `FUN_002de5e8` / `FUN_002de890`, `FUN_002dec28` | the Legend panel, with a `Trophy` child `PK` |
 
-The Legend bout's bonus texts (`KARMANBO`, `06` 12.2) and its skill display (`DispSkEx`, `06` 12.1) are tasks of their own.
+The Legend bout's bonus texts (`KARMANBO`, `06` 12.2) and its skill displays (`DispSkEx`, `DispSkil`, `06` 12.1) are tasks of their own.
 
 `FUN_002df9c8(hud, on)` shows or hides the whole set (`+0x9c` and the children's flags 0x300 / 0x302 / 0x30b); the controller's
 update `FUN_002df628` waits for the battle's state word `FUN_001997d0(0x419754)`.
@@ -1455,8 +1455,9 @@ while the sine (in turns) of the phase is not negative, the phase then advancing
 **The name**: set at the round start (`FUN_001b1168` -> `FUN_002de0c0(task, id, costume)`, the profile's upper-case name
 `sc3_profile_name_upper`, or the Legend character's), drawn with `$s$c14$P1$z0.7/1.1%s` squeezed to at most 105.7 px, at
 x = 320 - 244 (P1) or 320 + 246 - width (P2), 9 px below the top anchor (colour code 14, proportional), over two bars
-(`FUN_00123a60`): (x, 43 + 0.6 h) w x 0.2 h in 0xcccc3030 and (x, 43 + 0.5 h - 1) w x 0.1 h in 0x80cc3030 (both opaque: the alpha
-byte at or above 0x80 [L]); mode 0xf shows no name.
+(`FUN_00123a60`): (x, 43 + 0.6 h) w x 0.2 h in 0xcccc3030 and (x, 43 + 0.5 h - 1) w x 0.1 h in 0x80cc3030, see-through: `FUN_001234e0`
+makes the alpha byte a (a + 1) >> 1 of the GS's 0x80, so 0.8 and 0.5 [C code; C picture, `states_skills`: 0.75 .. 0.8 of the lower bar over two backgrounds;
+corrected 2026-12-25: "both opaque" [L], and the port drew them so]; mode 0xf shows no name.
 **The trophy count**: `+0x104` (at most 999) at (320 -/+ 280, 416) with the chess piece `FUN_002da6a0`: texture 5 below 3,
 6 for 3 .. 4, 7 for 5 .. 9, 8 for 10 .. 24, 9 for 25 .. 49, 10 for 50 .. 99, 11 from 100; `FUN_001e5aa8` feeds it through
 `FUN_002dfd38` / 68 / 70 / 98 [C code].  **It is the versus champion's win streak** [C code, 2026-11-22; corrected: earlier
@@ -1512,7 +1513,7 @@ the slot `+0x4800` [L].  The slide in / out has no caller and the swapped sides 
 timer, the chip kinds and lives, the combo chip, the marks, the glow, the flag, the Legend flash, the trophies, the versus records
 and the panel.
 
-Not decoded: the `Frame`'s own animation [open].  The HUD's slide in / out (`FUN_002df860` / `FUN_002df8f8`, `FUN_002dfa78`) has no
+The `Frame` has no animation of its own: its draw writes constants alone [C code, 2026-12-25].  The HUD's slide in / out (`FUN_002df860` / `FUN_002df8f8`, `FUN_002dfa78`) has no
 caller [C code, 2026-11-24].
 
 ### 4.5 The battle's big texts (2026-11-24) [C code; B03 addresses (A10 = B03 + 0x4e8 in the 0x1f0000 module, data + 0x600)]
@@ -1606,10 +1607,11 @@ dead 10: the mode select's table 0x4686c0, versus, the attract and the restores 
 (+0x6c, never set) and the K.O. text of the phases 0x22 / 0x23 (their handler `FUN_001aa5d0` is in the phase table, but no
 `sc3_battle_set_phase` call and no reload's next phase names them).  GAME OVER runs in scene 0x10 on the flow's own `BattleText` without a bout
 (`GameFlow.text`, drawn by the arcade's `BattleTextView`, its sounds through the flow's gate, 2026-11-24), over the scene's picture (`03` 2.4.1
-"Scene 0x10's picture").  The letters agree with the game's picture 68 frames into the scene (`work/captures/game_over/game_over.png`, a save state
-of `tools/credit_capture.py --game-over --state`), and with no other frame as well, their glow on the same letters [C capture, 2026-12-25].
+"Scene 0x10's picture").  The letters equal the game's picture 68 frames into the scene (`work/captures/game_over/game_over.png`, a save state
+of `tools/credit_capture.py --game-over --state`, whose scene task's count +0x28 is 69, the picture being the frame before's): 4 levels in
+the median and 5 in the mean over the letters after the emulator's scaling, more in the frames beside it [C capture, 2026-12-25].
 
-**NEW CHALLENGER!!** (2026-11-24) [C code; B03 addresses; not compared with a capture]: `FUN_001f87d8` creates the task (class
+**NEW CHALLENGER!!** (2026-11-24) [C code; B03 addresses; C capture, 2026-12-25: `BattleText.ChallengerBanner` equals the task's words on the ten captured visits of `challenger1.json`, `test_battle_text.gd` with `SC3_CHALLENGER_CAPTURE`]: `FUN_001f87d8` creates the task (class
 0x4b2bd0, a child of the running task) at a challenger's join: scene 8's window `FUN_001a88d8` at its frame 0, the mode select's
 `sc3_modeselect_versus_join` (B03 0x293c08) at its frame 0, and the select's join `FUN_00261418`.
 * **Init** `FUN_001f7f30`: the side is the incumbent `DAT_00419718` ^ 1 (0: the left edge, x 0; else the right, x 640), y 250;
@@ -1939,13 +1941,31 @@ Diagram there is the same class at the scale 1 at (496 + the slide, 212).
   the challenger's music and line, the continue's music and numbers, scene 0x10's track, time and letters (`GameFlow.text`), the
   results' and the staff roll's music, the sliders (above). The stream's preparing frames: after a start CRI's ADXT status is 1
   (reading) then 2 (decoding the header), and the level ramps only in 3: live, a file of bgm.afs 4 frames in 1 and 3 in 2, a file
-  in memory 4 in 2 (sound_state1.json) [L: the read's time on the board's DVD]; ported with those counts (`Bgm.prepare_step`,
-  the player starts the file at 3). The frame-skip factor DAT_0039955a + 1 is 1: the word was 0 throughout the capture [C].
+  in memory 1 and 3 (music_scenes1.json) [C capture; the read's time on the board's DVD L; corrected: "in memory 4 in 2"]; ported
+  with those counts (`Bgm.prepare_step`, the player starts the file at 3). The frame-skip factor DAT_0039955a + 1 is 1: the word was 0 throughout the capture [C].
   Not ported, as the arcade never reaches them [C code]: FUN_00304108 (the Legend codes 0x15 / 0x16 play 0x14d) and
   FUN_00197520 (mode 0x12): B03 stores the match code DAT_0041970e only as 0 .. 5, 0xe and 0x10 (`remake/engine/round.gd`
   `victory_jingle`); the select has no cancel (`04` 2.2.2 "Buttons"), so no way back from the stage select; the load's cancel
   (unreachable in the port),
   the attract's music: none, the stream's status stays 0 through the attract bout [C live, sound_state1.json].
+* **When a scene's music starts** [C code, B03; C capture, 2026-12-25, `music_scenes1.json` of `tools/sound_capture.py music`, 15,163
+  frames of the attract, a training game to its results and the ranking screen and a Standard bout which a challenger stops].  The
+  scene manager FUN_00192768 creates the next scene's task on the frame after its goto, so its init runs on the dim's first frame;
+  only the update waits for the dim (FUN_001a60c8).  Hence, all under the old scene's held picture:
+  * The inits of NAMCO (FUN_0019b618), the title (FUN_0019bad8) and the ranking screen (FUN_0019b9e8), and the start of an attract
+    bout (FUN_0019d150, from the title's own update), stop the stream and the voices, set the level 1.0 and reset the sliders
+    (FUN_0019a860).
+  * The mode select's and the select's set-ups ask for the track 0x62: the level is 0.56 at once, a running fade is dropped, and
+    the old stream plays on until loadbgm has read the file, 5 frames later [L on the board's DVD].  After a challenger's window the
+    20-frame fade of sc3_start_battle so lasts one frame (1.0, 0.95, then 0.56) and the window's track 0x158 sounds on under the
+    select's first frames.  The two tasks are children of the scene's: a scene that ends earlier takes the read with it [C code].
+  * The results' ResuMana plays 0x65 at once.
+  * Behind the dim, from the updates: Project Soul's jingle, scene 0x10's track, the staff roll's 0x67.
+  * The select's exit FUN_00264ac8 stops the stream on its first frame (FUN_0027d4d0), 31 frames before scene 8.
+
+  Ported: `GameFlow._scene_sounds`, `select_done`, `Bgm.play_memory` / `load_step` / `drop_load`; every captured change played again
+  on the port gives the same level, step, stop, track, status and read on every frame (`tests/test_music_scenes.gd`,
+  `SC3_MUSIC_CAPTURE`).  The level steps with the EE's add.s (`SoundBus.add`).
 
 ### 5.2 BGM titles known to the code [C names]
 

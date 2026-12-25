@@ -89,6 +89,33 @@ class CreditCaptureTests(unittest.TestCase):
         kept = C.reduce([], [{'name': 'cleared', 'file': 'c.png', 'before': 0x2a, 'after': 0x35}])
         self.assertEqual(len(kept['shots']), 1, 'a still picture may span the blink')
 
+    def test_the_human_does_not_lose_on_the_way(self):
+        # regression: a capture for the cleared run's picture lost its first battle and never came to scene 0x10 after the results
+        d = C.Driver.__new__(C.Driver)
+        d.full, wrote, life = bytes(4), [], [240.0]
+        d.read = lambda _a, _n: struct.pack('<f', life[0])      # type: ignore[method-assign]
+        d._write = wrote.extend                                 # type: ignore[method-assign]
+        d._keep_life(0x1000)
+        self.assertEqual(wrote, [])
+        life[0] = 13.5
+        d._keep_life(0x1000)
+        self.assertEqual(wrote, [(0x1000 + C.L.F_LIFE, struct.unpack('<I', struct.pack('<f', 240.0))[0])])
+
+    def test_the_run_of_a_state(self):
+        """`ladder` reads battle n's opponent and costume from the caches' entries n (0x54097f + n, 0x540988 + n)."""
+        ee = bytearray(0x600000)
+        human = 0x3dd380
+        struct.pack_into('<I', ee, 0x4197d0, human)
+        struct.pack_into('<2h', ee, human + 0x2368, 0x24, 5)
+        struct.pack_into('<7i', ee, human + 0x517c, 60, 0, 1, 2, 33, 0, 0)
+        struct.pack_into('<f', ee, human + 0x4e84, 499.5)
+        ee[0x41a1ee], ee[0x41a1ef], ee[0x41a1f0], ee[0x55b758] = 12, 0x26, 0, 2
+        struct.pack_into('<i', ee, 0x41a0dc, 2)
+        ee[0x54097f + 1:0x54097f + 3], ee[0x540988 + 1:0x540988 + 3] = b'\x1e\x0f', b'\x03\x04'
+        self.assertEqual(C.ladder(ee), {
+            'course': 12, 'final': 0x26, 'boss': 0, 'battle': 2, 'opponents': [0x1e, 0xf] + [0] * 7, 'costumes': [3, 4] + [0] * 7,
+            'fight_count': 2, 'human': 0x24, 'human_k': 5, 'clock': [60, 0, 1, 2, 33, 0, 0], 'score': 499.5})
+
 
 if __name__ == '__main__':
     unittest.main()
