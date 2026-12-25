@@ -74,6 +74,7 @@ var _shot_wait := 0
 var _acc := 0.0
 var _wait := 0                             # frames since both fighters were chosen and stood (state 4)
 var _stage_out := false                    # the stage select's timer ran out and took the stage
+var _stage_taken := false                  # a press took the stage: the frame's step starts the bout
 var _legend_begun := false                 # the Legend run started (LegendFlow.begin)
 var _sticks := Pad.sticks_now()            # the joypads' left sticks as last seen (Pad.press)
 var _held := [0, 0]                        # per pad: the directions held in the last frame (`_repeat_pads`)
@@ -253,8 +254,9 @@ static func _handed_off(gf: GameFlow) -> bool:
 
 
 ## The select's exit runs (GameFlow._select_out, FUN_00264ac8): the display keeps the picture of the last choice's frame, then the
-## exit ends the select's tasks and both previews and draws a copy of that picture under the curtain [C code].  So the select stands
-## still on it: no step, no input.  Regression: the previews, the windows and the cursors went on under the closing curtain.
+## exit ends the select's tasks, hides both previews and draws a copy of that picture under the curtain [C code].  So the select stands
+## still on it: no step, no input (no preview has a sound left to ask for: docs/05 3.3 "The curtain").  Regression: the previews, the
+## windows and the cursors went on under the closing curtain.
 static func _left() -> bool:
 	var gf := _flow()
 	return gf != null and not gf.select_exit.is_empty()
@@ -404,6 +406,8 @@ func _stage_side() -> int:
 ## (so do Space / Enter, either side's); Backspace / Esc go back (the remake's: the game has no cancel; under the flow Esc is the
 ## arcade's pause menu, Backspace alone goes back).
 func _stage_press(p: Vector2i, key: Key) -> void:
+	if _stage_taken:
+		return
 	if key == KEY_BACKSPACE or key == KEY_ESCAPE and _flow() == null:
 		phase = Phase.FIGHTERS
 		model.unconfirm()
@@ -413,9 +417,8 @@ func _stage_press(p: Vector2i, key: Key) -> void:
 	var mine := p.x == _stage_side()
 	if key in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER] or mine and p.y & Pad.BUTTONS:
 		if model.stage_confirmable() and model.stage_confirm(_stage_side()):
-			_sounds()                                  # before the flow takes the pick
-			start()
-		return
+			_stage_taken = true                        # the select's step of this frame hands it over, after the flow's: the
+		return                                         # exit starts in the next one (regression: a frame early)
 	if not mine:
 		return
 	model.stage_pad(p.y)                               # the cursor and its sound (on any direction, moved or not)
@@ -449,8 +452,11 @@ func _tick() -> void:
 		if _flow().select_exit.has("legend"):
 			_legend_out(_flow())                       # the curtain still closing
 		return
-	_repeat_pads()
+	if not _stage_taken:
+		_repeat_pads()
 	_frame()
+	if view2d and _left():                             # the last choice's own frame: its picture stays
+		view2d.step()
 	if _bgm:                                           # on its own: sc3_sound_frame's step (the last frame's) and the player
 		_bgm.step()                                    # (ArcadeSound.frame), before this frame's key-ons
 		if _sound.bgm_player:
@@ -501,6 +507,10 @@ func _frame() -> void:
 	if gf and gf.select_join >= 0:
 		_versus_join(gf)                               # the select's whole update in this frame
 	elif phase == Phase.STAGE:
+		if _stage_taken:
+			_stage_taken = false
+			start()
+			return
 		if model.stage_step() and not _stage_out:
 			_stage_out = true                          # the run-out takes the stage once (a start without files warns once)
 			model.stage_confirm(_stage_side())         # its 0x200: the confirm's sound

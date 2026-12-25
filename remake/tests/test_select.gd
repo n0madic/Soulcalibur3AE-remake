@@ -103,6 +103,16 @@ func _steps_once() -> void:
 	for _i in 30:
 		sc._tick()
 	check(sc.started == 1, "the stage select's run-out starts the bout once (%d)" % sc.started)
+	sc.model.stage_cell = Roster.GRID_START              # RANDOM: a confirm needs no files
+	if sc.model.stage_confirmable() and sc.model.stage_available(sc.model.stage_cell):
+		sc._input(_event(KEY_ENTER))
+		sc._input(_event(KEY_ENTER))
+		check(sc.started == 1, "a press that takes the stage waits for the frame's step (regression: the exit a frame early)")
+		sc._tick()
+		sc._tick()
+		check(sc.started == 2, "... which starts the bout, once (%d)" % sc.started)
+	else:
+		print("stage press check skipped (run make import)")
 	sc.free()
 
 

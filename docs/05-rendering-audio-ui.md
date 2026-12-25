@@ -863,10 +863,13 @@ caller in B03 (above); the Legend run's battles take the select's curtain and th
 Phase 0xa's reload starts it when the colour's share is 0, with the word -1 when nothing loads ("Phase 0xa" below).
 
 The select's picture under the curtain is a still one [C code]: state 0 sets the display's hold (`DAT_00398f5c`) and asks for the copy of the
-picture last shown (`+0xef` = 5, as the X-Fade does), state 1 ends the select's tasks (`FUN_00129118`) and both previews (`FUN_001e1c20`), lets
+picture last shown (`+0xef` = 5, as the X-Fade does), state 1 ends the select's tasks (`FUN_00129118`), hides both previews (`FUN_001e1c20`: their draw words; the fighters go on unseen), lets
 the hold go and draws the copy 640 x 448 (`FUN_00268c38`), over which the bands close.  In the remake the select stands still from the frame
 after the last choice (`select.gd` `_left`: no step, no input, the 3D half too), which shows the same; until 2026-12-25 its previews, windows
-and cursors went on under the closing curtain (`tests/test_select.gd` `_exit_stands`).
+and cursors went on under the closing curtain (`tests/test_select.gd` `_exit_stands`).  Nothing audible is lost with the hidden fighters'
+steps: each of the 27 confirm clips asks for its one voice line on its frame 45 or 47 (none for id 48), and the exit starts no sooner than 121
+frames after both fighters stand; the stage's loops fade by the bus, which the voices follow by themselves.  A press that takes the stage is
+handed over in the select's step of its frame, so that this exit starts a frame after the choice too (it began in the choice's own).
 
 Ported: `remake/engine/curtain.gd` (`Curtain`), `GameFlow.curtain` stepped after the scene's update (the select's exit
 `_select_out` / `select_closed`, the Legend battle load `legend_intro`),
