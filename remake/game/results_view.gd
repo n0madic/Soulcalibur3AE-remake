@@ -8,10 +8,6 @@ extends Control
 ## BattleTextView).
 
 const RESULTS_UI := "res://assets/results_ui.glb"
-## The polygon's corners carry the GS alpha 0xff (FUN_00125128: 1.0 x 255), twice the opaque 0x80: from the centre's 0 the
-## alpha reaches 1 halfway out and the blend overshoots beyond; the port splits each triangle there and draws the outer half
-## opaque [L].
-const DIAGRAM_HALFWAY := 0.5
 
 static var _sprites: Array[Texture2D] = []
 static var _loaded := false
@@ -70,7 +66,7 @@ static func draw_entry(c: CanvasItem, xf: Transform2D, e: LegendNameEntry, font:
 
 ## Sprites ({sheet, index, at, half, colour, turn, flip, uv}: LegendNameEntry's, LegendResult's, LegendChange's) under `xf`: the
 ## sheet a2/0030's (LoadScreen.sheet), the results pack's and the large font's glyph halves (page 0), each turned by its turn
-## and mirrored by its flip (1 across, 2 upside down [L]) about its centre; the GS's alpha past 1 is cut (blend 0x44).
+## and mirrored by its flip (1 across, 2 upside down [L]) about its centre, a `wide` one (unturned) widened and cut to the frame; the GS's alpha past 1 is cut (blend 0x44).
 static func draw_sprites(c: CanvasItem, xf: Transform2D, list: Array, font: SysFont) -> void:
 	var sheet := LoadScreen.sheet(LegendNameEntry.SHEET)
 	var pack := sprites()
@@ -92,6 +88,11 @@ static func draw_sprites(c: CanvasItem, xf: Transform2D, list: Array, font: SysF
 			src = Rect2(Vector2.ZERO, tex.get_size())
 		var col: Color = s.colour
 		col.a = minf(col.a, 1.0)
+		if s.get("wide", false):
+			var q := BoutHud.on_screen(BoutHud.widened(BoutHud.sprite_rect(s.at, s.half, BoutHud.CENTRED)), src)
+			c.draw_set_transform_matrix(xf)
+			c.draw_texture_rect_region(tex, q[0], q[1], col)
+			continue
 		var flip := int(s.get("flip", 0))
 		var mirror := Vector2(-1.0 if flip & 1 else 1.0, -1.0 if flip & 2 else 1.0)
 		c.draw_set_transform_matrix(xf * Transform2D(TAU * float(s.get("turn", 0.0)), mirror, 0.0, s.at))
@@ -118,25 +119,13 @@ static func draw_diagram(c: CanvasItem, at: Vector2, values: PackedByteArray, te
 						Vector2.ONE * ResultsScreen.DIAGRAM_CROWN_HALF, BoutHud.CENTRED), false)
 
 
-## The polygon's fan as [points, colours] pieces: per corner pair the inner triangle (the centre's alpha 0 up to 1 halfway) and
-## the outer quad (opaque, DIAGRAM_HALFWAY).
+## The polygon's fan (FUN_00125128) as [points, colours] triangles, one a corner pair: the centre's alpha 0 up to the corners' 1.
 static func diagram_triangles(at: Vector2, values: PackedByteArray, scale := 1.0) -> Array:
 	var p := ResultsScreen.diagram_points(at, values, scale)
-	var c := p[0]
 	var n := ResultsScreen.DIAGRAM_COLOURS.size()
 	var out := []
 	for i in n:
 		var j := (i + 1) % n
-		var ci: Color = ResultsScreen.DIAGRAM_COLOURS[i]
-		var cj: Color = ResultsScreen.DIAGRAM_COLOURS[j]
-		var mi := c.lerp(p[i + 1], DIAGRAM_HALFWAY)
-		var mj := c.lerp(p[j + 1], DIAGRAM_HALFWAY)
-		var hi := _opaque(ResultsScreen.DIAGRAM_CENTRE_COLOUR.lerp(ci, DIAGRAM_HALFWAY))
-		var hj := _opaque(ResultsScreen.DIAGRAM_CENTRE_COLOUR.lerp(cj, DIAGRAM_HALFWAY))
-		out.append([PackedVector2Array([c, mi, mj]), PackedColorArray([ResultsScreen.DIAGRAM_CENTRE_COLOUR, hi, hj])])
-		out.append([PackedVector2Array([mi, p[i + 1], p[j + 1], mj]), PackedColorArray([hi, ci, cj, hj])])
+		out.append([PackedVector2Array([p[0], p[i + 1], p[j + 1]]), PackedColorArray([ResultsScreen.gs(ResultsScreen.DIAGRAM_CENTRE_COLOUR),
+				ResultsScreen.gs(ResultsScreen.DIAGRAM_COLOURS[i]), ResultsScreen.gs(ResultsScreen.DIAGRAM_COLOURS[j])])])
 	return out
-
-
-static func _opaque(c: Color) -> Color:
-	return Color(c.r, c.g, c.b, 1.0)

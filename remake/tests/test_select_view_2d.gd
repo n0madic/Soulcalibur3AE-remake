@@ -350,13 +350,13 @@ func _bg_order() -> void:
 ## into 176 lines it ended above the screen's bottom.
 func _bg_places() -> void:
 	var wall := SelectView2D.bg_rect(SelectView2D.BG[4])
-	check(is_equal_approx(wall.position.x, 320.0 - 320.0 * SelectView2D.BG_WIDEN) and is_equal_approx(wall.end.x, 320.0)
+	check(is_equal_approx(wall.position.x, 320.0 - 320.0 * BoutHud.WIDE_ART) and is_equal_approx(wall.end.x, 320.0)
 			and wall.position.y == 274.0 and wall.end.y == 450.0, "the left marble half: 78 px off the screen, to the middle (%s)" % wall)
 	var right := SelectView2D.bg_rect(SelectView2D.BG[5])
-	check(is_equal_approx(right.size.x, wall.size.x) and is_equal_approx(right.position.x, 320.0 - SelectView2D.BG_WIDEN),
+	check(is_equal_approx(right.size.x, wall.size.x) and is_equal_approx(right.position.x, 320.0 - BoutHud.WIDE_ART),
 			"the right one overlaps it by a widened pixel (%s)" % right)
 	var frame := SelectView2D.bg_rect(SelectView2D.BG[0])
-	check(is_equal_approx(frame.position.x, 320.0 - 256.0 * SelectView2D.BG_WIDEN) and frame.position.y == 218.0
+	check(is_equal_approx(frame.position.x, 320.0 - 256.0 * BoutHud.WIDE_ART) and frame.position.y == 218.0
 			and frame.size.y == 129.0, "the frame about its centre, a pixel more (%s)" % frame)
 	var blades := [SelectView2D.bg_rect(SelectView2D.BG[2]), SelectView2D.bg_rect(SelectView2D.BG[3])]
 	check(is_equal_approx(blades[0].position.x - 320.0, 320.0 - blades[1].end.x) and blades[0].end.x > 640.0,

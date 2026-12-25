@@ -91,7 +91,7 @@ static func shell(d: Vector3) -> PackedVector3Array:
 func draw(out: FxDraw) -> void:
 	var size := radius + radius
 	var pts := PackedVector3Array()
-	for v in shell(out.camera.origin - place):
+	for v in shell(out.eye - place):
 		pts.append(place + v * size)
 	var uvs := PackedVector2Array([Vector2(1, 1), Vector2(1, SHELL_FAR), Vector2(SHELL_FAR, 1), Vector2(1, SHELL_FAR),
 			Vector2(SHELL_FAR, 1), Vector2(1, SHELL_FAR)])

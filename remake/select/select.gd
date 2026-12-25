@@ -34,6 +34,8 @@ const OFF_COLOR := Color(0.1, 0.1, 0.1)
 const CELL_ALPHA_3D := 0.7                 # the cells' opacity over the 3D half
 const STAGE_MUSIC_LEVEL := 0.349999994      # the stage select's music level (FUN_0027dba0(-1, 0.35, 180, 0))
 const STAGE_MUSIC_FRAMES := 0xb4
+const FIGHTERS_MUSIC_LEVEL := 0.56         # back from it to the fighters (FUN_002609f0: FUN_0027d5e8(-1, 0.56, 60, 0))
+const FIGHTERS_MUSIC_FRAMES := 0x3c
 const STAGE_SIDE := 0                      # the side that picks the stage on its own (no flow: P1's pad)
 const TICK := 1.0 / 59.94
 const WEAPON := Pad.WEAPON                 # the remake's weapon step, above the pad word's 16 bits
@@ -481,8 +483,8 @@ func _sounds() -> void:
 func _frame() -> void:
 	var gf := _flow()
 	if gf and gf.select_join >= 0:
-		_versus_join(gf)
-	if phase == Phase.STAGE:
+		_versus_join(gf)                               # the select's whole update in this frame
+	elif phase == Phase.STAGE:
 		if model.stage_step() and not _stage_out:
 			_stage_out = true                          # the run-out takes the stage once (a start without files warns once)
 			model.stage_confirm(_stage_side())         # its 0x200: the confirm's sound
@@ -540,10 +542,16 @@ func _roll_paths(s: int) -> Array:
 
 ## A challenger joined (GameFlow._select_join; sc3_charselect_main's states 3, 4 and 6 call FUN_00261418 once a second player
 ## plays): the stage select ends (FUN_002609f0), both sides choose again (SelectModel.versus_join), state 4's wait starts over
-## (+0x28 = 0); the mode, the stage select and its side are now the versus game's.  Not ported: the stage select's music level
-## (0.35 since state 5) stays [L: FUN_002609f0 not read for it].
+## (+0x28 = 0); the mode, the stage select and its side are now the versus game's.  FUN_002609f0 brings the music back up from the
+## stage select's level and silences the stage's loops (slider 4 at 0), the sliders 1 .. 3 at 1.
 func _versus_join(gf: GameFlow) -> void:
 	gf.select_join = -1
+	if phase == Phase.STAGE:
+		var g := _music()
+		if g:
+			g.fade(-1.0, FIGHTERS_MUSIC_LEVEL, FIGHTERS_MUSIC_FRAMES, false)
+			g.buses.set_slider(0.0, SoundBus.SLIDERS - 1, 1, g.locked())
+			g.buses.set123(1.0, 1.0, 1.0, g.locked())
 	phase = Phase.FIGHTERS
 	model.versus_join()
 	_wait = 0

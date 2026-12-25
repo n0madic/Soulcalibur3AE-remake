@@ -70,9 +70,10 @@ func _pair(mode: int, humans := [true, false]) -> Bout:
 
 
 ## The arcade's screen (RoundFlow.screen, GameFlow.screen): the counter holds at -1 while the next battle's dim runs
-## (FUN_001a60c8), then its frame 0 fades in: FUN_001a7cc8 from black in 30 frames with the brightness back (the picture dimmed;
-## the VS set-up's own fade then does nothing over a share drawn 0), the same when the fighters are hidden.  A clear picture takes
-## no fade.
+## (FUN_001a60c8), then its frame 0 fades in from black in 60 frames: FUN_001a7cc8's 30 give way to the VS set-up's own fade, as
+## the brightness is not back yet.  With a loading task of a kind above 0 (a boss fights) the brightness is back at once and the
+## set-up's does nothing over a share drawn 0: 30 frames.  A clear picture takes no fade.  Regression (2026-12-25): the port faded
+## every load in in 30 frames.
 func _fades() -> void:
 	var b := _pair(1)
 	var sf := ScreenFade.new()
@@ -88,11 +89,27 @@ func _fades() -> void:
 		check(b.vm.gs32(BattleLoad.G_COUNTER) == -1 or not sf.dimming, "the counter waits for the dim (frame %d)" % held)
 	check(held == 32, "the dim's 30 frames and its hold (%d)" % held)
 	check(b.vm.gs32(BattleLoad.G_COUNTER) == 0, "the frame the dim ends the counter starts")
-	# FUN_001a5d38(-1, .., 2, 0x3c), FUN_001a7d08 (from black in 30, the brightness back), then the set-up's FUN_001a5d38(-1, .., 2,
-	# 0x3c) sees the share drawn 0 (+0xe0, last frame's) and the brightness 1: it does nothing, the 30 frames stay.
-	check(sf.mode == ScreenFade.FROM_COLOR and sf.level == 1.0 and sf.rate == -ScreenFade.f(1.0 / ScreenFade.LOAD_IN)
-			and sf.brightness == 1.0 and sf.color == Color(0, 0, 0), "frame 0: black, the brightness back, from it in 30 frames (%s)"
+	check(sf.mode == ScreenFade.FROM_COLOR and sf.level == 1.0 and sf.rate == -ScreenFade.f(1.0 / ScreenFade.VS_IN)
+			and sf.brightness == 0.0 and sf.color == Color(0, 0, 0), "frame 0: black, from it in 60 frames (%s)"
 			% [[sf.mode, sf.level, sf.rate, sf.brightness, sf.color, sf.dimming]])
+	_captured_fades(sf)
+	sf.step()
+	check(sf.brightness == 1.0, "the fade's first step brings the brightness back")
+	# FUN_001a5d38(-1, .., 2, 0x3c), FUN_001a7d08 (from black in 30, FUN_001a5ff0), then the set-up's FUN_001a5d38(-1, .., 2, 0x3c)
+	# sees the share drawn 0 (+0xe0, last frame's) and the brightness 1.
+	var o := _pair(1)
+	o.m.w16(P2 + MotionVM.F_ID, KoReplay.BOSSES[0])
+	var bs := ScreenFade.new()
+	o.round.screen = bs
+	bs.brightness = 0.0
+	o.battle_load()
+	var bn := 0
+	while o.vm.gs32(BattleLoad.G_COUNTER) < 0 and bn < 5:
+		_frame(o)
+		bn += 1
+	check(o.vm.gs32(BattleLoad.G_TASK_KIND) == BattleLoad.KIND_BOSS and bs.rate == -ScreenFade.f(1.0 / ScreenFade.LOAD_IN)
+			and bs.brightness == 1.0, "a boss: from black in 30 frames, the brightness back at once (%s)" % [[bs.rate, bs.brightness]])
+	o.dispose()
 	var e := _pair(1)                                   # the select's exit left the curtain closed: FUN_001f1bf8 opens it
 	var cs := ScreenFade.new()
 	cs.curtain = Curtain.new()
@@ -111,8 +128,8 @@ func _fades() -> void:
 	d.battle_load()
 	hid.step()
 	_frame(d)
-	check(d.vm.gs32(BattleLoad.G_COUNTER) == 0 and hid.rate == -ScreenFade.f(1.0 / ScreenFade.LOAD_IN) and hid.brightness == 1.0,
-			"hidden: FUN_001a7cc8's fade at the first frame")
+	check(d.vm.gs32(BattleLoad.G_COUNTER) == 0 and hid.rate == -ScreenFade.f(1.0 / ScreenFade.VS_IN) and hid.level == 1.0,
+			"hidden: FUN_001a7cc8's fade at the first frame, the set-up's over it")
 	d.dispose()
 	b.dispose()
 	var c := _pair(1)
@@ -122,6 +139,32 @@ func _fades() -> void:
 	_frame(c)
 	check(lit.mode == 0 and lit.brightness == 1.0, "a clear picture: the VS set-up's fade without a colour does nothing")
 	c.dispose()
+
+
+## The colour's share of each load in the capture of SC3_RELOAD_CAPTURE (tools/reload_capture.py, reload_standard1.json: two of a
+## Standard run's loads after a dim) from its frame 0 on against the fade `s` as the port's load left it at that frame.
+func _captured_fades(s: ScreenFade) -> void:
+	var path := OS.get_environment("SC3_RELOAD_CAPTURE")
+	if path == "":
+		print("the loads' captured fades skipped (set SC3_RELOAD_CAPTURE)")
+		return
+	var frames: Array = JSON.parse_string(FileAccess.get_file_as_string(path)).frames
+	var shares := [s.level]
+	var c := ScreenFade.new()
+	c.start(0.0, 0.0, 0.0, ScreenFade.FROM_COLOR, roundi(-1.0 / s.rate))
+	while c.step():
+		shares.append(c.level)
+	var loads := 0
+	var off := 0
+	for i in range(1, frames.size()):
+		if int(frames[i].profile) != 2 or float(frames[i].share) != 1.0 or float(frames[i - 1].share) != 0.0:
+			continue
+		loads += 1
+		for k in range(i, mini(i + shares.size(), frames.size())):
+			var n := int(frames[k].frame - frames[i].frame)
+			if not is_equal_approx(float(frames[k].share), shares[mini(n, shares.size() - 1)]):
+				off += 1
+	check(loads > 0 and off == 0, "the loads' fades as the game's (%d loads, %d frames off)" % [loads, off])
 
 
 ## EeMem.absent: a range unmapped on purpose reads 0 and `has` false without a report; a region mapped over it reads as usual,

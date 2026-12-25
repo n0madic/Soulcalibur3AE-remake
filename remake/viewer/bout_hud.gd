@@ -40,6 +40,7 @@ extends Node2D
 
 const PATH := "res://assets/hud.glb"
 const SCREEN := Vector2(640, 448)
+const WIDE_ART := 1.2443748712539673         # B03 0x391f9c (`widened`)
 const TOP := Vector2(320, 36)                # FUN_002df1e0: 320 + DAT_0043793c, 36 + DAT_00437940
 
 # a sprite's anchor mode (FUN_00110128: its flags >> 4 & 3)
@@ -130,8 +131,8 @@ const DOT_START := -19.0
 const DOT_ROW2 := 54.0
 const DOT_UP := [-13.0, -1.0]
 const TEX_DOT_TO_COME := 15
-const TEX_DOT_LOST := 16
-const TEX_DOT_WON := 17
+const TEX_DOT_WON := 16                      # frame 0x11, red: the battle's rounds-lost word is 0 [C code + picture]
+const TEX_DOT_LOST := 17                     # frame 0x12, blue
 const TEX_DOT_NOW := 18
 const DOT_BLINK := 0.012499999              # the current dot's alpha 0.55 - 0.25 cos(+0x28 x this), in turns
 const LV_X := 37.0                           # the Lv. text: x 37 outward from the sprite's point (right-aligned on P2's), y 9 below
@@ -513,7 +514,7 @@ func _karman_step() -> void:
 		var h: int = sides[1]
 		if h >= 0 and phase_now == GLOW_PHASE and phase_frame == GLOW_AT and battle >= 1:
 			dot_glows.append({side = h, centre = dot_centre(h, battle - 1), t = 0.0, a = 1.0, half = 10.0,
-					cols = DOT_GLOW_COLOURS[1 if won_now else 0], spin = [0.0, 0.0]})
+					cols = DOT_GLOW_COLOURS[0 if won_now else 1], spin = [0.0, 0.0]})
 	for g in dot_glows:
 		g.t += 1.0
 		var t: float = g.t
@@ -695,6 +696,28 @@ static func sprite_rect(p: Vector2, size: Vector2, anchor: int) -> Rect2:
 		FROM_RIGHT:
 			return Rect2(p.x - size.x, p.y, size.x, size.y)
 	return Rect2(p - size, size * 2.0 + Vector2.ONE)
+
+
+## `r` of art for a 16:9 screen on the game's 4:3 one (FUN_00110128: the sprite record's flags 0xc0 under its task's +0x6f bit
+## 0x80): `by` times as wide about the screen's middle.
+static func widened(r: Rect2, by := WIDE_ART) -> Rect2:
+	var mid := SCREEN.x * 0.5
+	return Rect2(mid + (r.position.x - mid) * by, r.position.y, r.size.x * by, r.size.y)
+
+
+## The part of `r` on the screen and the part of the texture region `src` it shows, [rect, source]; the rect empty off the screen.
+static func on_screen(r: Rect2, src: Rect2) -> Array:
+	var cut := r.intersection(Rect2(Vector2.ZERO, SCREEN))
+	if not cut.has_area():
+		return [Rect2(), Rect2()]
+	var k := src.size / r.size
+	return [cut, Rect2(src.position + (cut.position - r.position) * k, cut.size * k)]
+
+
+## A full-screen picture `tex` on the frame `r` of the canvas item `ci`; `wide`: art for a 16:9 screen, its sides cut (`widened`).
+static func draw_picture(ci: CanvasItem, tex: Texture2D, r: Rect2, wide: bool) -> void:
+	var texels := Rect2(Vector2.ZERO, tex.get_size())
+	ci.draw_texture_rect_region(tex, r, on_screen(widened(Rect2(Vector2.ZERO, SCREEN)), texels)[1] if wide else texels)
 
 
 ## Mark `i` of side `s` (FUN_002dd310): P1's are mirrored from the right.

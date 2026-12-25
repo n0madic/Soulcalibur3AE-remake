@@ -35,6 +35,7 @@ func _initialize() -> void:
 	_answers()
 	_count()
 	_points_up()
+	_repeats()
 	_points_down()
 	_keep()
 	_challenger()
@@ -63,10 +64,10 @@ static func _run(battle := 3, exp := 300000, won := true) -> LegendRun:
 
 
 ## `c` stepped with the pads until it leaves the state `s` (at most `limit` frames): the frames taken.
-static func _until_not(c: LegendChange, s: int, p := 0, held := 0, limit := 5000) -> int:
+static func _until_not(c: LegendChange, s: int, p := 0, limit := 5000) -> int:
 	var n := 0
 	while c.state == s and n < limit:
-		c.step(p, held)
+		c.step(p)
 		n += 1
 	return n
 
@@ -86,7 +87,7 @@ static func _answer(c: LegendChange, row: int) -> void:
 		c.step(0)
 	if row != LegendChange.NEUTRAL:
 		c.step(GameFlow.PAD_UP if row == LegendChange.UP_ROW else GameFlow.PAD_DOWN)
-	c.step(0, 0x20)
+	c.step(0x20)
 
 
 ## A synthetic font (tests/test_sys_font.gd's, each glyph's source x its code) so the draws run without the assets.
@@ -135,7 +136,7 @@ func _choose() -> void:
 	check(c.main.cursor == LegendChange.NEUTRAL, "the list moves only once its text stands")
 	while int(c.main.label.state) != GameWindow.STANDING:
 		c.step(0)
-	c.step(GameFlow.PAD_DOWN, 0x20)
+	c.step(GameFlow.PAD_DOWN | 0x20)
 	check(c.main.cursor == LegendChange.DOWN_ROW and c.lines == [GameWindow.SOUND_CURSOR] and c.state == LegendChange.CHOOSE,
 			"DOWN moves the cursor to the power-down with sound 1; a button before the lock ran out does nothing")
 	c.step(GameFlow.PAD_UP)
@@ -143,11 +144,11 @@ func _choose() -> void:
 	c = Probe.new(_run(), LegendChange.KIND_CHOICE)
 	while c.lock > 0.0:
 		c.step(0)
-	c.step(0, 0x20)
+	c.step(0x20)
 	check(c.state == LegendChange.CHOOSE and not c.clock.paused, "a button on the icons does nothing")
 	c.step(GameFlow.PAD_DOWN)
 	c.lines.clear()
-	c.step(0, 0x20)
+	c.step(0x20)
 	check(c.state == LegendChange.CHOSEN and c.lines == [LegendChange.LINE_DECIDE] and c.clock.paused
 			and c.main.cursor == LegendChange.DOWN_ROW and c.main.codes[LegendChange.DOWN_ROW] == GameWindow.CODE_BLINK
 			and not c.main.active and c.t == 120.0 and c.lock == 120.0,
@@ -229,7 +230,7 @@ func _count() -> void:
 	c = Probe.new(_run(), LegendChange.KIND_CHOICE)
 	_answer(c, LegendChange.UP_ROW)
 	_until(c, LegendChange.UP_COUNT)
-	c.step(0, GameFlow.PAD_START)
+	c.step(GameFlow.PAD_START)
 	check(c.shown == int(c.record.exp), "Start once the lock ran out: the rest at once")
 	r = _run()
 	rec = r.table.record_of(36)
@@ -264,7 +265,7 @@ func _points_up() -> void:
 	check(c.list.cursor == 1 and rec.stats[1] == s0[1] + 1 and c.sparks.back().at == LegendChange.SPARK_AT + Vector2(0, 40),
 			"DOWN moves the list's cursor; RIGHT on its stat, the spark on its row")
 	c.lines.clear()
-	c.step(0, GameFlow.PAD_START)
+	c.step(GameFlow.PAD_START)
 	var sum := 0
 	for i in 4:
 		sum += rec.stats[i] - s0[i]
@@ -272,7 +273,7 @@ func _points_up() -> void:
 			and c.lines.all(func(n: int) -> bool: return n == LegendChange.LINE_POINT),
 			"Start: the rest to the lowest stats, line 0x2c on each, the screen still up")
 	c.lines.clear()
-	c.step(0, 0x20)
+	c.step(0x20)
 	check(c.state == LegendChange.END and c.lines == [LegendChange.LINE_DONE] and c.t == 180.0 and not c.list.active
 			and c.clock.paused, "then a button: state 0xd (180 / 180), line 0, the list without its pad, the timer stopped")
 	check(_until_not(c, LegendChange.END) == 181 and c.done(), "state 0xd waits 180 frames, then 0xe: done")
@@ -282,7 +283,7 @@ func _points_up() -> void:
 	for _i in c.pool:
 		c.step(GameFlow.PAD_RIGHT)
 	check(c.pool == 0 and c.state == LegendChange.UP_POINTS, "no points left: the screen waits for a button")
-	c.step(0, 0x20)
+	c.step(0x20)
 	check(c.state == LegendChange.END, "a button with none left ends it")
 	c = Probe.new(_run(), LegendChange.KIND_CHOICE)
 	_answer(c, LegendChange.UP_ROW)
@@ -302,6 +303,20 @@ func _points_up() -> void:
 	check(c.state == LegendChange.END, "every stat at 200 ends it")
 
 
+## Regression (FUN_002c4540 reads +4 for Start and the buttons, +0xc for the directions): see test_legend_result.gd `_repeats`.
+func _repeats() -> void:
+	var c := Probe.new(_run(), LegendChange.KIND_CHOICE)
+	_answer(c, LegendChange.UP_ROW)
+	_until(c, LegendChange.UP_POINTS)
+	var pool := c.pool
+	c.step(GameFlow.PAD_RIGHT, GameFlow.PAD_RIGHT)
+	c.step(0, 0)
+	c.step(0, GameFlow.PAD_RIGHT)
+	check(c.added[0] == 2 and c.pool == pool - 2, "a held RIGHT gives a point on each repeat")
+	c.step(0, GameFlow.PAD_START | 0x20)
+	check(c.pool == pool - 2 and c.state == LegendChange.UP_POINTS, "a held Start allocates nothing")
+
+
 func _points_down() -> void:
 	var r := _run(3, 500000)
 	var rec := r.table.record_of(36)
@@ -319,12 +334,12 @@ func _points_down() -> void:
 			"LEFT: the cursor's stat - 1, one point fewer to take, a spark down")
 	c.step(GameFlow.PAD_RIGHT)
 	check(rec.stats[0] == s0[0] and c.pool == pool and c.added[0] == 0 and c.sparks.back().up, "RIGHT: back up to its start")
-	c.step(0, GameFlow.PAD_START)
+	c.step(GameFlow.PAD_START)
 	var sum := 0
 	for i in 4:
 		sum += s0[i] - rec.stats[i]
 	check(c.pool == 0 and sum == c.points and c.state == LegendChange.DOWN_POINTS, "Start: the rest taken from the highest stats")
-	c.step(0, 0x20)
+	c.step(0x20)
 	check(c.state == LegendChange.END, "a button with none left: state 0xd")
 	c = Probe.new(_run(3, 2000000), LegendChange.KIND_CHOICE)
 	_answer(c, LegendChange.DOWN_ROW)
@@ -360,7 +375,7 @@ func _challenger() -> void:
 	var c := Probe.new(_run(), LegendChange.KIND_CHOICE, gf)
 	gf.challenger = 1
 	var t := c.t
-	c.step(0, GameFlow.PAD_START)
+	c.step(GameFlow.PAD_START)
 	check(c.main == null and c.windows().size() == 1 and c.windows()[0].killed() and c.clock.paused and c.t == t,
 			"a challenger's window: the question killed, the timer stopped, no update")
 	gf.challenger = -1

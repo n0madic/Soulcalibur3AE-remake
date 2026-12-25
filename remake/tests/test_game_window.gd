@@ -199,6 +199,12 @@ func _styles() -> void:
 	var small := GameWindow.title_pieces(Rect2(0, 0, 104, 12))
 	check(small[0].centre == Vector2(144, 4) and small[0].half == Vector2(65, 5) and small[7].centre == Vector2(166, 24),
 			"FUN_002d4818 clamps the layout to 288 x 24")
+	var im := Image.create(3, 1, false, Image.FORMAT_RGBA8)
+	for i in 3:
+		im.set_pixel(i, 0, [Color(1, 1, 1, 0), Color(0.5, 0.2, 0.1, 1.0 / 255.0), Color(1, 1, 1, 1)][i])
+	var sil := GameWindow.silhouette_of(im)
+	check(sil.get_pixel(0, 0).a == 0.0 and sil.get_pixel(1, 0) == Color.BLACK and sil.get_pixel(2, 0) == Color.BLACK,
+			"a window over black: every texel not wholly transparent hides what lies under it")
 	var sf := _font()
 	var w := GameWindow.new(Rect2(90, 28, 460, 47.5), u, GameWindow.ANIM_GROW, GameWindow.STYLE_TITLE)
 	w.set_text("MODE SELECT", SysFont.LARGE, true, true, true)

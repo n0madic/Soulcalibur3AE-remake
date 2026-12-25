@@ -1285,6 +1285,7 @@ func _spark_step() -> void:
 			command_fx.start_twister(_fighter_point())
 			twister_at = false
 		command_fx.camera = camera.global_transform
+		command_fx.eye = cameras.weighted_eye(camera)
 		command_fx.step(stage_fx.tint if stage_fx else Color(0, 0, 0, 0))
 		if fxs[0]:
 			command_fx.half_tan = tan(deg_to_rad(camera.fov) * 0.5)
@@ -1371,7 +1372,7 @@ func _stage_event(kind: String, f: int, args: Array) -> void:
 ## 6022's and 6025's hit on the breakable pieces of the polygon's group (FUN_00170b48): their sound when something broke.
 func _break_hit(at: Vector3, power: float) -> void:
 	var code := _break_code(at.x, at.z)
-	if code >= 0 and stage_anim and stage_anim.break_group(code, at, power, camera.global_transform):
+	if code >= 0 and stage_anim and stage_anim.break_group(code, at, power, _breaking_view()):
 		_surface_sound(SoundSE.SOUND_BREAK, code & StagePush.CODE_CLASS)
 
 
@@ -2237,7 +2238,7 @@ func _stage_frame(dt: float, present := true) -> void:
 	track_frame += 1
 	if break_group >= 0:
 		stage_anim.break_group(break_group, _fighter_point() + Basis(Vector3.UP, fighter_yaw).z * 0.5 + Vector3(0, 1, 0), 1.0,
-				camera.global_transform)
+				_breaking_view())
 		break_group = -1
 	if stage_anim.walls and (wall_crack >= 0 or wall_break >= 0):
 		if wall_crack >= 0:
@@ -2249,7 +2250,7 @@ func _stage_frame(dt: float, present := true) -> void:
 	if tasks:
 		stage_fx.lightning_step(cameras.weighted_eye(camera), stage_anim)   # writes the weight words this frame's node programs read
 		stage_anim.wind = wind.far if wind else Vector3.ZERO
-		stage_anim.step(dt, camera.global_transform, camera.get_frustum(), _occluder_targets(), drawn)
+		stage_anim.step(dt, camera.global_transform, camera.get_frustum(), _occluder_targets(), drawn, cameras.weighted_eye(camera))
 	if present and drawn:
 		stage_anim.apply()
 	if drawn:
@@ -2263,6 +2264,9 @@ func _stage_frame(dt: float, present := true) -> void:
 		if stage_haze:
 			stage_haze.step()
 		stage_fx.fighters = _side_points()
+		stage_fx.view = cameras.task_view(camera)
+		stage_fx.shown = _bodies_shown()
+		stage_fx.phase = bout.round.phase() if bout else 0
 		stage_fx.step(dt, camera, stage_anim.scene_inverse(), wind, _floor_height, _fighter_point())
 		stage_fx.splash_step(stage_anim.waves, stage_anim.scene_inverse())
 	audio.stage_sounds()
@@ -2285,7 +2289,7 @@ func _stage_frame(dt: float, present := true) -> void:
 		for gr in stage_fx.grass:
 			gr.twister = command_fx.twister if command_fx else {}
 			if dt > 0.0:
-				gr.step(camera.global_transform, Vector2(ty * vp.x / vp.y, ty), _floor_height)
+				gr.step(stage_fx.view, Vector2(ty * vp.x / vp.y, ty), _floor_height)
 			if present:
 				gr.draw()
 	for cs in stage_fx.cascades:                         # type 14: the falling-water streaks (frame steps)
@@ -2297,7 +2301,7 @@ func _stage_frame(dt: float, present := true) -> void:
 		if splash_at:
 			stage_fx.water.start(rig.slot_world(2).origin)
 			splash_at = false
-		var fwd := -camera.global_transform.basis.z
+		var fwd: Vector3 = -(stage_fx.view as Transform3D).basis.z
 		if dt > 0.0:
 			stage_fx.water.step(atan2(fwd.y, Vector2(fwd.x, fwd.z).length()) / TAU)
 		if present:
@@ -2374,6 +2378,11 @@ func _side_points() -> Array:
 	return [_fighter_point(), p2_point] if side == 0 else [p2_point, _fighter_point()]
 
 
+## Per side whether the body model is drawn (what the petals take their shadows' light by).
+func _bodies_shown() -> Array:
+	return [0, 1].map(func(i: int) -> bool: return i < rigs.size() and rigs[i] != null and rigs[i].node != null and FighterRig.body_drawn(rigs[i].node))
+
+
 ## EnbuWind: this frame's world matrices of the sample bones against the previous frame's.
 func _enbu() -> void:
 	var cur := {}
@@ -2429,6 +2438,16 @@ func _update_root() -> void:
 ## The view's eye as the game's logic reads it (BoutCameras.eye); without a camera the origin.
 func game_eye() -> Vector3:
 	return cameras.eye(camera) if camera else Vector3.ZERO
+
+
+## The eye the stage's tasks and the loops' mix hear from (FUN_00135d60, BoutCameras.weighted_eye).
+func sound_eye() -> Vector3:
+	return cameras.weighted_eye(camera) if camera else Vector3.ZERO
+
+
+## What 6022's and 6025's debris turn to (FUN_0016f648): the drawn view's axes from the weighted eye.
+func _breaking_view() -> Transform3D:
+	return Transform3D(camera.global_transform.basis, cameras.weighted_eye(camera))
 
 
 ## The view's target as the stage's tasks and the loops' mix read it, after the effects (BoutCameras.late_target).

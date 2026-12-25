@@ -24,6 +24,7 @@ extends RefCounted
 ## floor table under the smokes]
 
 const TICK := 1.0 / 59.94
+const AFTER_BOUT := 9                      # a battle phase past the fight (`bout_over`)
 
 var id := -1                              # the game's stage id (DAT_00419c8c; -1: the select's background)
 var parent: Node
@@ -100,6 +101,12 @@ static func arcade_root() -> StageWind:
 func sync() -> void:
 	if glow:
 		glow.sync()
+
+
+## The ranking screen's stage is its last bout's, which has long run: the petals that fall through a round's start alone are gone
+## (the battle phase is past it).
+func bout_over() -> void:
+	fx.phase = AFTER_BOUT
 
 
 ## The scene's view: the glow and the haze in its camera's compositor.

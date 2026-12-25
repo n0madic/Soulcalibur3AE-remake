@@ -31,6 +31,7 @@ var failures := 0
 func _init() -> void:
 	_blend()
 	_blend_view()
+	_task_view()
 	_start()
 	_track_sets()
 	_intro_track()
@@ -125,6 +126,35 @@ func _blend() -> void:
 	check(m.f32(ROOT + 0x14) == 0.0, "the shake leaves the root's eye (%f)" % m.f32(ROOT + 0x14))   # camera_shake2.json
 	var t := CameraBlend.transform(m, ROOT)
 	check(t.origin.is_equal_approx(Vector3(2.0, 0.1, 0.0)), "the drawn view starts at the blended eye lifted by the shake")
+	# FUN_00132138: y x X x Z(roll) with z ahead, so a positive roll lifts the picture's left axis by sin(roll) cos(pitch)
+	# (regression 2026-12-25: the port rolled the other way; test_ending.gd holds it to the game's frames)
+	m.wf(rc + 0x128, 0.05)
+	m.wf(rc + 0xd8, 0.03)                                  # the view offsets add to the roll and the pitch
+	var pitch := m.f32(rc + 0x120)
+	m.wf(rc + 0xd0, 0.01)
+	t = CameraBlend.transform(m, ROOT)
+	check(absf(-t.basis.x.y - sin(0.08 * TAU) * cos((pitch + 0.01) * TAU)) < 1e-3, "the roll lifts the left axis (%f)" % -t.basis.x.y)
+	check(absf(t.basis.z.y - CameraBlend.view_of(Vector3.ZERO, pitch + 0.01, 0.0, 0.0).basis.z.y) < 1e-5, "the roll keeps the view's direction, the offset pitches it")
+	for at in [0xd0, 0xd8, 0x128]:
+		m.wf(rc + at, 0.0)
+
+
+## The eye and the view tasks make themselves: the sub-cameras' own eyes by their weights (FUN_00135d60, never shaken) and the
+## heaviest one's goal angles (FUN_00136030 .. 70), not the root's blend.
+func _task_view() -> void:
+	var m := _world()
+	for kv in [[SUBS + 0x10, 1.0], [SUBS + 0x40, 0.02], [SUBS + 0x44, 0.1], [SUBS + 0x8c, 0.25], [SUBS + 0xc00 + 0x10, 3.0],
+			[SUBS + 0xc00 + 0x40, 0.06], [SUBS + 0xc00 + 0x44, 0.3], [SUBS + 0xc00 + 0x48, 0.01], [SUBS + 0xc00 + 0x8c, 0.75]]:
+		m.wf(kv[0], kv[1])
+	m.w32(ROOT + CameraBlend.SHAKE_ON, 1)
+	m.wf(ROOT + CameraBlend.SHAKE + 4, 0.1)
+	CameraBlend.blend(m, ROOT)
+	check(CameraBlend.heaviest(m, ROOT) == 3, "the heaviest sub-camera")
+	var v := CameraBlend.task_view(m, ROOT)
+	check(v.origin.is_equal_approx(Vector3(2.5, 0.0, 0.0)), "the tasks' eye: by the weights, without the shake (%s)" % v.origin)
+	check(v.basis.is_equal_approx(CameraBlend.view_of(Vector3.ZERO, 0.06, 0.3, 0.01).basis), "the tasks' view: the heaviest sub-camera's goals")
+	m.wf(SUBS + 0x8c, 0.75)
+	check(CameraBlend.heaviest(m, ROOT) == 0, "of two equal weights the first")
 
 
 func _orbit() -> void:

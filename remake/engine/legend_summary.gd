@@ -199,6 +199,7 @@ func set_state(s: int) -> void:
 			hint = GameWindow.around_text(HINT_AT, t, SysFont.shared(), SysFont.MEDIUM, true, GameWindow.ANIM_GROW,
 					GameWindow.STYLE_FRAMED, true)
 			hint.panel_sound = true
+			hint.over_black = true
 			if flow:                                   # FUN_001a25a8 (ResuMana's +0x60, 0 here: always)
 				flow.legend_rank_entry(int(run.record.exp), int(run.record.id), int(run.record.k))
 

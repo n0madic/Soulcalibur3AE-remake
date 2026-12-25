@@ -11,9 +11,10 @@ object, B03 +0x50 .. +0x98: the state, the clock +0x74, the script's start / len
 +0x70 the slot to load, +0x74 their sprite) and the sprites (class 0x4b1190, update 0x1fe628: position +0x70.., alpha +0x93, mode
 +0xc0, fade counter +0xe4 / +0xe6, depth +0xd8) and the logo sprite of the script's kind 0x10 (+0xbc of the object).  Every poll
 is one record {frame, clean, scene, the decoded fields}; consecutive identical records are dropped.  Window shots of the PCSX2
-window are taken as the clock passes the `--shots` values.
+window are taken as the clock passes the `--shots` values; `--state SLOT` takes the pictures from save states instead (the slot is
+written over), which works while the Mac's screen is locked.
 
-    python3 -I tools/staff_capture.py capture --out work/captures/staff_roll1.json [--shots 20,700,5380] [--shot-dir work/captures/staff_shots1]
+    python3 -I tools/staff_capture.py capture --out work/captures/staff_roll1.json [--shots 20,700,5380] [--shot-dir work/captures/staff_shots1] [--state SLOT]
     python3 -I tools/staff_capture.py summary work/captures/staff_roll1.json
 """
 from __future__ import annotations
@@ -67,13 +68,14 @@ def decode(raw: bytes, fields) -> dict:
 
 
 class Capture:
-    def __init__(self, pine, shots, shot_dir):
+    def __init__(self, pine, shots, shot_dir, state_slot=0):
         from pine_dump import WRITE8, WRITE32
         from swing_capture import Batch, read
         self.p, self.Batch, self.read_ = pine, Batch, read
         self.write8, self.write32 = WRITE8, WRITE32
         self.shots = sorted(shots)
         self.shot_dir = shot_dir
+        self.state_slot = state_slot
         self.window = 0
         self.shot_log = []
         self.records: list[dict] = []
@@ -105,12 +107,19 @@ class Capture:
         self.p.call(bytes([self.write8]) + struct.pack('<IB', task + T_DEAD, 1))
 
     def shoot(self, t):
-        if not self.window or not self.shot_dir:
+        if not self.shot_dir or not (self.window or self.state_slot):
             return
         os.makedirs(self.shot_dir, exist_ok=True)
         path = os.path.join(self.shot_dir, 'staff_%05d.png' % t)
         t0 = time.time()
-        subprocess.run(['screencapture', '-x', '-o', '-l', str(self.window), path], check=False)
+        if self.state_slot:
+            from state_capture import keep_state, members
+            state = os.path.splitext(path)[0] + '.p2s'
+            if keep_state(self.p, self.state_slot, state):
+                with open(path, 'wb') as fh:
+                    fh.write(members(state)['Screenshot.png'])
+        else:
+            subprocess.run(['screencapture', '-x', '-o', '-l', str(self.window), path], check=False)
         self.shot_log.append({'file': path, 'clock': t, 'seconds': round(time.time() - t0, 3)})
 
     def poll(self, staff):
@@ -231,6 +240,7 @@ def main(argv):
     c.add_argument('--seconds', type=float, default=150)
     c.add_argument('--shots', default='20,300,700,1500,3000,4500,5330,5380,5420,5600')
     c.add_argument('--shot-dir', default='')
+    c.add_argument('--state', type=int, default=0, help='a save-state slot: the pictures from save states, not from the window')
     s = sub.add_parser('summary')
     s.add_argument('file')
     a = ap.parse_args(argv[1:])
@@ -242,7 +252,7 @@ def main(argv):
         return 0
     p = connect()
     try:
-        out = Capture(p, [int(x) for x in a.shots.split(',') if x], a.shot_dir).run(a.seconds)
+        out = Capture(p, [int(x) for x in a.shots.split(',') if x], a.shot_dir, a.state).run(a.seconds)
     finally:
         p.close()
     with open(a.out, 'w') as fh:

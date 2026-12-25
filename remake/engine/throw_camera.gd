@@ -220,15 +220,7 @@ func fader_step() -> void:
 ## FUN_00136790(views) [B03]: the type id (+0x20) of the heaviest sub-camera (FUN_00136208: the first of the 8 views with the
 ## largest weight +0x8c above 0, else view 0); -1 without one.
 func heaviest_type() -> int:
-	var best := 0.0
-	var k := 0
-	for i in 8:
-		var cam := d.view(i)
-		var w := m.f32(cam + 0x8c) if cam != 0 else 0.0
-		if best < w:
-			best = w
-			k = i
-	return _type(k)
+	return _type(CameraBlend.heaviest(m, m.u32(g(CameraDirector.VIEWS) + 0x10)))
 
 
 ## FUN_00227958: sub-camera k's type id (+0x20), -1 without one.

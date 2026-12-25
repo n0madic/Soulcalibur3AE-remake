@@ -658,12 +658,9 @@ func target() -> Vector3:
 	return Vector3(r(0x100) + r(0xe0), r(0x104) + r(0xe4), r(0x108) + r(0xe8))
 
 
-## The view as a Godot camera transform: from the eye toward the target, rolled by +0x128 (FUN_00132138 [L: roll sign]).
+## The view as a Godot camera transform: from the eye toward the target, rolled by +0x128 (FUN_00132138).
 func transform() -> Transform3D:
 	var e := eye()
 	var t := Transform3D.IDENTITY.looking_at(target() - e, Vector3.UP)
 	t.origin = e
-	var roll := r(0x128) + r(0xd8)
-	if roll != 0.0:
-		t.basis = t.basis * Basis(Vector3.BACK, roll * TAU)
-	return t
+	return CameraBlend.rolled(t, r(0x128) + r(0xd8))

@@ -1879,7 +1879,8 @@ wave's fans, the glare's flash); `tests/render_frame_edge.gd` with a display.
   (FUN_00123e68, FUN_00123a98: twelve triangles about the centre, alpha 0 there, the colour on the rim, a radius of size x the context's `+0x380` / w
   pixels both ways; none for a size below 0.001, so the packs' tear has its disc on the floor alone), then a line from the place back along the
   speed over the tail's length, alpha 0 at its end (FUN_00121e70).  Between the two the colour's alpha is multiplied, **for good**, by
-  1 - (d - 5) / 10 for a distance d of 5 .. 15 m to the camera's eye (0 beyond), so a tear seen from afar fades frame after frame.
+  1 - (d - 5) / 10 for a distance d of 5 .. 15 m to the cameras' weighted eye (FUN_00135d60, unshaken; 0 beyond), so a tear seen from afar
+  fades frame after frame [corrected 2026-12-25: "the camera's eye"; the port took the drawn view's].
 * **6027's stain** (class B03 0x4b6438: FUN_002b2a80, FUN_002b2e50): sheet 0x26 flat on the floor + 0.001, four corners, half size 2 x the drop's at
   the landing, + 0.002 a frame, for 60 frames, alpha = the colour's x sin(left / 60 / 2 turns); the drop's colour and ALPHA.
   In the viewer (`--motion=0x11c8`, frames 480 on) it brightens the boards under the eye: `docs/samples/remake/fx_6027_tear_0x11c8.png`.

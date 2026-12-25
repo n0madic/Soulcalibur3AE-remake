@@ -63,17 +63,7 @@ extends RefCounted
 ##   with growth rates (row 0 / row 2 length) / point0.x x (0.75..1.5); w and h grow until t = point0.x, then h at half speed
 ##   while the sheet drops `4.9 (t - t0)^2` and fades by 1 / point0.y a second; the UVs repeat point2 (x, y) times and scroll at
 ##   point1 (x, y) x that a second, damped 5 % a frame after t0.  Drawn while dot(camera forward, the sheet position^) >= 0.1.
-## * 0, cherry blossoms `Kuroko` / `Sakura` (FUN_00164ba0, init FUN_00164220, update FUN_001647f8; petals FUN_00162fa0 /
-##   FUN_00163260, update FUN_00163478; shadows FUN_00163be8 / FUN_00163d18; draw type 9 triangles, `(Cs - Cd) As + Cd`):
-##   while fewer than `a` petals live, with p = 0.33 a frame a petal starts at a random point of a random (centre, extents)
-##   point pair ahead of the camera (FUN_00163fd0: view z of the centre^ > 0.8, 4 tries).  A petal (6..9 cm triangle, texture 0)
-##   is carried by the stage wind (FUN_001efee0) x 1.5 (up x 2.25): `v = lerp(v, w (2 |n . w^| + 0.1), k)` (n = its normal, k =
-##   0.5 r, / 4 where z < 0.75), falls by `e = clamp(e - g (0.765 - |n.y|), -0.0317, 0)` (g 0.0523 rising, 0.1275 falling) and
-##   tumbles by its Euler rates x (64 |v| + 0.125) x (0.5 + 0.5 |n.y|).  It lands on the floor (0.0225 inside |x| < 11.7, |z| <
-##   8.6, else -8) and lies there (slides in the wind / 4) until it fades (after 4.5 s, within 7 m of the camera, 120 frames);
-##   in the air it fades in, and out below y = -1 or after 100 s.  Within 1 m of the floor it casts a shadow triangle on the
-##   floor along the light (the port: straight down, intensity 0.35 [L]).  The port skips the box push-out (FUN_00163058) and
-##   starts from `b` frames of simulation (the game's warm-up runs the spawner b times) [L].
+## * 0, cherry blossoms `Kuroko` / `Sakura` / `Kuro`: engine/petals.gd.
 ## * 26, flip-book strips of 0116 (flipbook_step): per group `a` every `b` seconds the group's textured strips play their cells
 ##   once (stage-geometry.md 3.3 "Flip-book strips").
 ## * 2 / 23, lightning (`LgtSuper` / `LgtCtrl` / `Lghtning` / `LgtCloud` / `Spark` / `bit`; lightning_step, before
@@ -123,22 +113,6 @@ const METEOR_POINTS := [Vector4(285, 250, 215, 0), Vector4(0.106, 0.858, 2.27899
 		Vector4(0.267, 0.95, 4.8519998, 0), Vector4(18, 1, 1, 0), Vector4(4, 0.049999997, 0, 0)]
 const METEOR_SOUND := 0xce              # FUN_0016b710 at the strike, through FUN_0027c460
 const METEOR_SOUND_POINT := Vector3(-12.0, -0.5, -14.0)   # DAT_004c02a0
-const PETAL := [Vector3(-0.029999997, 0, -0.029999997), Vector3(0.06299999, 0, -0.029999997),
-		Vector3(-0.029999997, 0, 0.06299999)]  # 0x3dcfc0
-const PETAL_SHADOW := [Vector3(-0.041999996, 0, -0.041999996), Vector3(0.07499999, 0, -0.041999996),
-		Vector3(-0.041999996, 0, 0.07499999)]  # 0x3dd080
-const PETAL_LIGHT := 0.35               # Kuroko +200 = clamp(light intensity x 0.7) without the light objects (0.5 x 0.7)
-const PETAL_FLOOR := 0.022499999
-const PETAL_OUT := -8.0
-const PETAL_BOX := Vector2(11.7, 8.599999)  # +0x94 / +0xa4
-## The petals' Z scales (draw record +0x28, GsDepth) [C code: A10 FUN_00163260 / FUN_00163478 / FUN_00163be8]: 0.98 from the
-## start, then every airborne frame 1.02 within 1 m of the floor, 0.9 above y 5, else 1.0 (a petal lying on the floor keeps
-## its last); the shadows 1.02.
-const PETAL_Z_START := 0.97999996
-const PETAL_Z_LOW := 1.02
-const PETAL_Z_HIGH := 0.9
-const PETAL_Z_HIGH_Y := 5.0
-const PETAL_Z_LOW_H := 1.0
 const SHEET_GRAVITY := 4.8999996
 const SHEET_FACING := 0.099999994
 const VORTEX_K := 0.00599999959       # 0x3bc49ba5
@@ -169,7 +143,7 @@ const RAIN_SPLASH_LIFE := 5.0           # frames
 ## stage and after the fighters' blended layers (buffer set 1, FighterLight.LATE_PRIORITY .., docs/formats/model.md 2.2 "Draw
 ## sections") and tests them against its depth only; select_smoke.gd's table takes the same value.
 const EFFECT_PRIORITY := FighterLight.TABLE_PRIORITY
-## The triangle draws (type 9): UV2.x = the record's Z scale less 1 (0 without UV2; GsDepth, the petals' PETAL_Z_*).
+## The triangle draws (type 9): UV2.x = the record's Z scale less 1 (0 without UV2; GsDepth, Petals.z_scale).
 const RAIN_SHADER := """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
@@ -261,6 +235,8 @@ const GHOST_SCALE_FAR := 300.0
 const GHOST_SCALE_MIN := 0.29999998
 const DEG := 360.0
 
+var view: Variant = null               # the view the snow, the rain and the wisps make themselves (BoutCameras.task_view: the
+										# weighted eye, the heaviest sub-camera's angles, never shaken); null: the camera's
 var snows: Array = []                   # [{count, b, tex, p: [Vector3 camera space], v: [Vector3], on: [bool], fade: [float], turn: [float], r1, r2, mm}]
 var rains: Array = []                   # [{count, d: Vector3, len, w, speed, p: [Vector3], a: [float], r1, r2, splash, grow, splashes: [{c: Vector3, h, a}], mesh, splash_mesh}]
 var wisps: Array = []                   # [{w: [{base, amp, per: Vector4, ph: Vector4, fade, p}], cell, t_cell, t_tail, tails: [...], mm, tail_mm}]
@@ -270,6 +246,8 @@ var sheets: Array = []
 var petals: Array = []
 var fireflies: Array = []               # [{half, speed, life, emit: [Vector3], cls: [int], attract: [Vector3], parts, mm}]
 var fighters: Array = []                # the host's fighters: root positions (+0x4420), P1 first
+var shown := [false, false]             # whether their models are drawn (+0x22d0's byte +0x69): the petals' shadows
+var phase := 0                          # the battle phase (the petals); 0 in the views without a bout, but the ranking's (StageRun.bout_over)
 var breath: StageBreath                 # type 24, null without
 var water: StageSplash                  # type 29, null without
 var cascades: Array = []                # type 14 (StageCascade)
@@ -356,15 +334,10 @@ func _init(extras: Dictionary, stage := -1, seed_value := 0) -> void:
 			lgt.rounds.append(0)
 
 
-func _petals(o: Dictionary) -> Dictionary:
-	var pts: Array = o.points
-	var pairs := []
-	var n := maxi(pts.size() - 2, 2)
-	for i in range(0, n, 2):
-		if i + 1 < pts.size():
-			pairs.append([Vector3(pts[i][0], pts[i][1], pts[i][2]), Vector3(pts[i + 1][0], pts[i + 1][1], pts[i + 1][2])])
-	return {limit = int(o.a) if o.a > 0.0 else 32, warm = int(o.b) if o.b > 0.0 else 150, pairs = pairs, live = [],
-			tex = _tex(o, 0), mesh = null, shadow_mesh = null, warmed = false}
+func _petals(o: Dictionary) -> Petals:
+	var pe := Petals.new(o)
+	pe.tex = _tex(o, 0)
+	return pe
 
 
 func _sheet(o: Dictionary) -> Dictionary:
@@ -510,7 +483,6 @@ func bind(parent: Node) -> void:
 		sh.mesh = _quad_mesh(parent, sh.tex, true)
 	for pe in petals:
 		pe.mesh = _quad_mesh(parent, pe.tex, true)
-		pe.shadow_mesh = _quad_mesh(parent, pe.tex, true)
 	for wp in wisps:
 		wp.mm = _snow_mesh(parent, {count = wp.w.size(), tex = wp.tex, grid = WISP_GRID})
 		wp.tail_mm = _snow_mesh(parent, {count = wp.tails.size(), tex = wp.tex, grid = WISP_GRID})
@@ -628,7 +600,8 @@ func _sprite(tex: Texture2D, mat: Material) -> Sprite2D:
 
 
 ## One frame: the controllers read last frame's visibility, then the sprites follow; finally the probe is aimed for this frame.
-## `inverse` = the instance motion's M^-1 (identity without one).
+## `inverse` = the instance motion's M^-1 (identity without one).  The petals, sheets, vortices and rocks read the drawn view (the petals
+## `view`'s eye too), the others `view`.
 func step(dt: float, camera: Camera3D, inverse := Transform3D.IDENTITY, wind: StageWind = null,
 		floor_at := Callable(), mid := Vector3.ZERO) -> void:
 	centre = mid
@@ -637,22 +610,21 @@ func step(dt: float, camera: Camera3D, inverse := Transform3D.IDENTITY, wind: St
 	for rn in rains:
 		rain_step(rn, camera, floor_at)
 	for wp in wisps:
-		wisp_step(wp, camera.global_position)
+		wisp_step(wp, _own_view(camera).origin)
 	for f in falls:
 		fall_step(f, camera.global_transform, dt)
 	for vx in vortices:
 		vortex_step(vx, camera.global_transform, dt)
 	for ff in fireflies:
-		firefly_step(ff, camera.global_transform, wind)
+		firefly_step(ff, Transform3D(camera.global_transform.basis, _own_view(camera).origin), wind)
 	for sh in sheets:
 		sheet_step(sh, camera.global_transform, dt, inverse)
 	flipbook_step(camera.global_transform, dt)
-	for pe in petals:
-		if not pe.warmed:
-			pe.warmed = true
-			for i in pe.warm:
-				petal_step(pe, camera.global_transform, dt, wind, false)
-		petal_step(pe, camera.global_transform, dt, wind, true)
+	for pe: Petals in petals:
+		pe.light = Petals.shadow_light(lights, shown)
+		pe.step(camera.global_transform, GsDepth.reach(1.0 / camera.get_camera_projection().y.y), _own_view(camera).origin, wind, rng,
+				phase, not hidden)
+		_fill_uv_tris(pe.mesh, pe.triangles())
 	frame += 1
 	if flares.is_empty():
 		return
@@ -794,7 +766,7 @@ func _read_probe() -> float:
 ## FUN_002e73c8 on one particle system (one frame).  Positions are kept in the world; the tests use the camera frame
 ## (engine axes: x left, y up, z forward), `cam_of(p)`.
 func snow_step(sn: Dictionary, camera: Camera3D, wind: StageWind, floor_at: Callable) -> void:
-	var cam := camera.global_transform
+	var cam := _own_view(camera)
 	var inv := cam.affine_inverse()
 	var ty := tan(deg_to_rad(camera.fov) * 0.5)
 	var vp := camera.get_viewport().get_visible_rect().size
@@ -848,6 +820,11 @@ func snow_step(sn: Dictionary, camera: Camera3D, wind: StageWind, floor_at: Call
 			mm.set_instance_custom_data(i, Color(SNOW_HALF, SNOW_HALF, sn.turn[i], 0))
 
 
+## The view a task makes itself.
+func _own_view(camera: Camera3D) -> Transform3D:
+	return view if view != null else camera.global_transform
+
+
 static func _cam_of(inv: Transform3D, p: Vector3) -> Vector3:
 	var g := inv * p
 	return Vector3(-g.x, g.y, -g.z)
@@ -870,14 +847,14 @@ static func snow_spawn(k: int, r1: float, r2: float, tx: float, ty: float) -> Ve
 
 ## FUN_002ec960 + FUN_002ed728 on one rain object (one frame).
 func rain_step(rn: Dictionary, camera: Camera3D, floor_at: Callable) -> void:
-	var cam := camera.global_transform
+	var cam := _own_view(camera)
 	var inv := cam.affine_inverse()
 	var ty := tan(deg_to_rad(camera.fov) * 0.5)
 	var vp := camera.get_viewport().get_visible_rect().size
 	var tx := ty * vp.x / vp.y
 	var d: Vector3 = rn.d
 	var e1: Vector3 = d * rn.len
-	var side: Vector3 = (-cam.basis.z).cross(d) * rn.w
+	var side: Vector3 = (-camera.global_transform.basis.z).cross(d) * rn.w    # by the drawn view (FUN_002ec3a8, the context's +0x44c)
 	var n: int = rn.count
 	rn.r1 = rng.libc_float()                                     # the frame's two numbers, stepped 1 / n a drop
 	rn.r2 = rng.libc_float()
@@ -1288,9 +1265,8 @@ func sheet_step(sh: Dictionary, cam: Transform3D, dt: float, inverse := Transfor
 	_fill_uv_tris(sh.mesh, tris)
 
 
-## Triangles of [position, uv, alpha] vertices -> the mesh's one surface.
-## The triangles `tris` ([position, uv, alpha] a vertex, a fourth element the Z scale: UV2.x = it less 1, RAIN_SHADER) as
-## `mi`'s mesh.
+## The triangles `tris` ([position, uv, alpha] a vertex, a fourth element the Z scale: UV2.x = it less 1, RAIN_SHADER, a fifth the
+## GS colour, white without) as `mi`'s one surface.
 static func _fill_uv_tris(mi: MeshInstance3D, tris: Array) -> void:
 	if mi == null:
 		return
@@ -1307,7 +1283,8 @@ static func _fill_uv_tris(mi: MeshInstance3D, tris: Array) -> void:
 			v.append(e[0])
 			uv.append(e[1])
 			uv2.append(Vector2(float(e[3]) - 1.0 if e.size() > 3 else 0.0, 0.0))
-			col.append(GsDepth.stored(Color(1, 1, 1, clampf(e[2], 0.0, 1.0))))
+			var c: Vector3 = e[4] if e.size() > 4 else Vector3.ONE
+			col.append(GsDepth.stored(Color(c.x, c.y, c.z, e[2])))
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = v
@@ -1315,132 +1292,6 @@ static func _fill_uv_tris(mi: MeshInstance3D, tris: Array) -> void:
 	arr[Mesh.ARRAY_TEX_UV2] = uv2
 	arr[Mesh.ARRAY_COLOR] = col
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-
-
-## FUN_001647f8 (the spawner) and FUN_00163478 / FUN_00163d18 (petals and shadows), one frame; `draw` fills the meshes.
-func petal_step(pe: Dictionary, cam: Transform3D, dt: float, wind: StageWind, draw: bool) -> void:
-	if pe.live.size() < pe.limit and rng.mt_float() < 0.32999998 and not pe.pairs.is_empty():
-		pe.live.append(_petal_new(petal_spawn(pe.pairs, cam, rng), wind))
-	var tris := []
-	var shadows := []
-	for q in pe.live.duplicate():
-		var w: Vector3 = wind.sample(q.p) if wind else Vector3.ZERO
-		var k: float = q.k
-		if q.landed == 0:
-			w *= 1.5
-			if w.y > 0.0:
-				w.y *= 1.5
-		else:
-			var l: float = w.length()
-			w = Vector3(w.x * 0.25, 0.0 if l < 0.02 else q.e.y * l + l, w.z * 0.25)
-			k = (k + 1.0) * 0.5
-		var rot: Basis = Basis.from_euler((q.e as Vector3) * TAU)
-		var nrm: Vector3 = rot.y
-		var target: Vector3 = w * (absf(nrm.dot(w.normalized())) * 2.0 + 0.099999994) if w.length() > 0.0 else Vector3.ZERO
-		if q.p.z < 0.75:
-			k *= 0.25
-		q.v = q.v.lerp(target, k)
-		var g: float = 0.05233333 if q.v.y > 0.0 else 0.12749998
-		q.fall = clampf(q.fall - g * (0.765 - absf(nrm.y)), -0.0316666625, 0.0)
-		var step: Vector3 = Vector3(q.v.x, q.v.y + q.fall, q.v.z)
-		q.p += step
-		var fl: float = PETAL_FLOOR if absf(q.p.x) < PETAL_BOX.x and absf(q.p.z) < PETAL_BOX.y else PETAL_OUT
-		var h: float = q.p.y - fl
-		q.age += dt
-		if q.p.y <= fl and fl - q.p.y <= 0.049999997:
-			q.p.y = fl
-			q.landed = 4
-			q.fall = 0.0
-			q.v = Vector3.ZERO
-			q.e.x *= 0.25
-			q.e.z *= 0.25
-			q.e.y = fmod(q.e.y + q.rate.y * 0.01, 1.0)
-			if q.age >= 4.5 and q.a <= 0.95 and (cam.origin - q.p).length_squared() <= 49.0:
-				if q.timer < 120.0:
-					q.a = minf(q.a + 1.0 / 60.0, 0.95)
-				else:
-					q.a -= 1.0 / 360.0
-				q.timer += rng.mt_float() + 1.0
-			else:
-				q.a -= 1.0 / 60.0
-			h = 0.0
-		else:
-			if q.p.y <= fl:                                     # fell over an edge: back out of the step
-				q.p.x -= 2.0 * step.x
-				q.p.z -= 2.0 * step.z
-				q.fall *= 0.25
-			var sp: float = (q.v as Vector3).length() * 64.0 + 0.125
-			if q.landed == 0:
-				q.timer *= 0.5
-				sp *= absf(nrm.y) * 0.5 + 0.5
-				if q.p.y < -1.0:
-					q.a -= 1.0 / 60.0
-				elif q.a < 1.0:
-					q.a = minf(q.a + 1.0 / 60.0, 1.0)
-			else:
-				sp *= 0.01
-				q.landed -= 1
-			q.e = Vector3(fmod(q.e.x + q.rate.x * sp, 1.0), fmod(q.e.y + q.rate.y * sp, 1.0), fmod(q.e.z + q.rate.z * sp, 1.0))
-			if q.age > 100.0:
-				q.a -= 1.0 / 60.0
-			q.z = petal_z_scale(h, q.p.y)
-			if h < 1.0:
-				q.shadow = true
-			elif h > 2.0:
-				q.shadow = false
-				q.sa = 0.0
-		if q.a < 0.0:
-			pe.live.erase(q)
-			continue
-		if not draw:
-			continue
-		rot = Basis.from_euler((q.e as Vector3) * TAU)
-		var tri := []
-		for i in 3:
-			tri.append([q.p + rot * (PETAL[i] as Vector3), Vector2(1, 0) if i == 1 else (Vector2(0, 1) if i == 2 else Vector2.ZERO), q.a,
-					q.z])
-		tris.append(tri)
-		if q.shadow:
-			q.sa = minf(q.sa + 0.08333333, 1.0)
-			var at: Vector3 = Vector3(q.p.x, fl, q.p.z)
-			var st := []
-			for i in 3:
-				st.append([at + rot * (PETAL_SHADOW[i] as Vector3), Vector2(1, 0) if i == 1 else (Vector2(0, 1) if i == 2 else Vector2.ZERO),
-						q.a * PETAL_LIGHT * q.sa, PETAL_Z_LOW])
-			shadows.append(st)
-	if draw:
-		_fill_uv_tris(pe.mesh, tris)
-		_fill_uv_tris(pe.shadow_mesh, shadows)
-
-
-## FUN_00163260: a new petal at `at` (its draws in the game's order: the angles MT, Park-Miller, TT800, the rates TT800, Park-Miller,
-## MT, the fall MRG, the drag TT800).
-func _petal_new(at: Vector3, wind: StageWind) -> Dictionary:
-	var e := Vector3(rng.mt_float(), rng.pm_float(), rng.tt_float())
-	var rate := Vector3((rng.tt_float() + 0.5) * 0.43588987, (rng.pm_float() + 0.5) * 0.06431242, (rng.mt_float() + 0.5) * 0.33166248)
-	var fall := (rng.mrg_float() - 0.099999994) * -0.03333333
-	return {p = at, v = wind.sample(at) if wind else Vector3.ZERO, fall = fall, e = e, rate = rate, k = rng.tt_float() * 0.5,
-			landed = 0, a = 1.0, timer = 0.0, age = 0.0, shadow = false, sa = 0.0, z = PETAL_Z_START}
-
-
-## FUN_00163478: an airborne petal's Z scale at height `h` above the floor and `y`.
-static func petal_z_scale(h: float, y: float) -> float:
-	if h < PETAL_Z_LOW_H:
-		return PETAL_Z_LOW
-	return PETAL_Z_HIGH if y > PETAL_Z_HIGH_Y else 1.0
-
-
-## FUN_00163fd0: a random point of a random (centre, extents) pair whose centre lies ahead of the camera (4 tries).
-static func petal_spawn(pairs: Array, cam: Transform3D, r: GameRng) -> Vector3:
-	var pick: Array = pairs[0]
-	for t in 5:
-		pick = pairs[int(float(pairs.size()) * r.tt_float())]         # (int)(n x r), TT800
-		var v := cam.affine_inverse() * (pick[0] as Vector3)
-		if (-v.z) / maxf(v.length(), 1e-9) > 0.79999995:
-			break
-	var a := r.tt_float() * TAU
-	var o := Vector3(sin(a), cos(a), absf(sin(r.tt_float() * TAU)))
-	return (pick[0] as Vector3) + o * (pick[1] as Vector3)
 
 
 # ------------------------------------------------------------------------------------------------ 0102 cannon shots

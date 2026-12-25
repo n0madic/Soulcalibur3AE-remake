@@ -100,7 +100,7 @@ func _legend_game() -> GameFlow:
 	gf.player = 0
 	gf.mode = GameFlow.MODE_LEGEND
 	gf.goto(GameFlow.LOAD, 0)
-	for _i in GameFlow.FADE + 2:
+	for _i in GameFlow.FADE + ScreenFade.DIM_TAIL + 2:
 		gf.step(_pads())
 	GameFlow.current = gf
 	return gf
@@ -108,7 +108,7 @@ func _legend_game() -> GameFlow:
 
 ## Under the arcade the run is scene 8's (docs/03 2.4.1 "The Legend run"; the class 0x4bc590 ARENASEL that the port took for a
 ## course screen has no caller in B03): the select's exit (the curtain closed) starts scene 8 at once; the intro is the battle
-## load's (the curtain opens, the picture fades in, the bout's words cleared); a bout goes through the arcade with the overlay's
+## load's (the bout's words cleared, the picture dark until the viewer's BattleLoad opens the curtain and fades it in); a bout goes through the arcade with the overlay's
 ## words (BATTLE n, VS LEGEND!! in a record battle); its result comes back through GameFlow.bout_done for the result screens; their
 ## end dims the picture for the next battle, whose intro waits for the dark; battle 8's leads to scene 0x36, which the summary
 ## ends (scene 0x10).
@@ -130,7 +130,8 @@ func _arcade() -> void:
 	var got := []
 	f.launcher = func(p: BoutSetup) -> void: got.append(p)
 	f.step()
-	check(not f.loading and gf.curtain.stopped and gf.battle_words.is_empty(), "the battle load opens the curtain, no bout words")
+	check(not f.loading and not gf.curtain.stopped and gf.battle_words.is_empty(),
+			"no bout words; the curtain stays closed until the viewer's battle load")
 	check(got.size() == 1 or f.state == LegendFlow.State.DONE, "the bout launches at once (its load draws the Legend intro)")
 	var lb := BoutSetup.files("s", "", "")
 	lb.humans = [true, false]
@@ -159,7 +160,8 @@ func _arcade() -> void:
 		gf.step(_pads())
 		g.step()
 		n += 1
-	check(not g.loading and gf.screen.brightness == 1.0 and gf.screen.mode == ScreenFade.FROM_COLOR, "... then fades in (%d frames)" % n)
+	check(not g.loading and gf.screen.brightness == 0.0 and gf.screen.mode == 0 and n == GameFlow.FADE + ScreenFade.DIM_TAIL,
+			"... to the black, which stays for the viewer's battle load (%d frames)" % n)
 	check(LegendFlow.run.rank != 0 and cp._status(gf, 0, GameFlow.MODE_LEGEND, true, 0, "") == CreditPrompts.VS_LEGEND,
 			"a record battle's load: VS LEGEND!!")
 	LegendFlow.run.battle = LegendRun.BATTLES - 1
@@ -174,7 +176,7 @@ func _arcade() -> void:
 	g.key(KEY_ENTER)                                    # regression: DONE's Enter during the dim ended the game (scene 0x10)
 	check(gf.next_scene == GameFlow.RESULTS and gf.ending == 1, "a key during the dim keeps the way to the results (%d)" % gf.next_scene)
 	g.free()
-	for _i in GameFlow.FADE + 2:
+	for _i in GameFlow.FADE + ScreenFade.DIM_TAIL + 2:
 		gf.step(_pads())
 	var m := gf.summary
 	check(gf.scene == GameFlow.RESULTS and m != null and m.run == run and m.state == LegendSummary.SLIDE and gf.results_title != null,
@@ -276,7 +278,7 @@ func _resume() -> void:
 	check(gf.mode == GameFlow.MODE_VERSUS and gf.saved.get("mode") == GameFlow.MODE_LEGEND and gf.saved.get("legend_battle") == 2
 			and gf.picks[0] == {"id": 1, "k": 0}, "the Legend game kept, its fighter the champion's (%s)" % [gf.picks[0]])
 	f.free()
-	for _i in GameFlow.FADE + 2:
+	for _i in GameFlow.FADE + ScreenFade.DIM_TAIL + 2:
 		gf.step(_pads())
 	gf.take_launch()
 	gf.select_done({"picked": BoutSetup.files("x", "", ""), "humans": [true, true], "sides": [{"id": 1, "k": 0}, {"id": 6, "k": 2}]})
@@ -296,7 +298,7 @@ func _resume() -> void:
 	LegendFlow.begin(null, 1, 0, 36)
 	h.step(_pads())
 	h.step(PackedInt32Array([0, GameFlow.PAD_START]))
-	for _i in GameFlow.CHALLENGE_FRAMES + GameFlow.FADE + 3:
+	for _i in GameFlow.CHALLENGE_FRAMES + GameFlow.FADE + ScreenFade.DIM_TAIL + 3:
 		h.step(_pads())
 	h.take_launch()
 	h.select_done({"picked": BoutSetup.files("x", "", ""), "humans": [true, true], "sides": [{"id": 1, "k": 0}, {"id": 6, "k": 2}]})
@@ -334,6 +336,34 @@ func _shot_guard() -> void:
 	f.free()
 
 
+## Regression: a held RIGHT on the status points gave one point (the pad's repeat word +0xc was not made): the press's, then after 18
+## frames one every 2.5.
+func _held_right(f: LegendFlow) -> void:
+	var pool: int = f.result.pool
+	var e := InputEventKey.new()
+	e.keycode = KEY_RIGHT
+	e.physical_keycode = KEY_RIGHT                     # (Pad.held reads the physical key)
+	e.pressed = true
+	Input.parse_input_event(e)
+	Input.flush_buffered_events()
+	f.key(KEY_RIGHT)
+	var at := []
+	for i in 24:
+		var was: int = f.result.pool
+		f.step()
+		if f.result.pool != was:
+			at.append(i)
+	e = e.duplicate()
+	e.pressed = false
+	Input.parse_input_event(e)
+	Input.flush_buffered_events()
+	check(at == [0, 18, 21, 23], "a held RIGHT repeats: points on the frames %s" % [at])
+	for i in at.size():
+		f.key(KEY_LEFT)
+		f.step()
+	check(f.result.pool == pool, "and LEFT takes them back")
+
+
 func _run() -> void:
 	LegendFlow.skip_bouts = true
 	LegendFlow.start_run(1, 0, 36)
@@ -358,6 +388,8 @@ func _run() -> void:
 			f.key(KEY_ENTER)
 			f.step()
 			level_letters = level_letters or not f.letters.tasks.is_empty()
+		if b == 2:
+			_held_right(f)
 		check(f.result.state == LegendResult.POINTS and run.record.exp == exp_before + sum, "battle %d: Start counts the %d points at once" % [b, sum])
 		exp_before = run.record.exp
 		check(run.pool == Legend.level_points(run.record.exp, lv_before) and run.record.lv == Legend.level(run.record.exp)

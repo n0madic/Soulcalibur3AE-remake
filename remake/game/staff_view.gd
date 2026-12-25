@@ -3,7 +3,7 @@ extends Control
 ## The staff roll's pictures (scene 0x2f, engine/staff_roll.gd, docs/03 2.4 "The staff roll"), on the game's 640 x 448 frame
 ## centred in the window as the other screens: the slide show's pictures (a2/0305 .. 0316, fading in and out), the namco logo
 ## between the last lines and the translucent boxes behind the lines of text, from the far to the near by depth as the game draws
-## them (`StaffRoll.items`).  The texts are the flow's (GameFlow.scene_draws on its BattleTextView), over all of this.
+## them (`StaffRoll.items`); the sprites are art for a 16:9 screen (FUN_001ffef8 / FUN_002013a8: BoutHud.widened).  The texts are the flow's (GameFlow.scene_draws on its BattleTextView), over all of this.
 
 static var _logos: Array[Texture2D] = []
 static var _pictures := {}                 # a2 slot -> Texture2D
@@ -69,9 +69,16 @@ func _draw() -> void:
 	draw_set_transform_matrix(Transform2D.IDENTITY)
 
 
-## A sprite's picture centred on its place, fading by its alpha byte (0 .. 255) [L: the GS blend of the alpha past 0x80 is checked
+## A sprite's picture centred on its place, widened and cut to the frame, fading by its alpha byte (0 .. 255) [L: the GS blend of the alpha past 0x80 is checked
 ## on the captured shots].
 func _sprite(tex: Texture2D, it: Dictionary) -> void:
 	if tex == null or it.size.x <= 0.0 or it.size.y <= 0.0:
 		return
-	draw_texture_rect(tex, Rect2(it.at - it.size * 0.5, it.size), false, Color(1, 1, 1, float(it.alpha) / 255.0))
+	var q := sprite_place(it, tex.get_size())
+	if q[0].has_area():
+		draw_texture_rect_region(tex, q[0], q[1], Color(1, 1, 1, float(it.alpha) / 255.0))
+
+
+## The item `it`'s rectangle on the frame and its texels of the `texels` picture (BoutHud.on_screen).
+static func sprite_place(it: Dictionary, texels: Vector2) -> Array:
+	return BoutHud.on_screen(BoutHud.widened(Rect2(it.at - it.size * 0.5, it.size)), Rect2(Vector2.ZERO, texels))

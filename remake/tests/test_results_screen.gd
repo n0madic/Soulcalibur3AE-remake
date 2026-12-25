@@ -32,15 +32,14 @@ func check(cond: bool, what: String) -> void:
 
 
 ## The Legend screens' panels: FUN_002d8498's band (a fan of 5 triangles 4 px in, a ring of 8 out to 32 px beyond the sides), the
-## colours x 255 / 128 (0.6725 -> 1.34); FUN_002c6f88's bar and its two stubs; a plain text has no black copy; BattleTextView
-## splits a triangle at alpha 1.
+## alpha x 128 truncated (0.6725 -> 86 / 128); FUN_002c6f88's bar and its two stubs; FUN_0011a9c8's colour bytes
 func _panels() -> void:
 	var w := ResultsScreen._Writer.new(SysFont.new())
 	w.band(Rect2(-4, 348, 648, 48), ResultsScreen.PANEL_COLOUR, Color(0, 0, 0, 0))
 	var tris: Array = w.out.map(func(d: Dictionary) -> Dictionary: return d.tri)
 	check(tris.size() == 4 + 8 and tris[0].points[0] == Vector2(320, 372) and tris[0].points[1] == Vector2(0, 352)
 			and tris[0].points[2] == Vector2(640, 352) and tris[4].points[0] == Vector2(-36, 348) and tris[4].points[1] == Vector2(0, 352)
-			and is_equal_approx(tris[0].colors[0].a, 0.6725 * 255.0 / 128.0) and tris[4].colors[0].a == 0.0,
+			and tris[0].colors[0].a == 86 / 128.0 and tris[4].colors[0].a == 0.0,
 			"the band: the fan from (320, 372) over (0, 352) .. (640, 392), the ring from (-36, 348) (%s)" % [tris.slice(0, 5)])
 	w.out = []
 	w.band(Rect2(0, 0, 100, 20), Color.BLACK, Color(0, 0, 0, 0), 1.0, 0.0)
@@ -50,18 +49,14 @@ func _panels() -> void:
 	var q: Array = w.out.map(func(d: Dictionary) -> PackedVector2Array: return d.tri.points)
 	check(w.out.size() == 6 and q[0][0] == Vector2(14, 100) and q[0][1] == Vector2(6, 116) and q[0][2] == Vector2(64, 100)
 			and q[2][0] == Vector2(63 + 4, 100) and q[2][2] == Vector2(71 + 4, 100) and q[4][0] == Vector2(74 + 4, 100) and q[4][2] == Vector2(78 + 4, 100)
-			and is_equal_approx(w.out[2].tri.colors[0].a, 0.75 * 0.75 * 255.0 / 128.0),
+			and w.out[2].tri.colors[0].a == 72 / 128.0,
 			"the bar over 10 .. 60 leaning 4, its stubs 63 .. 71 and 74 .. 78 at 0.75 and 0.5 of k (%s)" % [q])
 	w.out = []
 	w.slant(Rect2(10, 100, 50, 16), Color.BLACK, 1.0, 3)
 	q = w.out.map(func(d: Dictionary) -> PackedVector2Array: return d.tri.points)
 	check(q[0][0] == Vector2(14, 100) and q[2][0] == Vector2(-1 + 4, 100), "flags 3: the stubs to the left, the same lean (%s)" % [q])
-	var parts := BattleTextView.split_tri(PackedVector2Array([Vector2(0, 0), Vector2(10, 0), Vector2(0, 10)]),
-			PackedColorArray([Color(0, 0, 0, 0), Color(0, 0, 0, 2), Color(0, 0, 0, 0)]))
-	check(parts.size() == 2 and parts[0][0].size() == 4 and parts[1][0].size() == 3 and parts[1][1][0].a == 1.0
-			and parts[0][0].has(Vector2(5, 0)), "split at alpha 1: a quad below, a triangle above cut to 1 (%s)" % [parts])
-	check(BattleTextView.split_tri(PackedVector2Array([Vector2.ZERO, Vector2.ONE, Vector2.UP]),
-			PackedColorArray([Color.BLACK, Color.BLACK, Color.BLACK])).size() == 1, "no vertex above 1: as it is")
+	var c := ResultsScreen.gs(Color(0.5, 1.0, 1.5, 0.6725), 0.5)
+	check(c == Color(127 / 255.0, 1.0, 1.0, 43 / 128.0), "FUN_0011a9c8: the channels x 255, the alpha x 128, truncated (%s)" % [c])
 
 
 func _parchment() -> void:
@@ -200,8 +195,9 @@ func _diagram() -> void:
 		check(first.call(4) == Vector2(488 - 15, 308 - 6) and first.call(5) == Vector2(576 - 15, 220 - 6),
 				"the values 100 and 255 centred 16 under their spots")
 	var pieces := ResultsView.diagram_triangles(at, v)
-	check(pieces.size() == 8 and pieces[0][1][0].a == 0.0 and pieces[0][1][1].a == 1.0 and pieces[1][1][1] == ResultsScreen.DIAGRAM_COLOURS[0]
-			and near.call(pieces[0][0][1], Vector2(488, 200)), "the fan: alpha 0 at the centre, opaque halfway out [L], the corners' colours")
+	check(pieces.size() == 4 and pieces[0][1][0].a == 0.0 and pieces[0][1][1] == ResultsScreen.DIAGRAM_COLOURS[0]
+			and pieces[3][1][2] == ResultsScreen.DIAGRAM_COLOURS[0] and near.call(pieces[0][0][1], ResultsScreen.diagram_points(at, v)[1]),
+			"the fan: alpha 0 at the centre, 1 at the corners, in their colours (%s)" % [pieces])
 
 
 ## Each kind's title window (FUN_002bcb90): the block (82, 30, 478, 48), style 6 grown by its height, the large font at 0.75,

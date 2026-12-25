@@ -261,8 +261,9 @@ func _modes() -> void:
 func _flow_join() -> void:
 	var f := _flow()
 	f.scene = GameFlow.BOOT
-	f.goto(GameFlow.TITLE, 0)
-	f.step(PackedInt32Array([0, 0]))
+	f.goto(GameFlow.TITLE, 1)
+	for _i in 2 + ScreenFade.DIM_TAIL:
+		f.step(PackedInt32Array([0, 0]))
 	check(f.scene == GameFlow.TITLE, "the title")
 	f.step(PackedInt32Array([GameFlow.PAD_START, 0]))
 	check(not f.in_game, "no join while the title fades in")
@@ -276,10 +277,10 @@ func _flow_join() -> void:
 	f.step(PackedInt32Array([GameFlow.PAD_START, 0]))
 	check(f.in_game and f.player == 0 and f.next_scene == GameFlow.MODE_SELECT and f.kind == 0, "then a start joins")
 	# FUN_00192768 runs the overlay (its join's sc3_scene_goto: the dim FUN_001a6028) before the scene's task, whose update
-	# steps the dim (FUN_001a60c8) in the same frame.
-	check(f.screen.dimming and is_equal_approx(f.screen.brightness, 1.0 - 1.0 / GameFlow.FADE),
+	# steps the dim (FUN_001a60c8) in the same frame; the mode select's two tasks each step it.
+	check(f.screen.dimming and is_equal_approx(f.screen.brightness, 1.0 - 2.0 / GameFlow.FADE),
 			"the join's dim takes its first step in the join's frame (%s)" % f.screen.brightness)
-	check(f.fade == GameFlow.FADE - 1, "and so does the scene change's count (%d)" % f.fade)
+	check(f.fade == GameFlow.FADE and f.fade_frame == 1, "and so does the scene change's count (%d)" % f.fade_frame)
 
 
 

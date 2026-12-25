@@ -1498,7 +1498,7 @@ class ChallengerBanner:
 	var pulse := 1.0                       # +0xdc / +0xe0
 	var life := 0
 
-	const TEXT := "$l#z#b#c#A%C$P1/NE$l6W C$l2HAL$l4L$l4E$l2N$l3GE$l4R!!$P0$b0"   # B03 0x4c73b0 after sprintf
+	const TEXT := "$l#z#b#c#A%C$P1/NE$l6W C$l2HAL$l4L$l4E$l2N$l3GE$l4R!!$P0$b0"   # after sprintf of B03 0x4c73b0
 	const Y := 250.0                       # +0xa4
 	const SCREEN_W := 640.0
 	const LIFE_SELECT := 0xb4

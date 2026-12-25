@@ -16,8 +16,9 @@ shader_type spatial;
 render_mode unshaded, fog_disabled, shadows_disabled;
 uniform sampler2D tex : filter_linear;
 uniform bool shown = false;
+uniform float wide = 1.0;
 void fragment() {
-	ALBEDO = shown ? texture(tex, UV).rgb : vec3(0.0);
+	ALBEDO = shown ? texture(tex, vec2((UV.x - 0.5) / wide + 0.5, UV.y)).rgb : vec3(0.0);
 }
 """
 const ALL_LAYERS := 0xfffff
@@ -109,7 +110,7 @@ static func _vs_layers(n: Node, on: bool) -> void:
 
 
 ## The VS picture `pic` (-1: none, black) on a quad VS_BACKDROP_DISTANCE before the camera, as large as the 4:3 frame
-## (BoutHud.fit_rect) of the camera's view.
+## (BoutHud.fit_rect) of the camera's view, the picture widened as LoadScreen's.
 func _backdrop_frame(pic: int) -> void:
 	var camera := host.camera
 	if camera == null:
@@ -122,6 +123,7 @@ func _backdrop_frame(pic: int) -> void:
 		var mat := ShaderMaterial.new()
 		mat.shader = Shader.new()
 		mat.shader.code = VS_BACKDROP_SHADER
+		mat.set_shader_parameter("wide", BoutHud.WIDE_ART)
 		vs_backdrop.material_override = mat
 		camera.add_child(vs_backdrop)
 	var tex: Texture2D = LoadScreen.pictures().get(pic)
@@ -202,9 +204,8 @@ func _draw_tasks() -> void:
 ## PROFILEK's boxes, medal, trophy (the HUD pack's, `battle_hud`'s textures) and Diagram under `xf` (ProfilePanel), behind the
 ## battle texts.
 func _draw_profile(pp: ProfilePanel, xf: Transform2D) -> void:
-	for d in pp.boxes(SysFont.shared()):                 # mixed, the GS's alpha past 1 cut (BattleTextView.draw_tri)
-		for piece in BattleTextView.split_tri(d.tri.points, d.tri.colors):
-			canvas.draw_polygon(piece[0], piece[1])
+	for d in pp.boxes(SysFont.shared()):                 # mixed
+		canvas.draw_polygon(d.tri.points, d.tri.colors)
 	var battle_hud := host.battle_hud
 	for s in pp.sprites():
 		if s.has("hud"):

@@ -174,7 +174,7 @@ var flow: GameFlow:                        # the arcade's flow, held weakly
 		return _flow.get_ref() as GameFlow if _flow else null
 var _flow: WeakRef
 var text: BattleText                       # EffeLeve's LEVEL UP (FUN_002bbb28), the flow's letters by default
-var make_change := Callable()              # FUN_002bf650's change screen: kind (0 choice, 1 power-up) -> an object with step(p, held),
+var make_change := Callable()              # FUN_002bf650's change screen: kind (0 choice, 1 power-up) -> an object with step(p, rep),
                                            # done() (its state 0xe), draws(f), sprites(), windows(); unset: none (state 0xe waits)
 var state := ROWS                          # +0x58
 var timer := 0.0                           # +0x2c
@@ -218,17 +218,20 @@ func _init(r: LegendRun, f: GameFlow = null, bt: BattleText = null) -> void:
 	set_state(ROWS)
 
 
-## One frame with the player's new pad bits `p` and its held ones `held`: RankKaBa's update (none while the screen dims), then
+## One frame with the player's new pad bits `p` (the pad's +4: Start and the buttons) and its repeat word `rep` (+0xc: the
+## directions; -1: `p`): RankKaBa's update (none while the screen dims), then
 ## its children's (a task made in the update runs in the same frame): the windows, DispSkil, the timer, the sparks, the level-up
 ## line and the change screen.
-func step(p: int, held := 0) -> void:
+func step(p: int, rep := -1) -> void:
 	frames += 1
+	if rep < 0:
+		rep = p
 	if not (flow != null and flow.screen.dimming):
-		_update(p, held)
+		_update(p, rep)
 	for w in [title, message, list]:
 		if w == null:
 			continue
-		var snd: int = w.step(p if w == list else 0)
+		var snd: int = w.step(rep if w == list else 0)
 		if snd >= 0:
 			_sub0_sound(snd)
 		for n in w.take_sounds():
@@ -242,18 +245,18 @@ func step(p: int, held := 0) -> void:
 	if music and not music.step(flow):
 		music = null
 	if change:
-		change.step(p, held)
+		change.step(p, rep)
 
 
 ## FUN_002bfbc8.
-func _update(p: int, held: int) -> void:
+func _update(p: int, rep: int) -> void:
 	if flow and flow.challenger >= 0:                  # DAT_0041974c: a challenger's window freezes the screen
 		if list:
 			list.active = false
 		if clock:
 			clock.paused = true
 		return
-	if held & PAD_START and lock <= 0.0 and state != LEVEL:
+	if p & PAD_START and lock <= 0.0 and state != LEVEL:
 		timer = 0.0
 	if bgm == null or not bgm.busy():                  # FUN_00277998(0): the BGM's stream idle (its statuses 1 .. 4 busy)
 		voice_idle = true
@@ -271,7 +274,7 @@ func _update(p: int, held: int) -> void:
 			if timer < 0.0:
 				set_state(COUNT)
 		COUNT:
-			_count(held)
+			_count(p)
 		LEVEL:
 			if timer < 0.0:
 				set_state(GUIDE if run.battle == BATTLE_ONE else STATUS_IN)
@@ -287,7 +290,7 @@ func _update(p: int, held: int) -> void:
 			if timer < 0.0:
 				set_state(POINTS)
 		POINTS:
-			_points(p, held)
+			_points(p, rep)
 		POINTS_END:
 			_crowns()
 			if timer < 0.0:
@@ -297,7 +300,7 @@ func _update(p: int, held: int) -> void:
 			if timer < 0.0:
 				set_state(state)
 		REGISTER_OUT, REGISTER, NOTICE_OUT, NOTICE:
-			if held & PAD_BUTTONS and lock <= 0.0:
+			if p & PAD_BUTTONS and lock <= 0.0:
 				timer = SKIP
 			if timer < 0.0:
 				set_state({REGISTER_OUT: REGISTER, REGISTER: DONE, NOTICE_OUT: NOTICE, NOTICE: DONE}[state])
@@ -344,10 +347,10 @@ func _marks() -> void:
 ## line 0x2b each time the tick runs below 0, LEVEL UP on each new level; then, once the BGM's stream was idle (+0x78: phase 5's
 ## victory jingle over) and the narrator's stream 1 is (FUN_00277998(1), taken as idle [L: idle at the end of all three captured
 ## counts]) or the timer ran out, the status points of the levels gained (FUN_00300698, the screen's copy +0x7c too) and state 3.
-func _count(held: int) -> void:
+func _count(p: int) -> void:
 	if left != 0:
 		var chunk := left
-		if not (held & PAD_START) or lock > 0.0:
+		if not (p & PAD_START) or lock > 0.0:
 			chunk = LegendRun.exp_chunk(run.battle_sum(run.battle), left)
 		run.add_exp(chunk)
 		left -= chunk
@@ -371,22 +374,22 @@ func _count(held: int) -> void:
 
 ## FUN_002c0660: the crowns, Start's auto-allocation, the cursor's stat up (RIGHT, points left, below 100) or down (LEFT, above
 ## its floor) with line 0x2c and a spark, the screen's pool +0x7c down or up; the end (the timer at 0, no points given, every stat
-## at 100, or no points left and a button held): the rest allocated, line 0, state 7.  The end reads the stats from before this
+## at 100, or no points left and a new button): the rest allocated, line 0, state 7.  The end reads the stats from before this
 ## frame's input.
-func _points(p: int, held: int) -> void:
+func _points(p: int, rep: int) -> void:
 	_crowns()
-	if held & PAD_START:
+	if p & PAD_START:
 		_auto()
 	var stats := PackedByteArray(run.record.stats)
 	var i := list.cursor if list else 0
-	if p & Pad.RIGHT:
+	if rep & Pad.RIGHT:
 		if pool != 0 and stats[i] < STAT_MAX:
 			run.add_stat(i, 1)
 			pool -= 1
 			added[i] += 1
 			_sub0_sound(LINE_POINT)
 			_spark(SPARK_AT + Vector2(0, STAT_STEP * i), true)
-	elif p & Pad.LEFT:
+	elif rep & Pad.LEFT:
 		if floors[i] < stats[i]:
 			run.add_stat(i, -1)
 			pool += 1
@@ -397,7 +400,7 @@ func _points(p: int, held: int) -> void:
 	for s in stats:
 		full = full and s >= STAT_MAX
 	if not ((clock and clock.seconds == 0) or pool0 == 0 or full):
-		if pool != 0 or not (held & PAD_BUTTONS):
+		if pool != 0 or not (p & PAD_BUTTONS):
 			return
 	_auto()
 	_sub0_sound(LINE_DONE)

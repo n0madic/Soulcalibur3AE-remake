@@ -471,6 +471,22 @@ func _versus_memory() -> void:
 	check(m.s16(P1 + VersusRecord.AT) == 0, "the loser's: all cleared")
 
 
+## The dots' textures themselves: a won battle's is red, a lost one's blue.
+func _dot_colours() -> void:
+	if not ResourceLoader.exists(BoutHud.PATH):
+		print("the dots' colours skipped (no hud.glb: make import)")
+		return
+	var hud := BoutHud.new()
+	hud.load_textures()
+	for e in [[BoutHud.TEX_DOT_WON, true], [BoutHud.TEX_DOT_LOST, false]]:
+		var img: Image = (hud.tex[e[0]] as Texture2D).get_image()
+		if img.is_compressed():
+			img.decompress()
+		var c := img.get_pixel(img.get_width() / 2, img.get_height() / 2)
+		check((c.r > c.b) == e[1] and absf(c.r - c.b) > 0.1, "texture %d (%s)" % [e[0], c])
+	hud.free()
+
+
 ## FUN_002dec28 / FUN_002de890: the dots' places, the band's colours, the current dot's glow at phase 3's frame 2, the record's
 ## name on the computer's side.
 func _panel() -> void:
@@ -495,10 +511,13 @@ func _panel() -> void:
 	m.w8(MotionVM.g(RoundFlow.G_WINNER), 0)
 	hud.step(vm, PackedInt32Array([P1, P2]))
 	check(hud.dot_glows.size() == 1 and hud.dot_glows[0].centre == BoutHud.dot_centre(0, 2)
-			and hud.dot_glows[0].cols == BoutHud.DOT_GLOW_COLOURS[1], "phase 3, frame 2: a glow on battle 3's dot, the won colours")
+			and hud.dot_glows[0].cols[1] == Color(1.0, 0.25, 0.25), "phase 3, frame 2: a glow on battle 3's dot, red for a win")
 	m.w32(MotionVM.g(RoundFlow.G_PHASE_TIME), 3)
 	hud.step(vm, PackedInt32Array([P1, P2]))
 	check(hud.dot_glows.size() == 1 and hud.dot_glows[0].t == 2.0, "one glow; it runs")
+	# regression (2026-12-25): the won battles showed the blue dot and glow, the lost ones the red (the game's picture of a run)
+	check(BoutHud.TEX_DOT_WON == 0x11 - 1 and BoutHud.TEX_DOT_LOST == 0x12 - 1, "FUN_002dec28: frame 0x11 for a slot of 0, 0x12 else")
+	_dot_colours()
 	# FUN_002fc410 at phase 3's frame 0 adds a round lost (+0x80 of the battle's record) to the loser alone: the dot is red
 	# (slot 0) unless the human lost; a draw (-1) leaves both words 0.
 	m.w8(MotionVM.g(RoundFlow.G_WINNER), 1)

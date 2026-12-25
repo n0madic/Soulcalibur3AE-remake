@@ -307,10 +307,11 @@ static func diagram_points(at: Vector2, values: PackedByteArray, scale := 1.0) -
 	return out
 
 
-## A colour of FUN_00124d88 / FUN_00125128 (x 255 a channel, the alpha too) in the `tri` convention (1 = the GS's 0x80): the
-## alpha x k x 255 / 128.
+## A colour of FUN_00124d88 / FUN_00125128, its alpha x `k`, as the GS takes it (FUN_0011a9c8: the channels x 255, the alpha
+## x 128, truncated, 255 at most) in the `tri` convention (alpha 1 = the GS's 0x80).
 static func gs(c: Color, k := 1.0) -> Color:
-	return Color(c.r, c.g, c.b, c.a * k * 255.0 / 128.0)
+	return Color(mini(int(c.r * 255.0), 255) / 255.0, mini(int(c.g * 255.0), 255) / 255.0, mini(int(c.b * 255.0), 255) / 255.0,
+			mini(int(c.a * k * 128.0), 255) / 128.0)
 
 
 static func _text(t: Array) -> String:
@@ -365,7 +366,7 @@ class _Writer:
 
 	## FUN_002d8498 (`out` BAND_OUT) / FUN_002d8100 (`out` 0) over `r`: a fan of `ca` from the centre over the rectangle
 	## BAND_INSET in (centre, its corners clockwise, the first again), and a strip of ten from the outer corners (`out` further
-	## out left and right) in `cb` to the inner ones in `ca`, round once; the alphas x `k`, in the GS's x 255 (`gs`).
+	## out left and right) in `cb` to the inner ones in `ca`, round once; the alphas x `k` (`gs`).
 	func band(r: Rect2, ca: Color, cb: Color, k := 1.0, out := BAND_OUT) -> void:
 		var a := ResultsScreen.gs(ca, k)
 		var b := ResultsScreen.gs(cb, k)

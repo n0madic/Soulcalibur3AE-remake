@@ -78,15 +78,17 @@ class Item:
 
 var items: Array[Item] = []
 var camera := Transform3D.IDENTITY        # Godot's camera of the frame
+var eye := Vector3.ZERO                   # the eye that the effects sum themselves (CommandFx.eye), else the camera's
 var half_tan := 0.5                       # the tangent of half its vertical angle
 var _nodes: Array[MeshInstance3D] = []
 var _white: ImageTexture
 var _materials := {}                      # [sheet, blend] -> ShaderMaterial
 
 
-func begin(cam: Transform3D, tan_half := 0.5) -> void:
+func begin(cam: Transform3D, tan_half := 0.5, own_eye := Vector3.INF) -> void:
 	items.clear()
 	camera = cam
+	eye = own_eye if own_eye.is_finite() else cam.origin
 	half_tan = tan_half
 
 
@@ -150,8 +152,8 @@ func line(blend: int, a: Vector3, b: Vector3, from: Color, to: Color) -> void:
 func disc(blend: int, at: Vector3, size: float, centre: Color, rim: Color, z := 1.0) -> void:
 	var w := _depth(at)
 	var lim := GsDepth.reach(half_tan)
-	var eye := _seen(at)
-	if size < DISC_LEAST or w <= NEAR_W or not GsDepth.on_frame(eye, lim):
+	var seen := _seen(at)
+	if size < DISC_LEAST or w <= NEAR_W or not GsDepth.on_frame(seen, lim):
 		return
 	var it := Item.new()
 	for i in DISC_SIDES:
@@ -159,7 +161,7 @@ func disc(blend: int, at: Vector3, size: float, centre: Color, rim: Color, z := 
 		for k in [i, i + 1]:
 			var sc := VuTrig.sincos(float(k % DISC_SIDES) / DISC_SIDES)
 			ends.append(Vector2(sc.y, -sc.x) * size / GsDepth.CONTEXT_ASPECT)          # the frame's y runs down
-		if ends.any(func(q: Vector2) -> bool: return not GsDepth.on_frame(eye + Vector3(q.x, q.y, 0.0), lim)):
+		if ends.any(func(q: Vector2) -> bool: return not GsDepth.on_frame(seen + Vector3(q.x, q.y, 0.0), lim)):
 			continue                                              # a rim vertex off the GS's coordinates
 		for c: Array in [[Vector2.ZERO, centre], [ends[0], rim], [ends[1], rim]]:
 			var q: Vector2 = c[0]

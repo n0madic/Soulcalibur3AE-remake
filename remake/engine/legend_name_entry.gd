@@ -40,7 +40,7 @@ const TIMER_SECONDS := 99                  # the timer task's +0x5c (FUN_002d916
 const TIMER_AT := Vector2(320, 384)
 const GREY := 0xffe0e0e0                   # FUN_00190990's `#C`
 const ORNAMENT := [3, Vector2(320, 390), Vector2(64, 64)]   # FUN_002d9cf0: the results pack's sprite 3, depth 0.999
-const BACKGROUND := [0, Vector2(320, 224), Vector2(320, 224)]   # NaEnBaGr
+const BACKGROUND := [0, Vector2(320, 224), Vector2(320, 224)]   # NaEnBaGr: art for a 16:9 screen (FUN_002b38b8, BoutHud.widened)
 const FRAME := [1, Vector2(320, 127), Vector2(320, 60)]         # NaEnINFr, depth 0.999
 ## The keys' characters (0x4d7248, 48 bytes): the wide keys' entries are blanks, 0x0f a glyph of the system font.
 const CHARS := "ABCDEFGHIJK LMNOPQRSTUV WXYZ&!?.-:' 1234567890\u000f "
@@ -555,11 +555,11 @@ func _pieces_update(p: Pieces) -> void:
 
 
 ## The frame's draws on the font `sf`, in the scheduler's order: `sprites` (kept for the view: {sheet, index, at, half, colour,
-## turn} and the glyph halves {sheet SHEET_FONT, uv}) and the returned BattleText draws (the triangles, the boxes and the texts).
+## turn, wide: the widened art} and the glyph halves {sheet SHEET_FONT, uv}) and the returned BattleText draws (the triangles, the boxes and the texts).
 func draws(sf: SysFont) -> Array:
 	sprites = []
 	var out := []
-	sprites.append(_sprite(SHEET_ENTRY, BACKGROUND, 0xffffffff))
+	sprites.append(_sprite(SHEET_ENTRY, BACKGROUND, 0xffffffff).merged({wide = true}))
 	sprites.append(_sprite(SHEET_ENTRY, FRAME, 0xffffffff))
 	sprites.append(_sprite(SHEET_RESULTS, ORNAMENT, 0xffffffff))
 	var st := SysFont.State.new()

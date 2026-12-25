@@ -266,6 +266,46 @@ class EndsTest(unittest.TestCase):
         self.assertEqual(L.fight_writes('perfect', 2, True, False, True, 0, 1), [(life[0], L.ONE), (life[1], full)])
         self.assertEqual(L.fight_writes('ring', 3, True, False, True, 0, 1), [(L.FIGHTERS[0] + 0x23a0, 0x01000000)])
 
+    def test_a_lost_battle_puts_the_human_out(self):
+        self.assertEqual([L.out_side(e, h) for e in ('ring', 'lost') for h in (0, 1)], [1, 0, 0, 1])
+        self.assertEqual(L.fight_writes('lost', 3, True, False, True, 0x00030201, 1), [(L.FIGHTERS[1] + 0x23a0, 0x01030201)])
+
+
+class ResultsTests(unittest.TestCase):
+    """Scene 0x36: the summary, its name entry, the ranking name entry; the dim's words."""
+
+    def test_summary_and_entry_decoders(self):
+        t = bytearray(L.TASK_SIZE)
+        t[0x58] = 1
+        for o, v in ((0x2c, 119.0), (0x50, 120.0), (0x54, 19.0), (0x70, 3.0)):
+            struct.pack_into('<f', t, o, v)
+        struct.pack_into('<2i', t, 0x74, 2820, 797180)
+        self.assertEqual(L.decode_summary(bytes(t)), [1, 119.0, 120.0, 19.0, 3.0, 2820, 797180])
+        t = bytearray(L.TASK_SIZE)
+        t[0x84], t[0x85] = 1, 0
+        struct.pack_into('<f', t, 0x2c, 12.0)
+        self.assertEqual(L.decode_entry(bytes(t), None), [1, 12.0, 0] + [None] * 8)
+        parts = {'seconds': 98, 'slot': 1, 'blink': 30.0, 'chars': [65] + [32] * 9, 'cycle': 5.0, 'pulse': 10.0,
+                 'key': [66, 95.0, 203.0, 95.0, 190.0, 1.5, -6.0, 12.0, 1, 2], 'pulses': [0.0] * 10}
+        self.assertEqual(L.decode_entry(bytes(t), parts), [1, 12.0, 0, 98, 1, 30.0, [65] + [32] * 9, 5.0, 10.0, parts['key'], [0.0] * 10])
+        self.assertEqual(L.pressed_words(L.decode_entry(bytes(t), parts)), [1, [65] + [32] * 9, 66, 95.0, 203.0, 1, 2])
+        self.assertEqual(L.pressed_words(L.decode_entry(bytes(t), None)), [1, None])
+
+    def test_the_ranking_entrys_words(self):
+        w = struct.pack('<i8x2f', 3, 320.0, 60.0)
+        e = struct.pack('<11i', 2, 0x23, 1, 77, 5, 3, 58, 14, 0x1000, -9, 0) + b'ABC\0' + bytes(16)
+        self.assertEqual(L.decode_rank_in(w, e), [3, 320.0, 60.0, 2, 0x23, 1, 77, 5, 3, 58, 14, 0x1000, -9, 0, 'ABC'])
+
+    def test_reduce_keeps_the_dim_and_the_ranking_words(self):
+        f = L.reduce([dict(poll(1, g_block(1, 0, 1, 5, 0)), dim=[1, 0.5, 1, 7, 8], rank_in=[[0], [3]])])[0]
+        self.assertEqual((f['dim'], f['rank_in']), ([1, 0.5, 1, 7, 8], [[0], [3]]))
+        self.assertNotIn('dim', L.reduce([poll(1, g_block(1, 0, 1, 5, 0))])[0], 'an older capture has none')
+
+    def test_the_presses_go_to_the_frames(self):
+        frames = [{'frame': 5}, {'frame': 6}, {'frame': 9}]
+        L.attach_presses(frames, [(5, 1), (7, 2), (9, 3), (12, 4)])
+        self.assertEqual([f.get('pads') for f in frames], [[1], None, [2, 3]])
+
 
 if __name__ == '__main__':
     unittest.main()

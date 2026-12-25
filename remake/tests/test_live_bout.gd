@@ -256,7 +256,7 @@ func _battle() -> BoutViewer:
 	f.player = 0
 	f.in_game = true
 	f.start_mode(GameFlow.MODE_STANDARD)
-	for _i in GameFlow.FADE + 1:
+	for _i in GameFlow.FADE + ScreenFade.DIM_TAIL + 1:
 		f.step(PackedInt32Array([0, 0]))
 	f.take_launch()
 	var h := SelectModel.new().bout_files(1, 0)

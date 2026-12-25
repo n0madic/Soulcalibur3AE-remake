@@ -18,9 +18,13 @@ keeps the vsync counts read before and after it, and `reduce` keeps only the sho
 and step.  The picture lags behind a new scene (its load stalls the main loop while the vsync count runs on, and the window
 keeps the last frame drawn), so a menu scene's shot waits `SETTLE` vsyncs after the scene word changed and a battle's only
 comes from its fight phase; `demo_intro` is a demonstration bout's intro (phase 1, the attract director's black bands at the top
-and the bottom, `INTRO_AGE` vsyncs in).  `--attract-only` stops after the attract's shots.
+and the bottom, `INTRO_AGE` vsyncs in).  `--attract-only` stops after the attract's shots.  `--state SLOT` takes the pictures
+from save states instead (the emulator's own, written over that slot; no window needed, so a locked screen is fine) and adds the
+full-screen pictures of `PICTURES`: the logos and scene 0x10's, `game_over` after a lost run (`--game-over`: the first battle lost
+and CONTINUE? run out) and `cleared` after a run's results.
 
     python3 -I tools/credit_capture.py capture --out work/captures/credit_standard1.json --shots work/captures/credit_shots
+    python3 -I tools/credit_capture.py capture --game-over --state 10 --out work/captures/game_over1.json --shots work/captures/game_over
     python3 -I tools/credit_capture.py summary work/captures/credit_standard1.json
 """
 from __future__ import annotations
@@ -38,13 +42,16 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import legend_capture as L  # noqa: E402
 import results_capture as R  # noqa: E402
+from state_capture import keep_state, members  # noqa: E402
 
 log = logging.getLogger('credit_capture')
 
 HUD = 0x419818
 LAYOUT = 0x522af0
 F_SIDE = 0x22c6
-SCENE_TITLE, SCENE_RANKING, SCENE_RESULTS = 6, 0xa, 0x36
+SCENE_TITLE, SCENE_RANKING, SCENE_RESULTS, SCENE_OVER = 6, 0xa, 0x36, 0x10
+PICTURES = {0x1d: 'logo_adx', 0xd: 'logo_namco', 0x24: 'logo_psoul', SCENE_OVER: 'game_over'}
+PICTURE_AGE = 100                        # vsyncs into such a scene before its picture (its fade in is 60 frames at most)
 PHASE_INTRO, PHASE_FIGHT, PHASE_CONTINUE, PHASE_ENDING = 1, 2, 8, 0x19
 BLINK_MASK, BLINK_ON, STEP_SHIFT = 0x3f, 0x30, 6
 SHOWN = (4, 0x24)                        # a shot in the shown part: count & 0x3f in this range at its start
@@ -120,7 +127,8 @@ def reduce(samples: list, shots: list) -> dict:
     for s in samples:
         if s['clean']:
             frames[s['frame']] = {k: v for k, v in s.items() if k != 'clean'}
-    good = [sh for sh in shots if blink_part(sh['before']) == blink_part(sh['after'])]
+    still = set(PICTURES.values()) | {'cleared'}
+    good = [sh for sh in shots if sh['name'] in still or blink_part(sh['before']) == blink_part(sh['after'])]
     return {'frames': [frames[k] for k in sorted(frames)], 'shots': good}
 
 
@@ -139,13 +147,15 @@ def summary(cap: dict) -> list:
 
 
 class Driver(R.Driver):
-    def __init__(self, pine, shots_dir: str | None):
+    def __init__(self, pine, shots_dir: str | None, state_slot: int = 0):
         super().__init__(pine)
         self.samples: list = []
         self.shots: list = []
         self.taken: set = set()
         self.shots_dir = shots_dir
         self.window = 0
+        self.state_slot = state_slot
+        self.cleared = False                                   # the results have been seen: scene 0x10 comes after a cleared run
         self.state_at = (None, 0)                              # ((scene, kind, phase), the vsync count first seen at)
 
     def sample(self, part, with_run=False):                   # noqa: ARG002 (the base driver's signature)
@@ -171,8 +181,15 @@ class Driver(R.Driver):
         key = (s['scene'], s['kind'], s['phase'])
         if key != self.state_at[0]:
             self.state_at = (key, s['frame'])
+        age = s['frame'] - self.state_at[1]
+        self.cleared = self.cleared or s['scene'] == SCENE_RESULTS
+        if self.state_slot and s['scene'] in PICTURES and age >= PICTURE_AGE:
+            name = 'cleared' if s['scene'] == SCENE_OVER and self.cleared else PICTURES[s['scene']]
+            if name not in self.taken:
+                self._shoot(name, s, False)
+            return
         c = s['frame'] & BLINK_MASK
-        for name, shown in wanted(s, s['frame'] - self.state_at[1]):
+        for name, shown in wanted(s, age):
             if name in self.taken:
                 continue
             lo, hi = SHOWN if shown else HIDDEN
@@ -180,10 +197,11 @@ class Driver(R.Driver):
                 self._shoot(name, s)
                 return
 
-    def _shoot(self, name, s):
+    def _shoot(self, name, s, blinks=True):
+        """The picture `name` of the poll `s`; `blinks`: only when the blink stood in one part meanwhile."""
         if not self.shots_dir:
             return
-        if not self.window:
+        if not self.window and not self.state_slot:
             self.window = int(subprocess.run(['osascript', '-l', 'JavaScript', '-e', WINID_JS, WINDOW_OWNER], capture_output=True,
                                              text=True, check=False).stdout.strip() or 0)
             if not self.window:
@@ -192,9 +210,16 @@ class Driver(R.Driver):
                 return
         path = os.path.join(str(self.shots_dir), name + '.png')
         before = L.u32(self.read(L.FRAMES, 4))
-        subprocess.run(['screencapture', '-x', '-o', '-l', str(self.window), path], check=False)
+        if self.state_slot:
+            state = os.path.splitext(path)[0] + '.p2s'
+            if not keep_state(self.p, self.state_slot, state):
+                return
+            with open(path, 'wb') as fh:
+                fh.write(members(state)['Screenshot.png'])
+        else:
+            subprocess.run(['screencapture', '-x', '-o', '-l', str(self.window), path], check=False)
         after = L.u32(self.read(L.FRAMES, 4))
-        if blink_part(before) == blink_part(after):
+        if not blinks or blink_part(before) == blink_part(after):
             self.taken.add(name)
             self.shots.append({'name': name, 'file': path, 'before': before, 'after': after,
                                'state': {k: v for k, v in s.items() if k not in ('clean', 'part')}})
@@ -209,8 +234,9 @@ class Driver(R.Driver):
             self.free()
             self.sample('attract')
 
-    def run_with_continue(self, seconds, lose_first=False):
-        """A Standard run up to its results (`lose_first`: the human loses the first bout and continues); the capture."""
+    def run_with_continue(self, seconds, lose_first=False, game_over=False):
+        """A Standard run up to its results (`lose_first`: the human loses the first bout and continues; `game_over`: loses it and
+        lets CONTINUE? run out, the run's end scene 0x10); the capture."""
         log.info('mode select %s', self.until_scene(L.SCENE_MODES, L.PAD_START, 300, 'join'))
         self.hold(0, MENU_HOLD, 'mode')
         if not self.to_standard():
@@ -223,7 +249,8 @@ class Driver(R.Driver):
         polls = 0
         last_battle = None
         left = None
-        lost = not lose_first
+        lost = not (lose_first or game_over)
+        over = None
         cont = None
         while time.time() - t0 < seconds:
             s = self.sample('run')
@@ -231,7 +258,11 @@ class Driver(R.Driver):
             if s['battle'] != last_battle:
                 log.info('battle %d (scene 0x%x)', s['battle'], s['scene'])
                 last_battle = s['battle']
-            if s['scene'] == L.SCENE_BATTLE and s['kind'] == 0 and s['phase'] == PHASE_CONTINUE and not lost:
+            if game_over and s['scene'] == SCENE_OVER:
+                over = over or time.time()
+                if time.time() - over > 5.0:
+                    break
+            if s['scene'] == L.SCENE_BATTLE and s['kind'] == 0 and s['phase'] == PHASE_CONTINUE and not lost and not game_over:
                 cont = cont or time.time()
                 if time.time() - cont > 3.0:                     # the continue's shot first, then Start continues
                     self.pad(L.PAD_START if polls % 6 < 3 else 0)
@@ -263,7 +294,9 @@ def main(argv):
     c.add_argument('--attract', type=float, default=240.0, help='the seconds of attract polls before the Start')
     c.add_argument('--seconds', type=float, default=2400.0, help='the polling time from the first battle on')
     c.add_argument('--lose-first', action='store_true', help='lose the first battle and continue')
-    c.add_argument('--shots', default='', help='the folder for the window screenshots (none without it)')
+    c.add_argument('--game-over', action='store_true', help='lose the first battle and let CONTINUE? run out')
+    c.add_argument('--shots', default='', help='the folder for the screenshots (none without it)')
+    c.add_argument('--state', type=int, default=0, metavar='SLOT', help='take the pictures from save states in this slot')
     c.add_argument('--attract-only', action='store_true', help='stop after the attract (no Start, no run)')
     c.add_argument('--out', required=True)
     m = sub.add_parser('summary')
@@ -278,10 +311,10 @@ def main(argv):
     if a.shots:
         os.makedirs(a.shots, exist_ok=True)
     p = L.connect()
-    d = Driver(p, a.shots or None)
+    d = Driver(p, a.shots or None, a.state)
     try:
         d.attract(a.attract)
-        cap = reduce(d.samples, d.shots) if a.attract_only else d.run_with_continue(a.seconds, a.lose_first)
+        cap = reduce(d.samples, d.shots) if a.attract_only else d.run_with_continue(a.seconds, a.lose_first, a.game_over)
     except (OSError, KeyError, struct.error):
         log.exception('the capture stopped; the frames so far are kept')
         cap = reduce(d.samples, d.shots)

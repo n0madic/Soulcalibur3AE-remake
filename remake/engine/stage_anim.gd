@@ -102,6 +102,7 @@ var ch_v: Array[Vector4] = []
 var ch_m: Array[Transform3D] = []
 var cam_world := Transform3D.IDENTITY  # the camera's world transform
 var cam_pos := Vector3.ZERO
+var task_eye := Vector3.ZERO           # the eye the gimmicks sum themselves (FUN_00135d60, BoutCameras.weighted_eye: never shaken)
 var cam_fwd := Vector3.FORWARD
 var cam_up := Vector3.UP
 var frustum: Array = []
@@ -596,11 +597,13 @@ static func _skin_arrays(sk: Dictionary, s: int, material: Material) -> void:
 ## occluders) and the occluder target points.  The node records' tasks run first; the transform stream (FUN_00104300, run by
 ## the model's draw FUN_00103cd8) only when the model is `drawn`: a battle load makes the tasks at its stage load's case 3 and
 ## draws the model from the frame the stage is shown (STG_MDL +0x69), 6 frames later (stage-geometry.md 3.1 "Every scene").
-func step(dt: float, camera: Transform3D, view_frustum: Array = [], target_points: Array = [], drawn := true) -> void:
+## `eye` = `task_eye`, the camera's own without a game camera's.
+func step(dt: float, camera: Transform3D, view_frustum: Array = [], target_points: Array = [], drawn := true, eye := Vector3.INF) -> void:
 	stepped = true
 	hidden = not drawn
 	cam_world = camera
 	cam_pos = camera.origin
+	task_eye = eye if eye.is_finite() else cam_pos
 	cam_fwd = -camera.basis.z.normalized()
 	cam_up = camera.basis.y.normalized()
 	frustum = view_frustum
@@ -618,17 +621,18 @@ func step(dt: float, camera: Transform3D, view_frustum: Array = [], target_point
 			_run_player(pl, dt)
 		if pl.radius > 0.0:
 			consts[pl.word] = [_view_weight(pl)]
+	var seen := Transform3D(camera.basis, task_eye)       # what looks along the drawn view from the tasks' eye
 	_run_launchers(dt, camera)
 	if not bats.is_empty() and bat_slots[1][0] == 0 and sound_slots.size() > BAT_SLOT:
 		sound_slots[BAT_SLOT] = BAT_PARK        # FUN_00161208 (the manager before its bats [L])
 	for bt in bats:
 		_run_bat(bt, dt, camera)
 	if not waves.is_empty():
-		_run_waves(dt, camera)
+		_run_waves(dt, seen)
 	for mk in marks:
 		_run_marks(mk)
 	if not breakables.is_empty():
-		_run_debris(dt, camera)
+		_run_debris(dt, seen)
 	if walls:
 		walls.step(dt)
 	flock_frame += 1
@@ -872,12 +876,12 @@ static func _pose_q(p: PackedFloat32Array, o: int) -> Quaternion:
 	return Quaternion(p[o + 3], p[o + 4], p[o + 5], p[o + 6])
 
 
-## FUN_0016c3f8: weight 1 while the camera is within `radius` of the object (row 3 of the buffer's element -1) or the sphere of
+## FUN_0016c3f8: weight 1 while `task_eye` is within `radius` of the object (row 3 of the buffer's element -1) or the sphere of
 ## that radius around it reaches into the view cone (cos 0.82), else 0.
 func _view_weight(pl: Dictionary) -> float:
 	var pos: Vector3 = (mem.get(int(arrays[pl.array]) - 0x40, Transform3D.IDENTITY) as Transform3D).origin
 	var r: float = pl.radius
-	var v := pos - cam_pos
+	var v := pos - task_eye
 	var d := v.length()
 	if d <= r:
 		return 1.0
@@ -885,7 +889,7 @@ func _view_weight(pl: Dictionary) -> float:
 	if dot < 0.0:
 		return 0.0
 	if dot < VIEW_COS:
-		var edge := ((cam_fwd * d + cam_pos - pos).normalized() * r + pos - cam_pos).normalized()
+		var edge := ((cam_fwd * d + task_eye - pos).normalized() * r + pos - task_eye).normalized()
 		if edge.dot(cam_fwd) < VIEW_COS:
 			return 0.0
 	return 1.0
@@ -1910,7 +1914,7 @@ func _run_bat(bt: Dictionary, dt: float, camera: Transform3D) -> void:
 	else:
 		bt.t += dt
 		if bt.dur < bt.t and bt.hold < 1:
-			var dir: Vector3 = (bt.pos - camera.origin).normalized()
+			var dir: Vector3 = (bt.pos - task_eye).normalized()
 			if (-camera.basis.z).dot(dir) > BAT_LOOK:
 				bt.hold = BAT_HOLD
 			else:

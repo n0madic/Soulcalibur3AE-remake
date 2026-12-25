@@ -251,7 +251,7 @@ func _standard_flow() -> GameFlow:
 	f.player = 0
 	f.in_game = true
 	f.start_mode(GameFlow.MODE_STANDARD)
-	for _i in GameFlow.FADE + 1:
+	for _i in GameFlow.FADE + ScreenFade.DIM_TAIL + 1:
 		f.step(PackedInt32Array([0, 0]))
 	f.select_done({"human": {"id": 1, "k": 0, "w": 0}})
 	for _i in Curtain.CLOSE_STEPS + 2:                  # the select's exit closes the curtain
@@ -393,6 +393,7 @@ func _results_flow(minutes: int) -> GameFlow:
 	clock[StandardRun.C_SECONDS] = 7
 	clock[StandardRun.C_TICKS] = 30
 	f.bout_done({"winner": 0, "run": {"clock": clock, "score": 1.0}})
+	f.screen.end_dim()                                 # (the staff roll's goto left)
 	f.goto(GameFlow.RESULTS, 0)
 	f.step(PackedInt32Array([0, 0]))
 	return f
@@ -545,7 +546,7 @@ func _results_capture(path: String) -> void:
 	f.step(PackedInt32Array([0, 0]))                       # the scene's start: RankStan's init and state 0
 	var start := _rank_port(f)
 	# RankStan's update (FUN_002bce88) does nothing while the goto's dim runs (FUN_001a60c8): the game's dim ends in the new scene
-	# (its tasks wait it out), the port's at the scene's start (ScreenFade.end_dim); the frames up to it hold the init's values.
+	# (its tasks wait it out), the port's before the scene's start (GameFlow.step); the frames up to it hold the init's values.
 	var held := 0
 	while held < rs.size() and _rank_game(rs[held]) == start:
 		held += 1

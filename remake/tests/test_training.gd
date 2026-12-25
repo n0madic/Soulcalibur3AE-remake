@@ -414,7 +414,7 @@ func _training(side := 0) -> GameFlow:
 	f.player = side
 	f.in_game = true
 	f.start_mode(GameFlow.MODE_TRAINING)
-	_fstep(f, IDLE, GameFlow.FADE + 1)
+	_fstep(f, IDLE, GameFlow.FADE + ScreenFade.DIM_TAIL + 1)
 	var l := f.take_launch()
 	check(l.kind == "select" and l.mode == GameFlow.MODE_TRAINING and l.side == side, "the training's select")
 	f.select_done({"picked": BoutSetup.files("s", "", ""), "sides": [{"id": 1, "k": 0}, {"id": 6, "k": 2}]})
@@ -460,7 +460,7 @@ func _flow_challenge() -> void:
 	check(f.challenger == 1, "side 1's start stops the bout")
 	f.bout_done({"winner": -1})
 	check(f.scene == GameFlow.BATTLE and f.next_scene < 0, "the stopped bout's end changes nothing")
-	_fstep(f, IDLE, GameFlow.CHALLENGE_FRAMES + GameFlow.FADE + 2)
+	_fstep(f, IDLE, GameFlow.CHALLENGE_FRAMES + GameFlow.FADE + ScreenFade.DIM_TAIL + 2)
 	check(f.mode == GameFlow.MODE_VERSUS and f.saved.mode == GameFlow.MODE_TRAINING and f.saved.training != null, "the game kept")
 	check(f.picks[0].id == 1, "the player keeps its fighter")
 	f.select_done({"picked": BoutSetup.files("x", "", ""), "humans": [true, true], "sides": [{"id": 1, "k": 0}, {"id": 9, "k": 0}]})
@@ -484,7 +484,11 @@ func _flow_results() -> void:
 	f.training.wins = 3
 	f.training.ko = [0, 41, 7]
 	f.bout_done({"winner": -1})
-	_fstep(f, IDLE, GameFlow.FADE)
+	var dim := 0
+	while f.next_scene == GameFlow.RESULTS or f.next_scene < 0 and f.scene != GameFlow.RESULTS and dim < 100:
+		_fstep(f)
+		dim += 1
+	check(dim == 20, "the results' dim: 20 frames, two steps in each once RankTrai's files are in (%d)" % dim)
 	check(f.scene == GameFlow.RESULTS and f.ranked_results() and f.rank_state == 0 and f.entry == null, "RankTrai's state 0")
 	var arc: GDScript = load("res://game/arcade.gd")
 	var text: String = arc.results_text(f)

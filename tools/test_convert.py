@@ -67,13 +67,14 @@ class ConvertTests(unittest.TestCase):
         # in one glb
         ex = os.path.join(self.dir, 'ex')
         os.makedirs(os.path.join(ex, 'a2'))
-        for s in (3, 5, 0x2e, 0x60, 0x35, 0x16, 0x76, 0x1e):
+        for s in (3, 5, 0x2e, 0x60, 0x35, 0x32, 0x33, 0x16, 0x76, 0x1e):
             with open(os.path.join(ex, 'a2', '%04d.bin' % s), 'wb') as f:
                 f.write(b'\0' * 16)
         jobs, _ = C.plan(ex, only=('select',))
         a2 = os.path.join(ex, 'a2')
         self.assertIn(('hud', os.path.join(a2, '0005.bin'), 'select/hud.glb', None), jobs)
         self.assertIn(('screens', {0x2e: os.path.join(a2, '0046.bin'), 0x60: os.path.join(a2, '0096.bin'), 0x35: os.path.join(a2, '0053.bin'),
+                                   0x32: os.path.join(a2, '0050.bin'), 0x33: os.path.join(a2, '0051.bin'),      # scene 0x10's
                                    0x16: os.path.join(a2, '0022.bin'), 0x76: os.path.join(a2, '0118.bin'),  # and the sprite sheets
                                    0x1e: os.path.join(a2, '0030.bin')},
                        'select/screens.glb', os.path.join(a2, '0003.bin')), jobs)     # with the VS light table (FUN_001ea6a8(1))

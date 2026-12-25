@@ -61,7 +61,7 @@ func _standard() -> GameFlow:
 	f.player = 0
 	f.in_game = true
 	f.start_mode(GameFlow.MODE_STANDARD)
-	_step(f, IDLE, GameFlow.FADE + 1)
+	_step(f, IDLE, GameFlow.FADE + ScreenFade.DIM_TAIL + 1)
 	f.select_done({"human": {"id": 1, "k": 0, "w": 0}})
 	_step(f, IDLE, Curtain.CLOSE_STEPS + 2)   # the select's exit closes the curtain
 	f.run.battle = 3
@@ -72,7 +72,7 @@ func _standard() -> GameFlow:
 ## `f` challenged by side 1 and through the stop into the versus select, the picks made.
 func _into_versus(f: GameFlow) -> void:
 	_step(f, [0, GameFlow.PAD_START])
-	_step(f, IDLE, GameFlow.CHALLENGE_FRAMES + GameFlow.FADE + 2)
+	_step(f, IDLE, GameFlow.CHALLENGE_FRAMES + GameFlow.FADE + ScreenFade.DIM_TAIL + 2)
 	f.select_done({"picked": BoutSetup.files("x", "", ""), "humans": [true, true], "sides": [{"id": 1, "k": 0}, {"id": 6, "k": 2}]})
 	_step(f, IDLE, Curtain.CLOSE_STEPS + 2)   # the select's exit closes the curtain
 
@@ -102,7 +102,7 @@ func _challenge() -> void:
 	_step(f)
 	check(f.next_scene == GameFlow.LOAD and f.mode == GameFlow.MODE_VERSUS and f.champion == 0, "then the versus select")
 	check(f.saved.mode == GameFlow.MODE_STANDARD and f.saved.run.battle == 3 and f.challenger == -1, "the run is kept")
-	_step(f, IDLE, GameFlow.FADE + 1)
+	_step(f, IDLE, GameFlow.FADE + ScreenFade.DIM_TAIL + 1)
 	var l := f.take_launch()
 	check(l.kind == "select" and l.mode == GameFlow.MODE_VERSUS, "the select of mode 0xd")
 	f.select_done({"picked": BoutSetup.files("x", "", ""), "humans": [true, true], "sides": [{"id": 1, "k": 0}, {"id": 6, "k": 2}]})
@@ -128,7 +128,7 @@ func _standard_select() -> GameFlow:
 	f.player = 0
 	f.in_game = true
 	f.start_mode(GameFlow.MODE_STANDARD)
-	_step(f, IDLE, GameFlow.FADE + 1)
+	_step(f, IDLE, GameFlow.FADE + ScreenFade.DIM_TAIL + 1)
 	f.take_launch()
 	return f
 
@@ -157,7 +157,7 @@ func _select_join() -> void:
 	g.character_change = true
 	g.bout_done({"winner": 1, "run": {}})
 	_step(g, [GameFlow.PAD_START, 0])
-	_step(g, IDLE, GameFlow.FADE + 1)
+	_step(g, IDLE, GameFlow.FADE + ScreenFade.DIM_TAIL + 1)
 	check(g.scene == GameFlow.LOAD and g.mode == GameFlow.MODE_STANDARD, "the continue's select")
 	_step(g, [0, GameFlow.PAD_START])
 	check(g.mode == GameFlow.MODE_VERSUS and g.saved.get("mode", -1) == GameFlow.MODE_STANDARD and g.saved.run.battle == 3,
@@ -173,7 +173,7 @@ func _select_join() -> void:
 		var t := _standard_select()
 		t.challenge_training = on
 		t.start_mode(GameFlow.MODE_TRAINING)
-		_step(t, IDLE, GameFlow.FADE + 1)
+		_step(t, IDLE, GameFlow.FADE + ScreenFade.DIM_TAIL + 1)
 		t.take_launch()
 		check(t.scene == GameFlow.LOAD and t.can_challenge(1) == on, "training's select: a join only with the setting (%s)" % on)
 		_step(t, [0, GameFlow.PAD_START])
@@ -208,9 +208,20 @@ func _select_model_join() -> void:
 	m.cursor = [Roster.cell_of(1), Roster.cell_of(2)]
 	m.k = [2, 3]
 	m.confirm(0, rand, rand_int)
+	for _i in 2:
+		m.step(rand, rand_int)
 	m.versus_join()
+	check(m.new_cursor == [false, true] and [m.seconds, m.timer_frames] == [40, 1], "its cursor made anew, the timer's first step")
 	check(m.cursor == [Roster.cell_of(1), Roster.cell_of(0x23)] and m.k == [2, 1],
 			"the computer's side, its pick begun, back on Tira (%s, %s)" % [m.cursor, m.k])
+	m.cursor[1] = m.cursor[0]                          # both cursors on one cell: full size in the join's frame, a pulse after it
+	var v := SelectView2D.new(m)
+	v.cell_state[Roster.cell_of(5)] = SelectView2D.FULL
+	v._cells_step()
+	check(v.cell_state == {m.cursor[0]: SelectView2D.FULL} and v.cursor_t[1] == SelectView2D.CURSOR_PHASE, "the cells anew (%s)" % v.cell_state)
+	v._cells_step()
+	check(v.pulsing_cell() == m.cursor[0], "the shared cell pulses from the next frame on")
+	v.free()
 	m = SelectModel.new()                              # player 1 joins player 2's Legend select: the same with side 0
 	m.legend_mode(LegendTable.new(), 1)
 	m.cursor[1] = Roster.cell_of(2)
@@ -245,12 +256,23 @@ func _select_scene_join() -> void:
 	sc.model.confirmed = [true, true]
 	sc.phase = 1                                          # Phase.STAGE
 	sc._wait = SelectModel.STAGE_WAIT
+	gf.bgm.set_volume(sc.STAGE_MUSIC_LEVEL)               # the stage select's music, its loops on (state 5)
+	gf.bgm.buses.set_slider(1.0, SoundBus.SLIDERS - 1, 1)
 	gf.mode = GameFlow.MODE_VERSUS
 	gf.select_join = 1
 	sc._tick()
 	check(gf.select_join == -1 and sc.phase == 0 and sc._wait == 0, "the join taken: back to the fighters, the wait from 0")
 	check(sc.model.second == -1 and sc.model.confirmed == [false, false] and sc.model.timer_running, "both choose again")
+	check(sc.model.fighter_frames == 0 and sc.model.timer_frames == 1, "of the join's frame only the timer runs (%d, %d)"
+			% [sc.model.fighter_frames, sc.model.timer_frames])
 	check(sc._stage_side() == 1, "the challenger picks the stage")
+	check(is_equal_approx(gf.bgm.target, 0.56) and is_equal_approx(gf.bgm.step_size, (0.56 - 0.35) / 60.0) and not gf.bgm.stop_at_end
+			and gf.bgm.buses.target[SoundBus.SLIDERS - 1] == 0.0,
+			"FUN_002609f0: the music back up in 60 frames (%s by %s), the stage's loops off" % [gf.bgm.target, gf.bgm.step_size])
+	gf.bgm.fade(-1.0, 0.25, 10, false)                    # a join in the fighters' select leaves the music alone
+	gf.select_join = 1
+	sc._versus_join(gf)
+	check(is_equal_approx(gf.bgm.target, 0.25), "no stage select, no fade (%s)" % gf.bgm.target)
 	GameFlow.current = null
 	sc.free()
 
@@ -274,7 +296,7 @@ func _challenger_wins() -> void:
 	f.bout_done({"winner": 1})
 	check(f.champion == 1 and f.player == 1 and f.saved.is_empty() and f.versus[1].wins == 1, "the challenger is the champion")
 	check(f.next_scene == GameFlow.MODE_SELECT and f.vs_offer[0] != null, "its mode select, the loser's offer")
-	_step(f, IDLE, GameFlow.FADE + 1)
+	_step(f, IDLE, GameFlow.FADE + ScreenFade.DIM_TAIL + 1)
 	check(f.scene == GameFlow.MODE_SELECT and f.can_challenge(0) and not f.can_challenge(1), "the loser may come back")
 	_step(f, [GameFlow.PAD_START, 0])
 	check(f.next_scene < 0 and f.challenger == 0 and f.vs_offer[0] == null, "at the mode select the join waits")
@@ -303,7 +325,7 @@ func _cursors() -> void:
 	f.cursors = [{"code": 1, "k": 4}, {"code": 7, "k": 2}]
 	_step(f, [0, GameFlow.PAD_START])
 	check(f.cursors == [{"code": 1, "k": 4}, Roster.new_start(1)], "a challenger's own new start, the player's cell kept (%s)" % [f.cursors])
-	_step(f, IDLE, GameFlow.CHALLENGE_FRAMES + GameFlow.FADE + 2)
+	_step(f, IDLE, GameFlow.CHALLENGE_FRAMES + GameFlow.FADE + ScreenFade.DIM_TAIL + 2)
 	var left := [{"code": 1, "k": 4}, {"code": 6, "k": 2}]
 	f.select_done({"picked": BoutSetup.files("x", "", ""), "humans": [true, true], "starts": left,
 			"sides": [{"id": 1, "k": 4}, {"id": 6, "k": 2}]})
@@ -311,11 +333,11 @@ func _cursors() -> void:
 	check(f.cursors == left, "the select's cells kept (%s)" % [f.cursors])
 	f.take_launch()
 	f.bout_done({"winner": 1})
-	_step(f, IDLE, GameFlow.FADE + 1)
+	_step(f, IDLE, GameFlow.FADE + ScreenFade.DIM_TAIL + 1)
 	_step(f, [GameFlow.PAD_START, 0])
 	check(f.challenger == 0 and f.cursors == left, "the loser on its VERSUS CONTINUE? offer keeps its cell (%s)" % [f.cursors])
 	# select.gd starts there, the champion kept on its cell with CHARACTER CHANGE AT VS GAME off
-	_step(f, IDLE, GameFlow.JOIN_FRAMES + GameFlow.FADE + 3)
+	_step(f, IDLE, GameFlow.JOIN_FRAMES + GameFlow.FADE + ScreenFade.DIM_TAIL + 3)
 	check(f.scene == GameFlow.LOAD and f.mode == GameFlow.MODE_VERSUS, "the versus select")
 	f.character_change_vs = false
 	load("res://select/select.gd")
@@ -368,6 +390,7 @@ func _vs_entry() -> void:
 	f.run.battle = StandardRun.BATTLES
 	f.take_launch()
 	f.bout_done({"winner": 0, "run": {}})
+	f.screen.end_dim()                                 # (the staff roll's goto left)
 	f.goto(GameFlow.RESULTS, 0)
 	_step(f)
 	while f.rank_state < GameFlow.RANK_ENTRY:
@@ -430,7 +453,7 @@ func _texts() -> void:
 	var f := _standard()
 	_step(f, [0, GameFlow.PAD_START])
 	check(arc.screen_text(f) == "", "the stop has no screen text: the flow's banner")
-	_step(f, IDLE, GameFlow.CHALLENGE_FRAMES + GameFlow.FADE + 2)
+	_step(f, IDLE, GameFlow.CHALLENGE_FRAMES + GameFlow.FADE + ScreenFade.DIM_TAIL + 2)
 	f.select_done({"picked": BoutSetup.files("x", "", ""), "humans": [true, true], "sides": [{"id": 1, "k": 0}, {"id": 6, "k": 2}]})
 	_step(f, IDLE, Curtain.CLOSE_STEPS + 2)   # the select's exit closes the curtain
 	f.battle_words = {"phase": 2, "result": 0, "hud": true}

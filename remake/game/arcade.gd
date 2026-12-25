@@ -73,7 +73,7 @@ var _modes: ModeSelectView                 # the mode select's sprites and windo
 var _rank: RankingView                     # the ranking screen's page while scene 0x0a runs (from its set-up)
 var _results: ResultsView                  # the results' windows while scene 0x36 runs
 var _staff: StaffView                      # the staff roll's pictures and boxes while scene 0x2f runs
-var _art: Control                          # the logos' pictures (GameFlow.picture) on the 4:3 frame
+var _art: Control                          # the scenes' pictures (GameFlow.picture) on the 4:3 frame
 var _picture := -1
 var _screen: Label
 var _credits: Label
@@ -176,7 +176,7 @@ func start(args := OS.get_cmdline_user_args(), debug := OS.is_debug_build()) -> 
 		elif a.begins_with("--set="):
 			_set_option(a.trim_prefix("--set="))
 		elif a == "--title":
-			flow.goto(GameFlow.TITLE, 0)
+			flow.goto(GameFlow.TITLE, 1)                    # (a dim's black to fade in from)
 		elif a.begins_with("--arcade-shot="):
 			_shot = a.trim_prefix("--arcade-shot=")
 		elif a.begins_with("--shot-frames="):
@@ -899,11 +899,14 @@ static func champion(f: GameFlow) -> Dictionary:
 	return f.legend_table.records[0]
 
 
-## The logo's picture (screens.glb) on the 640 x 448 frame centred in the window (as the battle load's).
+## The scene's picture (GameFlow.picture, screens.glb) on the 640 x 448 frame centred in the window (as the battle load's).
 func _draw_art() -> void:
 	var tex: Texture2D = LoadScreen.pictures().get(_picture)
 	if tex:
-		_art.draw_texture_rect(tex, BoutHud.fit_rect(_art.size), false)
+		var r := BoutHud.fit_rect(_art.size)
+		BoutHud.draw_picture(_art, tex, r, flow.scene in GameFlow.WIDE_PICTURES)
+		if flow.scene == GameFlow.PASSWORD:
+			_art.draw_rect(r, Color(0, 0, 0, GameFlow.OVER_SHADE))
 
 
 ## The screen of a scene without a Godot scene of its own (the logos' and the title's without their art).

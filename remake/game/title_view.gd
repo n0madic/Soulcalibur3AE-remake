@@ -93,6 +93,7 @@ func play_panorama() -> bool:
 	panorama = true
 	if not ok:
 		return false
+	(stage.run as StageRun).bout_over()
 	var raw := Marshalls.base64_to_raw(str((stage.get("ex", {}) as Dictionary).get("sc3_panorama_track", "")))
 	if raw.size() <= 0x48:
 		push_warning("title: stage %d has no panorama track (make assets, make import)" % stage_id)

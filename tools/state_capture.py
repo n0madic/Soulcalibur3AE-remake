@@ -153,6 +153,17 @@ def wait_saved(path: str, since: float, timeout: float = 30.0) -> bool:
     return False
 
 
+def keep_state(pine, slot: int, path: str) -> bool:
+    """The game's state now, saved through the emulator's `slot` (written over) and copied to `path`; False when it was not written."""
+    src, since = slot_path(slot), time.time() - 1.0
+    pine.save_state(slot)
+    if not wait_saved(src, since):
+        log.warning('the state %s was not written', path)
+        return False
+    shutil.copyfile(src, path)
+    return True
+
+
 def capture(pine, build: str, states: int, delays: list[int], slot: int, out_dir: str, timeout: float,
             force: int | None = None, layout: int = 0, fighters: list[int] | None = None) -> list[dict[str, Any]]:
     """`fighters`: both sides' fighter ids written into every attract bout at the title's pick, before its battle load

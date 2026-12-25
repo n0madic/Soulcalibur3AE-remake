@@ -23,11 +23,22 @@ delay and row) and its text tasks (0x4bc478, walked down the task list from the 
 bout on random pads, keeping the human's life full, before the computer's life is set to 1.0.  `--ends` names how the battles
 end, in turn (`ENDS`): `perfect` as above, `hurt` with the human's life held at HURT_LIFE (a K.O. without a perfect), `ring` with the
 computer's ring-out flag 0x33 set (a won ring out), `time` with nothing written but the human's full life and idle pads (a won
-time up): the soul-point rows 1, 2 and 13 of docs/04 2.2.2.  `--player 2` joins and plays on the second pad: the human is side 1.
+time up): the soul-point rows 1, 2 and 13 of docs/04 2.2.2; `lost` with the human's own ring-out flag set (the battle lost).
+`--player 2` joins and plays on the second pad: the human is side 1.
+
+Every frame also keeps the dim's words (`dim`: DAT_00421d88, the brightness DAT_0041a75c, the display hold DAT_00398f5c, both
+fighters' frame counters): the next battle's dim FUN_001acce8.  After the last battle the capture follows scene 0x36: the summary
+RankKarm (0x4b6d10), its name entry NameEntr (0x4b69b0, typed from the script TYPED) and the ranking name entry's words of both
+fighters (`rank_in`: +0x2344, +0x2350, +0x2354, +0x5214 .. +0x5253, typed from RANK_TYPED), until the scene goes.  `--exp N` sets the
+run's EXP as battle 8's fight begins (the registration needs more than the top record's); `pads` of a frame are the presses
+written in it, `--shots DIR` keeps window pictures of each battle's load, fight and result, `--state SLOT` with it the save states of
+the summary's pictures (the slot is written over).
 
     python3 -I tools/legend_capture.py capture --seconds 160 --out work/captures/legend_screens1.json
     python3 -I tools/legend_capture.py capture --karma --fight 30 --seconds 200 --out work/captures/legend_karma1.json
     python3 -I tools/legend_capture.py capture --karma --fight 20 --player 2 --out work/captures/legend_player2.json
+    python3 -I tools/legend_capture.py capture --karma --fight 6 --player 2 --seconds 900 --exp 800000 \
+        --ends perfect,ring,lost,hurt,lost,time,perfect,perfect --out work/captures/legend_player2_full.json
     python3 -I tools/legend_capture.py reduce <raw samples json> --out work/captures/legend_screens1.json
     python3 -I tools/legend_capture.py summary work/captures/legend_screens1.json
 """
@@ -39,6 +50,7 @@ import logging
 import os
 import random
 import struct
+import subprocess
 import sys
 import time
 from typing import Any
@@ -58,7 +70,7 @@ MASH_POLLS = 4                           # a random pad word held this many poll
 G, G_SIZE = 0x419700, 0xd4               # .. DAT_004197d0, the human fighter
 FRAMES = 0x398f88
 SCENE = 0x41a708
-SCENE_MODES, SCENE_SELECT, SCENE_BATTLE = 7, 0xb, 8
+SCENE_MODES, SCENE_SELECT, SCENE_BATTLE, SCENE_RESULTS = 7, 0xb, 8, 0x36
 MODE_LEGEND, MODE_STANDARD, MODE_TRAINING = 0x1b, 1, 0x1a
 VT_MENU, MENU_CURSOR = 0x4b4f18, 0xf4
 MENU_LEGEND, MENU_STANDARD, MENU_TRAINING = 0, 1, 2   # the mode select's entries (its cursor, wrapping)
@@ -66,8 +78,8 @@ MANAGER_PTR = 0x39840c
 TASKS, TASK_SIZE, POOL_ALIGN = 0x200, 0x190, 0x1af
 T_FLAGS, T_DEAD, T_VTABLE = 0xc, 0x25, 0x4c
 FREE = 0xffff
-VTABLES = {0x4b6c20: 'load', 0x4bc4d8: 'help', 0x4b6cb0: 'result', 0x4b6e90: 'change'}
-SCREENS = ('load', 'help', 'result', 'change')
+VTABLES = {0x4b6c20: 'load', 0x4bc4d8: 'help', 0x4b6cb0: 'result', 0x4b6e90: 'change', 0x4b6d10: 'summary', 0x4b69b0: 'entry'}
+SCREENS = ('load', 'help', 'result', 'change', 'summary', 'entry')
 WINDOW_PTR, WINDOW_SIZE = 0x50, 0xa0     # the help task's window (GameWindow's frame task)
 RUN, RUN_SIZE = 0x540998, 0x354
 TABLE, TABLE_SIZE = 0x482ac8, 0x438
@@ -87,7 +99,28 @@ RECORDS, RECORD_SIZE = 0x46f4, 0x8c
 FULL_LIFE = 240.0
 HURT_LIFE = 150.0
 F_RING_OUT = 0x23a0                      # the u32 whose top byte is the ring-out flag 0x33 (+0x23a3)
-ENDS = ('perfect', 'hurt', 'ring', 'time')
+ENDS = ('perfect', 'hurt', 'ring', 'time', 'lost')
+BATTLES = 8
+RUN_EXP = (0x10, 0x38)                   # the run block's EXP: the record's and the one at the battle's start
+DIM = {'dimming': 0x421d88, 'bright': 0x41a75c, 'hold': 0x398f5c}
+F_COUNTER = 0x4388                       # a fighter's frame counter (swing_capture.F_COUNTER)
+F_RANK_MASK, F_RANK_AT = 0x2344, 0x2350  # the ranking name entry's words of a fighter (NameEntry)
+F_RANK, RANK_SIZE = 0x5214, 0x40
+E_NAME, E_KEYS, E_TIMER = 0x58, 0x5c, 0x74          # NameEntr's children: INMa, KeMa, the timer task
+SLOTS = 10
+PAD_BACK = PAD_G
+## NameEntr's keys: letters, the directions' wraps, BS, two thrown keys (held G with A / B), one pressed in its flight, and END (Start); the ranking entry's: up / down
+## steps, a deletion, END.
+TYPED = (PAD_A, PAD_RIGHT, PAD_B, PAD_DOWN, PAD_K, PAD_LEFT, PAD_LEFT, PAD_A, PAD_BACK, PAD_UP, PAD_UP, PAD_RIGHT, PAD_A,
+         PAD_G | PAD_A, PAD_B, PAD_RIGHT, PAD_G | PAD_B, PAD_DOWN, PAD_B, PAD_START)
+RANK_TYPED = (PAD_A, PAD_DOWN, PAD_B, PAD_UP, PAD_K, PAD_BACK, PAD_DOWN, PAD_DOWN, PAD_A, PAD_START)
+CUT_STATES = (0, 1, 6)                   # RankKarm's states that --cuts ends with Start
+RANK_HELD = (PAD_DOWN, 45)               # the ranking entry's repeat: held this many frames after its press
+PRESS_WAIT = 0.5                         # s: the longest wait for a press to act
+HELD_ONLY = 0x10000                      # in a frame's `pads`: written to the held word alone
+PRESS_TAIL = 0.004                       # s after the vsync count moved by which the frame's tasks have read the pads
+STATE_SHOTS = ('summary_', 'entry', 'rank_in')           # the pictures `--state` keeps the save states of
+LOAD_SHOT, FIGHT_SHOT, RESULT_SHOT = 120, 180, 60   # the load counter's, the fight's and the result phase's frame of a window shot
 
 
 def u32(b, o=0):
@@ -145,7 +178,34 @@ def decode_change(t: bytes) -> list:
             + list(struct.unpack_from('<4h', t, 0x68)) + list(t[0x70:0x74]) + list(struct.unpack_from('<4b', t, 0x74)))
 
 
-DECODE = {'load': decode_load, 'result': decode_result, 'change': decode_change}
+def decode_summary(t: bytes) -> list:
+    """RankKarm: the state +0x58 (a byte), the timer +0x2c, its previous value +0x50, the lock +0x54, the count's tick +0x70
+    (floats), the SOUL POINTS shown +0x74 and the EXP left +0x78."""
+    return [t[0x58], f32(t, 0x2c), f32(t, 0x50), f32(t, 0x54), f32(t, 0x70), s32(t, 0x74), s32(t, 0x78)]
+
+
+def decode_entry(t: bytes, parts: dict[str, Any] | None) -> list:
+    """NameEntr: the state +0x84, the timer +0x2c (float), first +0x85; then of its children `parts` (None before they are made): the
+    timer's seconds, INMa's current slot and clock, the ten characters, KeMa's clock and press pulse, the key under the cursor (its
+    character, home, place and speed, pulse, flight and hits), the slots' pulses."""
+    return [t[0x84], f32(t, 0x2c), t[0x85]] + [None if parts is None else parts.get(k) for k in (
+        'seconds', 'slot', 'blink', 'chars', 'cycle', 'pulse', 'key', 'pulses')]
+
+
+def pressed_words(e: list) -> list:
+    """Of a decode_entry record what a press changes at once: the state, the characters, the key under the cursor, its flight and hits."""
+    return [e[0], e[6]] + ((e[9] or [])[:3] + (e[9] or [])[8:])
+
+
+def decode_rank_in(w: bytes, e: bytes) -> list:
+    """The ranking name entry's words of a fighter: the mask +0x2344, the text position +0x2350 / +0x2354 (floats), then +0x5214 ..
+    +0x523c (the place, fighter, state, frame, character, the count of characters, seconds, ticks, repeat direction and count, +0x523c)
+    and the name +0x5240."""
+    return ([s32(w, 0), f32(w, F_RANK_AT - F_RANK_MASK), f32(w, F_RANK_AT + 4 - F_RANK_MASK)] + list(struct.unpack_from('<11i', e, 0))
+            + [e[0x2c:].split(b'\0')[0].decode('latin-1')])
+
+
+DECODE = {'load': decode_load, 'result': decode_result, 'change': decode_change, 'summary': decode_summary}
 
 
 def decode_msgman(t: bytes) -> list:
@@ -187,6 +247,9 @@ class Folder:
             f['score'] = decode_score(g, s['lives'])
         if 'stats' in s:
             s = dict(s, stats=stats_words(bytes.fromhex(s['stats']), f['g'][3]).hex())
+        for k in ('dim', 'rank_in'):
+            if k in s:
+                f[k] = s[k]
         for k in ('legend', 'run', 'table', 'stats'):  # kept where they change: the last one at or before a frame holds
             if k in s and s[k] != self.last.get(k):
                 f[k] = self.last[k] = s[k]
@@ -202,6 +265,8 @@ class Folder:
             t = bytes.fromhex(task['raw'])
             if kind == 'help':
                 v = decode_help(t, bytes.fromhex(task['window']) if 'window' in task else None)
+            elif kind == 'entry':
+                v = decode_entry(t, task.get('parts'))
             else:
                 v = DECODE[kind](t)
             if v not in f[kind]:
@@ -243,14 +308,19 @@ def end_of(battle: int, ends: tuple[str, ...]) -> str:
     return ends[(battle - 1) % len(ends)]
 
 
+def out_side(end: str, human: int) -> int:
+    """The side that goes out of the ring as a battle ends as `end`: the computer's, the human's own for `lost`."""
+    return human if end == 'lost' else 1 - human
+
+
 def fight_writes(end: str, phase: int, over: bool, killed: bool, keep: bool, flags: int, human: int = 0) -> list[tuple[int, int]]:
     """The words a poll of the fight writes for the human on side `human`: once `over` (the random pads' time is up) and not yet
-    `killed`, what ends the battle as `end` (the computer's life 1.0, or its ring-out flag in the captured word `flags`); in phase 2
-    the human's life, held at full with `keep` and at HURT_LIFE for `hurt`."""
+    `killed`, what ends the battle as `end` (the computer's life 1.0, or the ring-out flag of the side `out_side` names in its captured
+    word `flags`); in phase 2 the human's life, held at full with `keep` and at HURT_LIFE for `hurt`."""
     out = []
     if over and not killed:
-        if end == 'ring':
-            out.append((FIGHTERS[1 - human] + F_RING_OUT, flags & 0xffffff | 1 << 24))
+        if end in ('ring', 'lost'):
+            out.append((FIGHTERS[out_side(end, human)] + F_RING_OUT, flags & 0xffffff | 1 << 24))
         elif end != 'time':
             out.append((FIGHTERS[1 - human] + F_LIFE, ONE))
     if phase == 2 and (keep or end == 'hurt'):
@@ -270,6 +340,12 @@ class Driver:
         self.karma = karma
         self.player = player                             # the side whose pad joins and plays
         self.queued = 0
+        self.presses: list[tuple[int, int]] = []         # (frame, bits) of the screens' presses
+        self.cuts = False                                # Start on the summary's count and hint
+        self.shots = ''                                  # the window pictures' folder
+        self.shot_names: set[str] = set()
+        self.state_slot = 0                              # a save-state slot for the summary's states (with `shots`)
+        self.window = ''
 
     def _write(self, pairs):
         self.p.call(b''.join(bytes([self.write32]) + struct.pack('<II', a, v) for a, v in pairs))
@@ -338,6 +414,37 @@ class Driver:
             nxt = u32(t, T_NEXT)
         return out
 
+    def entry_parts(self, t: bytes) -> dict | None:
+        """The words of NameEntr's children (docs/03 2.4.1 "Legend's name entry"), None until both are made."""
+        from swing_capture import Batch
+        name, keys, timer = (u32(t, o) for o in (E_NAME, E_KEYS, E_TIMER))
+        if not all(0x100000 <= a < 0x2000000 for a in (name, keys, timer)):
+            return None
+        b = Batch()
+        b.add('name', name, 0x60)
+        b.add('keys', keys, 0xd0)
+        b.add('timer', timer + 0x5c, 4)
+        r = b.run(self.p)
+        chars, slots, pulses, at = [], [], [], u32(r['name'], 0x5c)
+        for _ in range(SLOTS):                           # INMa's slots, a list by +0x64
+            if not 0x100000 <= at < 0x2000000:
+                return None
+            w = self.read(at, 0x68)
+            slots.append(at)
+            chars.append(w[0x60])
+            pulses.append(f32(w, 0x2c))
+            at = u32(w, 0x64)
+        cur = u32(r['name'], 0x58)
+        key = None
+        k = u32(r['keys'], 0xc0)
+        if 0x100000 <= k < 0x2000000:
+            w = self.read(k, TASK_SIZE)
+            key = [w[0x158], f32(w, 0x120), f32(w, 0x124), f32(w, 0x110), f32(w, 0x114), f32(w, 0x130), f32(w, 0x134), f32(w, 0x150),
+                   struct.unpack_from('<h', w, 0x154)[0], struct.unpack_from('<h', w, 0x156)[0]]
+        return {'seconds': s32(r['timer']), 'slot': slots.index(cur) if cur in slots else -1, 'blink': f32(r['name'], 0x2c), 'chars': chars,
+                'pulses': pulses,
+                'cycle': f32(r['keys'], 0x2c), 'pulse': f32(r['keys'], 0xc8), 'key': key}
+
     def sample(self, part: str, with_run: bool = False) -> dict[str, Any] | None:
         """One poll's record (kept in the folder); a subclass that keeps nothing of a part returns None."""
         from swing_capture import Batch
@@ -350,6 +457,11 @@ class Driver:
             b.add(a, a, TASK_SIZE)
         for k, f in enumerate(FIGHTERS):
             b.add('life%d' % k, f + F_SCALE, F_LIFE + 4 - F_SCALE)
+            b.add('count%d' % k, f + F_COUNTER, 4)
+            b.add('mask%d' % k, f + F_RANK_MASK, F_RANK_AT + 8 - F_RANK_MASK)
+            b.add('rank%d' % k, f + F_RANK, RANK_SIZE)
+        for k, addr in DIM.items():
+            b.add(k, addr, 4)
         if with_run:
             b.add('run', RUN, RUN_SIZE)
             b.add('table', TABLE, TABLE_SIZE)
@@ -370,6 +482,12 @@ class Driver:
             if VTABLES.get(u32(t, T_VTABLE)) != kind:
                 continue
             tasks['%x' % a] = {'kind': kind, 'raw': t.hex()}
+            if kind == 'entry':
+                parts = self.entry_parts(t)
+                if u32(self.read(FRAMES, 4)) != u32(r['fr']):
+                    del tasks['%x' % a]                  # (torn: the next poll has it)
+                    continue
+                tasks['%x' % a]['parts'] = parts
             w = u32(t, WINDOW_PTR)
             if kind == 'help' and 0x100000 <= w < 0x2000000:
                 windows.add('%x' % a, w, WINDOW_SIZE)
@@ -378,7 +496,10 @@ class Driver:
                 tasks[a]['window'] = w.hex()
         s = {'frame': u32(r['fr']), 'clean': u32(r['fr']) == u32(r['fr2']), 'part': part, 'scene': s32(r['scene']),
              'g': r['g'].hex(), 'legend': list(r['legend'][:3]), 'tasks': tasks,
-             'lives': [[f32(r['life%d' % k]), f32(r['life%d' % k], F_LIFE - F_SCALE)] for k in range(2)]}
+             'lives': [[f32(r['life%d' % k]), f32(r['life%d' % k], F_LIFE - F_SCALE)] for k in range(2)],
+             'dim': [s32(r['dimming']), f32(r['bright']), r['hold'][0], s32(r['count0']), s32(r['count1'])]}
+        if s['scene'] == SCENE_RESULTS:
+            s['rank_in'] = [decode_rank_in(r['mask%d' % k], r['rank%d' % k]) for k in range(2)]
         if with_run:
             s['run'] = r['run'].hex()
             s['table'] = r['table'].hex()
@@ -422,7 +543,99 @@ class Driver:
         if decode_g(self.read(G, G_SIZE))[2] != MODE_LEGEND:
             raise SystemExit('the battle is not a Legend bout')
 
-    def run_legend(self, seconds, fight=0.0, ends=('perfect',)):
+    def shoot(self, name: str) -> None:
+        """The emulator window's picture `name` once, in the background (with `shots`)."""
+        if not self.shots or name in self.shot_names:
+            return
+        self.shot_names.add(name)
+        if not self.window:
+            from credit_capture import WINDOW_OWNER, WINID_JS
+            found = subprocess.run(['osascript', '-l', 'JavaScript', '-e', WINID_JS, WINDOW_OWNER], capture_output=True, text=True, check=False)
+            self.window = found.stdout.strip() or '0'
+        subprocess.Popen(['screencapture', '-x', '-o', '-l', self.window, os.path.join(self.shots, name + '.png')])
+        if self.state_slot and name.startswith(STATE_SHOTS):
+            from state_capture import keep_state
+            keep_state(self.p, self.state_slot, os.path.join(self.shots, name + '.p2s'))
+
+    def one_frame(self, bits: int, words: tuple[int, ...] = PAD_WORDS) -> int:
+        """`bits` on the pad's `words` for the logic of one frame: written on end from the vsync's count to PRESS_TAIL after it (the game
+        reads the pads at the frame's start and its tasks right after, so that a single write is lost nearly always).  The frame."""
+        f0 = u32(self.read(FRAMES, 4))
+        until = 0.0
+        while not until or time.time() < until:
+            self._write([(PAD1 + PAD_STRIDE * self.player + o, bits) for o in words])
+            if not until and u32(self.read(FRAMES, 4)) != f0:
+                until = time.time() + PRESS_TAIL
+        self.pad(0)
+        self.presses.append((f0 + 1, bits | (0 if words == PAD_WORDS else HELD_ONLY)))
+        return f0 + 1
+
+    def press(self, bits: int, seen: Any) -> None:
+        """`bits` pressed for one frame, again until `seen()` changes."""
+        was = seen()
+        for _ in range(4):
+            self.one_frame(bits)
+            self.hold_idle(0.0)
+            t0 = time.time()
+            while time.time() - t0 < PRESS_WAIT:
+                self.hold_idle(0.0)
+                if seen() != was:
+                    self.hold_idle(0.15)
+                    return
+        log.warning('the press %x changed nothing', bits)
+
+    def hold_idle(self, seconds: float) -> None:
+        """Polls on idle pads for `seconds` (one at least)."""
+        t0 = time.time()
+        while True:
+            self.sample('results', with_run=True)
+            self.pad(0)
+            self.free()
+            if time.time() - t0 >= seconds:
+                return
+
+    def last_of(self, key: str) -> Any:
+        """What the newest frame with `key` holds of it."""
+        for k in sorted(self.folder.frames, reverse=True)[:30]:
+            if self.folder.frames[k].get(key):
+                return self.folder.frames[k][key]
+        return None
+
+    def results(self, seconds: float) -> None:
+        """Scene 0x36: the summary, its name entry and the ranking name entry, typed on the player's pad, until the scene goes."""
+        t0, polls, typed, ranked = time.time(), 0, 0, 0
+        cut = set()
+        while time.time() - t0 < seconds and self.scene() == SCENE_RESULTS:
+            if polls % RESCAN_POLLS == 0:
+                self.scan()
+            polls += 1
+            self.hold_idle(0.0)
+            entry = self.last_of('entry') if 'entry' in self.tracked.values() else None
+            rank = (self.last_of('rank_in') or [None, None])[self.player]
+            summary = self.last_of('summary')
+            if summary:
+                self.shoot('summary_%d' % summary[-1][0])
+            if self.cuts and summary and summary[-1][0] in CUT_STATES and summary[-1][0] not in cut:
+                cut.add(summary[-1][0])                  # inside its lock (nothing), then after it
+                self.one_frame(PAD_START)
+                while (self.last_of('summary') or [[0, 0, 0, 0]])[-1][3] > 0:
+                    self.hold_idle(0.0)
+                self.press(PAD_START, lambda: (self.last_of('summary') or [[0]])[-1][0])
+            if entry and entry[-1][0] == 1 and entry[-1][3] is not None and typed < len(TYPED):
+                if typed == len(TYPED) - 1:
+                    self.shoot('entry')
+                self.press(TYPED[typed], lambda: [pressed_words(e) for e in (self.last_of('entry') or [])[-1:]])
+                typed += 1
+            elif rank and rank[0] > 0 and rank[5] == 1 and ranked < len(RANK_TYPED):
+                self.shoot('rank_in')
+                self.press(RANK_TYPED[ranked], lambda: [(self.last_of('rank_in') or [None, None])[self.player][k] for k in (5, 7, 14)])
+                ranked += 1
+                if ranked == 2:                          # the first DOWN goes on held: the repeat
+                    for _ in range(RANK_HELD[1]):
+                        self.one_frame(RANK_HELD[0], PAD_WORDS[:1])
+                        self.hold_idle(0.0)
+
+    def run_legend(self, seconds, fight=0.0, ends=('perfect',), exp=0):
         self.start_run()
         t0 = time.time()
         polls = 0
@@ -441,11 +654,23 @@ class Driver:
                 changed = changed or set(self.tracked.values()) != kinds
             last = key
             polls += 1
+            if self.scene() == SCENE_RESULTS:
+                self.results(seconds - (time.time() - t0))
+                break
+            if g[0] == 2 and g[1] >= LOAD_SHOT:
+                self.shoot('b%d_load' % g[3])
+            elif g[0] == 1 and g[4] == 2 and g[5] >= FIGHT_SHOT:
+                self.shoot('b%d_fight' % g[3])
+            elif g[0] == 1 and g[4] == 5 and g[5] >= RESULT_SHOT:
+                self.shoot('b%d_result' % g[3])
             if g[4] in (2, 3) and g[0] == 1:             # the fight
+                if exp and g[3] == BATTLES and BATTLES not in started:
+                    self._write([(RUN + o, exp) for o in RUN_EXP])
                 begun = started.setdefault(g[3], time.time())
                 end = end_of(g[3], ends)
                 over = time.time() - begun >= fight
-                flags = u32(self.read(FIGHTERS[1 - self.player] + F_RING_OUT, 4)) if end == 'ring' and over and g[3] not in killed else 0
+                out = end in ('ring', 'lost') and over and g[3] not in killed
+                flags = u32(self.read(FIGHTERS[out_side(end, self.player)] + F_RING_OUT, 4)) if out else 0
                 writes = fight_writes(end, g[4], over, g[3] in killed, fight > 0, flags, self.player)
                 if writes:
                     self._write(writes)
@@ -463,7 +688,19 @@ class Driver:
                 self.pad(0)
             self.free()
             self.sample('battle', with_run=self.karma or polls % RUN_POLLS == 0 or changed)
-        return self.folder.result()
+        frames = self.folder.result()
+        attach_presses(frames, self.presses)
+        return frames
+
+
+def attach_presses(frames: list, presses: list) -> None:
+    """Each press (frame, bits) into `pads` of the first frame at or after it."""
+    k = 0
+    for at, bits in presses:
+        while k < len(frames) and frames[k]['frame'] < at:
+            k += 1
+        if k < len(frames):
+            frames[k].setdefault('pads', []).append(bits)
 
 
 def connect(tries=120):
@@ -493,6 +730,10 @@ def main(argv):
     c.add_argument('--fight', type=float, default=0.0, help='seconds of random pads a bout before the computer\'s life is 1.0')
     c.add_argument('--ends', default='perfect', help='how the battles end, in turn, comma-separated: %s' % ', '.join(ENDS))
     c.add_argument('--player', type=int, choices=(1, 2), default=1, help='the player that joins')
+    c.add_argument('--exp', type=int, default=0, help='the run\'s EXP from battle 8\'s fight on (0: its own)')
+    c.add_argument('--cuts', action='store_true', help='Start on the summary\'s slide, count and hint, once inside the lock and once after it')
+    c.add_argument('--shots', default='', help='a folder for the window pictures')
+    c.add_argument('--state', type=int, default=0, help='with --shots: a save-state slot for the states of the summary\'s pictures')
     r = sub.add_parser('reduce')
     r.add_argument('raw')
     r.add_argument('--out', required=True)
@@ -505,8 +746,14 @@ def main(argv):
         if not set(ends) <= set(ENDS):
             ap.error('--ends: unknown name in %s' % a.ends)
         p = connect()
+        d = Driver(p, a.karma, a.player - 1)
+        d.cuts = a.cuts
+        if a.shots:
+            os.makedirs(a.shots, exist_ok=True)
+            d.shots = a.shots
+            d.state_slot = a.state
         try:
-            frames = Driver(p, a.karma, a.player - 1).run_legend(a.seconds, a.fight, ends)
+            frames = d.run_legend(a.seconds, a.fight, ends, a.exp)
         finally:
             p.close()
     elif a.cmd == 'reduce':

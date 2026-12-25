@@ -521,6 +521,11 @@ slerps toward the sub-camera's pitch alone and yaw alone), the roll linearly; th
 shake +0x300..+0x308 (with +0x310) moves the drawn view only ("The shake" below); the root keeps the projection +0, eye +0x10,
 target +0x20, distance +0xf0.
 
+**The view matrix** (FUN_00132138) [C code; C capture, `ending_standard1.json`: 115 rolled frames of the ending's scene, eye and
+three axes]: the rotation y x X x Z(roll), z ahead, with pitch and roll each plus its view offset (+0xd0 / +0xd8).  A positive
+roll turns the view about its forward axis, so against Godot's +z (`CameraBlend.rolled`) [corrected 2026-12-25: the port rolled the
+picture the other way, in the ending, the exhibition and the replay's cameras; the root's own offsets were left out].
+
 **The frame's order** (2026-12-24) [C code, B03 addresses; C capture: the throw captures' roots and slots].  From the battle load on DAT_00398f51
 is 0, so FUN_0012ae08 clears DAT_00398f52 and a bout's frame runs its cameras so:
 1. priority -10000, FUN_0022aa40: the pointers alone;
@@ -530,12 +535,22 @@ is 0, so FUN_0012ae08 clears DAT_00398f52 and a bout's frame runs its cameras so
    FUN_002276e8 and the fader, slot 8; then FUN_0012a310 -> FUN_001355b8 steps every sub-camera in the order of its number, and
    FUN_0012a118 blends again: this view is drawn;
 4. the fade tasks (FUN_00219d20 / FUN_00219bf0) after it, then the effects (500 on), the lights and the sound.
+The stage's tasks (the loader's children: the node streams, the gimmicks, the effect objects of `stage-geometry.md` 3.1) run in
+step 4 too, so they see this frame's cameras; the evaluator's light update comes after them all, at the frame's end (a stage task
+that reads a light takes the frame before's: the petals' shadows, C capture `petals_0358.json`).
 So a slot reads the GameCamera of the frame before (a drawn round's camera, the throw's way back), and a fade's weight reaches the
-picture one frame after it is written.  A task after the fades that sums the sub-cameras itself (FUN_00135d60: the glare, the
-lightning, many effects) takes the moved weights at once and never the shake.  On the other screens DAT_00398f52 is 1: the slots run
+picture one frame after it is written.
+
+*Which eye a task reads* [C code]: FUN_00135d60 and FUN_00135ea0 sum the sub-cameras' own eyes by their weights: the moved weights at
+once and never the shake; FUN_00136030 / 0x136050 / 0x136070 give the heaviest sub-camera's goals +0x40 / +0x44 / +0x48 (pitch, yaw,
+roll).  They serve the glare, the lightning, the fireflies, the wisps, the bats' look, the cannon splashes' target, the walls' debris,
+the tear's distance fade (FUN_002a9460), the dome's shell (FUN_002e2708), the positional sounds (FUN_002793a0, FUN_0027a3c8, FUN_0027bea8)
+and the petals' reach of 7 m, and with the goals the snow, the rain, the drifting grass and the view gate of the clip players.  The
+drawn view (`+0x44c` of the render context, shaken) serves the node streams, the sheets, the vortices, the falling rocks, the fire
+arrows, the mice, the flip-books and the petals' spawner and depth.  On the other screens DAT_00398f52 is 1: the slots run
 at -10000 and the drawn blend at -9999.  Ported: `BoutCameras.begin` / `step` / `weighted_eye` (`test_viewer.gd` `_camera_order`); before,
-the port stepped the GameCamera first and drew a fade's weight a frame early.  The port's petals, fireflies, sheets and vortices still
-take the drawn view for this eye: off by the shake and by one step of a fade.
+the port stepped the GameCamera first and drew a fade's weight a frame early.  Each effect takes the eye or view of the list above
+(`CameraBlend.weighted_eye` / `task_view`, `BoutCameras`) [corrected 2026-12-25: the port gave all of them the drawn view].
 
 **The shake** (2026-12-23) [C code, A10 addresses (B03 in brackets); C capture where marked]: one shake for the whole bout.  Its state lies in the views object
 (A10 0x445820 [0x445220], `+0x10` = the camera root = the render context + 0x470), a vec4 per word group, x = across the view, y = up, z = along it: the
@@ -626,9 +641,14 @@ Two fades lie over the whole picture; neither belongs to a scene's task.
 
 * **The brightness** (DAT_0041a75c, copied to +0x54 of DAT_00393bb0, the factor of the whole picture). FUN_001a6028(frames)
   takes it from its value (clamped to 0.001 .. 1) down by value / frames a frame, sets DAT_0041a778 = 1 and stops the colour's
-  fade (FUN_001a5fc8). FUN_001a60c8 steps it. The scenes call it first in their updates and return while it runs. Below 0 it holds 0
-  with the colour black for 3 frames, then ends. `sc3_scene_goto(id, delay)` dims through FUN_00199dc0 with max(delay, 1), so the
-  next scene waits for the dim. FUN_001a5ff0 puts the brightness back to 1. [C]
+  fade (FUN_001a5fc8). FUN_001a60c8 steps it. The scenes call it first in their updates and return while it runs. At or below 0 it
+  holds 0 with the colour black and ends at its third call there, so a dim of 30 frames takes 32 calls. `sc3_scene_goto(id, delay)`
+  dims through FUN_00199dc0, without a delay not at all, and the next scene waits for the dim's end. FUN_001a5ff0 puts the
+  brightness back to 1. [C code; corrected 2026-12-25: "max(delay, 1)", and the port's scenes started 2 frames early]
+* **How fast a dim runs** depends on the tasks that wait for it, each of which calls FUN_001a60c8 [C code; C capture 2026-12-25,
+  the dims of `legend_player2_full.json`, `_weaken`, `legend_names1.json` / `2`]: the mode select has two of them (FUN_00292db0 and
+  FUN_00293da0), so its 30 frames take 16; the results scene has one until its ranking task's files are in (7 or 8 frames), two from
+  then on: 20 frames; every other scene 32.  The next battle's dim takes 32, or up to 36 where a frame of the load is late.
 * **The dim holds the display** (DAT_00398f5c, the X-Fade's hold too): FUN_001a6028 with more than one frame sets it, FUN_0010ef68
   sends no new picture out while it is set, FUN_001a60c8 clears it at the dim's end over a black quad of the whole screen. So a
   scene that is left keeps its last picture on the display, darkening by 1 / 30 of the start's light a frame, whatever runs behind
@@ -665,8 +685,8 @@ The calls (B03):
 | ranking FUN_00285be8 | (0, 0, 0, 2, 0x1e) | when +0x74 is 0 |
 | mode select FUN_00292fa8 | (-1, -1, -1, 2, 0x1e) | its start |
 | character select `sc3_charselect_main` 0x261900 | (-1, 1, 1, 2, 0x1e) | its start (the colour kept) |
-| battle load FUN_001a7e70 (profile 2) | FUN_001a7d08 [A10 0x1a7cc8] with the jingle | the first frame while the fighters are hidden, else the counter's frame 0 (once, DAT_005231b8): if the brightness is <= 0, (0, 0, 0, 2, 0x1e), and FUN_001a5ff0 when FUN_001ead08. The load waits on FUN_001a60c8 before its counter runs |
-| battle load FUN_001a7e70 (profile 2) | (-1, -1, -1, 2, 0x3c) | the counter's frame 0: before FUN_001a7d08 when still pending, and again in the VS set-up after the director's mode 4. After FUN_001a7d08's fade the second does nothing (+0xe0 is still 0, the brightness 1) |
+| battle load FUN_001a7e70 (profile 2) | FUN_001a7d08 [A10 0x1a7cc8] with the jingle | the first frame while the fighters are hidden, else the counter's frame 0 (once, DAT_005231b8): if the brightness is <= 0, (0, 0, 0, 2, 0x1e), and FUN_001a5ff0 when FUN_001ead08 (DAT_00429ff8 above 0: a load with a boss, id 0x13 / 0x26 / 0x27, FUN_0022c100, or of the modes 10 / 0x10 / 0x13). The load waits on FUN_001a60c8 before its counter runs |
+| battle load FUN_001a7e70 (profile 2) | (-1, -1, -1, 2, 0x3c) | the counter's frame 0: before FUN_001a7d08 when still pending, and again in the VS set-up after the director's mode 4. An ordinary bout's brightness is still 0 there, so this one starts the fade over: **60 frames**, the brightness back with its first step; with FUN_001ead08 it does nothing (+0xe0 is still 0, the brightness 1) and the 30 frames run [C code; C capture `reload_standard1.json`; corrected 2026-12-25: 30 frames for every bout, the port took FUN_001ead08 as true] |
 | next battle FUN_001acce8 | FUN_001a6028(0x1e) | a won Standard battle, a resumed game |
 | phase 0xa, the reload FUN_001a9410 | (-1, -1, -1, 2, 0x1e) | only when FUN_001a9210 finds files to load, a fighter of the id 0x18 or 0x25 (Olcadan's new pick, "Phase 0xa" below): at its end while the share is above 0. A load with the share at 0 runs the curtain FUN_001f1b20 instead |
 | phase 9 FUN_001ae680 | (0, 0, 0, 1, 0x1e) | its frame 0, then `sc3_scene_goto(0x10, 0x1e)` |
@@ -684,18 +704,19 @@ to 0xd with 0x1e (and FUN_00199dc0(0x1e) again). [C]
 Ported: `remake/engine/screen_fade.gd` (`ScreenFade`, the four functions and FUN_001a5d20 / FUN_001a5fc8 / FUN_001a5ff0) as
 `GameFlow.screen`:
 * `goto` dims over its delay (every brightness and the hold equal to the capture, `tests/test_screen_fade.gd` with
-  `SC3_DIM_CAPTURE`);
+  `SC3_DIM_CAPTURE`; the Legend run's dims by the scene they lead to with `SC3_LEGEND_SCREENS_CAPTURE`), as fast as the scene's
+  tasks step it (`GameFlow._dim_steps`);
 * the hold (`ScreenFade.hold`, 2026-12-25): `game/arcade.gd` keeps the last picture drawn over the scenes, texts, curtain and
   cross-fade from the dim's start to its end and darkens it alone (`Arcade._hold`), and a bout's viewer runs no tick more once
   its scene is left (`RoundFlow.left`) [corrected: the port drew the next load's VS picture under the next battle's dim, and the
   fighters went on under a scene's];
-* the port's next scene starts when the delay has run out (the old scene stands still meanwhile, `GameFlow.goto`) and takes the
-  dim's end at once (`end_dim`: without its 3 black frames) [L];
+* the port's next scene starts with the dim's end, its black frames included (`ScreenFade.DIM_TAIL`; the old scene stands still
+  meanwhile, `GameFlow.goto`);
 * every scene's fade in runs at its frame 0 (`GameFlow._fade_in`, the table above);
-* scene 8 stays dark until its battle load fades in: `BattleLoad` on `RoundFlow.screen` (`ScreenFade.load_in` / `vs_in`), whose
-  counter waits for the dim;
-* the next battle's dim (`GameFlow._next_battle_music`, between the Legend battles too: `legend_next`) and the Legend battle load's
-  opening (`GameFlow.legend_intro`: the curtain stopped, `ScreenFade.load_in`, once the dim is over);
+* scene 8 stays dark until its battle load fades in: `BattleLoad` on `RoundFlow.screen` (`ScreenFade.load_in` / `vs_in`: 60 frames,
+  30 with a boss; `tests/test_battle_load.gd` with `SC3_RELOAD_CAPTURE`), whose counter waits for the dim;
+* the next battle's dim (`GameFlow._next_battle_music`, between the Legend battles too: `legend_next`); the Legend battle load
+  opens the curtain itself, once the dim is over;
 * phase 9 and the staff roll's Start fade out;
 * `game/arcade.gd` draws the colour at the share and the black of 1 - brightness over everything, the black on top (the
   brightness scales the colour quad too [L]). `tests/test_screen_fade.gd`, `tests/test_game_flow.gd` and
@@ -709,7 +730,7 @@ Ported: `remake/engine/screen_fade.gd` (`ScreenFade`, the four functions and FUN
 * between a won Standard battle and the next (FUN_001acca8 [B03 0x1acce8]: the dim, then the reload in scene 8): the bout's last
   frame, held and dimmed to black over 30 frames while the dim holds the counter at -1 (what the next load draws meanwhile, its
   VS picture and texts, stays unseen), then counter 0's set-up with the fighters and the fade in from black [C code: the same
-  FUN_001a6028; L: not captured at this change].
+  FUN_001a6028; C capture 2026-12-25: the brightness and the hold of the dims between eight Legend battles].
 
 The port's fighters are ready at the load's frame 0, where the game's counter starts 20 / 31 frames in. So a load whose fighters
 are hidden takes FUN_001a7d08's fade and the set-up's in one frame, and the 60-frame restart from the colour does not come [L].
@@ -1018,8 +1039,10 @@ texture package inside the executable, not an a2 file:
   another code or the reset `FUN_0011fc88` (the defaults `FUN_0011fc30` stored at boot: `#p#P#W$s#b#C#c#X#Y#Z` with 2, 0, 0, 0, -1,
   0, 8: font 0, colour code 0, white, the fixed pitch, blend 0, priority 2, the pen at x 8).
 * **A pass** (`FUN_0011ea40`): the text's characters between codes are runs, flushed before each code (drawn by `FUN_0011e120`
-  or measured by `FUN_0011e700`) with the state at that point; a measure ends with `FUN_0011e970`, which takes the letter spacing
-  off once.  `FUN_0011f6c8(x, y, text)` measures on a copy of the state and draws from (x - w / 2, y - h / 2), h the pen's drop plus
+  or measured by `FUN_0011e700`) with the state at that point; both end by taking the letter spacing
+  off once (`FUN_0011e970`, `FUN_0011e858`).  The spacing is no word of the state but the pass' own (its local block's +0x10, 0 at the
+  start): `#M` / `$M` does not last into the next text [C code; C state, 2026-12-25: the title's copyright measures 670 right after the
+  namco logo's `$M2`].  `FUN_0011f6c8(x, y, text)` measures on a copy of the state and draws from (x - w / 2, y - h / 2), h the pen's drop plus
   the cell height x the scale (+0x54); `FUN_0011fa78` only measures.  **The ordering table** [C code]: priority p goes to the entry
   0x1ff3 + clamp(p - 1, 0, 3) and each packet is prepended, so a higher priority draws over a lower one and within one priority a
   later call draws behind an earlier one (the texts draw their shadow after the text).
@@ -1035,12 +1058,19 @@ texture package inside the executable, not an a2 file:
 * **The accents** [C code + data, 2026-11-27]: a font with the accent flag (the large one) draws a byte 0xc0 .. 0xff as its accent
   glyph and, on the same rectangle, the base letter of the table B03 0x4bcf20 (`PTR_PTR_003921c8`, 0 none: A for 0xc0 .. 0xc2 /
   0xc4, E, I, N, O, U, the lower case alike; 0xc7 gives 0xc6) (`FUN_0011e120`); the kerning reads an accented 0xc0 .. 0xdf as that
-  letter when it is 'A' .. 'U' (`FUN_001f0770`, the widths keep the byte).  The descender shift (+0x4c by the table DAT_003933e0)
-  never applies: the table is all zero in B03 and has no writer.  No arcade text holds a byte 0xc0 .. 0xff (the English bank's
+  letter when it is 'A' .. 'U' (`FUN_001f0770`, the widths keep the byte).  No arcade text holds a byte 0xc0 .. 0xff (the English bank's
   551 strings, the name entries' characters, the default Legend names); of the fighters' kerned names only the console story's
   class 45 (`DOPPELGÄNGER`) does.  Ported: `SysFont.accent_base` / `kern_letter` (`test_sys_font.gd`).
-* **The remake's tables**: `tools/sys_font.py` puts the executable's accent bases (B03 0x4bcf20) and kerning nibbles (0x4c7478)
-  into `sys_font.glb` (`extras.sc3_font.accents` / `kern`); the sources hold neither.
+* **The shifted letters** [C code + data, C picture, 2026-12-25; corrected: "the descender shift never applies, its table is all zero and has
+  no writer"]: the boot's `FUN_0011be38` fills the signed table DAT_003933e0 from two strings: +1 for each character of `PTR_003921c0`
+  (the accented capitals 0xc0 .. 0xdc), -1 for each of `PTR_003921c4` (`,` `g` `p` `q` `y`, 0xc7, 0xe7), the latter only while the
+  font has the accent flag, so in the large one.  `FUN_0011e120` draws a glyph of the table that many shifts (the state's `+0x60`) higher or lower;
+  the shift is the font record's `+8` (2, 4, 10 px for the first three fonts, 0 for the others) x 16 on a font change, x the y scale after a `z`, a `v`
+  leaves it, cut to 1/16 px.  The accent glyph moves, its base letter's second quad does not.  So the tails of the large font's `g` and `p`
+  hang 10 px (at scale 1) below the line, as in the window pictures of the Legend screens.  Ported: `SysFont.set_shifts` / `shift_of`,
+  `State.shift_scale` (`test_sys_font.gd`, `tools/test_sys_font.py`).
+* **The remake's tables**: `tools/sys_font.py` puts the executable's accent bases (B03 0x4bcf20), kerning nibbles (0x4c7478) and shifted
+  letters (0x3921c0 / 0x3921c4) into `sys_font.glb` (`extras.sc3_font.accents` / `kern` / `raised` / `lowered`, each font's `shift`); the sources hold neither.
 * **NOW LOADING** [C code, 2026-11-27; B03 `FUN_00191e70(mode, text, x, y)`]: text 0x600014c (a non-zero `text` argument asks
   `FUN_001907f8(0, ..)` instead; the select's, the battle load's and the curtain's calls pass 0).  Its pulse counts the frames t from the first draw after a gap of 21
   frames or more, or after a frame counter below the last draw's (DAT_003dd110 the start, DAT_003dd114 the last draw, against
@@ -1113,7 +1143,10 @@ about the outline's own corner, sampled at 0, 0.166, 0.083 and 0.25 turns (`FUN_
 vertices (`FUN_00125128`): the centre in (A + B) / 2, the inner outline's 16 points in A (the top half) and B (the bottom), the
 first again; the ring a strip of 34 (`FUN_00124d88`): the outer points black, the inner ones grey 0xe0 whose red and green (not
 its blue: the code scales x and y only) take `0.875 + 0.125 sin(t / 600 turns)` of the pulse clock; all alphas times the
-window's.  The colours go to the GS as bytes x 255 and the alpha x 128 (`FUN_0011a9c8`).  **The text** (`FUN_002d5068` ->
+window's.  The colours go to the GS as bytes x 255 and the alpha x 128 (`FUN_0011a9c8`), so an alpha of 1 is opaque; every fan and strip of
+float colours takes this road (`FUN_00124d88`, `FUN_00125128`, `FUN_00124bb8`): the list windows' cursor bar, the results' and Legend
+screens' bands, bars and boxes, the Diagram's polygon [corrected 2026-12-25: "the alpha x 255 too", which made the bands of 0.6725 black
+and the polygon opaque from halfway out; `ResultsScreen.gs`; C picture: the 3D scene shows through BATTLE RESULT's bands].  **The text** (`FUN_002d5068` ->
 `FUN_002d5228` -> `FUN_002cf558`): the window's format `#W#F#Z#C#P#z#b` with the font, the pitch, the colour 0xffe0e0e0 and the
 scale, so the system fonts in English (`FUN_002d0508` turns the second engine on only for a non-ASCII text, `FUN_00190628`);
 the first line 12 px below the top, or for a text centred down `12 + (h - (text + 24)) / 2` with the text height of
@@ -1158,10 +1191,32 @@ piece follows the panel's draw rectangle (`+0xd4 .. +0xe0`, the fraction above) 
   remake, like its other screens, leaves it off [L].  Equal depths draw in the scheduler's order (a later task first) [L].
 * **Art for a 16:9 screen** [C code, FUN_00110128, B03; C state, 2026-12-24]: a sprite task whose byte `+0x6f` has bit 0x80 turns the
   test round: its sprites with the record flag `+0x4a` & 0x40 are scaled in the 4:3 mode and left alone in the wide one (0x80 there scales
-  the place too, not the size alone).  On a 4:3 screen the character select's frame is drawn 1.2444 (0x391f9c) times as wide about
-  x 320.  In the arcade only that frame (FUN_0025c858, `04` 2.2.2 "The 2D background") has both: the other tasks with the bit (the
-  loads', X-Fade's, the staff roll's, the Legend name entry's) set no 0x40, the mode select's sprites (FUN_002920a8, last argument 8) not
-  the bit, and FUN_003061e8 / FUN_00309c30, which set both, belong to ARENASEL, which nothing starts.
+  the place too, not the size alone; the record is embedded at the task's `+0x70`, its flag the task's `+0xba`).  On a 4:3 screen such
+  a picture is drawn 1.2444 (0x391f9c) times as wide about x 320, its sides past the frame: a full-screen one shows its middle 514 of
+  640 columns.  The places that set both [C code, 2026-12-25, every writer of either word in the decompilation; corrected: "only the
+  select's frame"]:
+
+  | Picture | Where [B03] |
+  | --- | --- |
+  | the character select's frame (`04` 2.2.2 "The 2D background") | `FUN_0025c858` |
+  | the battle load's VS picture, the task SHTTERBG (`03` 2.4.1 "The battle load") | `FUN_001eae28` |
+  | the namco and Project Soul logos, scene 2's and scene 0x10's pictures, the task SCRTEST | `FUN_001eab78` with its fourth argument, through `FUN_001eab38` |
+  | the staff roll's pictures and logos (`03` 2.4.1 "The staff roll") | `FUN_002013a8`, `FUN_001ffef8` |
+  | Legend's name entry's background (`03` 2.4.1) | `FUN_002b38b8` |
+
+  Not widened: the CRI ADX logo (`FUN_001eab78` with a fourth argument of 0: the record's bits alone), the results' parchment
+  (`FUN_002bc0e8`: `+0x6f` 0), X-Fade's copy, the mode select's sprites (`FUN_002920a8`, last argument 8: no bit).  Console only:
+  `FUN_00193db0`, `FUN_001977e8`, `FUN_003061e8` and `FUN_00309c30` (ARENASEL, which nothing starts).  [C capture, 2026-12-25: the staff
+  roll's sphere, the Project Soul logo and the VS picture's columns stand where the port draws them on the game's pictures,
+  `work/captures/staff_shots1`, `work/captures/game_over`; the ADX logo is as narrow as its file.]  In the remake `BoutHud.widened` /
+  `on_screen` / `draw_picture` (`WIDE_ART`), `GameFlow.WIDE_PICTURES`, `LoadScreen` and `BattleLoadView`'s backdrop.
+* **A window's draw mode** [C code + state, 2026-12-25; B03]: the block's word `+0x54` goes to the frame's `+0x88`, by which `FUN_00120990`
+  picks where its packets go: 0 straight into the frame's chain (`FUN_0010e090`), so before everything of the ordering table, 1 the
+  ordering table (`FUN_0010d868`), 2 and 3 its last buckets.  Two windows of the arcade are of mode 0: Legend's summary hint
+  (`FUN_002be280`) and the select's RANDOM box (`FUN_00268e38`; `FUN_002b47b0` has no caller).  The box's background is drawn into the
+  chain before it, so it blends as expected.  The hint goes out before the parchment, which is in the table and then fails the depth test
+  under the window: the hint lies on the cleared black, not on the parchment, and its band looks nearly black (the pixels under it are
+  (0, 0, k) in a save state of the summary).  In the remake `GameWindow.over_black`, which draws the window's own black shape first.
 
 The remake draws both in `GameWindow` (`style`, `framed_fill` / `title_fill`, `framed_pieces` / `title_pieces`, the sprites from
 `WeaponGlare.sprites()` ids 3 / 5; `tests/test_game_window.gd`).
@@ -1192,7 +1247,7 @@ help box's body (`04` 2.2.2).
 * **The line** (`FUN_00138ea8`): a byte 0x23 .. 0x25 (`#`, `$`, `%`) starts an escape (`FUN_00139220`; below); for any other
   the glyph's width becomes its pen advance, **int(width x 0.65 + scale / 2)** (x 4 / 3 for byte 2, x 1 for 0x0f / 0x19), so the
   Latin letters, the font's full-width shapes, are drawn **squeezed to 65 %**; the glyph stands at the pen (one pixel higher for
-  the bytes 0xc0 .. 0xdc whose entry of 0x3933e0 is positive: none in B03), the pen moves by the advance and, proportional, by
+  the bytes 0xc0 .. 0xdc whose entry of 0x3933e0 is positive, the accented capitals, 4.1: no arcade text holds one), the pen moves by the advance and, proportional, by
   3 x scale more after an advance below 10, else 2 x scale.  The products and sums are single precision and round toward zero
   (mul.s / add.s: 10 x 0.65f + 0.5 truncates to 6).  At most 96 cells a call (a glyph, a space and each escape's cells count; it
   stops once the caller's capacity is reached after a glyph or the count passes 0x5f after anything).  **The pen is a float**
@@ -1275,7 +1330,8 @@ help box's body (`04` 2.2.2).
 (`extras.sc3_kanji_font`; `convert.py` with the executable next to `root.olk`); the remake draws it with `engine/kanji_font.gd`
 (`KanjiFont`: the single-byte path, the centring, the four copies; `tests/test_kanji_font.gd`, `tools/test_kanji_font.py`).
 
-### 4.4 The battle HUD (2026-11-22, layout and motion 2026-11-23) [C code + data; B03 addresses; not compared with a capture]
+### 4.4 The battle HUD (2026-11-22, layout and motion 2026-11-23) [C code + data; B03 addresses; the Legend mode's HUD laid over the game's
+window pictures of runs on both sides, 2026-12-25: `work/captures`, eight battles each, the places and colours the same by eye]
 
 **The sprite pack** [C code + data]: the HUD draws from a2/0005 chunk 3 (its chunk name is ライフバー, "life bar"), which the
 boot code loads once into the resident pool `DAT_0041aa24` (`sc3_load_olk_slot(.., 3, 5, ..)` in `FUN_001d4168`); every HUD part
@@ -1419,7 +1475,7 @@ mode 0xf, and in the modes 3 / 0x19 also on the match code `DAT_0041970e` 0xe ou
 credit overlay's `CHAMPION` line counts the wins `+0`.  The versus loser's record is cleared (`FUN_001e5980`), an interrupted
 champion's only its streak and list (`FUN_001e59a0`); the continue (`FUN_0019ea20`) clears it too.
 **The Legend panel** (`Karman`, mode 0x1b only) [C code]: `Lv. %d` (`FUN_003004d8`), eight battle dots (texture frame 0x10 grey
-for a battle to come, 0x11 / 0x12 red / blue for a battle done, by its record's `+0x10`, 0x13 white and blinking for the current
+for a battle to come, 0x11 / 0x12 red / blue for a battle won / lost [C code; C picture 2026-12-25: the port had them swapped], by its record's `+0x10`, 0x13 white and blinking for the current
 one), the medal 12 .. 14 by `DAT_0041a1f0` 1 .. 3 (the Legend boss of the run), and its `PK` trophy (`FUN_00300468(1)`).
 Its layout [C code, 2026-11-24; `FUN_002de5e8` / `FUN_002de890` / `FUN_002dec28`]: the panel's point is the bottom anchor -/+ 280
 and 335 up, (40 / 600, 81).  Both sides draw a band under the bar (`FUN_00124f60`, an untextured 6-vertex strip, ALPHA 0x44) from
@@ -1432,7 +1488,7 @@ ranks 1 .. 4, its `PK` trophy with the record's wins.  The other side draws the 
 + ((12 i - 19) outward, -13), from i = 4 also 54 px back inward and at y -1 (the second row); the current battle `DAT_00419720 - 1`
 first in white (0x13) at the alpha `0.55 - 0.25 cos(t x 0.0125)` (t `+0x28` counts the frames of the mode, 0 in phase 1; cos in
 turns), then its grey dot over it (both opaque: the white shows through the dot's edge), until phase 3's frame 2, from which the
-current battle counts as done; a done battle is red with the human's battle slot `+0x4800 + 0x8c i` 0 and blue otherwise [C code: the
+current battle counts as done; a done battle is red with the human's battle slot `+0x4800 + 0x8c i` 0 (won) and blue otherwise [C code: the
 slot's word is the rounds lost, +0x80 of the battle's record: FUN_002fc410 [B03 0x2fbe50] adds one to the loser's at phase 3's frame 0
 (phase and phase time 0 of the 64-bit pair DAT_00419d28 / DAT_00419d2c), to nobody's on a draw (DAT_00419d1a = -1: both draws words +0x84), so
 the dot is red unless the human lost the round, a draw included].  At phase 3's frame 2 the human's panel starts a glow on the current dot (class 0x4bb548, update
@@ -1549,8 +1605,9 @@ ids' names into `select/sys_font.glb`, `SysFont.profile_name`) [C code, 2026-11-
 dead 10: the mode select's table 0x4686c0, versus, the attract and the restores of a saved mode), the round call's name banner
 (+0x6c, never set) and the K.O. text of the phases 0x22 / 0x23 (their handler `FUN_001aa5d0` is in the phase table, but no
 `sc3_battle_set_phase` call and no reload's next phase names them).  GAME OVER runs in scene 0x10 on the flow's own `BattleText` without a bout
-(`GameFlow.text`, drawn by the arcade's `BattleTextView`, its sounds through the flow's gate, 2026-11-24).  Not compared with a
-capture.
+(`GameFlow.text`, drawn by the arcade's `BattleTextView`, its sounds through the flow's gate, 2026-11-24), over the scene's picture (`03` 2.4.1
+"Scene 0x10's picture").  The letters agree with the game's picture 68 frames into the scene (`work/captures/game_over/game_over.png`, a save state
+of `tools/credit_capture.py --game-over --state`), and with no other frame as well, their glow on the same letters [C capture, 2026-12-25].
 
 **NEW CHALLENGER!!** (2026-11-24) [C code; B03 addresses; not compared with a capture]: `FUN_001f87d8` creates the task (class
 0x4b2bd0, a child of the running task) at a challenger's join: scene 8's window `FUN_001a88d8` at its frame 0, the mode select's
@@ -1579,7 +1636,7 @@ The remake runs it on the flow's `BattleText` (`BattleText.ChallengerBanner`, `G
 `tests/test_battle_text.gd` (`_challenger`) and `tests/test_versus.gd`.  The select's join (`FUN_00261418`: the select restarted
 as a versus pick, `04` 2.2.2 "The side states") shows it for 180 visits (`GameFlow._select_join`, 2026-11-24).
 
-### 4.6 The Legend screens (2026-11-24) [C code; B03 addresses; renders, not compared with a capture]
+### 4.6 The Legend screens (2026-11-24) [C code; B03 addresses; their states and words C capture where marked, their drawing renders]
 
 The Legend run's own screens (`04` 2.2.2 "The run's rules" holds the rules; `03` 2.4.1 "The Legend run" the flow) are tasks drawn
 with the system fonts (4.1), the window class (4.2), the results pack (`results_ui.glb`: sprite 0 the diamond, 2 the crown, 3 the
@@ -1694,6 +1751,14 @@ the new one, the record's points placed by hand or by Start on its list (380, 22
 (style 1 at (48, 248)); the panel slides in over 50 frames (its parts max(0, P x 880 - 160 / 200 / 240) to the right, the soul
 points and the help to the left); the music line 0x101 for a power-up, 0x100 otherwise.  The info windows of the states 7 / 0xb
 (0x600007b / 7c) are set by no code [L: unreachable].
+
+**The pad** [C code: FUN_002bfbc8, FUN_002c04b8, FUN_002c0660, FUN_002c3c68, FUN_002c41d8, FUN_002c4388, FUN_002c4540, FUN_002c4a20; C capture
+`legend_player2_weaken.json`, `legend_player2_full.json`, `legend_names1.json`, `legend_names2.json`]: a side's pad block holds the bits down (+0),
+newly down (+4), let go (+8) and the repeat (+0xc).  BATTLE RESULT and the change screen take Start (0x8000) and the buttons (0x3a0) from
+**+4** and the directions, their lists' up and down too (FUN_0037a2a8, FUN_003878f0), from **+0xc**: the first repeat comes after 18
+frames and then every 2.5 outside the menus.  A button held over from the screen before does nothing.  Ported so (2026-12-25:
+`step(pressed, repeat)`, `LegendFlow`) [corrected: the port took Start and the buttons from the held bits, and a held direction did not
+repeat].
 
 **The summary** (`RankKarm`, scene 0x36) and its name entry (`NameEntr`) are `03` 2.4 "RankKarm" / "Legend's name entry"; the
 Diagram there is the same class at the scale 1 at (496 + the slide, 212).

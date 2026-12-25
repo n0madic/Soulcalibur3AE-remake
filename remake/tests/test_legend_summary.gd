@@ -154,6 +154,7 @@ func _registration() -> void:
 	check(m.state == LegendSummary.HINT and m.hint_text() == LegendSummary.HINT_REGISTERED and m.hint != null
 			and m.hint.text == TextBank.shared().text(LegendSummary.HINT_REGISTERED[0], LegendSummary.HINT_REGISTERED[1]),
 			"then the hint of a registration (0x600009a)")
+	check(m.hint.over_black, "the hint's panel lies over black, not over the parchment (its draw mode 0)")
 
 
 func _hints() -> void:

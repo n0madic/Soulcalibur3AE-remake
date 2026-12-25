@@ -116,21 +116,59 @@ static func shake_offset(m: EeMem, root: int) -> Vector3:
 	return d
 
 
-## The drawn view as a Godot camera transform: from the root's eye, moved by the shake, along the smoothed pitch / yaw (FUN_00133090's sense),
-## rolled by +0x128 [L: the view matrix FUN_00132138 itself is not ported].
+## The drawn view as a Godot camera transform (FUN_00132138): from the root's eye, moved by the shake, along the smoothed pitch / yaw,
+## rolled by +0x128, each with the view offset +0xd0 / +0xd8 [C code; C capture ending_standard1.json: 115 rolled frames].
 static func transform(m: EeMem, root: int) -> Transform3D:
 	var rc := root + CAM
-	var p := m.f32(rc + 0x120)
-	var yaw := m.f32(rc + 0x124)
+	return view_of(m.v3(root + 0x10) + shake_offset(m, root), f(m.f32(rc + 0x120) + m.f32(rc + 0xd0)), m.f32(rc + 0x124),
+			f(m.f32(rc + 0x128) + m.f32(rc + 0xd8)))
+
+
+## A view from `eye` along pitch / yaw (turns; FUN_00133090's sense), rolled.
+static func view_of(eye: Vector3, p: float, yaw: float, roll: float) -> Transform3D:
 	var cp := BoutCamera.sin_t(f(p + 0.75))
 	var dir := Vector3(BoutCamera.sin_t(yaw) * cp, BoutCamera.sin_t(f(p + 0.5)), BoutCamera.sin_t(f(yaw + 0.25)) * cp)
-	var eye := Vector3(m.f32(root + 0x10), m.f32(root + 0x14), m.f32(root + 0x18))
 	var t := Transform3D.IDENTITY.looking_at(dir if dir.length() > 0.0 else Vector3.FORWARD, Vector3.UP)
-	t.origin = eye + shake_offset(m, root)
-	var roll := m.f32(rc + 0x128)
-	if roll != 0.0:
-		t.basis = t.basis * Basis(Vector3.BACK, roll * TAU)
-	return t
+	t.origin = eye
+	return rolled(t, roll)
+
+
+## The engine's view turns by `roll` about its forward axis: y x X x Z(roll), z ahead (FUN_00132138), so against Godot's +z.
+## Regression: the port rolled the picture the other way.
+static func rolled(t: Transform3D, roll: float) -> Transform3D:
+	return t if roll == 0.0 else Transform3D(t.basis * Basis(Vector3.BACK, -roll * TAU), t.origin)
+
+
+## FUN_00136208(root): the first of the 8 sub-cameras with the largest weight +0x8c above 0, else 0.
+static func heaviest(m: EeMem, root: int) -> int:
+	var best := 0.0
+	var k := 0
+	for i in 8:
+		var sub := m.u32(root + 0xf8 + 4 * i)
+		var w := m.f32(sub + 0x8c) if sub != 0 else 0.0
+		if best < w:
+			best = w
+			k = i
+	return k
+
+
+## FUN_00135d60(root): the sub-cameras' own eyes by their weights, never shaken.
+static func weighted_eye(m: EeMem, root: int) -> Vector3:
+	var out := Vector3.ZERO
+	for k in 8:
+		var sub := m.u32(root + 0xf8 + 4 * k)
+		if sub != 0 and m.f32(sub + 0x8c) != 0.0:
+			out += m.v3(sub + 0x10) * m.f32(sub + 0x8c)
+	return out
+
+
+## The view that tasks (the snow, the rain, the drifting grass) make themselves: from `weighted_eye` along the heaviest
+## sub-camera's own goals +0x40 .. +0x48 (FUN_00136030 / FUN_00136050 / FUN_00136070), so without the shake and a blend's turn.
+static func task_view(m: EeMem, root: int) -> Transform3D:
+	var sub := m.u32(root + 0xf8 + 4 * heaviest(m, root))
+	if sub == 0:
+		return Transform3D(Basis.IDENTITY, weighted_eye(m, root))
+	return view_of(weighted_eye(m, root), m.f32(sub + 0x40), m.f32(sub + 0x44), m.f32(sub + 0x48))
 
 
 ## The blended vertical field of view (degrees) from the root's projection +0.

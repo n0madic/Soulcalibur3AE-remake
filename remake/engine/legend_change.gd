@@ -149,14 +149,17 @@ func _init(r: LegendRun, k: int, f: GameFlow = null, rec := {}) -> void:
 	set_state(CHOOSE if kind == KIND_CHOICE else CHOOSE_UP)
 
 
-## One frame with the player's new pad bits `p` and its held ones `held`: the update (none while the screen dims), then its
+## One frame with the player's new pad bits `p` (the pad's +4: Start and the buttons) and its repeat word `rep` (+0xc: the
+## directions; -1: `p`): the update (none while the screen dims), then its
 ## children's: the windows (the lists on the pad), the timer, the sparks and the music line.
-func step(p: int, held := 0) -> void:
+func step(p: int, rep := -1) -> void:
 	frames += 1
+	if rep < 0:
+		rep = p
 	if not (flow != null and flow.screen.dimming):
-		_update(p, held)
+		_update(p, rep)
 	for w in windows():
-		var snd: int = w.step(p)
+		var snd: int = w.step(rep)
 		if snd >= 0:
 			_sub0_sound(snd)
 		for n in w.take_sounds():
@@ -170,7 +173,7 @@ func step(p: int, held := 0) -> void:
 
 
 ## FUN_002c3c68.
-func _update(p: int, held: int) -> void:
+func _update(p: int, rep: int) -> void:
 	if flow and flow.challenger >= 0:                  # DAT_0041974c: the question window dies, the list and the timer stop
 		if main:
 			main.close_kill()
@@ -181,7 +184,7 @@ func _update(p: int, held: int) -> void:
 		if clock:
 			clock.paused = true
 		return
-	if held & PAD_START and lock <= 0.0:
+	if p & PAD_START and lock <= 0.0:
 		t = 0.0
 	lock -= 1.0
 	t -= 1.0
@@ -189,7 +192,7 @@ func _update(p: int, held: int) -> void:
 		lock = 0.0
 	match state:
 		CHOOSE, CHOOSE_UP:
-			_choose(held)
+			_choose(p)
 		CHOSEN, CHOSEN_UP:
 			if t >= 0.0:
 				return
@@ -207,13 +210,13 @@ func _update(p: int, held: int) -> void:
 			if t < 0.0:
 				set_state(DOWN_COUNT)
 		UP_COUNT:
-			_count(held, 1)
+			_count(p, 1)
 		DOWN_COUNT:
-			_count(held, -1)
+			_count(p, -1)
 		UP_POINTS:
-			_points_up(p, held)
+			_points_up(p, rep)
 		DOWN_POINTS:
-			_points_down(p, held)
+			_points_down(p, rep)
 		UP_NOTE, DOWN_NOTE, KEEP:
 			if t < 0.0:
 				set_state(END)
@@ -222,11 +225,11 @@ func _update(p: int, held: int) -> void:
 				set_state(DONE)
 
 
-## States 0 / 2: a button on an answer once the lock ran out stops the timer; the timer's end (or the clock's) takes the
+## States 0 / 2: a new button on an answer once the lock ran out stops the timer; the timer's end (or the clock's) takes the
 ## cursor's answer (the power-up when it still stands on the icons), line 8, the answer blinking, state 1 / 3.
-func _choose(held: int) -> void:
+func _choose(p: int) -> void:
 	var row := main.cursor if main else NEUTRAL
-	if lock <= 0.0 and held & PAD_BUTTONS and row != NEUTRAL:
+	if lock <= 0.0 and p & PAD_BUTTONS and row != NEUTRAL:
 		t = SKIP
 		if clock:
 			clock.paused = true
@@ -276,12 +279,12 @@ func _keep() -> void:
 ## the change so far; all of the rest on Start once the lock ran out), line 0x2b every fifth frame; once there (a frame later:
 ## the check reads the gap before the step) state 6 / 10, the new level, the points to place, and with a level gained (lost)
 ## line 0x2c and sparks up (down) on the level and the points.
-func _count(held: int, d: int) -> void:
+func _count(p: int, d: int) -> void:
 	var target := int(record.exp)
 	var gap := (target - shown) * d
 	if gap != 0:
 		var chunk := gap
-		if not (held & PAD_START) or lock > 0.0:
+		if not (p & PAD_START) or lock > 0.0:
 			chunk = LegendRun.exp_chunk((target - start_exp) * d, gap)
 		shown += chunk * d
 		tick -= 1.0
@@ -300,23 +303,23 @@ func _count(held: int, d: int) -> void:
 
 
 ## FUN_002c4540: Start's allocation, the cursor's stat up (RIGHT, points left, below 200) or down (LEFT, above its start); the
-## end (the clock at 0, no points given, every stat at 200, or no points left and a button held): the rest allocated, state 0xd,
+## end (the clock at 0, no points given, every stat at 200, or no points left and a new button): the rest allocated, state 0xd,
 ## line 0.
-func _points_up(p: int, held: int) -> void:
-	if held & PAD_START:
+func _points_up(p: int, rep: int) -> void:
+	if p & PAD_START:
 		_auto_up()
 	var i := list.cursor if list else 0
-	if p & Pad.RIGHT:
+	if rep & Pad.RIGHT:
 		if pool != 0 and record.stats[i] < STAT_MAX:
 			_move(i, 1, -1)
-	elif p & Pad.LEFT:
+	elif rep & Pad.LEFT:
 		if record.stats[i] > floors[i]:
 			_move(i, -1, 1)
 	if not (clock and clock.seconds == 0) and points != 0:
 		var open := false
 		for v in record.stats:
 			open = open or v < STAT_MAX
-		if open and (pool != 0 or not (held & PAD_BUTTONS)):
+		if open and (pool != 0 or not (p & PAD_BUTTONS)):
 			return
 	_auto_up()
 	set_state(END)
@@ -324,23 +327,23 @@ func _points_up(p: int, held: int) -> void:
 
 
 ## FUN_002c4a20: Start's allocation, the cursor's stat back up (RIGHT, below its start) or down (LEFT, points left to take, above
-## 1); the end (the clock at 0, no points taken, every stat at 1, or none left and a button held): the rest taken, state 0xd,
+## 1); the end (the clock at 0, no points taken, every stat at 1, or none left and a new button): the rest taken, state 0xd,
 ## line 0.
-func _points_down(p: int, held: int) -> void:
-	if held & PAD_START:
+func _points_down(p: int, rep: int) -> void:
+	if p & PAD_START:
 		_auto_down()
 	var i := list.cursor if list else 0
-	if p & Pad.RIGHT:
+	if rep & Pad.RIGHT:
 		if record.stats[i] < floors[i]:
 			_move(i, 1, 1)
-	elif p & Pad.LEFT:
+	elif rep & Pad.LEFT:
 		if pool != 0 and record.stats[i] > STAT_MIN:
 			_move(i, -1, -1)
 	if not (clock and clock.seconds == 0) and points != 0:
 		var open := false
 		for v in record.stats:
 			open = open or v > STAT_MIN
-		if open and (pool != 0 or not (held & PAD_BUTTONS)):
+		if open and (pool != 0 or not (p & PAD_BUTTONS)):
 			return
 	_auto_down()
 	set_state(END)

@@ -1716,6 +1716,13 @@ func _camera_order(w: BoutViewer) -> void:
 	var drove := c.drives
 	c.drives = true
 	check(c.weighted_eye(w.camera).distance_to(sum) < 1e-4, "FUN_00135d60's eye has them too (%.4f m off)" % c.weighted_eye(w.camera).distance_to(sum))
+	# regression 2026-12-25: the stage's tasks took the drawn view, the shake in it, for this eye
+	w.stage_held = 0
+	w._stage_frame(1.0 / 59.94, false)
+	var own: Transform3D = w.stage_fx.view
+	check(own.origin.distance_to(sum) < 1e-4 and w.stage_anim.task_eye.distance_to(sum) < 1e-4 and w.sound_eye().distance_to(sum) < 1e-4
+			and w.camera.global_position.distance_to(sum) > 0.01, "the stage's tasks and sounds take it (%.4f m off)" % own.origin.distance_to(sum))
+	check(own.basis.is_equal_approx(CameraBlend.task_view(m, root).basis), "along the heaviest sub-camera's goals")
 	c.drives = drove
 	tc.tasks = []
 	r.set_phase(5)                                        # no winner: view 3 copies the GameCamera's view at its first frame

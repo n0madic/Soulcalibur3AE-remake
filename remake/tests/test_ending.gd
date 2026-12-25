@@ -24,6 +24,9 @@ const THROW := 0x131000
 const HUMAN_ID := 36                      # Zasalamel (the capture's player)
 const FINAL_ID := 38                      # Abyss (Zasalamel's pack 0656)
 const ABS := 1e-4
+const VIEW_TOL := 1e-3                    # the drawn view's axes
+const LATE := 20                          # records that hold the view of the frame before
+const ROLLED := 0.01                      # a rolled picture: the right axis off the horizontal
 const ROOT_TOL := 0.01                    # metres: the root slot's world position vs the captured matrix 1 (float32 and a sample's jitter)
 const ARRAY_ROOT := 0x70                  # the captured matrix array's slot 1 (the root slot) translation: matrix 1 at 0x40, its row 3
 const DEMO_FILES := ["fighter_0068.glb", "fighter_0074.glb", "motions_0627.glb", "motions_0629.glb", "exhibition_0161.glb"]
@@ -34,6 +37,9 @@ const DEMO_APART_AT := 100                # a phase frame of the first section, 
 const DEMO_APART := 3.5
 
 var failures := 0
+var rolled := 0                           # the captured frames with a rolled picture
+var late := 0                             # ... whose view is still the frame before's
+var last_view := Basis.IDENTITY
 var holder: Node3D
 
 
@@ -467,6 +473,7 @@ func _capture(path: String) -> void:
 	# a record is not one instant: PINE reads its blocks one after the other, so now and then one block is a step behind or ahead
 	# (records 61 / 121: the clock or the camera of the frame before, 201: a clip a step on, 504: the fade a step on)
 	check(seen > 700 and worst <= JITTER, "the ending equals the game frame by frame (up to %d records of capture jitter per word)" % JITTER)
+	check(rolled > 100 and late <= LATE, "the scene's cameras roll the picture (%d frames, %d views a step late)" % [rolled, late])
 	check(r.ending_over and bt.vm.gs32(RoundFlow.G_PHASE_TIME) == 742, "the scene ends at phase frame 742 (the end flag set at 741)")
 	BoutHarness.free_bout(t)
 
@@ -527,3 +534,20 @@ func _compare(rec: Dictionary, pt: int, bt: Bout, screen: ScreenFade, off: Dicti
 	var mine_eye := Vector3(m.f32(cam + 0x10), m.f32(cam + 0x14), m.f32(cam + 0x18))
 	if eye.distance_to(mine_eye) > 1e-3:
 		_note(off, "camera eye", pt, "game %s port %s" % [eye, mine_eye])
+	# the drawn view, its roll too (regression 2026-12-25: rolled the other way; the eye alone did not show it): the context's
+	# world -> camera rows are left, up, forward
+	var v := _bytes(rec, "cam").to_float32_array()
+	var game := Basis(Vector3(-v[0], v[1], -v[2]), Vector3(-v[4], v[5], -v[6]), Vector3(-v[8], v[9], -v[10])).transposed()
+	var mine := CameraBlend.transform(m, ROOT).basis
+	if absf(game.x.y) > ROLLED:
+		rolled += 1
+	if not _same_view(game, mine):
+		if _same_view(game, last_view):               # read before the camera's task ran
+			late += 1
+		else:
+			_note(off, "drawn view", pt, "game %s port %s" % [game, mine])
+	last_view = mine
+
+
+func _same_view(a: Basis, b: Basis) -> bool:
+	return maxf(a.x.distance_to(b.x), maxf(a.y.distance_to(b.y), a.z.distance_to(b.z))) < VIEW_TOL

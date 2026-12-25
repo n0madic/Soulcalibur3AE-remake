@@ -65,6 +65,30 @@ class CreditCaptureTests(unittest.TestCase):
         self.assertEqual([sh['name'] for sh in cap['shots']], ['a'], 'a shot across the blink\'s edge is dropped')
         self.assertTrue(any(line.startswith('shot a') for line in C.summary(cap)))
 
+    def test_the_full_screen_pictures(self):
+        # from save states: each of PICTURES once, PICTURE_AGE vsyncs into its scene, whatever the blink; after the results
+        # scene 0x10 is a cleared run's
+        d = C.Driver.__new__(C.Driver)
+        d.state_slot, d.taken, d.state_at, d.cleared, shot = 10, set(), (None, 0), False, []
+
+        def take(name, _s, blinks=True):
+            shot.append((name, blinks))
+            d.taken.add(name)
+
+        d._shoot = take                                        # type: ignore[method-assign]
+        d._maybe_shoot(poll(1000, scene=C.SCENE_OVER))
+        d._maybe_shoot(poll(1000 + C.PICTURE_AGE - 1, scene=C.SCENE_OVER))
+        self.assertEqual(shot, [])
+        d._maybe_shoot(poll(1000 + C.PICTURE_AGE, scene=C.SCENE_OVER))
+        d._maybe_shoot(poll(1001 + C.PICTURE_AGE, scene=C.SCENE_OVER))
+        self.assertEqual(shot, [('game_over', False)])
+        d._maybe_shoot(poll(2000, scene=C.SCENE_RESULTS))
+        d._maybe_shoot(poll(3000, scene=C.SCENE_OVER))
+        d._maybe_shoot(poll(3000 + C.PICTURE_AGE, scene=C.SCENE_OVER))
+        self.assertEqual(shot[1:], [('cleared', False)])
+        kept = C.reduce([], [{'name': 'cleared', 'file': 'c.png', 'before': 0x2a, 'after': 0x35}])
+        self.assertEqual(len(kept['shots']), 1, 'a still picture may span the blink')
+
 
 if __name__ == '__main__':
     unittest.main()

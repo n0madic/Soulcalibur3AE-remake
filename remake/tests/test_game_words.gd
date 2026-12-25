@@ -9,10 +9,13 @@ extends SceneTree
 ## missed their word by the last bit.  The knockback's tilts and the frozen breath's directions were rounded decimals: with
 ## SC3_B03_IMAGE=work/ghidra/b03/sc3game_B03.bin (absolute path) they are compared with the image's tables.  The game's compiler
 ## cuts a decimal's float32 where Godot rounds it (0.1 is 0x3dcccccc there, 0x3dcccccd here), and some tables lie further off
-## (0.075 is 0x3d999998 in the petals' shadow): the tables of `_tables` hold the image's own words.
+## (0.075 is 0x3d999998 in the petals' shadow): the tables of `_tables` hold the image's own words.  A text whose comment begins
+## with its address (`# 0x4c0b70`) is the image's string there: the title's copyright had been typed from the screen, with other
+## signs and blanks and without its full stop.
 
 const DIRS := ["res://engine", "res://game", "res://select", "res://viewer"]
 const LEAST := 40                           # constants the scan must find, else its pattern broke
+const LEAST_TEXTS := 90                     # ... and the texts with their addresses
 const BASE := 0x100000                      # the image's address
 const KB_TILT := 0x429c18                   # B03: 16 x (x, y) turns, FUN_001e6928
 const SLOW := 0x4265b8                      # 9 x (depth, rate), FUN_001e6d10
@@ -64,6 +67,31 @@ func _rounded() -> void:
 	check(_bits(WeaponGlare.SET_FALL) == 0x3e99999a, "the glare's fall, FUN_00298660")
 
 
+## Every text constant with an address against the image's zero-ended string there (Latin-1, as the port reads the game's bytes).
+func _texts(img: PackedByteArray) -> void:
+	var line := RegEx.create_from_string("(?m)^\\s*const (\\w+) := (\"(?:[^\"\\\\]|\\\\.)*\") *# (?:\\.\\.\\. )?(?:B03 )?0x([0-9a-f]{6})\\b")
+	var seen := 0
+	for dir: String in DIRS:
+		for file in DirAccess.get_files_at(dir):
+			if file.get_extension() != "gd":
+				continue
+			for r in line.search_all(FileAccess.get_file_as_string(dir.path_join(file))):
+				var at := r.get_string(3).hex_to_int() - BASE
+				if at < 0 or at >= img.size():
+					continue
+				seen += 1
+				var end := at
+				while img[end] != 0:
+					end += 1
+				var text: String = str_to_var(r.get_string(2))
+				var own := PackedByteArray()
+				for i in text.length():
+					own.append(text.unicode_at(i))
+				check(own == img.slice(at, end), "%s %s is %s, the image's %s" % [file, r.get_string(1), text,
+						img.slice(at, end).get_string_from_ascii()])
+	check(seen >= LEAST_TEXTS, "%d texts with their addresses" % seen)
+
+
 func _tables() -> void:
 	var path := OS.get_environment("SC3_B03_IMAGE")
 	if path.is_empty():
@@ -73,6 +101,7 @@ func _tables() -> void:
 	if img.size() < SHADOW_CURVE - BASE:
 		check(false, "the image at %s" % path)
 		return
+	_texts(img)
 	_row(img, KB_TILT, _flat(MotionVM.KB_TILT), "the knockback's tilts")
 	_row(img, SLOW, _flat(MotionVM.SLOW), "the slow-down's depths and rates")
 	var at := BREATH
@@ -96,8 +125,8 @@ func _tables() -> void:
 		_row(img, TIPS + 0x10 * (0x31 * t[0] + t[1]), t.slice(2), "the weapon tip of hand %d, fighter %d" % [t[0], t[1]])
 	_row(img, FIGHTER_WIDTH, FighterSprites.FIGHTER_WIDTH, "the fighters' widths")
 	_corners(img, EXTENTS, 0x30, StagePush.EXTENT_DEFAULTS, "the push extents")
-	_corners(img, PETAL, 0x40, StageFx.PETAL, "the petal")
-	_corners(img, PETAL_SHADOW, 0x10, StageFx.PETAL_SHADOW, "the petal's shadow")
+	_corners(img, PETAL, 0x40, Petals.CORNERS, "the petal")
+	_corners(img, PETAL_SHADOW, 0x10, Petals.SHADOW_CORNERS, "the petal's shadow")
 	_corners(img, LEAF, 0x40, StageFx.LEAF, "the leaf")
 	_row(img, SHADOW_CURVE, StageLights.SHADOW_CURVE, "the shadow's curve")
 	_row(img, LIFE_STOPS, BoutHud.LIFE_STOPS, "the life bar's stops")

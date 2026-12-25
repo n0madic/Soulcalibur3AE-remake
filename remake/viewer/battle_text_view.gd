@@ -5,9 +5,8 @@ extends Node2D
 ## subtractive, SysFont.BLEND_*), the sprites' additive 0x48 on the effect set's textures (fx_0000.glb) and the untextured
 ## triangles (`tri`, their own blend) and the second text engine's glyphs (`kanji`: KanjiFont.pieces' runs, mixed).  The GS's
 ## alpha goes up to 2 (0xff over 0x80): an additive or subtractive draw above 1 is drawn ceil(alpha) times at alpha / parts, a
-## mixed one is cut to 1 (the GS's (Cs - Cd) As + Cd past 1 overshoots, which Godot's blend cannot; exact for black, the bands'
-## and boxes' colour); a triangle whose vertex alphas cross 1 is split on the line where the interpolated alpha is 1, so the part
-## below keeps its gradient (`split_tri`).  The game's 640 x 448 frame on a 4:3 picture as BoutHud's.
+## mixed one is cut to 1 (the GS's (Cs - Cd) As + Cd past 1 overshoots, which Godot's blend cannot).  The game's 640 x 448 frame
+## on a 4:3 picture as BoutHud's.
 
 var font: SysFont
 var fx_sprites := {}                       # the effect set's sprites by id (FighterFx.fx_sprites)
@@ -99,46 +98,9 @@ func draw_text(ci: CanvasItem, r: Dictionary, blend: int) -> void:
 		font.draw_run(ci, r, m)
 
 
-## An untextured Gouraud triangle (FUN_00124bb8: the colours x 255, the alpha x 128, so 1 is the GS's 0x80) of its batch's blend,
-## split where its alpha crosses 1 and cut to 1 above (`split_tri`).
+## An untextured Gouraud triangle (FUN_00124bb8: the colours x 255, the alpha x 128, so 1 is the GS's 0x80) of its batch's blend.
 func draw_tri(ci: CanvasItem, t: Dictionary) -> void:
-	for piece in split_tri(t.points, t.colors):
-		ci.draw_polygon(piece[0], piece[1])
-
-
-## The polygon `pts` with its vertex colours `cols` split on the line where the interpolated alpha is 1 (Sutherland-Hodgman on
-## alpha - 1): [[points, colours]] of the part below 1 and of the part above, the latter's alpha set to 1.  Without a vertex
-## above 1 the polygon as it is.
-static func split_tri(pts: PackedVector2Array, cols: PackedColorArray) -> Array:
-	var over := false
-	for c in cols:
-		over = over or c.a > 1.0
-	if not over:
-		return [[pts, cols]]
-	var out := []
-	for high in [false, true]:
-		var p := PackedVector2Array()
-		var c := PackedColorArray()
-		var n := pts.size()
-		for i in n:
-			var j := (i + 1) % n
-			var fi := cols[i].a - 1.0
-			var fj := cols[j].a - 1.0
-			var in_i := fi >= 0.0 if high else fi <= 0.0
-			var in_j := fj >= 0.0 if high else fj <= 0.0
-			if in_i:
-				p.append(pts[i])
-				c.append(cols[i])
-			if in_i != in_j and fi != fj:
-				var t := fi / (fi - fj)
-				p.append(pts[i].lerp(pts[j], t))
-				c.append(cols[i].lerp(cols[j], t))
-		if p.size() >= 3:
-			if high:
-				for k in c.size():
-					c[k].a = 1.0
-			out.append([p, c])
-	return out
+	ci.draw_polygon(t.points, t.colors)
 
 
 ## The second engine's glyph run (KanjiFont.pieces: {quads, colour, scale}): its black copies and glyphs.

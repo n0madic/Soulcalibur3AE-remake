@@ -23,6 +23,15 @@ extends SceneTree
 ## game's task lives on under the dim (FUN_001a60c8 skips its update).  The BGM's stream (FUN_00277998(0), phase 5's victory
 ## jingle) is the capture's: idle from the first frame
 ## RankKaBa's +0x78 reads 1 (the jingle 0x14a: 7 frames of preparation and 267.5 of sound).  The pads are idle on these screens.
+## A read of the load's globals between the counter's step and the phase time's (the time 0, else -1) counts as the counter's next
+## (`_counter`).
+## The run's summary (LegendSummary, RankKarm) and what it makes, NameEntr (LegendNameEntry) and the ranking name entry
+## (NameEntry), run in scene 0x36, where those globals stand: they step by the summary's own timer and the entry's frame count, and
+## take the capture's presses (`pads`, each in the frame the game's record shows it act in).  A thrown key's speed is random:
+## it is taken from the capture's first frame of the flight.  legend_player2_weaken.json: battle 8's record weakened, the
+## ranking entry typed; legend_player2_full.json: the registration, the name entry's time run out; legend_names1.json: the name
+## entry typed, Start's cuts.  A press reaches the tasks that read the pad while the tool holds it there: it is given to the port's
+## when the game's record shows that it acted (`_acted`).
 ## Without the variable the test passes untouched.
 
 const RUN_RECORD := 0                      # the run block 0x540998: the run record
@@ -52,6 +61,19 @@ const L_ANSWER := 2
 const R_IDLE := 6                          # the result tuple's +0x78
 const RESULT_RUN_AT := 10
 const PHASE_VICTORY := 5
+const PROFILE_LOAD := 2
+const HELD_ONLY := 0x10000                 # in a frame's `pads`: the held word alone
+const S_STATE := 0                         # the summary tuple: the state, the timer
+const S_TIMER := 1
+const E_KEY := 9                           # the name entry tuple's key under the cursor: the character, home, place, speed, pulse, flight, hits
+const N_MASK := 0                          # the ranking entry tuple: the mask, two floats, then the words +0x5214 .. and the name
+const N_PLACE := 3
+const N_FIGHTER := 4
+const N_STATE := 5
+const N_FRAME := 6
+const N_COUNT := 8
+const N_UNKNOWN := 13                      # +0x523c
+const AHEAD := 3                           # the most steps past the frames gone by that an alignment tries
 const ROWS_TIME := 49                     # the result's timer after its first update
 const SHOW := 4                            # the differences printed per screen
 
@@ -72,10 +94,13 @@ func _initialize() -> void:
 		quit(1)
 		return
 	frames = data
-	var counts := {"load": 0, "help": 0, "result": 0}
+	var counts := {"load": 0, "help": 0, "result": 0, "summary": 0, "rank_in": 0}
 	for i in frames.size():
+		_rank_in(i, counts)
 		for kind in counts:
-			if not frames[i][kind].is_empty() and (i == 0 or frames[i - 1][kind].is_empty()):
+			if kind == "rank_in":
+				continue
+			if not frames[i].get(kind, []).is_empty() and (i == 0 or frames[i - 1].get(kind, []).is_empty()):
 				counts[kind] += 1
 				match kind:
 					"load":
@@ -84,6 +109,8 @@ func _initialize() -> void:
 						_help(i)
 					"result":
 						_result(i)
+					"summary":
+						_summary(i)
 	check(counts.load > 0 and counts.help > 0 and counts.result > 0, "the capture holds each screen (%s)" % counts)
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
@@ -98,9 +125,9 @@ func _steps(i: int) -> int:
 		return 1
 	var a: Array = frames[i - 1].g
 	var b: Array = frames[i].g
-	var moved := false
-	for k in [G_PROFILE, G_COUNTER, G_PHASE, G_TIME]:
-		moved = moved or a[k] != b[k]
+	var moved := _counter(a) != _counter(b)
+	for k in [G_PROFILE, G_PHASE, G_TIME]:
+		moved = moved or a[k] != b[k] and not (k == G_TIME and _loading(a) and _loading(b))
 	if not moved:
 		return 0
 	if a[G_PROFILE] == PROFILE_BATTLE and b[G_PROFILE] == PROFILE_BATTLE and a[G_COUNTER] >= 0 and b[G_COUNTER] > a[G_COUNTER]:
@@ -110,10 +137,20 @@ func _steps(i: int) -> int:
 	if int(frames[i].frame) - int(frames[i - 1].frame) == 1:
 		return 1
 	if a[G_PROFILE] == b[G_PROFILE] and a[G_COUNTER] >= 0 and b[G_COUNTER] > a[G_COUNTER]:
-		return int(b[G_COUNTER] - a[G_COUNTER])
+		return _counter(b) - _counter(a)
 	if a[G_PHASE] == b[G_PHASE] and a[G_TIME] >= 0 and b[G_TIME] > a[G_TIME]:
 		return int(b[G_TIME] - a[G_TIME])
 	return 1
+
+
+## Whether the globals `g` are a battle load's.
+func _loading(g: Array) -> bool:
+	return g[G_PROFILE] == PROFILE_LOAD and g[G_PHASE] == 0
+
+
+## The load counter of `g`, the next one for a read inside the update (the phase time 0: set to -1 further on).
+func _counter(g: Array) -> int:
+	return int(g[G_COUNTER]) + (1 if _loading(g) and g[G_TIME] == 0 and g[G_COUNTER] >= 0 else 0)
 
 
 ## The value of `key` the capture read last at or before the frame `i` (a run block, the table, the Legend bytes), null none.
@@ -264,7 +301,7 @@ func _result(i0: int) -> void:
 			t.append(v)
 		states[m.state] = true
 		n += 1
-		if not _near(t, i, "result"):
+		if not _near(t, i, "result") and not _inside(i, "result"):
 			bad += 1
 			if bad <= SHOW:
 				print("  result frame %d: port %s, game %s" % [f.frame, t, f.result])
@@ -319,6 +356,205 @@ func _over_victory(i0: int, battle: int) -> void:
 			"battle %d: the phase is over with it (%s)" % [battle, frames[after].g])
 
 
+## The presses the capture holds for the frame `i` as [new bits, held bits]; none, or none that `acted`: idle.
+func _pads(i: int, acted: Callable) -> Array:
+	for w in frames[i].get("pads", []):
+		var bits := int(w) & ~HELD_ONLY
+		if acted.call(i):
+			return [0 if int(w) & HELD_ONLY else bits, bits]
+	return [0, 0]
+
+
+## Whether the game's summary or name entry shows a press in the frame `i`: the summary's timer cut, or a change of the entry's state,
+## characters, cursor, press pulse or flight.
+func _acted(i: int) -> bool:
+	var a: Array = frames[i - 1].get("entry", [])
+	var b: Array = frames[i].get("entry", [])
+	if not a.is_empty() and not b.is_empty():
+		var marks := func(t: Array) -> Array:
+			var k = t[E_KEY]
+			return [t[0], t[6], float(t[8]) > float(LegendNameEntry.PULSE) - 1.5, k.slice(0, 3) + k.slice(8) if k != null else null]
+		return marks.call(a[-1]) != marks.call(b[-1])
+	a = frames[i - 1].summary
+	b = frames[i].summary
+	return not a.is_empty() and not b.is_empty() and float(a[-1][S_TIMER]) > 2.0 and (a[-1][S_STATE] != b[-1][S_STATE]
+			or float(b[-1][S_TIMER]) < 0.0)
+
+
+## ... the ranking entry of side `side`: its state, character, count, repeat or name.
+func _acted_rank(i: int, side: int) -> bool:
+	var marks := func(t: Array) -> Array: return [t[N_STATE]] + t.slice(N_FRAME + 1, N_COUNT + 1) + t.slice(N_COUNT + 3)
+	return marks.call(_rank(i - 1, side)) != marks.call(_rank(i, side))
+
+
+## The run's summary from its first record on, stepped to each frame's last record of its own state and timer (`_reach`), with
+## the name entry it makes; then the run's registration, its state DONE and the task's end.
+func _summary(i0: int) -> void:
+	var run := _run_at(i0)
+	var m := LegendSummary.new(run)
+	m.clock = func() -> int: return 0
+	var bad := 0
+	var n := 0
+	var e_bad := 0
+	var e_n := 0
+	var e_states := {}
+	var states := {}
+	var thrown := [0]                                  # counted in the lambda below, which holds a copy of a plain variable
+	var before := []                                   # the name entry before the frame's steps
+	var at := i0
+	var i := i0
+	while i < frames.size() and not frames[i].summary.is_empty():
+		var c: Array = frames[i].summary[-1]
+		if float(c[S_TIMER]) < 0.0 and int(c[S_STATE]) != LegendSummary.NAME_ENTRY:
+			i += 1                                     # read inside the update that changes the state: its timer not set yet
+			continue
+		var pads := _pads(i, _acted)
+		var now := func() -> Array: return [m.state, m.timer, m.prev, m.lock, m.tick, m.shown, m.left]
+		var step := func(p: Array) -> void:
+			m.step(p[0], p[1], p[0])
+			if m.entry and not m.entry.keys.is_empty() and p[1] & Pad.G and p[0] & (Pad.A | Pad.B):
+				thrown[0] += int(_throw(m.entry, i))
+			if m.entry and not frames[i].entry.is_empty() and int(frames[i].entry[-1][2]) == 1:   # the game still loads its sheet
+				m.entry = LegendNameEntry.new(int(run.record.id))                    # (the port's has it at once)
+		if not _reach(now, step, c, int(frames[i].frame) - int(frames[at].frame), pads):
+			bad += 1
+			if bad <= SHOW:
+				print("  summary frame %d: port %s, game %s" % [frames[i].frame, now.call(), c])
+		at = i
+		n += 1
+		states[m.state] = true
+		if m.entry and not frames[i].entry.is_empty() and not _unseen(i, "entry"):
+			var t := _entry_tuple(m.entry)
+			e_n += 1
+			e_states[m.entry.state] = true
+			if not _entry_near(t, i) and not _entry_mixed(before, t, frames[i].entry[-1]):
+				e_bad += 1
+				if e_bad <= SHOW:
+					print("  name entry frame %d: port %s, game %s" % [frames[i].frame, t, frames[i].entry])
+			before = t
+		i += 1
+	check(bad == 0 and n > 0, "the summary as the game's (%d frames, states %s, %d off)" % [n, states.keys(), bad])
+	check(m.state == LegendSummary.DONE and _gone(i, "summary"), "it ends with the game's (frame %d)" % frames[mini(i, frames.size() - 1)].frame)
+	var shown := false
+	for j in range(i0, i):
+		shown = shown or not frames[j].get("entry", []).is_empty()
+	check(e_bad == 0 and (e_n > 0) == shown, "the name entry as the game's (%d frames, states %s, %d off; the name \"%s\", %d keys thrown)"
+			% [e_n, e_states.keys(), e_bad, run.entry_name, thrown[0]])
+
+
+## Steps the port until `now` gives the captured tuple `c`: none when it stands there, at most the frames gone by and AHEAD
+## more; the presses `pads` act in the first.
+func _reach(now: Callable, step: Callable, c: Array, gone: int, pads: Array) -> bool:
+	for k in gone + AHEAD:
+		if _among(now.call(), [c]):
+			return true
+		step.call(pads if k == 0 else [0, 0])
+	return _among(now.call(), [c])
+
+
+## NameEntr's tuple as tools/legend_capture.py decode_entry reads it: the parts after `first` null until the slots are made, the
+## keyboard's until the keys are.
+func _entry_tuple(e: LegendNameEntry) -> Array:
+	var t: Array = [e.state, e.timer, int(e.first), e.clock.seconds, e.cur, e.blink, Array(e.slots), e.cycle, e.press_pulse, null,
+			Array(e.slot_pulse)]
+	if not e.keys.is_empty():
+		var k := e.keys[e.cursor]
+		t[E_KEY] = [k.ch, k.home.x, k.home.y, k.pos.x, k.pos.y, k.vel.x, k.vel.y, k.pulse, k.flight, k.hits]
+	return t
+
+
+## `t` is one of the name entry's states of the frame `i` or the frames beside it; the parts the capture does not hold (null, an
+## older capture's shorter key, no pulses) are not compared.
+func _entry_near(t: Array, i: int) -> bool:
+	for j in range(maxi(i - 1, 0), mini(i + 2, frames.size())):
+		for c in frames[j].get("entry", []):
+			if _entry_same(t, c):
+				return true
+	return false
+
+
+## `c` was read inside the update: each of its parts is the port's from before the frame (`a`) or after it (`b`).
+func _entry_mixed(a: Array, b: Array, c: Array) -> bool:
+	for k in c.size():
+		if not (_entry_same(b[k], c[k]) or not a.is_empty() and _entry_same(a[k], c[k])):
+			return false
+	return true
+
+
+func _entry_same(t: Variant, c: Variant) -> bool:
+	if c == null or t == null:
+		return true
+	if c is Array:
+		if not t is Array:
+			return false
+		for k in mini(t.size(), c.size()):
+			if not _entry_same(t[k], c[k]):
+				return false
+		return true
+	return is_equal_approx(float(c), float(t))
+
+
+## The key just thrown takes the captured flight's place and speed (its speed is two draws of the libc generator): the first
+## record of it in the air.
+func _throw(e: LegendNameEntry, i: int) -> bool:
+	var k := e.keys[e.cursor]
+	for j in range(i, mini(i + AHEAD, frames.size())):
+		for c in frames[j].entry:
+			var g = c[E_KEY]
+			if g != null and g.size() > 9 and int(g[8]) == 1 and int(g[0]) == k.ch:
+				k.pos = Vector2(g[3], g[4])
+				k.vel = Vector2(g[5], g[6])
+				return true
+	return false
+
+
+## The ranking name entry of each side from the frame its mask is set to the one that clears it: the arming (GameFlow.legend_rank_entry
+## on the run's EXP), then every update by its own frame count.  Each capture holds one run: `counts.rank_in` counts them.
+func _rank_in(i0: int, counts: Dictionary) -> void:
+	for side in 2:
+		if _rank(i0, side).is_empty() or i0 == 0 or int(_rank(i0, side)[N_MASK]) <= 0 or int((_rank(i0 - 1, side) + [0])[N_MASK]) > 0:
+			continue
+		counts.rank_in += 1
+		var run := _run_at(i0)
+		var flow := GameFlow.new(GameRng.new())
+		flow.player = side
+		flow.mode = GameFlow.MODE_LEGEND
+		flow.legend_rank_entry(int(run.record.exp), int(run.record.id), int(run.record.k))
+		var e := flow.entry
+		check(e != null and flow.entry_side == int(frames[i0].g[G_HUMAN]), "the ranking entry of side %d is armed (frame %d)" % [side, frames[i0].frame])
+		if e == null:
+			continue
+		var bad := 0
+		var n := 0
+		var at := i0
+		var i := i0
+		while i < frames.size() and not _rank(i, side).is_empty():
+			var c := _rank_tuple(_rank(i, side))
+			var now := func() -> Array:
+				return [e.mask, e.place, e.fighter, e.state, e.frame, e.index, e.seconds, e.ticks, e.repeat_dir, e.repeat, e.name]
+			if not _reach(now, func(p: Array) -> void: e.step(p[0], p[1]), c, int(frames[i].frame) - int(frames[at].frame),
+					_pads(i, _acted_rank.bind(side))):
+				bad += 1
+				if bad <= SHOW:
+					print("  ranking entry frame %d: port %s, game %s" % [frames[i].frame, now.call(), c])
+			at = i
+			n += 1
+			if int(c[0]) < 0:
+				break
+			i += 1
+		check(bad == 0 and n > NameEntry.INTRO_LAST and e.mask < 0,
+				"the ranking entry as the game's (%d frames, %d off; place %d, the name \"%s\")" % [n, bad, e.place, e.name])
+
+
+func _rank(i: int, side: int) -> Array:
+	var r = frames[i].get("rank_in")
+	return r[side] if r != null and r[side] != null else []
+
+
+func _rank_tuple(w: Array) -> Array:
+	return [w[N_MASK], w[N_PLACE], w[N_FIGHTER], w[N_STATE], w[N_FRAME]] + [w[N_FRAME + 1]] + w.slice(N_COUNT + 1, N_UNKNOWN) + [w[-1]]
+
+
 ## The game's `kind` task is gone after the frame `i` (one frame either way: a poll of the frame `i` or `i + 1` may precede the
 ## update that kills it) and was there before.
 func _gone(i: int, kind: String) -> bool:
@@ -351,6 +587,15 @@ func _unseen(i: int, kind: String) -> bool:
 	return true
 
 
+## The frame `i`'s last record of `kind` was read inside the update that changed its state: its timer (the second word) below 0,
+## the next frame in another state.
+func _inside(i: int, kind: String) -> bool:
+	if i + 1 >= frames.size() or frames[i + 1].get(kind, []).is_empty():
+		return false
+	var c: Array = frames[i][kind][-1]
+	return float(c[S_TIMER]) < 0.0 and int(c[S_STATE]) != int(frames[i + 1][kind][0][S_STATE])
+
+
 ## `t` equals one of the captured tuples (JSON numbers are floats; a missing window is null).
 func _among(t: Array, list: Array) -> bool:
 	for c in list:
@@ -358,7 +603,7 @@ func _among(t: Array, list: Array) -> bool:
 			continue
 		var same := true
 		for k in t.size():
-			if c[k] == null or float(c[k]) != float(t[k]):
+			if c[k] == null or (c[k] != t[k] if c[k] is String else float(c[k]) != float(t[k])):
 				same = false
 				break
 		if same:

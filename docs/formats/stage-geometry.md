@@ -239,7 +239,7 @@ code; counts = records in the 65 stage containers, a4 slots in brackets):
 
 | type | constructor | task name | count (a4 slots) | purpose |
 |---:|---|---|---|---|
-| 0 | 0x164ba0 | `Kuroko` | 2 (0358, 0508) | cherry blossoms: keeps up to `a` `Sakura` petals falling from point pairs ahead of the camera, warm-up `b` frames [C code] (3.3; ported) |
+| 0 | 0x164ba0 | `Kuroko` | 2 (0358, 0508) | cherry blossoms: keeps up to `a` `Sakura` petals falling from point pairs ahead of the camera, `b` more behind the round's start [C code; C capture] (3.3; ported) |
 | 2, 23 | 0x159f40, 0x159f60 (FUN_00159dc8 flag 0 / 1) | `LgtSE`, `LgtSuper`, `LgtCtrl`, `LgtLight` (+ `Lghtning`, `LgtCloud`, `Spark`, `bit`) | 4 (0344, 0592), 2 (0344) | **lightning** [C code]: one controller picks the record that strikes; a strike grows a bolt from near point 0 to a target point, lights clouds and flashes; `a` = bolt step, `b` = branch budget, row lengths 0 / 2 / 1 = bolt width / cloud width / cloud height, translation x = 1 marks the near records (glow + sparks); type 23 takes point 1 as the control point (target frame, weight words) (3.3 "Lightning"; ported) |
 | 4 | 0x15afb8 | `LFCtrl` | 23 | **lens flare** [C code]: point 0 = the sun, sun sprite size = length of matrix row 0 x 448 lines, `b` = smoothing, `a` = screen tint; one ghost sprite per further point (3.3; ported) |
 | 5 | 0x1f09e0 | `ﾒﾝｶｾﾞｾｯﾄ` ("wind set") | 62 | **stage wind** `{a = strength, b = period}`, direction = matrix row 2 (`a4_parse.stage_wind`, `model.md` 5.6) [C] |
@@ -259,7 +259,7 @@ code; counts = records in the 65 stage containers, a4 slots in brackets):
 | 28 | 0x287ec0 | (unnamed) | 4 (0344) | wave sheets: a growing, falling, fading half disc of 7 vertices every b seconds [C code] (3.3; ported) |
 | 29 | 0x2ed8d8 | `SplashM` | 21 | the fighters' **water splashes** (singleton `0x540f6c`, first record only; below; ported) |
 | 32-43 | 0x29e078 + 0x68 k | `BGEFSStH`, `BGEFSPeH`, `BGEFSWoH`, `BGEFSSoH`, `BGEFSWaH`, `BGEFSGrH`, `BGEFSWiH`, `BGEFSMeH`, `BGEFSCaH`, `BGEFSIcH`, `BGEFSLaH`, `BGEFSSaH` | 32: 39, 33: 1, 34: 20, 35: 5, 38: 5, 39: 9, 40: 5 | per-surface **smoke texture** of the fighters' floor dust (stone, pebble, wood, soil, water, grass, wire, metal, carpet, ice, lava, sand) [C]: the record's task publishes the record as DAT_0046963c + 4 k (FUN_0037eb90, cleared by FUN_0037eba0); command 6016's smokes of surface class k take a random texture of it and none without it (`motion-commands.md` 5; exported in `extras.sc3_stage_fx`, run by `remake/engine/fighter_fx.gd`) |
-| 64 | 0x2f2288 | `FeatherM`, `Feather` | 0 | feathers [L] |
+| 64 | 0x2f2288 | `FeatherM`, `Feather` | 0 | feathers [L]; no stage has a record, not ported [C data] |
 | 65 | 0x2f6f30 | `GrassM`, `Grass` | 1 (0522) | **drifting grass blades** in the view of a bout's first frames (below; around the camera all the time after the `Twister` of command 5007) |
 | 68 | 0x15eca8 | `StgSnd` | 22 (0000, 0040, 0074, 0088, 0236, 0270, 0310, 0372, 0428) | **stage sound** [C code]: `a` = mode 0..4 (0 timed one-shots at points or model matrices, 1 one-shots on a matrix's swing reversal, 2 the music level by distance, 3 / 4 move a sound slot: to the point nearest the eye / from point 0 to point 1), `b` = the sound 0xca + 2 b (modes 0..2) or the slot (`FUN_0027c898(stage id, slot)`, modes 3 / 4); at most 8 entries a stage. Ported (3.3 "Stage sounds", `StageSound`) |
 
@@ -902,7 +902,7 @@ order, so a stage replays the game's only on the game's states and with every dr
 | lightning (types 2 / 23) | FUN_00156330 .. FUN_001594c0 | TT800 throughout; the record's init FUN_00157740 two (the rest +0x90 = `int(20 s x (r 0.8 + 0.4))`, the counter +0x8c = `int(rest x r)`), the strike's end in FUN_00158328 a new rest; the target FUN_00157b58 and the spark counts FUN_001580a0 take the word's unsigned remainder |
 | falling rocks, breath, leaf vortex, launchers / arrows, fireflies | FUN_0015be68 / 15c008 / 15c408; FUN_0015cd40 / 15d168; FUN_0015d988 / 15e248; FUN_001600c0 / 1602e0 / 160498 / 155a38 / 155de0; FUN_002891a0 .. 28a5d8 | TT800; a breath puff draws five (life, spin, the spin's sign, a sign at +4 that nothing reads, the flip), the next interval one more; the vortex centre FUN_0015dca8 calls FUN_0015d988 on its retarget (every 5 s) and once more every frame into a local it drops |
 | bats | FUN_00161688 | TT800; the cry's test a libc float |
-| cherry blossoms | FUN_00163260 (petal), FUN_00163fd0 (spawn), FUN_00163478 / FUN_001647f8 | a petal: angles MT, Park-Miller, TT800; rates TT800, Park-Miller, MT; the fall MRG; k TT800. The spawn three TT800, the updates MT |
+| cherry blossoms | FUN_00163260 (petal), FUN_00163fd0 (spawn), FUN_00163478 / FUN_001647f8 | a petal: angles MT, Park-Miller, TT800; rates TT800, Park-Miller, MT; the fall MRG; k TT800. The load's places Park-Miller, two each; the spawn TT800, one a try and two for the place; the spawner's arming and a lying petal's clock MT |
 | cannon splashes | FUN_00168350, FUN_00166970, FUN_00167070, FUN_00166228 | taus88 for the target and its jitter (two draws the shot FUN_00167ff0 overwrites where it lands), MRG for the timer, the flip, the size and the pieces' angles, libc for the rings' sign; the spray FUN_00166228 ten a particle (MT, Park-Miller, an MT word, Park-Miller, libc, MT, Park-Miller twice: the velocity's w, unread, libc, MT) |
 | mice / animals | FUN_00168d60, FUN_001690f0, FUN_001692a8, FUN_00169918 | Park-Miller and taus88, the pick of a fighter MRG, two libc |
 | breakable walls | FUN_0016cea0 / FUN_0016d280, debris FUN_0016f648 / FUN_001700e8 | MT; a flying bone: axis x, y, z, spin, the spin's sign (an MT word above 0x80000000), speed |
@@ -1068,7 +1068,10 @@ FUN_0012a310) [C static, both builds]: the camera stays in the world frame for e
 the start points (node 36) has no program and stays put while 48 nodes (the other ships, the sea) move, as seen from a camera on
 the rocking ship; the fighters stay in the world frame on the deck [C: the viewer's earlier guess hung the fighter under `M^-1`
 and it sank through the deck by up to 0.33 m]. The light list reads the same pair: its directions turn by `M^-1` (context +0x414), the bit-10 spots and
-points follow `M` / `M^-1` (`root-a4.md` 4.1 "The scene matrices"; equal to a capture on 0428) [C]. The pair's other readers are
+points follow `M` / `M^-1` (`root-a4.md` 4.1 "The scene matrices"; equal to a capture on 0428) [C].  A second function of the task,
+FUN_00162e80, would sway the bout's camera with the ship (0.1 of two terms of `M` turned by the cameras' heading, FUN_00136050, into the
+GameCamera's view offsets, FUN_00133988 / FUN_00133998); it is dead code: it runs only with the task's
+byte +0x32 set, and FUN_00162b90 makes the task with the flags 0x8080, which leave it 0, as every other code does [C code]. The pair's other readers are
 the camera tracks (section 7), the clip player's variants 1 and 3, the launchers, the cannon's shot, spray and splash (0102), the lens flare's sun, the wave sheets, the
 stage sounds and the voices' pan, all ported; the lights' debug drawing (FUN_001427b8, no caller) and two objects without records (gimmick type 11, effect type 16) are not
 [C code, B03: every load of +0x414 / +0x418].
@@ -1325,7 +1328,7 @@ hit's light"]: the effects test their Z against the depth the stage and the figh
 write none.  The packed XYZF2's Z is the 24-bit field (bits 68 .. 91) of `vftoi4` of z' / w (x 16, truncated, saturated), z' = A w
 + B the projection's (`+0x454` [2][2] / [3][2]: A = -132.60104, B = 1336010.25 in all twelve states), with one of two changes:
 * a draw record whose byte `+0x1f` is 0 scales it: Z = k z' / w, k = a sprite's `+0x38` (FUN_00110d30) or a triangle record's
-  header `+0x28` (FUN_00113388).  In the states the hit glow's sprites (the sprite system's Sprite kind, `motion-commands.md` 5)
+  header `+0x28` (FUN_00113388, which also leaves the inverse of the draw's ordering table key in the header's `+0x2c`; the cherry petals read it).  In the states the hit glow's sprites (the sprite system's Sprite kind, `motion-commands.md` 5)
   carry 1.2 and show in front of what they are a little behind; the cherry petals 0.9 / 1.0 / 1.02 (below); the character select's
   smoke 1.25 / 1.15 / 1.1 by its blend 0x48 / 0x44 / 0x42 (`04-content-tables.md` 2.2.2) [C state, 2026-12-24]; the others 1.0;
 * with `+0x1f` set the Z is the plain one at w less a bias (the same words): Z = A + B / (w - bias); FUN_00110d30 holds that w in
@@ -1427,29 +1430,61 @@ alpha falls by 1 / point0.y a second; UVs repeat point2 (x, y) times (in TEX0 un
 `dot(camera forward, normalize(position)) >= 0.1` (`viewer_0008_stage0344_rain_wave_sheets.png`, with the rain).
 
 **Cherry blossoms** (type 0 `Kuroko` spawning `Sakura` petals, FUN_00164ba0 / init FUN_00164220 / update FUN_001647f8; petals
-FUN_00162fa0, FUN_00163260, update FUN_00163478; shadows `Kuro` FUN_00163be8 / FUN_00163d18 / FUN_00163e58; draw type 9 triangles,
-ALPHA 0x44; 0358: a = 32, b = 150, 3 point pairs; 0508: 48 / 64, 1 pair). The points are (centre, extents) pairs, the last two also
-the corners of a keep-out box (FUN_00163058 pushes petals off its corners and edges, ring box +-11.7 x +-8.6). Kuroko keeps fewer
-than `a` petals (+ shadows / 2) alive: each frame with p = 0.33 a petal starts at `centre + (sin t, cos t, |sin u|) x extents` of a
-random pair whose centre lies ahead of the camera (view z of the centre direction > 0.8, 4 tries; FUN_00163fd0); at load it runs
-`b` frames of spawning (FUN_00163f28 around the pairs). Kuroko also takes the light direction / intensity of the two light objects
-(FUN_001444f8 0x80000002 / 4, default (0, -1, 0) and 0.5) for the shadows. A petal (triangle (-0.03, 0, -0.03) / (0.063, 0, -0.03) /
-(-0.03, 0, 0.063), third vertex colour 1.2, texture 0) starts with the wind as velocity, Euler angles and rates `(r + 0.5) x (0.436,
-0.064, 0.332)` turns, fall `-(r - 0.1) / 30`, drag `k = 0.5 r`. Each frame: wind `w` (FUN_001efee0) x 1.5 (y x 2.25 when rising) in
-the air, on the floor `(x / 4, e_y |w| + |w|, z / 4)` (0 below 0.02) with `k := (k + 1) / 2`; `v = lerp(v, w (2 |n . w^| + 0.1), k / 4
-where z < 0.75 else k)` (n = the petal normal, row 1 of its matrix); `fall = clamp(fall - g (0.765 - |n.y|), -0.0317, 0)`, g =
-0.0523 rising / 0.1275 falling; `p += (v.x, v.y + fall, v.z)`. Floor 0.0225 inside the ring box, -8 outside: within 0.05 m below it the
-petal lands (velocities 0, angles x / z / 4, 4 frames of ground state) and fades by 1/60 a frame unless it is older than 4.5 s and
-within 7 m of the camera (then it holds at 0.95 for about 120 frames and fades by 1/360); deeper below it backs out of its step.
-In the air the angles advance by `rate (64 |v| + 0.125) (0.5 + 0.5 |n.y|)`, alpha rises by 1/60 to 1 (falls below y = -1, and after
-100 s); within 1 m of the floor it spawns a shadow (the petal triangle 1.4 x larger, moved to the floor along the light, alpha =
-petal alpha x light intensity x ramp of 1/12 a frame; dies above 2 m).  **The petals' Z scale** (header `+0x28`, "The effects'
-depth" above) [C code: FUN_00163260 / FUN_00163478 / FUN_00163be8]: 0.98 at the start, then every airborne frame 1.02 within 1 m of
-the floor, 0.9 above y = 5, else 1.0; a landed petal keeps its last; the shadows 1.02.
+FUN_00162fa0, init FUN_00163260, update FUN_00163478, draw 0x163ba0; shadows `Kuro` FUN_00163be8 / FUN_00163d18 / FUN_00163e58; draw
+type 9 triangles, ALPHA 0x44; 0358: a = 32, b = 150, 3 point pairs before the last two points; 0508: 48 / 64, its two points alone)
+[C code, B03; C capture, 2026-12-25: `petals_0358.json` / `petals_0508.json` of `tools/petal_capture.py`, every petal and shadow a
+step at a time, "Checked" below].  The points are (centre, extents) pairs; the last two also give the keep-out box, so 0508's one
+pair serves both.
 
-Port (`remake/engine/stage_fx.gd`, `extras.sc3_stage_fx`, `viewer_0008_stage0216_lens_flare.png`; particles, rain, wisps, rocks,
-leaves and petals with the port's own random numbers [L]; petals without the keep-out box and the light objects, shadows straight
-down at intensity 0.35; the petals' Z scales and the effects' depth run, `GsDepth`): the controllers and sprites as
+*The spawner.*  In the load every pair gets its share of `b / points` warm petals, then of `a / points` lasting ones (points: those
+before the last two; integers; 0358: 75 + 40; 0508: none), at `centre + (sin t, cos t, sin u) x extents` (Park-Miller).  The warm
+ones cast no shadow and end after their fifth airborne update once the battle phase is no longer 0, 6 or 7: they fall behind the
+round's start alone.  Then, a frame after an update that armed it, one petal starts at `centre + (sin t, cos t, |sin u|) x extents`
+(TT800) of a random pair whose centre lies ahead of the drawn view (its direction's view z above 0.8; the last of 4 tries
+otherwise; FUN_00163fd0); an update arms it with p = 0.33 (MT) while petals + shadows + half the shadows of the frame before
+stay under `a`.
+
+*A petal*: the triangle (-0.03, 0, -0.03) / (0.063, 0, -0.03) / (-0.03, 0, 0.063); it starts with the wind as velocity, Euler
+angles (the matrix Rz Ry Rx) and rates `(r + 0.5) x (0.436, 0.064, 0.332)` turns, fall `-(r - 0.1) / 30`, drag `k = 0.5 r`.  Each
+frame: wind `w` (FUN_001efee0) x 1.5 (y x 2.25 when rising) in the air, on the floor `(x / 4, e_y |w| + |w|, z / 4)` (y 0 below
+0.02) with `k := (k + 1) / 2`; `v = lerp(v, w (2 |n . w^| + 0.1), k / 4 where z < 0.75 else k)` (n = row 1 of its last matrix);
+`fall = clamp(fall - g (0.765 - |n.y|), -0.0317, 0)`, g = 0.0523 rising / 0.1275 falling; `p += (v.x, v.y + fall, v.z)`, then the
+keep-out box.  Floor 0.0225 inside the ring box (+-11.7 x +-8.6), -8 outside.  Down to 0.05 m below the floor it lands: velocities
+0, the angles x / z / 4, y on by its rate / 100, 4 frames of ground state (after a lift the angles run at 1/100 and the clock
+stands until it is over); deeper it backs out of its step, the fall / 4.  In the air the angles advance by `rate (64 |v| + 0.125)
+(0.5 + 0.5 |n.y|)` and the alpha rises by 1/60 to 1 (falls below y = -1).
+*The keep-out box* (FUN_00163058): outside the ring box four posts of 0.5 m, at the larger or smaller |x| of the last two points (by |x|
+above 8 or not) and their larger |z|, push a petal out x 1.125; inside, above the smaller y, it comes out of the nearest wall (+-8.7 in
+z; +-11.8 in x only above the larger y).
+
+*The fades go by the depth its last draw left*: FUN_00113388 writes the inverse of a draw's ordering table key into the header's
+`+0x2c` (the task's `+0x7c`): `(sum of w - 1) / (n - 1) + Z scale` over the n vertices with GS coordinates, both sums starting at
+-1, so about 1.5 w + 0.5 for a whole triangle; the largest float for one vertex, -1 for none; 0 before the first draw.  A lying
+petal fades by 1/60 a frame while that depth is below 4.5 (nearer than 2.7 m to the drawn view, or off its frame), while its
+alpha is above 0.95 or while it lies more than 7 m from the cameras' weighted eye (FUN_00135ea0).  Else the alpha goes to 0.95 and
+its clock runs by 1 + MT a frame: from 120 on it fades by 1/360.  The EE's sums leave the alpha a hair off 0.95, so it steps up and
+down by 1/60 and the clock runs every other frame: about 160 frames.  A lasting petal in the air fades above a depth of 100.  The
+draw's alpha is `alpha x clamp(depth, 0, 1)`: 0 in the first frame on the picture.
+
+*A shadow* starts within 1 m of the floor and ends above 2 m or with its petal: the triangle (-0.042, 0, -0.042) / (0.075, 0,
+-0.042) / (-0.042, 0, 0.075) through the petal's matrix, thrown onto its floor along the light, alpha = petal alpha x light share x
+min(depth, 1).  The light (Kuroko's +0x80, +0xc8): the shadow direction `+0x710` and share `+0x151c` of the evaluator's channel 1 or
+2 of the fighter whose model is drawn, halfway and the shares' sum with both, channel 0 with none, the share x 0.7 in 0 .. 1; without lights
+(0, -1, 0) and 0.35.  It is the evaluator of the frame before (its update comes after the stage's tasks).
+
+*The colours*: PRIM has no IIP, so a triangle is flat in its last vertex' colour: the petals 1.2, the shadows (0.05, 0.02, 0.05), dark
+[corrected 2026-12-25: the port drew the shadows as light as the petals].  **The petals' Z scale** (header `+0x28`, "The effects' depth"
+above): 0.98 at the start, then every airborne frame 1.02 within 1 m of the floor, 0.9 above y = 5, else 1.0; a landed petal keeps its
+last; the shadows 1.02.
+
+Port: `remake/engine/petals.gd` (`Petals`), stepped by `StageFx`.  *Checked* (`remake/tests/test_petals.gd` with `SC3_PETAL_CAPTURE`):
+two attract bouts from their load to their fight, `petals_0358.json` and `petals_0508.json`: all 45,005 steps of a petal between
+two frames (wind, speed, fall, floor, alpha, Z scale, angles, landing, depth), the 1,929 of a shadow, the light and the spawner of
+1,232 frames and the places of the 95 petals that started in them equal the game [C capture, 2026-12-25].
+The modes 10 / 0x10, in which the game never sets the box and the pair, are left out (the arcade does not run them).
+
+Port (`remake/engine/stage_fx.gd`, `extras.sc3_stage_fx`, `viewer_0008_stage0216_lens_flare.png`; particles, rain, wisps, rocks and
+leaves on the bout's generators; the effects' depth `GsDepth`): the controllers and sprites as
 above on a CanvasLayer scaled from 640 x 448; the visibility comes from an 8 x 8 SubViewport aimed at the same block of the view with
 its far plane at the sun's view depth / 2.01 (the z test for z proportional to 1 / depth [L]), last frame's image like the game.
 

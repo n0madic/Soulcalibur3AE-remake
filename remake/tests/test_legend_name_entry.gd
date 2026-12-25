@@ -301,6 +301,10 @@ func _draws() -> void:
 	var tris := out.filter(func(d: Dictionary) -> bool: return d.has("tri"))
 	check(e.sprites.size() == 3 and tris.size() == 20, "frame 1: the background, the frame, the ornament, the underlines (%d, %d)"
 			% [e.sprites.size(), tris.size()])
+	check(e.sprites[0].get("wide", false) and not e.sprites[1].has("wide") and not e.sprites[2].has("wide"),
+			"the background is art for a 16:9 screen (FUN_002b38b8: +0x6f bit 0x80), the frame and the ornament are not")
+	var seen := BoutHud.on_screen(BoutHud.widened(BoutHud.sprite_rect(e.sprites[0].at, e.sprites[0].half, BoutHud.CENTRED)), Rect2(0, 0, 640, 448))
+	check(seen[0] == Rect2(0, 0, 640, 448) and absf(seen[1].size.x - 514.0) < 1.0, "its middle 514 texels fill the screen (%s)" % [seen])
 	for _i in 42:
 		e.step(0)
 	e.step(Pad.K)

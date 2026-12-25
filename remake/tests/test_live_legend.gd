@@ -150,7 +150,7 @@ func _legend_result(player := 0, battle := 1, won := true) -> BoutViewer:
 	f.player = player
 	f.in_game = true
 	f.start_mode(GameFlow.MODE_LEGEND)
-	for _i in GameFlow.FADE + 1:
+	for _i in GameFlow.FADE + ScreenFade.DIM_TAIL + 1:
 		f.step(PackedInt32Array([0, 0]))
 	f.take_launch()
 	LegendFlow.begin(self, 1, 0, 36)

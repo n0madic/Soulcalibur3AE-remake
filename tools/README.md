@@ -111,7 +111,10 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     cursors, rolls, timer and both fighters' select words every frame, the pads
 #                                                     it writes; joins from the attract on free play, one entry a run: standard
 #                                                     (player 2 joins: a versus select, a seeded walk of the grid; --end random
-#                                                     --seed 2: select_versus2), training, legend; `summary FILE`;
+#                                                     --seed 2: select_versus2), training, legend; `--join first|second|stage`:
+#                                                     the other player joins in the first pick (select_join2, legend), the second
+#                                                     (select_join1, legend --player 2) or the stage select (select_join3,
+#                                                     training); `summary FILE`;
 #                                                     check: SC3_SELECT_CAPTURE tests/test_select_capture.gd)
 #   tools/trail_capture.py capture --fighters 0xb,0xe --seconds 720 --out work/captures/trail_attract4.json
 #                                                     (the weapon trails' samplers, motion-commands.md 5: of both fighters the
@@ -152,7 +155,18 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     over the void, the clock run out), `legend_ends1.json`: --karma --fight 6
 #                                                     --ends ring,hurt,time,ring --seconds 1000; `--player 2`: joined and
 #                                                     played on the second pad, `legend_player2.json`: --karma --fight 20
-#                                                     --player 2 --seconds 260 --ends perfect,ring,hurt
+#                                                     --player 2 --seconds 260 --ends perfect,ring,hurt; `lost` the human's
+#                                                     own ring out; the summary, its name entry and the ranking's typed too:
+#                                                     `legend_player2_full.json` / `legend_player2_weaken.json`: --karma --fight 5
+#                                                     --player 2 --seconds 1100 --exp 800000 (EXP set in battle 8, for the
+#                                                     registration) --ends perfect,ring,lost,hurt,lost,time,perfect,perfect;
+#                                                     `legend_names1.json` / `legend_names2.json`: --karma --fight 5 --cuts (Start
+#                                                     on the summary's states) --seconds 1000 --exp 1500000 --ends perfect,ring,hurt
+#   tools/petal_capture.py capture --stage 20 --frames 900 --out work/captures/petals_0358.json   (--stage 29: petals_0508.json)
+#                                                     (the cherry blossoms of the next attract bout, forced to the stage, from
+#                                                     the load on: the tasks' blocks, the shadows' light words, the view, the wind;
+#                                                     start it right after the emulator; `summary FILE`; replay: SC3_PETAL_CAPTURE
+#                                                     tests/test_petals.gd)
 #   tools/motion_capture.py capture --a5 work/dvd/ex/a5 --a1 work/dvd/ex/a1 --ai --world --frames 5000 --timeout 1500 \
 #       --out work/captures/ai_attract4.sc3cap       (the attract's bouts with the computer players' state: both brains, the AI
 #                                                     generators' indices, the pad histories and move memory, the libc rand
@@ -226,7 +240,11 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     and the sides' +0x22c6; window shots of the overlay's states at a
 #                                                     known blink; `summary FILE`; replay: SC3_CREDIT_CAPTURE make test-godot;
 #                                                     a menu scene's shot waits SETTLE vsyncs, a bout's its fight, since the
-#                                                     window shows the last scene's frame through a load; `--attract-only`)
+#                                                     window shows the last scene's frame through a load; `--attract-only`;
+#                                                     `--state SLOT` takes the pictures from save states written over that slot
+#                                                     (keep a copy of it) instead of the window, a locked screen will do, and adds
+#                                                     the logos and scene 0x10; `--game-over` loses and lets CONTINUE? run out;
+#                                                     tools/legend_capture.py and tools/staff_capture.py take `--state` too)
 #   tools/xfade_capture.py capture --out work/captures/xfade_attract1.json --pictures work/captures/xfade_pictures1
 #                                                     (the attract without a pad: per poll the vsync count, the scene, the
 #                                                     battle phase and frame, the X-Fade's busy flag, the display hold, the

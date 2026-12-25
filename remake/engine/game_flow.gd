@@ -93,6 +93,8 @@ const RANKING_LEAD := 7
 const RANKING_SHOWN := 2
 const RANKING_STAGE_MAX := 0x19            # FUN_0019b9e8: a last stage word whose id is above this shows stage 1
 const FADE := 30                           # the scene changes' fade (sc3_scene_goto(id, 0x1e))
+const RESULTS_TASK_IN := 7                 # the frames of the results' dim before their ranking task's files are in (the game loads them: 7
+                                           # in legend_player2_full.json, 8 in results_standard1.json) [L]
 const ADX_FADE := 0x3c                     # the ADX logo's goto (sc3_scene_goto(0x24, 0x3c))
 const FADE_IN := 0x1e                      # the scenes' fades in from a colour (FUN_001a5d38(.., 2, frames), docs/05 3.3)
 const FADE_IN_LONG := 0x3c                 # ... of the setup, the logos, the title and the staff roll
@@ -101,6 +103,15 @@ const FADE_IN_LONG := 0x3c                 # ... of the setup, the logos, the ti
 ## of the 640 x 448 frame, scale 1, grey 1.0, which ends with its scene (FUN_001eaa80).  The view draws the slot's picture of
 ## screens.glb (LoadScreen.pictures).  [C code]
 const LOGOS := {ADX: 0x2e, NAMCO: 0x30, PSOUL: 0x60}
+## Scene 0x10's picture by DAT_00522ad8 (`password_kind`; FUN_0019bf88 [B03]): a2/0050 after a game over, a2/0051 after a cleared
+## run (the kinds 2 .. 4, a2/0052, 0069 and 0070, have no caller in the arcade), put up by FUN_001eab38 as the logos' are.
+const OVER_PICTURES := [0x32, 0x33]
+## ... under a black band over the whole frame (sc3_scene10_update_password: FUN_001234e0(0, 0, 0.12, 640, 448, 0x88000000, 0x44)
+## every frame, its alpha byte (0x88 + 1) >> 1 of the GS's 0x80), the letters over both.
+const OVER_SHADE := 0x44 / 128.0
+## The scenes whose picture is art for a 16:9 screen, 1.2444 times as wide about x 320 on the 4:3 one: FUN_001eab38 sets both of
+## FUN_00110128's bits (+0x6f 0x80, the record's 0xc0); ADX's (FUN_001eab78 alone) has the record's only, the parchments none.
+const WIDE_PICTURES := [NAMCO, PSOUL, PASSWORD]
 ## The NAMCO logo's lines (sc3_scene0d_update_namco_logo [B03 0x19b720], every frame of its update): the title id centred at
 ## (320, 380), then `$s#C$P0` and the board's serial centred at (320, 400): FUN_00272070's string, none without the dongle's
 ## (the port's case: its text 0x4c0c60).
@@ -143,7 +154,7 @@ const TITLE_LOGO := "$n$W3$b1#z%C#c#Z$P1$M2$r12na$r2m$r1co$r1$u2@$P0$b0$s$c0"   
 const TITLE_LOGO_AT := Vector2(319, 394)   # FUN_001f0ed0(319, 394, 1, 1, 0.0852, 0, 0x393550)
 const TITLE_LOGO_CODE := 9
 const TITLE_LOGO_Z := 0.0850999877         # 0x3dae48e7
-const COPYRIGHT := "(C)1995 1998 2002 2003 2005 NAMCO LTD., ALL RIGHTS RESERVED"   # 0x4c0b70 [B03]
+const COPYRIGHT := "\\1995 1998 2002 2003 2005 NAMCO LTD.,ALL RIGHTS RESERVED."   # 0x4c0b70 [B03]; the font's backslash is the (C) sign
 const COPYRIGHT_AT := Vector2(320, 368)    # FUN_00190ce8(320, 368, "$P1$z%f/%f/%s")
 const COPYRIGHT_WIDTH := 560.0             # its scale: min(560 / the width of "$P1%s", 1)
 ## The ranking screen's pages in the order of DAT_0041a08c (advanced by the scene's exit; the texts 1-based 419 .. 423 - 1).
@@ -248,7 +259,8 @@ var scene := BOOT
 var previous := -1                         # DAT_0041ad10
 var frame := 0                             # frames since the scene started
 var next_scene := -1                       # DAT_0041ad0c: the scene a goto waits to start
-var fade := 0                              # frames left before next_scene starts
+var fade := 0                              # the delay of the goto that runs (its dim's frames)
+var fade_frame := 0                        # its frames gone
 var mode := MODE_NONE
 var in_game := false                       # DAT_00419708 == 2: a player's game runs (the attract does not take a start)
 var player := -1                           # the side whose start began the game
@@ -463,10 +475,11 @@ func step(held: PackedInt32Array, coins := PackedInt32Array([0, 0])) -> void:
 	_overlay_runs = overlay()                      # FUN_00192768: the overlay FUN_0019e5e8 first, before the scene's start / update
 	_overlay_starts()
 	screen.step()                                  # the scene manager's FUN_001a5ec0, before the scene's update
-	screen.dim_step()                              # FUN_001a60c8, which the scenes' updates call first
+	for _i in _dim_steps():
+		screen.dim_step()                          # FUN_001a60c8, which the scenes' updates call first
 	if next_scene >= 0:
-		fade -= 1
-		if fade <= 0:
+		fade_frame += 1
+		if not screen.dimming:
 			_start(next_scene)
 			_tasks()
 			return
@@ -602,15 +615,25 @@ func step_offer(s: int) -> bool:
 	return (vs_offer[s] as Count).step(pressed[s], _coined[s])
 
 
-## sc3_scene_goto: the next scene starts after `delay` frames (0: at the next step); the picture dims to black over them
-## (FUN_00199dc0: FUN_001a6028(max(delay, 1))).  `dim` false: sc3_scene_start(id, 0), no dim.
+## sc3_scene_goto: the picture dims to black over `delay` frames and the next scene starts with the dim's end (its update waits for
+## FUN_001a60c8: 32 calls for 30 frames, ScreenFade.DIM_TAIL past them, `_dim_steps` of them a frame); no dim without a delay
+## (FUN_00199dc0), the scene starts at the next step.  `dim` false: sc3_scene_start(id, 0).
 func goto(id: int, delay := FADE, dim := true) -> void:
 	next_scene = id
 	fade = maxi(delay, 0)
+	fade_frame = 0
 	if live_bout != null:                          # the battle's task ends, its fighters stand under the dim
 		live_bout.round.leave()
-	if dim:
-		screen.dim(maxi(delay, 1))
+	if dim and delay > 0:
+		screen.dim(delay)
+
+
+## How often this frame steps the screen's dim: the update of each of the scene's tasks that waits for it calls FUN_001a60c8, so the
+## mode select, with two of them (FUN_00292db0, FUN_00293da0), darkens twice as fast, and the results do from the frame on
+## in which their ranking task is in (sc3_scene36_update_results and RankStan / RankTrai / RankKarm) [C code; C capture
+## legend_player2_full.json: 16 frames into the mode select, 20 into the results].
+func _dim_steps() -> int:
+	return 2 if next_scene == MODE_SELECT or next_scene == RESULTS and fade_frame >= RESULTS_TASK_IN else 1
 
 
 ## sc3_scene_start.
@@ -647,7 +670,7 @@ func _start(id: int) -> void:
 			if previous != MODE_SELECT:
 				select_music(bgm)
 		PASSWORD:                                  # FUN_0019bf88 in mode 1: the human's VS name entry (FUN_001a2668)
-			password_kind = int(ending != 0)       # ... and DAT_00419d0e by DAT_00522ad8 (its background a2 slot 0x32 / 0x33)
+			password_kind = int(ending != 0)       # ... and DAT_00419d0e by DAT_00522ad8 (its picture, OVER_PICTURES)
 			if mode == MODE_STANDARD and player >= 0 and not human_pick.is_empty():
 				_vs_entry(player, human_pick)
 		RESULTS:
@@ -875,13 +898,15 @@ func start_mode(m: int) -> void:
 	goto(LOAD)
 
 
-## The a2 slot of the picture on the screen: a logo (LOGOS), the results' parchment of the player's fighter (ResuMana
+## The a2 slot of the picture on the screen: a logo (LOGOS), scene 0x10's (OVER_PICTURES), the results' parchment of the player's fighter (ResuMana
 ## FUN_002bbe48: DAT_004197d0 + 0x2320, ResultsScreen.parchment), -1 none.
 func picture() -> int:
 	if scene == RESULTS:
 		if mode == MODE_LEGEND and legend_run:
 			return ResultsScreen.parchment(int(legend_run.record.id))
 		return ResultsScreen.parchment(int(human_pick.get("id", run.human if run else -1)))
+	if scene == PASSWORD:
+		return OVER_PICTURES[password_kind]
 	return LOGOS.get(scene, -1)
 
 
@@ -1371,15 +1396,13 @@ func legend_begin(r: LegendRun) -> void:
 
 ## A Legend battle's load (the battle load FUN_001a7e70 at its state 0 in mode 0x1b: the intro FUN_001a6b20, both sides' Lv and
 ## four stats, which game/legend_flow.gd's intro shows [L: its own layout and length]); after the select's exit or a reload
-## (FUN_001a8b50 sets DAT_005231b8) the curtain opens (FUN_001f1bf8) and the picture fades in (FUN_001a7d08, ScreenFade.load_in;
-## the viewer's battle load then plays the jingle).  The reload set phase 0, cleared the HUD flag DAT_00419818 and copied the
+## (FUN_001a8b50 sets DAT_005231b8) the picture stays dark until the viewer's battle load (BattleLoad) opens the curtain, fades in
+## and plays the jingle.  The reload set phase 0, cleared the HUD flag DAT_00419818 and copied the
 ## battle DAT_00419720 (FUN_001a8b50) after the opponent's rank DAT_0041a1f0 (FUN_001a1318 -> FUN_002ffc80): the credit overlay
 ## reads no bout's words and the battle's `words` (battle, boss the rank, final FUN_001a1e18(0); CreditPrompts._status).
 func legend_intro(words: Dictionary) -> void:
 	battle_words = {}
 	legend_words = words.duplicate()
-	curtain.stop()
-	screen.load_in()
 
 
 ## The statistics block of a bout a challenger stopped, kept for the game's resumed bout (FUN_001a20d8 saves the human's

@@ -428,12 +428,12 @@ func _capture_tests(stage_path: String, cap_path: String) -> void:
 
 # --- wind root capture -----------------------------------------------------------------------------------------------------
 
-func _v3at(b: PackedByteArray, o: int) -> Vector3:
+static func _v3at(b: PackedByteArray, o: int) -> Vector3:
 	return Vector3(b.decode_float(o), b.decode_float(o + 4), b.decode_float(o + 8))
 
 
 ## The force of one captured emitter at p (FUN_001eda68 / FUN_001eda98 / FUN_001eee18 / FUN_001ef4b0 through the port).
-func _emitter_force(kind: String, raw: PackedByteArray, p: Vector3, level: int) -> Vector3:
+static func emitter_force(kind: String, raw: PackedByteArray, p: Vector3, level: int) -> Vector3:
 	var out := _v3at(raw, 0x70)
 	match kind:
 		"Para":
@@ -487,7 +487,7 @@ func _root_capture_tests(path: String) -> void:
 					var raw := em.slice(o + 4, o + 4 + EMITTER_SIZE)
 					var kind: String = vt.get(raw.decode_u32(0x4c), "?")
 					kinds[kind] = true
-					w += _emitter_force(kind, raw, pos, level)
+					w += emitter_force(kind, raw, pos, level)
 				w *= scale
 				if w.length() > StageWind.CLAMP:
 					w *= StageWind.CLAMP / w.length()

@@ -85,11 +85,16 @@ class NameTests(unittest.TestCase):
 
 
 class TextTableTests(unittest.TestCase):
-    def test_the_accent_bases_and_kerning_nibbles(self):
+    def test_the_accent_bases_the_kerning_nibbles_and_the_shifts(self):
         img = bytearray(S.KERN_TABLE[0] - S.BASE + S.KERN_TABLE[1] + 4)
         for key, (a, n) in (('a', S.ACCENT_BASES), ('k', S.KERN_TABLE)):
             img[a - S.BASE:a - S.BASE + n] = bytes((i + ord(key)) & 0xff for i in range(n))
+        text = 0x42b000                                         # the two shift strings, by their pointers
+        img[text - S.BASE:text - S.BASE + 6] = b'\xc0\0gy\0\0'
+        struct.pack_into('<I', img, S.SHIFTS['raised'] - S.BASE, text)
+        struct.pack_into('<I', img, S.SHIFTS['lowered'] - S.BASE, text + 2)
         t = S.text_tables(bytes(img))
+        self.assertEqual((bytes.fromhex(t['raised']), bytes.fromhex(t['lowered'])), (b'\xc0', b'gy'))
         self.assertEqual(bytes.fromhex(t['accents']), bytes((i + ord('a')) & 0xff for i in range(64)))
         self.assertEqual(bytes.fromhex(t['kern']), bytes((i + ord('k')) & 0xff for i in range(26 * 13)))
 
@@ -104,11 +109,17 @@ class RealFontTests(unittest.TestCase):
 
     def test_the_large_font(self):
         f = self.fonts[2]
-        self.assertEqual((f['cell'], f['line']), ([49, 45], 10.0))
+        self.assertEqual((f['cell'], f['shift']), ([49, 45], 10.0))
         self.assertEqual(f['rects'][4 * ord('A'):4 * ord('A') + 4], [1, 1, 51, 47])
         self.assertEqual(f['rects'][4 * ord('S'):4 * ord('S') + 4], [401, 47, 451, 93])
         self.assertEqual(f['widths'][2 * ord('S'):2 * ord('S') + 2], [5, 41])
         self.assertEqual(f['widths'][2 * 0x20 + 1], 16)
+
+    def test_the_shifted_letters(self):
+        # regression: the table DAT_003933e0 was read as empty; FUN_0011be38 fills it at boot from these strings
+        t = S.text_tables(self.img)
+        self.assertEqual(bytes.fromhex(t['lowered']), b',gpqy\xc7\xe7')
+        self.assertEqual(len(bytes.fromhex(t['raised'])), 21)
 
     def test_the_names(self):
         n = S.names(self.img)

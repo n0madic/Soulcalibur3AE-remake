@@ -85,6 +85,7 @@ var rng := GameRng.seeded(0):               # libc rand: the host's (BoutViewer)
 var ground: Callable                      # (x, z) -> Vector2: x the floor's height (FUN_001c28b0)
 var on_mesh := Callable()                 # a spark mesh starts: the host's camera root (BoutCameras.shake_blend)
 var camera := Transform3D.IDENTITY
+var eye := Vector3.INF                    # the eye the domes and the tears sum themselves (FUN_00135d60); not set: the camera's
 var half_tan := 0.5                       # the tangent of half the camera's vertical angle
 var warp := FrameWarp.new()
 var groups: Array = [[], [], []]          # FxTask
@@ -420,7 +421,7 @@ func draw(parent: Node, sheets: Dictionary, palettes := {}) -> void:
 
 ## The frame's draws into `drawer`; a task made after its group's pass has not run yet.
 func collect() -> void:
-	drawer.begin(camera, half_tan)
+	drawer.begin(camera, half_tan, eye)
 	for tasks: Array in groups:
 		for t: FxTask in tasks:
 			if t.started:

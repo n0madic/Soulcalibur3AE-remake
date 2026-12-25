@@ -7,7 +7,8 @@ extends SceneTree
 ## the proportional pitch's offset and width bytes, a space and a line feed), the measure (the widest line, the lines times the
 ## cell height), the letter spacing `#M` (after every character, taken off the measure once) `$Q`'s icon advance, `$I`'s colour table (with SC3_B03_IMAGE against the image) and the printf flags and width.  With sys_font.glb (make import): the six fonts and sixteen pages load, the large font's cell, 'A' and 'S'
 ## where tools/sys_font.py puts them, and the title "SELECT CHARACTER" measured at the proportional pitch; the accent and
-## kerning tables load (with SC3_B03_IMAGE they are the image's).
+## kerning tables load (with SC3_B03_IMAGE they are the image's); the letters with a descender lie lower in the large font alone,
+## the capitals' accents higher (FUN_0011e120's shift, `_shift`).
 
 var failures := 0
 
@@ -85,6 +86,11 @@ func _synthetic() -> void:
 	check(f.measure("AB", SysFont.LARGE, false, Vector2(0.5, 1), -5.0) == Vector2(10 - 5 - 5 + 5, 12)
 			and f.measure("A", SysFont.LARGE, false, Vector2.ONE, -5.0).x == 10.0,
 			"#M: the measure adds the spacing after each character and takes it off once (FUN_0011e970)")
+	var ms := SysFont.State.new()
+	var plain := f.advance(ms, "AB").x
+	f.run(ms, "#MAB", [7.0], true)
+	check(f.advance(ms, "AB").x == plain and ms.pen.x == SysFont.PEN_X + plain + 7.0,
+			"#M belongs to its pass (FUN_0011ea40's local): the next text has none, and a drawn text's pen ends without the last one")
 	var st := SysFont.State.new()
 	check(f.advance(st, "A$Q27/B").x - f.advance(st, "AB").x == SysFont.ICON + 2.0
 			and f.advance(st, "$z0.5/1/A$Q58/").x == 5.0 + SysFont.ICON * 0.5 + 2.0,
@@ -100,6 +106,7 @@ func _synthetic() -> void:
 	_printf(f)
 	_icons(f)
 	_accents(f)
+	_shift(f)
 	var cc := SysFont.State.new()
 	f.run(cc, "%CA", [9], false)
 	var indexed := cc.colour
@@ -165,6 +172,25 @@ func _accents(f: SysFont) -> void:
 			"FUN_001f0770: 0xc0 .. 0xdf kern as their base letters 'A' .. 'U', the others as themselves (%s)" % [bad])
 
 
+## Regression (the 'p' of the name entry's SPACE key was drawn on the line as high as a capital): the table DAT_003933e0 moves the
+## quads of some letters by the font's shift x the y scale, cut to 1/16 pixel: down in the accent font alone, the accents of the
+## capitals up in every font with a shift, their base letter unmoved.  `z` sets the scale of the shift ("0.5" is just below a half, FUN_0011ca28),
+## `v` keeps the last one.
+func _shift(f: SysFont) -> void:
+	f._fonts[SysFont.LARGE].shift = 10.0
+	f._fonts[SysFont.MEDIUM].shift = 4.0
+	SysFont.set_shifts(PackedByteArray([0xc0]), "B".to_ascii_buffer())
+	var ys := func(font: int, sy: float) -> Array:
+		return f.quads("AB\u00c0", Vector2(0, 50), font, false, Vector2(1, sy)).map(func(q: Array) -> float: return q[0].position.y)
+	check(ys.call(SysFont.LARGE, 1.0) == [50.0, 60.0, 40.0, 50.0], "the large font: B 10 lower, \u00c0's accent 10 higher over its A (%s)" % [ys.call(SysFont.LARGE, 1.0)])
+	check(ys.call(SysFont.LARGE, 0.33) == [50.0, 53.25, 46.75, 50.0], "3.3 pixels are 52 sixteenths (%s)" % [ys.call(SysFont.LARGE, 0.33)])
+	check(ys.call(SysFont.MEDIUM, 1.0) == [50.0, 50.0, 46.0], "the medium font has no lowered letters (%s)" % [ys.call(SysFont.MEDIUM, 1.0)])
+	for c in [["$l#YB", 60.0], ["$l$z1 0.5/#YB", 54.9375], ["$l$z1 0.5/$v1 2/#YB", 54.9375], ["$l$z1 0.5/$l#YB", 60.0], ["$m#YB", 50.0]]:
+		var r := f.run(SysFont.State.new(), c[0], [50.0], true)
+		check(r.size() == 1 and r[0].quads[0][0].position.y == c[1], "%s: B at y %.2f (%s)" % [c[0], c[1], r])
+	SysFont.set_shifts(PackedByteArray(), PackedByteArray())
+
+
 ## FUN_0011cb58's printf flags and width (the mode select panel's "Lv.%3d"): FUN_0011c308 for '%d', FUN_0011c780 for '%s'.
 func _printf(f: SysFont) -> void:
 	var ints := [[5, 3, 0, "  5"], [42, 5, 1, "00042"], [7, 0, 2, "+7"], [-7, 4, 0, "  -7"], [-7, 4, 1, "-007"], [12345, 3, 0, "V45"],
@@ -201,6 +227,8 @@ func _real() -> void:
 		check(img.slice(0x4c7478 - 0x100000, 0x4c7478 - 0x100000 + SysFont._kern.size()) == SysFont._kern,
 				"the kerning nibbles = the B03 table 0x4c7478")
 	check(f._fonts[SysFont.LARGE].cell == Vector2(49, 45), "the large font's cell is 49 x 45")
+	check(f._fonts[SysFont.LARGE].shift == 10.0 and f.shift_of(SysFont.LARGE, 0x70, 0.5) == 5.0 and f.shift_of(SysFont.LARGE, 0x53, 1.0) == 0.0
+			and f.shift_of(SysFont.MEDIUM, 0x70, 1.0) == 0.0, "the large font's 'p' lies 10 pixels x the scale lower")
 	var q := f.quads("AS", Vector2.ZERO, SysFont.LARGE, false, Vector2.ONE)
 	check(q[0][1] == Rect2(1, 1, 50, 46) and q[1][1] == Rect2(401, 47, 50, 46), "'A' and 'S' on the sheet (%s)" % [q])
 	check(f.measure(" ", SysFont.LARGE, true, Vector2.ONE).x == 16.0, "the large font's space is 16 wide")

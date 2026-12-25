@@ -61,7 +61,6 @@ const LABEL_LGD := 1                       # the Legend opponent's side (FUN_002
 const BG := [[1, 320.0, 282.0, 256.0, 64.0, 0, false], [2, 320.0, 64.0, 64.0, 64.0, 0, false],
 	[3, 342.0, 0.0, 296.0, 48.0, 0x10, false], [3, 298.0, 0.0, 296.0, 48.0, 0x20, true],
 	[0, 0.0, 274.0, 320.0, 176.0, 0x10, false], [0, 319.0, 274.0, 320.0, 176.0, 0x10, true]]
-const BG_WIDEN := 1.2443748712539673       # B03 0x391f9c
 const WALL_FRAME := 0
 const WALL_REACH := 320.0 / 319.0          # its right half ends at x 639, a pixel short of the frame
 ## The title (task CTITLE, FUN_0025f078 / FUN_0025f190 / FUN_0025f310): text 0x6000178 at (320, 160) over a dark copy 1 px
@@ -220,9 +219,9 @@ const LEGEND_NAME_AT := Vector2(66, 48)
 const LEGEND_LINE := Vector3(68, 188, 40)  # x from, x to, y: from the panel's top left
 const LEGEND_CELL := 4                     # the hole cell of the human side 0, the next for side 1
 const LEGEND_RANDOM_FRAME := 0             # CHRFACE's "?" tile
-const TEXT_LV := "Lv.%3d"                  # 0x4d28a0 "$P0$mLv.%3d"
-const TEXT_LV_RANDOM := "Lv.???"           # 0x4d28b8
-const TEXT_NAME_RANDOM := "??????????"     # 0x4d28c8
+const TEXT_LV := "Lv.%3d"                  # of "$P0$mLv.%3d" (0x4d28a0)
+const TEXT_LV_RANDOM := "Lv.???"           # ... (0x4d28b8)
+const TEXT_NAME_RANDOM := "??????????"     # ... (0x4d28c8)
 # The bank's texts (TextBank, the board's language; these English copies stand in without text_bank.glb).
 const TEXT_LEGEND_MODE := "LEGEND MODE"                                 # text 0x6000003
 const TEXT_LEGEND_PROMPT := "Select a Legend\nCharacter to challenge."  # 0x6000080
@@ -578,6 +577,9 @@ func _cells_step() -> void:
 	costume = [-1, -1]
 	if model == null or stage_phase:
 		return
+	if model.joined:
+		_cells_joined()
+		return
 	var fresh := -1
 	for s in 2:
 		if not model.picks(s) or s == model.opened:
@@ -607,6 +609,21 @@ func _cells_step() -> void:
 		cell_state[p] = PULSING
 		cell_t = _pulse_step(cell_t)
 		subface_t = _pulse_step(subface_t)
+
+
+## The frame a second player joins in (FUN_00261418, FUN_0025fb30): every cell small but the cursors' own, full size with their
+## sides' faces in turn (a shared cell pulses from the next frame on), and a cursor made anew with its first clock (FUN_0025c9e0).
+func _cells_joined() -> void:
+	model.joined = false
+	cell_state.clear()
+	for s in 2:
+		if model.new_cursor[s]:
+			model.new_cursor[s] = false
+			cursor_t[s] = CURSOR_PHASE * s
+		_at[s] = model.cursor[s]
+		_chose[s] = true
+		cell_state[_at[s]] = FULL
+		cell_face[_at[s]] = model.k[s]
 
 
 ## The cell in state 3 or 4, -1 for none.
@@ -806,7 +823,7 @@ func guide_pieces() -> Array:
 
 
 func _guide() -> void:
-	draw_rect(_widened(GUIDE_BAND, screens_wide(size)), GUIDE_BAND_COLOUR)      # to the window's sides, as the wall [port]
+	draw_rect(BoutHud.widened(GUIDE_BAND, screens_wide(size)), GUIDE_BAND_COLOUR)      # to the window's sides, as the wall [port]
 	if not kf.ok:
 		return
 	for p in guide_pieces():
@@ -882,24 +899,19 @@ static func bg_draw_order() -> Array:
 
 
 ## Record `b`'s place on the screen (FUN_00110128): art for a 16:9 screen (the record's flags 0xc0, the task's +0x6f bit 0x80), which
-## a 4:3 one shows BG_WIDEN times as wide about its middle, so the wall's outer pillars and the blades' ends leave it.  (The game's
-## 16:9 mode fills the wide screen with the art and draws the rest 1 / BG_WIDEN as wide, the same proportion.)  In a window `wide`
+## a 4:3 one shows BoutHud.WIDE_ART times as wide about its middle, so the wall's outer pillars and the blades' ends leave it.  (The game's
+## 16:9 mode fills the wide screen with the art and draws the rest 1 / WIDE_ART as wide, the same proportion.)  In a window `wide`
 ## 4:3 screens wide (`screens_wide`) the marble wall alone goes on to the sides [port]: the frame, the emblem and the blades keep
 ## their proportion to the cells.
 static func bg_rect(b: Array, wide := 1.0) -> Rect2:
-	return _widened(BoutHud.sprite_rect(Vector2(b[1], b[2]), Vector2(b[3], b[4]), int(b[5]) >> 4),
-			maxf(BG_WIDEN, wide * WALL_REACH) if b[0] == WALL_FRAME else BG_WIDEN)
+	return BoutHud.widened(BoutHud.sprite_rect(Vector2(b[1], b[2]), Vector2(b[3], b[4]), int(b[5]) >> 4),
+			maxf(BoutHud.WIDE_ART, wide * WALL_REACH) if b[0] == WALL_FRAME else BoutHud.WIDE_ART)
 
 
 ## How many 4:3 screens of its height `window` is wide, at least 1.
 static func screens_wide(window: Vector2) -> float:
 	var r := BoutHud.fit_rect(window)
 	return maxf(window.x / r.size.x, 1.0) if r.size.x > 0.0 else 1.0
-
-
-static func _widened(r: Rect2, by: float) -> Rect2:
-	var mid := SCREEN.x * 0.5
-	return Rect2(mid + (r.position.x - mid) * by, r.position.y, r.size.x * by, r.size.y)
 
 
 ## The part of the record's sheet it shows, in texels: the UVs of its frame (B03 0x4d28e0, 4 x 16 bytes a frame) end at the sprite's

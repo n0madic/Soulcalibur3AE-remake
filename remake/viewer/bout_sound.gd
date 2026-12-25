@@ -188,7 +188,7 @@ func stage_sounds() -> void:
 	for q in [host.stage_fx.sounds, host.stage_anim.sounds]:
 		if sound:
 			for e in q:
-				play_sound(sound.positional(int(e[0]), e[1], host.game_eye(), host.sound_target()))
+				play_sound(sound.positional(int(e[0]), e[1], host.sound_eye(), host.sound_target()))
 		q.clear()
 
 
@@ -211,7 +211,7 @@ func loop_mix(tasks := true) -> void:
 	var stage_sound := host.stage_sound
 	if stage_sound == null:
 		return
-	var eye := host.game_eye()
+	var eye := host.sound_eye()
 	var motion := host.stage_anim.scene_motion()
 	if tasks:                                             # StgSnd (type 68) is one of the stage's tasks
 		stage_sound.step(1.0 / 59.94, eye, host.stage_anim.world, motion)

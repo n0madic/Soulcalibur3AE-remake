@@ -40,8 +40,11 @@ ACCENTS = 0x3921d0                    # 0xc0 .. 0xff: the accent glyph FUN_0011b
 ACCENT_FIRST = 0xc0
 ACCENT_BASES = (0x4bcf20, 0x100 - ACCENT_FIRST)   # PTR_PTR_003921c8: the base letter of each byte 0xc0 .. 0xff, 0 none
 KERN_TABLE = (0x4c7478, 26 * 13)      # DAT_004c7478: FUN_001f07b0's kerning nibbles, 'A' .. 'Z' by 'A' .. 'Z'
-# FUN_00120540 (B03 0x120540): per font the pointer to its character list, then the record's fields: the line factor (+8),
-# the sheet origin x, y (+0xc / +0xe), the glyph's width and height on the sheet (+0x10 / +0x11), the cell width and height
+# FUN_0011be38 fills the shift table DAT_003933e0 from two strings (pointers): +1 the accented capitals, drawn higher, -1 the
+# letters with a descender, drawn lower in a font with the accent flag (FUN_0011e120)
+SHIFTS = {'raised': 0x3921c0, 'lowered': 0x3921c4}
+# FUN_00120540 (B03 0x120540): per font the pointer to its character list, then the record's fields: the shift in pixels (+8,
+# FUN_0011cb58: the state's +0x60), the sheet origin x, y (+0xc / +0xe), the glyph's width and height on the sheet (+0x10 / +0x11), the cell width and height
 # (+0x12 / +0x13: the fixed pitch and the line height), glyphs a row (+0x14), the gaps x, y (+0x15 / +0x16), cased (+0x17:
 # 0 maps a .. z to A .. Z's glyphs), the fallback code for unmapped bytes (+0x18) and the accent flag (+0x19).
 RECORDS = [
@@ -130,7 +133,7 @@ def _layout(rec, chars, table, fresh, accents):
 
 
 def fonts(img):
-    """The six fonts: per font {cell: [w, h], glyph: [w, h], line, rects: 256 x 4 ints, widths: 256 x 2 ints}."""
+    """The six fonts: per font {cell: [w, h], glyph: [w, h], shift, rects: 256 x 4 ints, widths: 256 x 2 ints}."""
     accents = img[ACCENTS - BASE:ACCENTS - BASE + 0x100 - ACCENT_FIRST]
     tables = {}
     out = []
@@ -141,7 +144,7 @@ def fonts(img):
         _layout(rec, _cstr(img, _u32(img, rec[0])), tables[own], own == f, accents)
     for f, rec in enumerate(RECORDS):
         w = img[WIDTHS - BASE + f * WIDTHS_STRIDE:WIDTHS - BASE + (f + 1) * WIDTHS_STRIDE]
-        out.append(dict(cell=[rec[6], rec[7]], glyph=[rec[4], rec[5]], line=rec[1],
+        out.append(dict(cell=[rec[6], rec[7]], glyph=[rec[4], rec[5]], shift=rec[1],
                         rects=[int(v) for r in tables[SHARED.get(f, f)] for v in r], widths=list(w)))
     return out
 
@@ -163,8 +166,11 @@ def names(img):
 
 
 def text_tables(img):
-    """The text engine's two byte tables as hex: the accented bytes' base letters and the kerning nibbles."""
-    return {key: img[a - BASE:a - BASE + n].hex() for key, (a, n) in (('accents', ACCENT_BASES), ('kern', KERN_TABLE))}
+    """The text engine's byte tables as hex: the accented bytes' base letters, the kerning nibbles and the bytes drawn higher
+    (`raised`) and lower (`lowered`) by the font's shift."""
+    out = {key: img[a - BASE:a - BASE + n].hex() for key, (a, n) in (('accents', ACCENT_BASES), ('kern', KERN_TABLE))}
+    out.update({key: _cstr(img, _u32(img, p)).hex() for key, p in SHIFTS.items()})
+    return out
 
 
 def pages(indices, palettes):
@@ -182,7 +188,7 @@ def pages(indices, palettes):
 
 def font_gltf(img, name='sys_font'):
     """The fonts as an empty glb whose root carries `extras.sc3_font` = {size, pages: [16 PNG base64], fonts: [6], names: [128]
-    (the fighter ids' hand-kerned names), accents, kern (`text_tables`)}."""
+    (the fighter ids' hand-kerned names), accents, kern, raised, lowered (`text_tables`)}."""
     indices, palettes = sheet(img)
     pngs = pages(indices, palettes)
     font = dict(size=list(SHEET), pages=[base64.b64encode(p).decode('ascii') for p in pngs], fonts=fonts(img), names=names(img), **text_tables(img))

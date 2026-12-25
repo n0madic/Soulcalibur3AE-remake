@@ -71,6 +71,7 @@ var view: BattleTextView
 var shot_path := ""
 var shot_frames := 120
 var _pad := 0                             # the next step's new pad bits
+var _repeat := Pad.Repeat.new()            # the player's repeat word
 var _sticks := Pad.sticks_now()           # the joypads' left sticks as last seen (Pad.press)
 var _acc := 0.0
 
@@ -360,6 +361,7 @@ func step() -> void:
 	var pad := _pad
 	_pad = 0
 	var held := held_pad() | pad
+	var rep := _repeat.step(pad, held, gf.repeat_timing if gf else Pad.REPEAT_DEFAULT)
 	match state:
 		State.INTRO:
 			if gf and gf.challenger >= 0:
@@ -374,12 +376,12 @@ func step() -> void:
 			launch()
 		State.RESULT:
 			frame += 1
-			result.step(pad, held)
+			result.step(pad, rep)
 			if result.done() and not overlay:
 				_result_done()
 		State.SUMMARY:
 			frame += 1
-			summary.step(pad, held, pad)
+			summary.step(pad, held, rep)
 			if results_title:
 				results_title.step()                   # the window's tasks after the results task [L]
 			if summary.done():

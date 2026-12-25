@@ -2,7 +2,8 @@ class_name LoadScreen
 extends Control
 ## The battle load's screen (BattleLoad, docs/03 2.4.1 "The battle load"): the VS picture of the load (`BattleLoad.picture`, the
 ## a2 slot from `screens.glb` extras.sc3_screens, tools/convert.py 'screens') on the game's 640 x 448 frame, a 4:3 picture centred
-## in the viewport (as BoutHud._fit), black around it and without the picture; NOW LOADING right-aligned at (608, 400)
+## in the viewport (as BoutHud._fit), art for a 16:9 screen drawn 1.2444 times as wide, its sides cut (the task SHTTERBG's bits
+## +0x6f 0x80 and +0xba 0x40, FUN_001eae28 [B03]; BoutHud.widened), black around it and without the picture; NOW LOADING right-aligned at (608, 400)
 ## (NowLoading.RIGHT: FUN_00192280) while `BattleLoad.loading_text` holds, its pulse counted by the frames it shows (restarted
 ## after a gap of 21 frames).  [C code for the picture's choice and the text]
 ## From the VS set-up on (BattleLoad.posed) the picture stands behind the posed fighters (the viewer's backdrop quad) and this
@@ -101,6 +102,6 @@ func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), BACK)
 		var tex: Texture2D = pictures().get(slot)
 		if tex:
-			draw_texture_rect(tex, r, false)
+			BoutHud.draw_picture(self, tex, r, true)
 	if text_on:
 		draw_loading(self, r, text_frames)

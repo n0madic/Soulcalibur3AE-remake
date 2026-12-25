@@ -27,15 +27,15 @@ const STEP_B := 0x3d3851ec                 # 0.045 (0.044999998)
 const STEP_C := 0x3d75c28f                 # 0.06
 const HALF := 0.5                          # b moves from a >= 0.5, c from b >= 0.5 (out: from c <= 0.5, b <= 0.5)
 const TINT := Color(1.0, 1.0, 1.15)        # the texts' and the line's colour (0x3f933333 blue) x the slide's alpha
-const SETUP := "$P1#b"                     # 0x4c4de8 with 1, on both text engines, after FUN_00190990's reset
+const SETUP := "$P1#b"                     # 0x4c47e8 with 1, on both text engines, after FUN_00190990's reset
 const SETUP_ARGS := [1]
 const GREY := 0xffe0e0e0                   # FUN_00190990's `#C`
 ## PROFILE
-const NAME_FMT := "#C$l$z0.5/0.5/"         # 0x4c4df0
-const READING_FMT := "#C$m$z0.75/0.75/"    # 0x4c4e00
-const SMALL_FMT := "$s"                    # 0x4c4e18: the values with the language set
-const LABEL_FMT := "#C$z1.0/1.0/"          # 0x4c4e20
-const VALUE_FMT := "#C"                    # 0x4c4e30
+const NAME_FMT := "#C$l$z0.5/0.5/"         # 0x4c47f0
+const READING_FMT := "#C$m$z0.75/0.75/"    # 0x4c4800
+const SMALL_FMT := "$s"                    # 0x4c4818: the values with the language set
+const LABEL_FMT := "#C$z1.0/1.0/"          # 0x4c4820
+const VALUE_FMT := "#C"                    # 0x4c4830
 const NAME_X := 320.0                      # right-aligned at 320 - 320 (1 - a)
 const NAME_Y := 232.0
 const READING_Y := 274.0
@@ -53,12 +53,12 @@ const READING := 0x60001ab
 const VALUES := 0x60001ac                  # + row
 const TEXT_STEP := 4                       # x the index
 ## PROFILEK
-const K_NAME_FMT := "$c14#C$l$z0.5/0.5/"   # 0x4c4e48: the record's name (kerned, FUN_001f0d28)
-const K_FIGHTER_FMT := "$c0#C$m$z0.75/0.75/"   # 0x4c4e60: sc3_profile_name_upper, not kerned
-const K_BOX_FMT := "$z1.0/1.0/"            # 0x4c4e78
+const K_NAME_FMT := "$c14#C$l$z0.5/0.5/"   # 0x4c4848: the record's name (kerned, FUN_001f0d28)
+const K_FIGHTER_FMT := "$c0#C$m$z0.75/0.75/"   # 0x4c4860: sc3_profile_name_upper, not kerned
+const K_BOX_FMT := "$z1.0/1.0/"            # 0x4c4878
 const K_LV := [0x6000066, "Lv."]
-const K_LV_FMT := "%s %d"                  # 0x4c4e88
-const K_WINS_FMT := "%d"                   # 0x4c4e90
+const K_LV_FMT := "%s %d"                  # 0x4c4888
+const K_WINS_FMT := "%d"                   # 0x4c4890
 ## The line's colour by the rank (the medal's ribbon): 1 red, 2 blue, else green.
 const K_LINE := {1: Color(1.0, 0.25, 0.25), 2: Color(0.25, 0.25, 1.0)}
 const K_LINE_OTHER := Color(0.25, 1.0, 0.25)

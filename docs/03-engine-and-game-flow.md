@@ -146,7 +146,7 @@ Scene table (init/update/exit addresses; role derived from strings, loaded files
 | 0x35 | 19ccf0 / 19cd10 / 19cd78 | generic 100-frame delay scene; target in `DAT_0041ad84` (set by `FUN_0019ccc0`) | -> arbitrary |
 | 0x31 | 19cd80 / 19ce08 / 19cf38 | **"CLOCK ERROR / PRESS START"** (RTC not set; text 140) | -> 6 / 0x1d |
 | 0x32 | 19cf40 / 19cf98 / 19d120 | **"BATTERY ERROR / PRESS START"** (text 141/142) | -> 6 / 0x1d |
-| 0x06 | 19bad0 / 19bb20 / 19bf20 | **Title / attract master** screen (stage 50 = a4/0778, whose models are the logo, under a fixed FreeCamera; "(C)1995 1998 2002 2003 2005 NAMCO LTD., ALL RIGHTS RESERVED", the namco logo of the system font, the credit overlay; 660-frame timer after which the attract bout starts; "The logos and the title" below) [corrected 2026-11-24: earlier "scrolling title"] | -> scene 8 with the attract bout (mode 9, B03 `FUN_0019d150`, 2.4) [C; corrected 2026-11-22: earlier -> 0x0a], coin -> 0x0e / 0x07 |
+| 0x06 | 19bad0 / 19bb20 / 19bf20 | **Title / attract master** screen (stage 50 = a4/0778, whose models are the logo, under a fixed FreeCamera; "©1995 1998 2002 2003 2005 NAMCO LTD.,ALL RIGHTS RESERVED." (the string 0x4c0b70 [B03], the sign a backslash in the system font), the namco logo of the system font, the credit overlay; 660-frame timer after which the attract bout starts; "The logos and the title" below) [corrected 2026-11-24: earlier "scrolling title"] | -> scene 8 with the attract bout (mode 9, B03 `FUN_0019d150`, 2.4) [C; corrected 2026-11-22: earlier -> 0x0a], coin -> 0x0e / 0x07 |
 | 0x0a | 19b9e8 / 19ba90 / 19bab0 | **attract ranking screen** (memory profile 4, the stage `DAT_00419c88` as background, update B03 `FUN_00285be8`, exit `FUN_002864e8`): one of six ranking tables a pass, 2.4 [C code; corrected 2026-11-22: earlier "attract demo battle sequence"] | -> 0x0d [C] |
 | 0x0e | 19cbb8 / 19cc00 / 19cc98 | **player-join/"press start" detection**: after 30 frames checks start button (`FUN_0019f5d0`) -> 0x10 (or starts game via `0x19d720` in mode 0x11) | -> 0x10 |
 | 0x10 | 19bf80 / 19c150 / 19c858 | **password / barcode screen** ("Passwd" task, Legend-mode register/load), also the generic "back to menu" hub | -> 0x0a |
@@ -444,13 +444,14 @@ player (`DAT_00398494`, 0x8000, 0x40 in mode 0) while start < t < start + length
 (t > start + length + tail = 5701, 95 s) stops the music (`FUN_0027d4d0`) and goes on: mode 1 `sc3_scene_goto(0x36, 0x1e)` (the results), mode 0xf
 scene 0x2e (delay 0x3c), any other scene 0x10 (0x3c); mode 0 sets the console's own flag (`DAT_0041a0a2`).  [C capture, 2026-11-24:
 `work/captures/staff_roll1.json` (`tools/staff_capture.py`: the game sent from the title to scene 0x2f by data writes only (`sc3_scene_goto`: `DAT_0041a70c` <- the scene and the calling scene task's dead byte `+0x25`, the task `DAT_0041a724`; `DAT_0041a720` is the manager task `FUN_00192768`, whose death stops every scene change), 96.8 s, 22060
-polls, ten window shots `work/captures/staff_shots1/`): `StaffRoll` equals the game on every polled field (the clock, the schedule, the
+polls, ten window shots, since 2026-12-25 fourteen save states with their pictures in `work/captures/staff_shots1/`): `StaffRoll` equals the game on every polled field (the clock, the schedule, the
 slide tasks' states, each sprite's position, depth, alpha, mode and fade counter, the logo) over the poll's frame +-1, 18846 records,
 0 differences, and the schedule's `next` / `gone` change at the exact clocks (reads 660, 1025, 1390, 1754, 2119, 2484, 2848, 3213, 3577,
 3942, 4307, 4671; fade-outs 1207 .. 5218, 365 apart) (`SC3_STAFF_CAPTURE`, `tests/test_staff_roll.gd`); rendered with `StaffView` the
 port's frames at the shots' clocks (20, 300, 700, 1500, 3000, 4500, 5330, 5380, 5420, 5600) equal the game's pictures, lines, logo and
 fades, the text rows' mean brightness within 5 % at 3004 (so the boxes' alpha is the byte / 255, not the GS's / 128, and a sprite's
-alpha byte 255 is opaque: [C] on the shots).]  [L: the logo box's seventh float (0.5), the kinds 4, 8, 9, 0xb, 0xc and 0xf (absent from
+alpha byte 255 is opaque: [C] on the shots).  The pictures and logos are art for a 16:9 screen, widened 1.2444 times on a 4:3 one
+(`05` 4.2) [corrected 2026-12-25: on the fourteen pictures the frames then agree within 2 levels in the median].]  [L: the logo box's seventh float (0.5), the kinds 4, 8, 9, 0xb, 0xc and 0xf (absent from
 the shipped script), the logo 5; the ending's own a3 scenes before the roll are phase 6.]  In the remake: `engine/staff_roll.gd`
 (`StaffRoll`: the model, one `step` a frame; `assets()` reads `select/staff_roll.glb`, `tools/sc3_gltf.staff_gltf`: `extras.sc3_staff`
 script, logos, pictures), `game/staff_view.gd` (`StaffView`: pictures, logo and boxes on the arcade's picture layer, the texts the
@@ -550,8 +551,8 @@ task's creation `FUN_001eb210` calls `FUN_001ebb38(-1)`, which loads a **VS pict
 texture: the VS emblem on a pillar between two arches; in mode 1 battle 9 (`DAT_00419d20`) 0x47 = a2/0071 and battle 8 0x48 = a2/0072,
 two darker variants; in mode 0x1b 0x47 when `DAT_0041a7f0` is set; else 0x35) into the pool `DAT_0041b1e4` (`sc3_load_olk_slot`
 archive 3, unless that slot is already in, `DAT_0041a688`); the state 0's step 0 starts the sprite sub-task 0x4c4d70 (init
-`FUN_001eb768`: sprite 0x2a of that pool, centred at (320, 224), scale 1, z 10.0, colour 0xffffffff), the picture, which lives with
-the task.  State 1 draws `FUN_00192280(608.0, 400.0, 0)` = `FUN_00191e70(2, ..)`: text 0x600014c NOW LOADING right-aligned on
+`FUN_001eb768`: sprite 0x2a of that pool, centred at (320, 224), scale 1, z 10.0, colour 0xffffffff; it is art for a 16:9 screen,
+drawn 1.2444 times as wide on a 4:3 one, `05` 4.2 [corrected 2026-12-25]), the picture, which lives with the task.  State 1 draws `FUN_00192280(608.0, 400.0, 0)` = `FUN_00191e70(2, ..)`: text 0x600014c NOW LOADING right-aligned on
 (608, 400), pulsing with (sin(0.02 t turns) + 1) / 2 (`05` 4.1 "NOW LOADING"; corrected 2026-11-27: earlier "its grey pulsing with
 (sin(0.02 t) + 1) / 2 and 0.875 of it as alpha"), only with the profile 4 or in the modes 7 / 10 / 0x10 / 0x13 (0x14 when
 `DAT_00419d24` is not 1) and `DAT_0041ad74` clear: never in the arcade's battles.  The port (`BattleLoad.picture` / `showing` /
@@ -698,6 +699,14 @@ the port showed the bout's last frame, darkened].
 display (`05` 3.3) [C capture, 2026-12-25, `dim_attract1.json`], so the viewer ticks no more once `RoundFlow.left` is set.
 **The game over** (phase 9, `FUN_001ae680`): a 30-frame fade, `FUN_0019bf68(0)`, scene 0x10 (the password screen, whose countdown
 ends in scene 0x0a).
+**Scene 0x10's picture** [C code + data, 2026-12-25; B03]: its init `FUN_0019bf88` loads a full-screen picture by the kind
+`DAT_00522ad8`, which `FUN_0019bf68(kind)` sets: 0 -> a2 slot 0x32 (a2/0050, Soul Calibur over blue crystals), 1 -> 0x33 (0051, both swords
+in flames), 2 -> 0x34 (0052), 3 -> 0x45 (0069), 4 -> 0x46 (0070).  The update's frame 0 puts it up through `FUN_001eab38` as the logos
+(widened on a 4:3 screen, `05` 4.2) and fades in from black over 30 frames; every frame lays a black band over all of it
+(`FUN_001234e0(0, 0, 0.12, 640, 448, 0x88000000, 0x44)`: alpha 0x44 of the GS's 0x80, so 0.47 of the picture is left), under the texts.  The arcade reaches two kinds: 0 after a game over (phase 9)
+and 1 after a cleared run (both calls of `sc3_round_end_decide`); 2 .. 4 have no caller.  In the remake `GameFlow.OVER_PICTURES` by
+`password_kind` [corrected: the port stood on an empty screen]; the port's picture agrees with the game's of a lost run within 2 levels in
+the median [C capture, `work/captures/game_over/game_over.png`].
 **A challenger** (the join `FUN_0019ea20` -> `FUN_0019e7f8` sets `DAT_0041974c`): scene 8's `FUN_001a88d8` stops the bout's rules, not the
 fighters: its frame 0 clears both sides' input flag 0x1e, plays the sound 0x158, puts the HUD's life feed off and in the phases 2 and 3 starts the
 camera mode 8 on the player `DAT_004197d4` unless it hangs over a void; the phase counter runs on and both fighters stay in motion [C code; C capture, 2026-12-24,
@@ -810,7 +819,9 @@ or 9) [corrected 2026-11-24: earlier 26 / 9 rows], each row sliding in ("The ran
 **The logos and the title** [C code, B03, 2026-11-24].  Each logo scene loads its a2 slot (0x2e CRI ADX = a2/0046, 0x30 namco =
 0048, 0x60 Project Soul = 0096: one 640 x 448 texture each) into memory profile 1 and, the frame it is in, `FUN_001eab38` /
 `FUN_001eab78` put it on the screen whole: a sprite task of class 0x4c4760 (step `FUN_001eaa80`: it ends when the scene changes)
-at (320, 224), scale 1, z 10000, grey 1.0 (`+0x90` = 0xffffffff); ADX's sets `+0xba |= 0xc0`.  With it each fades in from black
+at (320, 224), scale 1, z 10000, grey 1.0 (`+0x90` = 0xffffffff); each sets `+0xba |= 0xc0`, and `FUN_001eab38`, by which namco's and
+Project Soul's go up, `+0x6f |= 0x80` too, which widens them 1.2444 times on a 4:3 screen (`05` 4.2 "Art for a 16:9 screen"); ADX's stays
+as its file is [corrected 2026-12-25; C capture, `work/captures/game_over/logo_*.png`].  With it each fades in from black
 in 60 frames (`FUN_001a5d38(0, 0, 0, 2, 0x3c)`).  Project Soul's frame 0 also sets the music's level to 1.0 and plays the jingle
 0x149 from memory (`FUN_0027d4f0`, `FUN_0027d1e0`), the battle load's.  NAMCO's init sets its `+0x74` to 0 and nothing else
 writes it, so its white variant (the colour fade from white over 180 frames, the scene's colour words 1.0) is dead; every frame
@@ -832,7 +843,7 @@ line; when the scene's counter `DAT_0041a714`, the dim's frames included, is pas
 0xffe0e0e0 (`FUN_00190990`), after 72 frames a `|` at (534, 130) (`FUN_00190a00`; 491.97 in 16:9), the system font's ™ sign,
 the namco logo `FUN_001f0ed0(319, 394, 1, 1, 0.0851, 0, 0x393550)` (format 0x4c7200: the fonts 5 / 4, palette 9, the colour
 0x393550 = white, `FUN_00126f10`) and the copyright at the scale min(560 / its width, 1) centred at (320, 368) (`FUN_00191328`,
-`FUN_00190ce8`).  The update's state 1 also fast-forwards the stage's animation by 120 frames for one frame (stage object `+0x58`
+`FUN_00190ce8`; the text is 670 wide, the scale 0.835821 [C state, 2026-12-25]).  The update's state 1 also fast-forwards the stage's animation by 120 frames for one frame (stage object `+0x58`
 = 120, then 1) when the scene's `+0x50` is 1: a dead branch, the scene task's `+0x50` being zeroed at its creation
 (`FUN_00128b68`, the task block +0x50 .. +0x18f) and no store reaching it (the update writes only 3 / 0 after reading 1; a scan
 of every store through `DAT_0041a724` and through the current-task pointer finds only other tasks' words: `FUN_001ffb00` (0) and
@@ -1142,7 +1153,9 @@ challenger's stop) draws the label centred on that line with a black copy at (x 
 0.59999996 and the scale grows by 0.19999999, on the right side x and the target moving left by the width's growth, until the alpha
 is at most 0.05.  A label at its 0x91st .. 0x8fth frame of life ends the older ones (`DAT_004821ac`).
 **RankKarm** (the Legend summary: `ResuMana` kind 2 after battle 8, class 0x4b6d10, init `FUN_002be0c0`, update `FUN_002be5f0`,
-draw `FUN_002beb40`, states `FUN_002be378`) [C code, B03, 2026-11-24; not compared with a capture].  Its states (`+0x58`) set a timer
+draw `FUN_002beb40`, states `FUN_002be378`) [C code, B03, 2026-11-24; C capture 2026-12-25: its states, timers, lock and shown
+count frame by frame on `legend_player2_full.json`, `legend_player2_weaken.json`, `legend_names1.json` and `legend_names2.json`
+(a registered record, a weakened one, both sides' runs), `tests/test_legend_screens.gd`].  Its states (`+0x58`) set a timer
 `+0x2c` and a Start lock `+0x54`: 0 the slide in (50 / 20 frames), 1 the count (120 / 20), 2 CONGRATULATIONS (300 / 20), 3 the
 slide out and the fade to black (60 / 60), 4 the name entry (5940 / 5940, ended by the entry), 5 the fade back (60 / 60), 6 the
 hint (600 / 60), 7 done; `FUN_002bcc90` keeps the timer, takes a frame off it and off the lock, and Start with the lock run out
@@ -1156,7 +1169,7 @@ palette 7 at y 224, after 36 frames its banner in palette 14, done 264 frames la
 slides out and fades to black (`FUN_001a5d38(0, 0, 0, 1, 0x3c)`), makes the name entry (`FUN_002be238`: `FUN_002b3668` with no
 initial name, no callback and the player's pad) and polls it (`FUN_002b46f0`): once it is done the name (trailing blanks and NULs
 cut) goes to the run's name buffer 0x540cde, the screen fades back (mode 2) and the fade's end registers the run (`FUN_00300890`,
-the save).  State 6 opens the hint window (`FUN_002be280`: style 1, growing, centred on (320, 372), sized from its medium-font text) with text 0x600009a
+the save).  State 6 opens the hint window (`FUN_002be280`: style 1, growing, centred on (320, 372), sized from its medium-font text, on black: `05` 4.2 "A window's draw mode") with text 0x600009a
 (registered), 0x600009b (powered up / strengthened), 0x600009c (weakened) or 0x600009d (battle 8 lost, no power-up), and arms
 Legend's ranking entry (`FUN_001a25a8`, above); state 7 sorts the Legend table (`FUN_003013d8`), rebuilds LEGEND CHARACTERS
 (`FUN_002baa88`) and ends the scene once no ranking entry is pending.  The draw slides every row by P = t x 920 (t = the timer / 50
@@ -1169,10 +1182,12 @@ LUC (y 162 .. 222, the values right-aligned on x 176) and SOUL POINTS with the s
 `remake/engine/legend_summary.gd` (`LegendSummary`, the flow's `GameFlow.summary`), `engine/results_screen.gd` (`ResultsScreen
 .legend`, `diagram_*`), `game/results_view.gd` (the diagram, the hint window, the name entry's sprites), `tests/test_legend_summary.gd`.
 **Legend's name entry** `NameEntr` (class 0x4d7190, vtable 0x4b69b0: init `FUN_002b3748`, update `FUN_002b38b8`) [C code, B03,
-2026-11-24; not compared with a capture].  Its screen is the a2 sheet 0x1e (a2/0030, six sprites: 0 the background 640 x 448, 1
+2026-11-24; C capture 2026-12-25: the state, timer, seconds, name, pulses and the key under the cursor frame by frame on three
+runs: typed with every kind of key (`legend_names1.json`), with two keys thrown (`legend_names2.json`), left to the clock
+(`legend_player2_full.json`)].  Its screen is the a2 sheet 0x1e (a2/0030, six sprites: 0 the background 640 x 448, 1
 the name's frame, 3 a key 32 x 32, 4 a wide key 176 x 32, 5 the END key 176 x 64).  Its update waits while the screen dims
 (`FUN_001a60c8`) and for its load; the first frame fades in from black over 60 frames (`FUN_001a5d38(0, 0, 0, 2, 0x3c)`), makes the
-background (sprite 0 at (320, 224), depth 1) and the frame (sprite 1 at (320, 127), half 320 x 60, depth 0.999), starts the timer
+background (sprite 0 at (320, 224), depth 1, widened 1.2444 times on a 4:3 screen, `05` 4.2) and the frame (sprite 1 at (320, 127), half 320 x 60, depth 0.999), starts the timer
 (`Timer` `FUN_002d9098`: 99 seconds of 61 frames at (320, 384), its digits in the large font at 0.75, the tens right-aligned on x +
 4 and the ones from x - 4, y - 16.875, over the results pack's sprite 3 at (320, 390), `FUN_002d9cf0`) and the ten name slots
 (INMa: x = 100 + 40 i, y 120); the second makes the keyboard (KeMa `FUN_002b5578`: 4 rows of 12 keys from the table 0x4d7248

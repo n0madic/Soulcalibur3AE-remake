@@ -14,6 +14,9 @@ extends SceneTree
 ## The weapon words are the select's k & 1 while a preview's files load; then the load puts the side's last WEAP-file index
 ## (+0x236e, 0 from the boot) into them, as GameFlow.load_weapon_words does for the bout, also counted and checked (`settled`).
 ##
+## A capture with `--join` (select_join1.json .. select_join3.json) also checks the frame in which the other player joins
+## (`_joined`: SelectModel.versus_join and the frames after it).
+##
 ## A hand-made select, the port's own frames written as a capture's, plays through the same check first (`_self_check`): it must
 ## pass as it is and fail with one word changed, so the check itself is tested without a capture.
 
@@ -28,8 +31,11 @@ const CELL_FACE := 4
 const CELL_STATE := 5
 const CELL_CLOCK := 6
 const ASKED := 1
+const MODE_VERSUS := 0xd
+const JOIN_FRAMES := 6                     # frames after a join compared
 const LOADED := 5                          # a preview's load state +0x5350: its files are in
 const SELECTING := 3                       # the main task's +0x56 in the character select
+const STATE_WAIT := 4                      # both sides chosen, before the stage select (5, 6)
 const MODE_LEGEND := 0x1b
 const SECOND_PICK := 2                    # a side's control word (+0x5e + side): the other side's pad picks it
 const MODE_TRAINING := 0x1a
@@ -207,6 +213,8 @@ func _capture(path: String) -> void:
 	print("%s: %s" % [path.get_file(), stats])
 	check(stats.steps > 100 and stats.off == 0, "%s: every step the game's (%d of %d off)" % [path.get_file(), stats.off, stats.steps])
 	check(stats.windows == 0, "%s: the windows on the half without the player (%d frames off)" % [path.get_file(), stats.windows])
+	if cap.get("join", "") != "":
+		_joined(cap, path.get_file())
 	check(stats.unsettled == 0, "%s: a loaded preview's weapon words are the side's WEAP-file index" % path.get_file())
 	var bout: Array = cap.get("bout", [])
 	if not bout.is_empty():
@@ -215,6 +223,54 @@ func _capture(path: String) -> void:
 			var p: Dictionary = sides[s]
 			check(int(p.w) == int(p.slot_w) and int(p.pick_w) == int(p.slot_w),
 					"%s: in the fight too (side %d: k %d, w %d, index %d)" % [path.get_file(), s, p.k, p.w, p.slot_w])
+
+
+## The other player joins (FUN_00261418): the last frame of the one player's select through SelectModel.versus_join, then idle
+## frames against the versus select's.  The timer, set to 40 by the join, counts the frames since.
+func _joined(cap: Dictionary, file: String) -> void:
+	var frames: Array = cap.frames
+	var k := 1
+	while k < frames.size() and (int(frames[k].mode) != MODE_VERSUS or int(frames[k - 1].mode) == MODE_VERSUS):
+		k += 1
+	if k + JOIN_FRAMES >= frames.size():
+		check(false, "%s: no join" % file)
+		return
+	var m := SelectModel.new()
+	var v := SelectView2D.new(m)
+	_mode(m, frames[k - 1])
+	_load(frames[k - 1], m, v)
+	var j := k - 1                                     # in the stage select its cursor is the picking side's: the fighters'
+	while int(frames[j].state) > STATE_WAIT:           # cells from before it
+		j -= 1
+	for s in 2:
+		m.cursor[s] = int(frames[j].cursors[s].cell)
+	m.versus_join()
+	v._cells_step()
+	for s in 2:
+		v.cursor_t[s] = SelectView2D._pulse_step(v.cursor_t[s])
+	var at := 1
+	var off := []
+	for i in range(k + 1, k + JOIN_FRAMES):           # (the select's own frame, 1 after the join, is read inside its update)
+		var g: Dictionary = frames[i]
+		while at < int(g.timer[1]):
+			_step(m, v, [0, 0], g)
+			at += 1
+		var want := _game_words(g)
+		for d in _diff(_words(m, v, want), want):
+			off.append("frame %d: %s" % [g.frame, d])
+		check(m.no_pick == [false, false] and _ints(g.control) == [1, 1], "%s: both on their own pads" % file)
+	check(v.pulsing_cell() == _pulsing(frames[k + JOIN_FRAMES - 1]), "%s: the shared cell" % file)
+	check(off.is_empty(), "%s: the join in state %d as the game's: %s" % [file, frames[k - 1].state, off.slice(0, 6)])
+	print("  the join in state %d: %d frames compared, %d words off" % [frames[k - 1].state, JOIN_FRAMES - 1, off.size()])
+	v.free()
+
+
+## The captured frame's pulsing cell, -1 for none.
+static func _pulsing(f: Dictionary) -> int:
+	for c in f.cells.size():
+		if f.cells[c] != null and int(f.cells[c][CELL_STATE]) in [SelectView2D.PULSING, SelectView2D.COPYING]:
+			return c
+	return -1
 
 
 ## Frame `n` of a select the port plays, as the capture tool writes it.

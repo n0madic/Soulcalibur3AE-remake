@@ -8,14 +8,15 @@ extends RefCounted
 ## scale.  A space only moves the pen, a line feed puts it back to the line's start one cell height lower.  A glyph's colour is
 ## the palette's texel times `colour` (the GS's modulate with RGBAQ = colour x 128, FUN_0011deb8), its alpha the texel's, times
 ## colour.a only under `#b` (`use_alpha`; without it FUN_0011deb8 forces 0x80).  A font change resets the scale to 1 (the codes'
-## LAB_0011cf08), so the callers pass theirs.  `#M` (FUN_0011cb58 case 0x4d) sets the extra letter spacing (state +0x10,
-## `spacing`, in pixels): the glyph loop adds it to the pen after every character, the measure too and takes it off once at the
+## LAB_0011cf08), so the callers pass theirs.  `#M` (FUN_0011cb58 case 0x4d) sets the extra letter spacing (the pass' word +0x10,
+## 0 at the start of every pass, `spacing`, in pixels): the glyph loop adds it to the pen after every character, the measure too and takes it off once at the
 ## end (FUN_0011e970); the battle timer passes -5 (docs/05 4.4).
 ## A font with the accent flag (+0x19: the large font) draws a byte 0xc0 .. 0xff as its accent glyph (tools/sys_font.py) and, on
-## the same rectangle, its base letter (FUN_0011e120, PTR_PTR_003921c8; `set_tables`).  The descender shift (+0x4c by the
-## table DAT_003933e0) never applies: the table is all zero in B03 and has no writer [C data].  No arcade text holds a byte
-## 0xc0 .. 0xff (the English bank, the name entries' characters, the default Legend names); of the fighters' names only the
-## console story's class 45 (DOPPELGÄNGER) does.
+## the same rectangle, its base letter (FUN_0011e120, PTR_PTR_003921c8; `set_tables`).  Some letters' quads are shifted (the
+## table DAT_003933e0, which FUN_0011be38 fills at boot from two strings; `shift_of`): in the large font `, g p q y` and the
+## cedillas lie lower, by 10 pixels x the y scale, and the accents of the capitals higher in every font with a shift.  No arcade
+## text holds a byte 0xc0 .. 0xff (the English bank, the name entries' characters, the default Legend names); of the fighters'
+## names only the console story's class 45 (DOPPELGÄNGER) does.
 
 const PATH := "res://assets/sys_font.glb"
 const SMALL := 0                           # `$s` / `$t`
@@ -37,7 +38,7 @@ static var _shared: SysFont
 var ok := false
 var _pages: Array = []                     # one PNG (base64) a palette
 var _tex := {}                             # palette -> ImageTexture
-var _fonts: Array = []                     # {cell: Vector2, rects: PackedInt32Array 256 x 4, widths: PackedInt32Array 256 x 2}
+var _fonts: Array = []                     # {cell: Vector2, shift: float, rects: PackedInt32Array 256 x 4, widths: PackedInt32Array 256 x 2}
 var names: Array = []                      # PROFILE_IDS hand-kerned names of the fighter ids (tools/sys_font.py `names`), "" none
 
 
@@ -64,6 +65,7 @@ func _load() -> void:
 	set_data(font.get("pages", []), font.get("fonts", []))
 	names = font.get("names", [])
 	set_tables(str(font.get("accents", "")).hex_decode(), str(font.get("kern", "")).hex_decode())
+	set_shifts(str(font.get("raised", "")).hex_decode(), str(font.get("lowered", "")).hex_decode())
 
 
 ## The extras' pages and fonts (tests pass their own).
@@ -72,7 +74,7 @@ func set_data(pages: Array, fonts: Array) -> void:
 	_tex.clear()
 	_fonts.clear()
 	for f in fonts:
-		_fonts.append({cell = Vector2(f.cell[0], f.cell[1]), rects = PackedInt32Array(f.rects), widths = PackedInt32Array(f.widths)})
+		_fonts.append({cell = Vector2(f.cell[0], f.cell[1]), shift = float(f.get("shift", 0.0)), rects = PackedInt32Array(f.rects), widths = PackedInt32Array(f.widths)})
 	ok = _fonts.size() > LARGE
 
 
@@ -133,12 +135,21 @@ func quads(text: String, at: Vector2, font: int, prop: bool, scale: Vector2, spa
 		if c != SPACE:
 			var x := pen.x - (widths[c * 2] * scale.x if prop else 0.0)
 			var k := c * 4
-			out.append([Rect2(Vector2(x, pen.y), size), Rect2(rects[k], rects[k + 1], rects[k + 2] - rects[k], rects[k + 3] - rects[k + 1])])
+			out.append([Rect2(Vector2(x, pen.y + shift_of(font, c, scale.y)), size), Rect2(rects[k], rects[k + 1], rects[k + 2] - rects[k], rects[k + 3] - rects[k + 1])])
 			var base := accent_base(c) if font == ACCENT_FONT else 0
 			if base != 0:
 				out.append([Rect2(Vector2(x, pen.y), size), glyph_rect(font, base)])
 		pen.x += _advance(f, c, prop) * scale.x + spacing
 	return out
+
+
+## How far below its line `font` draws the byte `c` (FUN_0011e120: the state's +0x60 = the font record's +8 x the y scale `sy`
+## x 16, cut to the GS's sixteenths): lower the `_lowered` letters in the accent font alone, higher (below 0) the `_raised`.
+func shift_of(font: int, c: int, sy: float) -> float:
+	if not (_lowered.has(c) and font == ACCENT_FONT) and not _raised.has(c):
+		return 0.0
+	var amount := int(_fonts[font].shift * sy * 16.0) / 16.0
+	return -amount if _raised.has(c) else amount
 
 
 ## The base letter of the byte `c`, 0 for none or a byte below 0xc0.
@@ -258,6 +269,9 @@ const KERN_ROW := 13                       # nibbles per first letter, two secon
 # byte (c1 - 'A') x 13 + (c2 - 'A') / 2, its high nibble for an even c2 - 'A', its low one for an odd.
 static var _kern := PackedByteArray()
 static var _accents := PackedByteArray()
+# The letters FUN_0011e120 shifts by the font's `shift` (B03 0x4bcf00 / 0x4bcf18): the accented capitals up, the descenders down.
+static var _raised := PackedByteArray()
+static var _lowered := PackedByteArray()
 
 
 ## Takes `accents` (64 bytes) and `kern` (26 x KERN_ROW bytes) as the tables: the loader's and the tests'.  A table of another
@@ -265,6 +279,12 @@ static var _accents := PackedByteArray()
 static func set_tables(accents: PackedByteArray, kern: PackedByteArray) -> void:
 	_accents = accents if accents.size() == 0x100 - ACCENT_FIRST else PackedByteArray()
 	_kern = kern if kern.size() == 26 * KERN_ROW else PackedByteArray()
+
+
+## Takes the bytes drawn higher and lower (`shift_of`): the loader's and the tests'.
+static func set_shifts(raised: PackedByteArray, lowered: PackedByteArray) -> void:
+	_raised = raised
+	_lowered = lowered
 
 
 ## The text engine's persistent state (DAT_00392ec0 [B03], docs/05 4.1): every code a pass reads changes it and it stays
@@ -276,9 +296,10 @@ class State:
 	var blend := 0                         # byte 5: `$b` / `#b`
 	var priority := PRIORITY               # byte 6: `$p` (0 -> 2), the ordering table's layer
 	var scale := Vector2.ONE               # +8 / +0xc
+	var shift_scale := 1.0                 # the y scale of the letters' shift +0x60: 1 from a font change, `z`'s own, kept by `v`
 	var pen := Vector2(PEN_X, 0.0)         # +0x10 / +0x14
 	var colour := Color(1, 1, 1, 1)        # +0x20 .. +0x2c (floats, 1 = 0x80)
-	var spacing := 0.0                     # `#M` (+0x10 of the pass)
+	var spacing := 0.0                     # `#M` (+0x10 of the pass, FUN_0011ea40's local: `run` clears it)
 
 	func copy() -> State:
 		var s := State.new()
@@ -288,6 +309,7 @@ class State:
 		s.blend = blend
 		s.priority = priority
 		s.scale = scale
+		s.shift_scale = shift_scale
 		s.pen = pen
 		s.colour = colour
 		s.spacing = spacing
@@ -301,6 +323,7 @@ class State:
 		blend = 0
 		priority = PRIORITY
 		scale = Vector2.ONE
+		shift_scale = 1.0
 		pen = Vector2(PEN_X, 0.0)
 		colour = Color(1, 1, 1, 1)
 		spacing = 0.0
@@ -319,7 +342,7 @@ static func _q(c: float) -> float:
 ## One pass of the text engine over `text` (FUN_0011ea40): the characters between codes are runs, drawn (`draw`) or only
 ## measured with the state at that point; each `$` / `#` / `%` code changes the state (FUN_0011cb58), `#` and `%` taking the
 ## next of `args`.  Returns the runs drawn: {palette, modulate (rgbaq), blend (BLEND_*), priority, quads ([dest, source])}.
-## The pen ends after the text; a measure pass takes the letter spacing off once at its end (FUN_0011e970).
+## The pen ends after the text, the letter spacing taken off once (FUN_0011e970 measuring, FUN_0011e858 drawing).
 func run(st: State, text: String, args: Array, draw_it: bool) -> Array:
 	var runs := []
 	var cur := {}
@@ -328,6 +351,7 @@ func run(st: State, text: String, args: Array, draw_it: bool) -> Array:
 	var spaced := false
 	var s := text
 	var i := 0
+	st.spacing = 0.0                       # the pass' own word: no `#M` lasts into the next text
 	while i < s.length():
 		var ch := s.unicode_at(i)
 		if ch == 0x23 or ch == 0x24 or ch == 0x25:
@@ -347,7 +371,7 @@ func run(st: State, text: String, args: Array, draw_it: bool) -> Array:
 			continue
 		spaced = _glyph(st, ch, line_x, draw_it, runs, cur) or spaced
 		i += 1
-	if not draw_it and spaced:
+	if spaced:
 		st.pen.x -= st.spacing
 	return runs
 
@@ -373,7 +397,7 @@ func _glyph(st: State, c: int, line_x: float, draw_it: bool, runs: Array, cur: D
 		var rects: PackedInt32Array = f.rects
 		var x := st.pen.x - (widths[c * 2] * st.scale.x if st.prop else 0.0)
 		var k := c * 4
-		cur.quads.append([Rect2(Vector2(x, st.pen.y), (cell + Vector2.ONE) * st.scale),
+		cur.quads.append([Rect2(Vector2(x, st.pen.y + shift_of(st.font, c, st.shift_scale)), (cell + Vector2.ONE) * st.scale),
 			Rect2(rects[k], rects[k + 1], rects[k + 2] - rects[k], rects[k + 3] - rects[k + 1])])
 	st.pen.x += _advance(f, c, st.prop) * st.scale.x + st.spacing
 	return st.spacing != 0.0
@@ -528,6 +552,7 @@ func _parse_code(st: State, s: String, i: int, args: Array, ai: Array) -> Dictio
 		"z":
 			var sx: float = val.call()
 			st.scale = Vector2(sx, val.call())
+			st.shift_scale = st.scale.y
 		"v":
 			var vx: float = val.call()
 			st.scale *= Vector2(vx, val.call())
@@ -642,6 +667,7 @@ static func _number(s: String, j: int) -> Array:
 func _font(st: State, f: int) -> void:
 	st.font = f
 	st.scale = Vector2.ONE
+	st.shift_scale = 1.0
 
 
 ## FUN_001f0840: `text` with kerning codes between its large-font letter pairs: for c1 c2 both 'A' .. 'Z' (FUN_001f07b0's

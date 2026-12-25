@@ -51,7 +51,6 @@ const BAR_PULL := 0.765                    # the top and bottom middles' x pulle
 const BAR_DIM := 0.332999974               # D: the colour x this (0x3eaa7ef9, all four), its alpha x 0.875 more
 const BAR_DIM_ALPHA := 0.875
 const BAR_SAT := Vector2(0.65999997, 0.32999998)  # the centre's saturation (of the colour), the side middles' (of D)
-const GS_ALPHA := 255.0 / 128.0            # FUN_00125128 / FUN_00124d88 scale the colours by 255, alpha too (GS 0x80 = 1)
 const SOUND_OPEN := 0xe                    # FUN_002d0e40 / FUN_002d0e90: the panel's open and close (`panel_sound`)
 const SOUND_CLOSE := 0xf
 const SOUND_CURSOR := 1                    # FUN_003879e8 / FUN_00387ac0: FUN_0027c310(0, 1) when the flags +0xa8 have 2
@@ -128,10 +127,16 @@ var cursor_sound := false
 ## kill FUN_002d0ee0), none for a window of the anim kind 0.  An opening asks twice in its first frame: the frame's open reaches
 ## the panel, then the panel's own state 0 opens it again.  [C code]
 var panel_sound := false
+## The panel is drawn straight into the frame's chain (the block's draw mode +0x54 = 0 -> the base's +0x88, FUN_002d0ba8's
+## FUN_00120970: 0 the chain, 1 the ordering table, 2 its last slots), so before every picture of the ordering table: a picture
+## farther away, drawn after it, fails the depth test wherever the panel wrote its Z, and what shows through is the cleared
+## frame.  Of the arcade's windows only the Legend summary's hint has it over a picture of the table [C code + state].
+var over_black := false
 var _sounds := PackedInt32Array()
 var item_gap := ITEM_GAP
 var bar_t := BAR_FRAMES
 var _kill := false
+static var _silhouettes := {}              # texture -> its `_silhouette`
 
 
 ## A window of style `s` over `r` (FUN_002c74b0 with the block's x / y / w / h; the base clamps w >= 104, h >= 12), a colour of
@@ -195,6 +200,7 @@ static func _state(f: int, proportional: bool, sc: Vector2, colour: Color) -> Sy
 	st.font = f
 	st.prop = proportional
 	st.scale = sc
+	st.shift_scale = sc.y
 	st.colour = colour
 	return st
 
@@ -346,7 +352,7 @@ func item_look(i: int, tick: int) -> Dictionary:
 
 
 ## FUN_002d8848: the cursor bar over `r` at the bar timer `t` in `colour`, as {fan, ring} of [points, colours] (the game's
-## colours: GS_ALPHA scales the alphas when drawn).  The fan of 10: a centre swinging across the middle ((sin(t mod 120 / 120
+## colours: `ResultsScreen.gs` makes them the GS's when drawn).  The fan of 10: a centre swinging across the middle ((sin(t mod 120 / 120
 ## turns) x 0.35 + 0.5) of the width, half the height down), the inner corners 4 px in and the edges' middles between them
 ## (the top and bottom ones' x pulled 0.765 of the way to the centre's), round from the top left and back to it; the centre in
 ## the colour at 0.66 of its saturation, the corners D (the colour x 0.333, its alpha x 0.875 more), the top and bottom middles
@@ -684,11 +690,13 @@ static func _strip_indices(n: int) -> PackedInt32Array:
 
 
 ## The pieces of the framed styles on `ci` in colour (1, 1, 1, a): each a quad of its cell's UVs, the record's half size about
-## its centre turned by its turn, the U order swapped when mirrored.
-static func draw_pieces(ci: CanvasItem, s: int, pieces: Array, a: float) -> void:
+## its centre turned by its turn, the U order swapped when mirrored.  `black`: their silhouettes instead (`over_black`).
+static func draw_pieces(ci: CanvasItem, s: int, pieces: Array, a: float, black := false) -> void:
 	var t: Texture2D = WeaponGlare.sprites().get(PIECE_SPRITE[s])
 	if t == null:
 		return
+	if black:
+		t = _silhouette(t)
 	var cells: Array = PIECE_CELLS[s]
 	var k := Vector2.ONE / t.get_size()
 	var col := Color(1, 1, 1, a)
@@ -710,6 +718,23 @@ static func draw_pieces(ci: CanvasItem, s: int, pieces: Array, a: float) -> void
 		ci.draw_polygon(PackedVector2Array([v[1], v[3], v[2]]), cols, PackedVector2Array([uvs[1], uvs[3], uvs[2]]), t)
 
 
+## `t`'s silhouette, made once: black, opaque wherever a texel is not wholly transparent (such a texel writes its Z).
+static func _silhouette(t: Texture2D) -> Texture2D:
+	if not _silhouettes.has(t):
+		_silhouettes[t] = ImageTexture.create_from_image(silhouette_of(t.get_image()))
+	return _silhouettes[t]
+
+
+static func silhouette_of(src: Image) -> Image:
+	if src.is_compressed():
+		src.decompress()
+	var out := Image.create(src.get_width(), src.get_height(), false, Image.FORMAT_RGBA8)
+	for y in src.get_height():
+		for x in src.get_width():
+			out.set_pixel(x, y, Color(0, 0, 0, 1.0 if src.get_pixel(x, y).a > 0.0 else 0.0))
+	return out
+
+
 ## The panel by the style, then the text and a list's items, on `ci` (the caller's 640 x 448 transform in force) at the vsync
 ## count `tick` (the items' highlight and blink).
 func draw(ci: CanvasItem, sf: SysFont, tick := 0) -> void:
@@ -720,8 +745,13 @@ func draw(ci: CanvasItem, sf: SysFont, tick := 0) -> void:
 		match style:
 			STYLE_FRAMED, STYLE_TITLE:
 				var g := framed_fill(r, a, colour_a, colour_b) if style == STYLE_FRAMED else title_fill(r, a, colour_a, colour_b)
-				RenderingServer.canvas_item_add_triangle_array(rid, _strip_indices(g[0].size()), g[0], g[1])
-				draw_pieces(ci, style, framed_pieces(r) if style == STYLE_FRAMED else title_pieces(r), a)
+				var idx := _strip_indices(g[0].size())
+				var pieces := framed_pieces(r) if style == STYLE_FRAMED else title_pieces(r)
+				if over_black:
+					RenderingServer.canvas_item_add_triangle_array(rid, idx, g[0], PackedColorArray([Color.BLACK]))
+					draw_pieces(ci, style, pieces, 1.0, true)
+				RenderingServer.canvas_item_add_triangle_array(rid, idx, g[0], g[1])
+				draw_pieces(ci, style, pieces, a)
 			_:
 				var g := panel_geometry(r, a, colour_a, colour_b, pulse_t)
 				for part in [g.fill, g.ring]:
@@ -771,7 +801,7 @@ func _draw_items(ci: CanvasItem, sf: SysFont, tick: int) -> void:
 			y += line_size(l, sf, font, prop, false, text_scale).y + LINE_GAP
 
 
-## The bar's fan and ring (GS alphas, the part above 1 cut: BattleTextView.split_tri).
+## The bar's fan and ring in the GS's colours (ResultsScreen.gs).
 static func _draw_bar(ci: CanvasItem, g: Dictionary) -> void:
 	var rid := ci.get_canvas_item()
 	for part in [[g.fan, true], [g.ring, false]]:
@@ -783,13 +813,8 @@ static func _draw_bar(ci: CanvasItem, g: Dictionary) -> void:
 			var tc := PackedColorArray()
 			for v in tri:
 				tp.append(pts[v])
-				var c := cols[v]
-				tc.append(Color(c.r, c.g, c.b, c.a * GS_ALPHA))
-			for piece in BattleTextView.split_tri(tp, tc):
-				var idx := PackedInt32Array()
-				for n in range(2, piece[0].size()):
-					idx.append_array([0, n - 1, n])
-				RenderingServer.canvas_item_add_triangle_array(rid, idx, piece[0], piece[1])
+				tc.append(ResultsScreen.gs(cols[v]))
+			RenderingServer.canvas_item_add_triangle_array(rid, PackedInt32Array([0, 1, 2]), tp, tc)
 
 
 ## FUN_002d5068: each line's [text, its pen (the centre x and the top, or the left top), its height]: the first at 12 px from

@@ -147,7 +147,7 @@ func _boot() -> void:
 		var n := _until(f, order[i])
 		check(n >= 0, "boot: scene 0x%x reached" % order[i])
 		if i > 0:                                             # a scene runs its length and its goto's delay, then the next starts
-			var want: int = lengths[i] + delays[i]
+			var want: int = lengths[i] + delays[i] + (ScreenFade.DIM_TAIL if delays[i] > 0 else 0)
 			check(absi(n - want - 2) <= 1, "boot: scene before 0x%x ran %d steps, want about %d" % [order[i], n, want])
 	check(f.previous == GameFlow.PSOUL, "the title follows Project Soul")
 
@@ -157,7 +157,7 @@ func _attract() -> void:
 	_until(f, GameFlow.TITLE)
 	var n := _until(f, GameFlow.BATTLE)
 	# regression: the port counted the 660 frames from after the goto's dim, which the game's counter includes
-	check(absi(n - (GameFlow.TITLE_FRAMES - GameFlow.TITLE_DIM + 2 + GameFlow.FADE)) <= 1,
+	check(absi(n - (GameFlow.TITLE_FRAMES - GameFlow.TITLE_DIM + 2 + GameFlow.FADE + ScreenFade.DIM_TAIL)) <= 1,
 			"title: 660 frames with the dim before it, then the fade before the attract bout, got %d" % n)
 	check(f.mode == GameFlow.MODE_ATTRACT, "the attract bout's mode is 9")
 	var b := f.take_launch()
@@ -174,11 +174,11 @@ func _attract() -> void:
 	# regression (2026-12-22): the page waited 5 black frames more for its sheet, which the game loads during the goto's dim
 	check(f.ranking_time() == 0 and f.screen.mode == ScreenFade.FROM_COLOR, "the page is set up and fades in from the dim's end")
 	n = _until(f, GameFlow.NAMCO)
-	check(absi(n - (GameFlow.RANKING_LONG + 1) - GameFlow.FADE - 1) <= 1,
+	check(absi(n - (GameFlow.RANKING_LONG + 1) - GameFlow.FADE - ScreenFade.DIM_TAIL - 1) <= 1,
 			"the page ends past its length (counted from the set-up) and its goto's fade, got %d" % n)
 	check(f.page == 1 and f.ranking_frames() == GameFlow.RANKING_SHORT, "the exit steps the page; LEGEND MODE runs 900 frames")
 	n = _until(f, GameFlow.ADX)
-	check(absi(n - GameFlow.NAMCO_FRAMES - GameFlow.FADE - 2) <= 1, "NAMCO's 240 frames and the fade, got %d" % n)
+	check(absi(n - GameFlow.NAMCO_FRAMES - GameFlow.FADE - ScreenFade.DIM_TAIL - 2) <= 1, "NAMCO's 240 frames and the fade, got %d" % n)
 	_until(f, GameFlow.BATTLE)
 	b = f.take_launch()
 	check(b.battle_kind == GameFlow.KIND_BOSS and b.boss == 3 and b.stage == GameFlow.BOSS_STAGE, "the second bout: the rank-3 boss on Chaos")
@@ -233,12 +233,16 @@ func _screen_fades() -> void:
 	check(f.next_scene == GameFlow.ADX and f.fade == GameFlow.FADE and f.screen.dimming, "the setup's goto dims over 30 frames")
 	var last := 1.0
 	var falling := true
+	var steps := 0
 	while f.next_scene >= 0:
 		f.step(idle)
+		steps += 1
 		if f.next_scene >= 0:
-			falling = falling and f.screen.brightness < last
+			falling = falling and (f.screen.brightness < last or f.screen.brightness == 0.0)
 			last = f.screen.brightness
-	check(falling, "the brightness falls every frame of the goto's delay")
+	check(falling and steps == GameFlow.FADE + ScreenFade.DIM_TAIL,
+			"the brightness falls every frame of the goto's delay, then the black's frames (regression 2026-12-25: the scene started %d early)"
+			% (GameFlow.FADE + ScreenFade.DIM_TAIL - steps))
 	check(f.scene == GameFlow.ADX and f.screen.mode == ScreenFade.FROM_COLOR and f.screen.level == 1.0 and not f.screen.dimming,
 			"the ADX logo fades in from black once the dim is over")
 	while f.scene == GameFlow.ADX and f.next_scene < 0:
@@ -297,11 +301,24 @@ func _logos_title() -> void:
 		check(bar_at == GameFlow.TITLE_BAR_AFTER + 1, "the TM bar from the title's frame 73 on: %d" % bar_at)
 		var w := f.text.font.advance(SysFont.State.new(), GameFlow.copyright_text(f.text.font, SysFont.State.new())).x
 		check(w > 0.0 and w <= GameFlow.COPYRIGHT_WIDTH + 0.5, "the copyright fits 560: %.2f" % w)
+		check(GameFlow.copyright_text(f.text.font, SysFont.State.new()).begins_with("$P1$z0.835821/0.835821/\\1995 "),
+				"the copyright's text and scale as in the game's memory at the title: %s" % GameFlow.copyright_text(f.text.font, SysFont.State.new()))
+		var drawn := _glyphs(f.scene_draws).filter(func(r: Rect2) -> bool: return absf(r.get_center().y - GameFlow.COPYRIGHT_AT.y) < 12.0)
+		var left: float = drawn.map(func(r: Rect2) -> float: return r.position.x).min()
+		var right: float = drawn.map(func(r: Rect2) -> float: return r.position.x).max()      # the full stop's place
+		check(left > 38.0 and left < 42.0 and right > 585.0 and right < 600.0,
+				"the drawn copyright is 560 wide, the logo's letter spacing not in it (%.1f .. %.1f)" % [left, right])
 	else:
 		print("title text checks skipped (no sys_font.glb)")
 	f.goto(GameFlow.NAMCO, 0)
 	_until(f, GameFlow.NAMCO)
 	check(f.picture() == 0x30, "the namco logo is a2 slot 0x30")
+	check(GameFlow.NAMCO in GameFlow.WIDE_PICTURES and GameFlow.PSOUL in GameFlow.WIDE_PICTURES
+			and GameFlow.ADX not in GameFlow.WIDE_PICTURES and GameFlow.RESULTS not in GameFlow.WIDE_PICTURES,
+			"FUN_001eab38's logos are art for a 16:9 screen, ADX's and the parchments are not")
+	var src: Rect2 = BoutHud.on_screen(BoutHud.widened(Rect2(Vector2.ZERO, BoutHud.SCREEN)), Rect2(0, 0, 640, 448))[1]
+	check(is_equal_approx(src.position.x, 320.0 - 320.0 / BoutHud.WIDE_ART) and is_equal_approx(src.size.x, 640.0 / BoutHud.WIDE_ART)
+			and src.position.y == 0.0 and src.size.y == 448.0, "such a picture shows its middle 514 of 640 columns (%s)" % src)
 	sounds = []
 	for _i in GameFlow.NAMCO_VOICE + 2:
 		f.step(idle)
@@ -528,7 +545,7 @@ func _join() -> void:
 	check(f.credits[1] == 2, "coins count per side")
 	_press(f, 1, GameFlow.PAD_START)
 	check(f.in_game and f.player == 1 and f.credits[1] == 1, "side 2's start with a credit joins and takes it")
-	check(f.next_scene == GameFlow.MODE_SELECT and f.fade == GameFlow.FADE - 2,
+	check(f.next_scene == GameFlow.MODE_SELECT and f.fade == GameFlow.FADE and f.fade_frame == 2,
 			"the join goes to the mode select after the fade (two steps of it gone: the join's frame and the next)")
 	var g := _flow()
 	_until_open(g, GameFlow.RANKING, 20000)
@@ -632,8 +649,8 @@ func _menu() -> void:
 	var still := h.menu
 	_press(h, 0, GameFlow.PAD_LEFT)
 	check(h.menu == still, "the timer run out: no move")
-	h.goto(GameFlow.TITLE, 0)
-	h.step(PackedInt32Array(IDLE))
+	h.goto(GameFlow.TITLE, 1)
+	_until(h, GameFlow.TITLE)
 	check(h.repeat_timing == Pad.REPEAT_DEFAULT, "off the menus the repeat is the boot's 18 / 2.5")
 
 
@@ -658,7 +675,7 @@ func _usage() -> void:
 	var t := LegendTable.new()
 	f.legend_table = t
 	f.goto(GameFlow.MODE_SELECT, 0)
-	for _i in GameFlow.FADE + 2:
+	for _i in GameFlow.FADE + ScreenFade.DIM_TAIL + 2:
 		f.step(IDLE)
 	check(f.scene == GameFlow.MODE_SELECT and f.rankings.characters[0].id == 37 and f.rankings.characters[0].name == t.records[0].name,
 			"the mode select rebuilds LEGEND CHARACTERS from the table")
@@ -667,14 +684,14 @@ func _usage() -> void:
 	t.records[3].exp = t.records[0].exp + 1000
 	var up: int = t.records[3].id
 	f.goto(GameFlow.MODE_SELECT, 0)
-	for _i in GameFlow.FADE + 2:
+	for _i in GameFlow.FADE + ScreenFade.DIM_TAIL + 2:
 		f.step(IDLE)
 	check(t.records[0].id == up and t.records[1].id == top and f.rankings.characters[0].id == up,
 			"the mode select sorts the table (FUN_003013d8) before the rebuild")
 	t.records[5].exp = t.records[0].exp + 1000
 	up = t.records[5].id
 	f.goto(GameFlow.PASSWORD, 0)
-	for _i in GameFlow.FADE + 2:
+	for _i in GameFlow.FADE + ScreenFade.DIM_TAIL + 2:
 		f.step(IDLE)
 	while f.frame < f.password_frames() - GameFlow.PASSWORD_SORT:
 		f.step(IDLE)
@@ -802,6 +819,8 @@ func _music_continue() -> void:
 	check(g.status == Bgm.STOPPED, "... and stops it: %d %f" % [g.status, g.volume])
 	for _i in GameFlow.PASSWORD_SETUP + 1:
 		f.step(PackedInt32Array(IDLE))
+	check(f.picture() == 0x32 and LoadScreen.pictures().has(0x32) and LoadScreen.pictures().has(0x33),
+			"a game over stands on a2/0050 (screens.glb has both of scene 0x10's pictures)")
 	check(g.file == GameFlow.PASSWORD_TRACKS[0] and g.busy() and is_equal_approx(g.volume, GameFlow.MUSIC_LEVEL), "scene 0x10: 0x14e at 0.56")
 	check(not f.text.tasks.is_empty() and f.password_frames() == 0x13b, "the letters, 0x13b frames")
 	var letters := 0
@@ -823,6 +842,7 @@ func _music_scenes() -> void:
 	_until(f, GameFlow.PASSWORD)
 	for _i in GameFlow.PASSWORD_SETUP + 1:
 		f.step(PackedInt32Array(IDLE))
+	check(f.picture() == 0x33, "a cleared run's scene 0x10 stands on a2/0051")
 	check(f.bgm.file == GameFlow.PASSWORD_TRACKS[1] and f.password_frames() == 600, "a cleared run's scene 0x10: 0x14f, 600 frames")
 	f.goto(GameFlow.RESULTS, 0)
 	_until(f, GameFlow.RESULTS)
@@ -858,7 +878,7 @@ func _music_scenes() -> void:
 	check(g.bgm.status == Bgm.STOPPED or g.bgm.stop_at_end, "... the music stopped")
 	g.step(PackedInt32Array(IDLE))
 	check(g.staff.finished == StaffRoll.END_ROLL, "... the roll is over")
-	for _i in GameFlow.FADE + 1:
+	for _i in GameFlow.FADE + ScreenFade.DIM_TAIL + 1:
 		g.step(PackedInt32Array(IDLE))
 	check(g.scene == GameFlow.RESULTS and g.staff == null, "the results drop the roll")
 	# Start before the roll's start is not taken (its window opens past `start`)

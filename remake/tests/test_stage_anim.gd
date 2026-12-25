@@ -900,6 +900,9 @@ func _clip_player() -> void:
 	check(a.players[0].done and a.consts[WORD][0] == 0.0, "variant 4 holds its last frame; camera facing away: weight 0")
 	a.step(DT, Transform3D(Basis.IDENTITY, Vector3(5, 0, 10)))          # 10 m away, looking at it
 	check(a.arrays[PP] == BUF_B and a.consts[WORD][0] == 1.0, "no more flips; in view: weight 1")
+	# regression 2026-12-25: the view test's place is the weighted eye (FUN_00135d60), only its direction the drawn view's
+	a.step(DT, Transform3D(Basis.IDENTITY, Vector3(5, 0, 10)), [], [], true, Vector3(5, 0, -10))
+	check(a.consts[WORD][0] == 0.0 and a.task_eye == Vector3(5, 0, -10) and a.cam_pos == Vector3(5, 0, 10), "behind the tasks' own eye: weight 0")
 
 
 ## A kind-3 mover (stage-geometry.md 3.1, FUN_00162718) on straight segments (curve terms 0): path 0 runs (0, 0, 0) ->

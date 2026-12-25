@@ -240,6 +240,7 @@ func _panorama() -> void:
 	root.add_child(v)
 	var raw := Marshalls.base64_to_raw(str((v.stage.get("ex", {}) as Dictionary).get("sc3_panorama_track", "")))
 	check(raw.size() > 0x48 and v.play_panorama(), "stage 0's glb carries its panorama track and plays it")
+	check((v.stage.run as StageRun).fx.phase not in Petals.ROUND_START, "the bout's stage: no petals of a round's start")
 	if raw.size() > 0x48:
 		for _i in 10:
 			v.tick()

@@ -10,7 +10,9 @@ sc3_charselect_main 0x261900), its 30 cells (each its variant bytes +0x110 / +0x
   both walk the grid: onto one cell, the variants stepped there from both sides, off and back, a seeded random walk of
   `--walk` seconds, the RANDOM cell with the other side brought onto the rolled fighter's cell, then the confirms in `--end`:
   `shared` (player 1 confirms first, player 2 comes onto its cell and steps there) or `random` (player 1 confirms a roll);
-* `training` / `legend`: the player picks, then the second pick from the same pad.
+* `training` / `legend`: the player picks, then the second pick from the same pad.  With `--join first|second|stage` the other
+  player joins meanwhile (FUN_00261418: a versus select): in the first pick, once the second has begun, or in the training's stage
+  select; then both walk a little and confirm.
 
 `--player 2` joins and plays on the second pad (the training's and the Legend mode's human is then side 1).  `windows` of a
 frame holds the mode window's, the prompt window's and the Legend panel's x and y (None without the window).
@@ -19,7 +21,7 @@ The timer is set back to 40 seconds below 12 while the walk lasts.  Every frame 
 reads); a frame whose counter moved between the reads is left out.  Pads: one write of the device block's words, so a press can
 fall between two reads of the game and get lost; `pads` keeps what was written when, the test takes the transitions.
 
-    python3 -I tools/select_capture.py capture --entry standard --out work/captures/select_versus1.json [--walk 60] [--end shared|random] [--player 2] [--shot FILE.png]
+    python3 -I tools/select_capture.py capture --entry standard --out work/captures/select_versus1.json [--walk 60] [--end shared|random] [--player 2] [--join first|second|stage] [--shot FILE.png]
     python3 -I tools/select_capture.py summary work/captures/select_versus1.json
 """
 from __future__ import annotations
@@ -72,6 +74,7 @@ PHASE, FIGHT = 0x419728, 2             # the battle's phase
 SETTLE = 0.0015                        # s after a frame's counter moved, before its first read
 TIMER_LOW, TIMER_FULL = 12, 40
 CHOOSING, CONFIRM_TRIES = (0, 2), 6    # the side states before a confirm
+MODE_VERSUS = 0xd
 LATE, ARRIVED = 0.5, 0.3               # s: the longest wait for a press to act; a cursor that stays put this long has arrived
 
 
@@ -121,6 +124,7 @@ class Driver(R.Driver):
         self.last = -1
         self.keep_time = False
         self.shot = ''
+        self.join_at = ''                                # where the other player joins (`second`)
         self.table = b''                                 # read once the game is loaded (`join`)
 
     # ---- the reads
@@ -385,7 +389,7 @@ class Driver(R.Driver):
         for bits in (L.PAD_RIGHT, PAD_VARIANT, PAD_VARIANT, L.PAD_RIGHT, L.PAD_LEFT, PAD_BACK):
             self.press(bits, 0, 'solo')
         t0 = time.time()
-        while time.time() - t0 < 20 and self.now()['mode'] != 0xd:
+        while time.time() - t0 < 20 and self.now()['mode'] != MODE_VERSUS:
             self.press(0, L.PAD_START, 'join2', 0.5)
         log.info('versus select: mode %x', self.now()['mode'])
         self.keep_time = True
@@ -435,10 +439,16 @@ class Driver(R.Driver):
         if self.shot:
             self.watch(1.0, 'first')
             self.shoot(self.shot)
+        if self.join_at == 'first':
+            self.joined(own)
+            return
         self.confirm(own, who, 'first')
         self.watch(1.5, 'first')
         for bits in (PAD_VARIANT, PAD_VARIANT, L.PAD_RIGHT, PAD_VARIANT, L.PAD_LEFT, L.PAD_LEFT, PAD_BACK, L.PAD_RIGHT):
             self.press(*self.one(bits), 'second', 0.2)
+        if self.join_at == 'second':
+            self.joined(own)
+            return
         first = self.now()['cursors'][own]['cell']
         self.steps(other, first, 'second', who)          # the computer's side on the player's pad
         for bits in (PAD_VARIANT,) * 7:
@@ -446,6 +456,31 @@ class Driver(R.Driver):
         self.confirm(other, who, 'second')
         self.keep_time = False
         self.watch(4.0, 'second')
+        if self.join_at == 'stage':
+            log.info('stage select: state %d', self.now()['state'])
+            self.joined(own)
+
+    def joined(self, own: int) -> None:
+        """The other player's Start until the select is a versus one, then moves, variants and the confirms of both."""
+        other = 1 - own
+        start = (0, L.PAD_START) if other else (L.PAD_START, 0)
+        t0 = time.time()
+        while time.time() - t0 < 20 and self.now()['mode'] != MODE_VERSUS:
+            self.press(*start, 'join2', 0.5)
+        log.info('versus select: mode %x', self.now()['mode'])
+        self.watch(2.0, 'join2')
+        for bits in (PAD_VARIANT, L.PAD_RIGHT, PAD_VARIANT, PAD_VARIANT, L.PAD_LEFT, PAD_BACK, L.PAD_DOWN):
+            self.press(bits, 0, 'versus', 0.2)
+            self.press(0, bits, 'versus', 0.2)
+        self.go(other, self.now()['cursors'][own]['cell'], 'versus')
+        for bits in (PAD_VARIANT, PAD_VARIANT, PAD_BACK):
+            self.press(bits, 0, 'versus')
+            self.press(0, bits, 'versus')
+        for side in (other, own):
+            self.confirm(side, (1 - side, side), 'versus')
+            self.watch(0.5, 'versus')
+        self.keep_time = False
+        self.watch(4.0, 'versus')
 
 
 def main(argv):
@@ -457,6 +492,7 @@ def main(argv):
     c.add_argument('--end', choices=('shared', 'random'), default='shared', help='the confirms at the end (versus)')
     c.add_argument('--seed', type=int, default=1)
     c.add_argument('--player', type=int, choices=(1, 2), default=1, help='the player that joins (training, legend)')
+    c.add_argument('--join', choices=('first', 'second', 'stage'), default='', help='where the other player joins (training, legend)')
     c.add_argument('--shot', default='', help='a window shot of the first pick (training, legend)')
     c.add_argument('--out', required=True)
     m = sub.add_parser('summary')
@@ -474,7 +510,7 @@ def main(argv):
         log.error('no PINE')
         return 1
     d = Driver(p)
-    d.player, d.shot = a.player - 1, a.shot
+    d.player, d.shot, d.join_at = a.player - 1, a.shot, a.join
     try:
         d.join(a.entry)
         if a.entry == 'standard':
@@ -485,7 +521,7 @@ def main(argv):
     finally:
         os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
         with open(a.out, 'w', encoding='utf-8') as f:
-            json.dump({'about': 'select_capture', 'entry': a.entry, 'player': a.player, 'cell_fields': list(CELL), 'neighbours': list(d.table), 'pads': d.pads, 'bout': d.bout, 'frames': d.frames}, f)
+            json.dump({'about': 'select_capture', 'entry': a.entry, 'player': a.player, 'join': a.join, 'cell_fields': list(CELL), 'neighbours': list(d.table), 'pads': d.pads, 'bout': d.bout, 'frames': d.frames}, f)
         p.close()
     log.info('%d frames -> %s', len(d.frames), a.out)
     return 0

@@ -35,7 +35,7 @@ class FakeChange:
 	func _init(k: int) -> void:
 		kind = k
 
-	func step(_p: int, _held: int) -> void:
+	func step(_p: int, _rep: int) -> void:
 		steps += 1
 
 	func done() -> bool:
@@ -58,6 +58,7 @@ func _initialize() -> void:
 	_jingle_wait()
 	_guide()
 	_points()
+	_repeats()
 	_ends()
 	_branch()
 	_closing()
@@ -96,10 +97,10 @@ static func _run(battle := 1, words := {10: 10000, 0: 900, 1: 500}, exp := 0, re
 
 
 ## `m` stepped with the pads until it leaves the state `s` (at most `limit` frames): the frames taken.
-static func _until_not(m: LegendResult, s: int, p := 0, held := 0, limit := 3000) -> int:
+static func _until_not(m: LegendResult, s: int, p := 0, limit := 3000) -> int:
 	var n := 0
 	while m.state == s and n < limit:
-		m.step(p, held)
+		m.step(p)
 		n += 1
 	return n
 
@@ -141,11 +142,11 @@ func _rows() -> void:
 	check(n == 11 and m.state == LegendResult.COUNT and m.lock == 20.0, "state 1: 11 frames, then the count")
 	m = Probe.new(_run())
 	for _i in 19:
-		m.step(0, GameFlow.PAD_START)
+		m.step(GameFlow.PAD_START)
 	check(m.state == LegendResult.ROWS, "Start does nothing while the lock runs (19 frames)")
-	m.step(0, GameFlow.PAD_START)
+	m.step(GameFlow.PAD_START)
 	check(m.state == LegendResult.ROWS and m.lock == 0.0, "the lock runs out on frame 20")
-	m.step(0, GameFlow.PAD_START)
+	m.step(GameFlow.PAD_START)
 	check(m.state == LegendResult.EXP_IN, "then Start cuts the state's timer")
 
 
@@ -180,12 +181,12 @@ func _count() -> void:
 	m = Probe.new(r)
 	_until(m, LegendResult.COUNT)
 	for _i in 19:
-		m.step(0, GameFlow.PAD_START)
+		m.step(GameFlow.PAD_START)
 	check(m.state == LegendResult.COUNT and r.record.exp == 1900, "Start counts a step a frame while the lock (20) runs")
-	m.step(0, GameFlow.PAD_START)
+	m.step(GameFlow.PAD_START)
 	check(m.state == LegendResult.LEVEL and r.record.exp == 11400, "then Start takes the rest at once")
 	for _i in 30:
-		m.step(0, GameFlow.PAD_START)
+		m.step(GameFlow.PAD_START)
 	check(m.state == LegendResult.LEVEL, "Start does not cut state 3")
 
 
@@ -245,10 +246,10 @@ func _guide() -> void:
 	_until(m, LegendResult.GUIDE)
 	check(m.timer == 600.0 and m.lock == 30.0 and m.message != null
 			and m.message.text == LegendResult._text(LegendResult.GUIDE_TEXT), "battle 1: the guide window, 600 frames")
-	m.step(0, GameFlow.PAD_START)
+	m.step(GameFlow.PAD_START)
 	check(m.state == LegendResult.GUIDE, "Start waits for the lock (30)")
 	for _i in 30:
-		m.step(0, GameFlow.PAD_START)
+		m.step(GameFlow.PAD_START)
 	check(m.state == LegendResult.STATUS_IN and m.message == null and m.list != null and m.skills != null,
 			"then Start ends it: the window killed, the list and DispSkil made")
 	m = Probe.new(_run(2))
@@ -298,18 +299,38 @@ func _points() -> void:
 	check(r.record.stats[2] == 100 and m.pool == 4 and m.crowns[2] == 1 and m.crowns[0] == 0,
 			"a stat at 100 takes no more, its crown shows")
 	m.lines.clear()
-	m.step(0, GameFlow.PAD_START)
+	m.step(GameFlow.PAD_START)
 	check(m.pool == 0 and r.pool == 5 and m.state == LegendResult.POINTS and m.lines.count(LegendResult.LINE_POINT) >= 1
 			and r.record.stats[0] + r.record.stats[1] + r.record.stats[3] == 10 + 11 + 10 + 4,
 			"Start: the rest to the lowest stats, a line and a spark per stat raised, still in state 6")
-	m.step(0, GameFlow.PAD_A)
+	m.step(GameFlow.PAD_A)
 	check(m.state == LegendResult.POINTS_END and m.lines.back() == LegendResult.LINE_DONE and not m.list.active and m.clock.paused,
 			"a button with no points left: line 0, state 7, the list and the timer stopped")
 
 
+## Regression (FUN_002c0660 / FUN_002bfbc8 read the pad's new bits +4, the directions its repeat word +0xc): the port took the
+## held bits for Start and the buttons and the new ones alone for the directions, so a held RIGHT gave one point.
+func _repeats() -> void:
+	var m := _at_points()
+	m.step(GameFlow.PAD_RIGHT, GameFlow.PAD_RIGHT)
+	m.step(0, 0)
+	m.step(0, GameFlow.PAD_RIGHT)
+	check(m.run.record.stats[0] == 12 and m.pool == 3, "a held RIGHT gives a point on each repeat")
+	m.step(0, GameFlow.PAD_START | GameFlow.PAD_A)
+	check(m.pool == 3 and m.state == LegendResult.POINTS, "a held Start allocates nothing")
+	m.step(0, GameFlow.PAD_DOWN)
+	check(m.list.cursor == 1, "the list's cursor repeats too")
+	m = _at_points(1)
+	m.step(GameFlow.PAD_RIGHT)
+	m.step(0, GameFlow.PAD_A)
+	check(m.pool == 0 and m.state == LegendResult.POINTS, "a button held since the points ran out does not end the state")
+	m.step(GameFlow.PAD_A)
+	check(m.state == LegendResult.POINTS_END, "a new one does")
+
+
 func _ends() -> void:
 	var m := _at_points()
-	m.step(0, GameFlow.PAD_A)
+	m.step(GameFlow.PAD_A)
 	check(m.state == LegendResult.POINTS, "a button with points left does nothing")
 	m.clock.seconds = 0
 	m.step(0)
@@ -352,10 +373,10 @@ func _closing() -> void:
 	check(n == 51 and m.state == LegendResult.REGISTER and m.message != null
 			and m.message.text == LegendResult._text(LegendResult.REGISTERED), "state 10: the registration's window")
 	for _i in 89:
-		m.step(0, GameFlow.PAD_B)
+		m.step(GameFlow.PAD_B)
 	check(m.state == LegendResult.REGISTER, "a button waits for the lock (90)")
-	m.step(0, GameFlow.PAD_B)
-	m.step(0, GameFlow.PAD_B)
+	m.step(GameFlow.PAD_B)
+	m.step(GameFlow.PAD_B)
 	check(m.state == LegendResult.DONE and m.done(), "then it skips to state 0xf")
 	var p := Probe.new(_run(3, {10: 100}, 0, true, false))
 	_until(p, LegendResult.NOTICE)
@@ -401,7 +422,7 @@ func _challenger() -> void:
 	var t := m.timer
 	var s := m.clock.seconds
 	for _i in 200:
-		m.step(GameFlow.PAD_RIGHT, GameFlow.PAD_START)
+		m.step(GameFlow.PAD_RIGHT | GameFlow.PAD_START)
 	check(m.timer == t and m.state == LegendResult.POINTS and not m.list.active and m.clock.paused and m.clock.seconds == s,
 			"a challenger's window: no update, the list without its pad, the timer stopped")
 

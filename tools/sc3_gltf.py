@@ -2313,7 +2313,7 @@ def hud_gltf(pack_bytes, name='hud'):
 
 def screens_gltf(images, lights=b'', name='screens', sheets=None):
     """Full-screen pictures, each an a2 GS texture pack of one 640 x 448 texture (the logos of the attract loop: 0x2e CRI ADX,
-    0x30 namco, 0x60 Project Soul, docs/03 2.2; the battle load's VS pictures 0x35, 0x47, 0x48, docs/03 2.4.1), as an empty glb
+    0x30 namco, 0x60 Project Soul, docs/03 2.2; the battle load's VS pictures 0x35, 0x47, 0x48 and scene 0x10's 0x32, 0x33, docs/03 2.4.1), as an empty glb
     whose root carries `extras.sc3_screens` = {slot: PNG base64};
     `images` maps the a2 slot to the file's bytes.  `lights`: the VS set-up's light table a2/0003 (FUN_001ea6a8(1): the boot's
     DAT_00429e30, a bare table whose "chunk 1" is itself), carried as `extras.sc3_lights` = {table: base64} as a stage's.

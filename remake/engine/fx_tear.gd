@@ -51,7 +51,7 @@ func step(host: CommandFx, _dt: float) -> void:
 ## The disc is drawn with the alpha of the frame before's fade, the line with this one's.
 func draw(out: FxDraw) -> void:
 	out.disc(blend, at, size, Color(colour, 0.0), colour)
-	var far := out.camera.origin.distance_to(at)
+	var far := out.eye.distance_to(at)
 	if far > FADE_TO:
 		colour.a = 0.0
 	elif far >= FADE_FROM:

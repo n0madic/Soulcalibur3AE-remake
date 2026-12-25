@@ -192,12 +192,12 @@ func eye(camera: Camera3D) -> Vector3:
 func weighted_eye(camera: Camera3D) -> Vector3:
 	if not drives:
 		return camera.global_position
-	var out := Vector3.ZERO
-	for k in 8:
-		var cam := bout.m.u32(DIRECTOR_AT + 0xf8 + 4 * k)
-		if cam != 0 and bout.m.f32(cam + 0x8c) != 0.0:
-			out += bout.m.v3(cam + 0x10) * bout.m.f32(cam + 0x8c)
-	return out
+	return CameraBlend.weighted_eye(bout.m, DIRECTOR_AT)
+
+
+## The view the tasks make themselves (CameraBlend.task_view); without a game camera the viewer's own.
+func task_view(camera: Camera3D) -> Transform3D:
+	return CameraBlend.task_view(bout.m, DIRECTOR_AT) if drives else camera.global_transform
 
 
 ## The blended view's target (the root's +0x20, for the stage sounds' mix).

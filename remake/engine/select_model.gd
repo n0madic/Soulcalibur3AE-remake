@@ -77,6 +77,8 @@ var follow := false                        # the second pick starts on the first
 var loaded := [true, true]                 # per side: its fighter's files are in (sc3_fighter_ready; the view's word, true without one)
 var stands := [false, false]               # per side: chosen and placed (the side state 0xc)
 var _chosen_now := [false, false]          # chosen since the last step's end: its state 7 runs in the next one
+var joined := false                        # a player joined in this frame (`versus_join`): SelectView2D sets the cells anew,
+var new_cursor := [false, false]           # and per side whether its cursor was made anew, whose clock starts again
 var opening := 0                           # steps until the second pick opens after the first one's confirm (`_open_second`)
 var opened := -1                           # side 0 in the step that opened its pick, after its turn: its cell shows from the next
 var sounds: Array[int] = []                # sub-bank 0's entries asked for since the last take_sounds (SOUND_*), in order
@@ -744,10 +746,12 @@ func solo(s: int) -> void:
 ## states"): both sides choose again on their own pads (control 1, state 0) with a fresh 40 seconds; the one player's second pick
 ## and the Legend mode end, a side without a pick gets one; the cells of the side that was not a player's go back to its own
 ## variant (`+0x110 + side` = side), and its cursor to its new start when the second pick had begun (control 2, FUN_0019e9f0); a
-## confirmed side picks again from its cursor (its fighter put back on its select stand), the RANDOM rolls go.
+## confirmed side picks again from its cursor (its fighter put back on its select stand), the RANDOM rolls go.  The select's
+## update ends with it: of the frame only the timer runs (its own task, already on the new 40 seconds).  [C code + captures
+## select_join1.json .. select_join3.json]
 func versus_join() -> void:
 	var was := second
-	var begun: bool = was >= 0 and confirmed[1 - was]
+	var begun: bool = was >= 0 and confirmed[1 - was] and opening == 0
 	legend = {}
 	legend_table = null
 	second = -1
@@ -757,6 +761,7 @@ func versus_join() -> void:
 			continue
 		if begun and available(Roster.cell_of(Roster.SIDE_START[s])):
 			cursor[s] = Roster.cell_of(Roster.SIDE_START[s])
+			new_cursor[s] = true
 		cell_k[s] = {}
 		_onto_cell(s)
 	no_pick = [false, false]
@@ -765,7 +770,9 @@ func versus_join() -> void:
 	stands = [false, false]
 	opening = 0
 	rolled = [{}, {}]
+	joined = true
 	start_timer()
+	timer_step()
 
 
 ## The versus champion keeps its fighter (sc3_charselect_main's set-up with CHARACTER CHANGE AT VS GAME and EVENT MODE off: the

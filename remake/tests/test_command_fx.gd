@@ -754,6 +754,10 @@ func _tear() -> void:
 	d.begin(Transform3D(Basis.IDENTITY, Vector3(0, 0, 16)))
 	fall.draw(d)
 	check(fall.colour.a == 0.0 and d.items.size() == 2 and _near(d.items[0].colours[7], 0.64, 1e-6), "past 15 m nothing is left, the disc a frame behind")
+	fall.colour.a = 1.0
+	d.begin(Transform3D(Basis.IDENTITY, Vector3(0, 0, 4)), 0.5, Vector3(0, 0, 7))
+	fall.draw(d)
+	check(_near(fall.colour.a, 0.8, 1e-6), "the distance is the weighted eye's, not the drawn view's (regression 2026-12-25)")
 
 
 ## FxDraw.disc: twelve triangles about the centre, round in the frame's pixels; the blend 0x49 writes no colour of its own.

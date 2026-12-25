@@ -25,7 +25,8 @@ Outputs (glTF 2.0 binary, tools/sc3_gltf.py):
   select/sys_font.glb        the executable's system fonts (<ex>/../iso/SC3AC10.BIN, tools/sys_font.py; extras.sc3_font)
   select/hud.glb             the battle HUD's sprite pack a2/0005 chunk 3 (extras.sc3_hud, docs/05 4.4)
   select/screens.glb         the full-screen pictures (extras.sc3_screens): the attract loop's logos a2/0046, 0048, 0096 (docs/03 2.2)
-                             and the battle load's VS pictures a2/0053, 0071, 0072 (docs/03 2.4.1), with the VS light table
+                             the battle load's VS pictures a2/0053, 0071, 0072 (docs/03 2.4.1) and scene 0x10's a2/0050, 0051
+                             (GAME OVER, a cleared run), with the VS light table
                              a2/0003 (extras.sc3_lights) and the sprite sheets of the mode select a2/0022 and the ranking
                              screen a2/0118 and Legend's name entry a2/0030 (extras.sc3_sheets, docs/03 2.4) and the results'
                              parchments a2/0348 .. 0374
@@ -81,8 +82,9 @@ JINGLE_CHUNK = 11                         # ... chunk 11 the battle load's jingl
 JINGLE_WAV = 'audio/jingle.wav'
 LOGOS = (0x2e, 0x30, 0x60)                # a2: the CRI ADX, namco and Project Soul logos (scenes 0x1d / 0x0d / 0x24, docs/03 2.2)
 LOAD_SCREENS = (0x35, 0x47, 0x48)         # a2: the battle load's VS pictures (FUN_001ebb38, docs/03 2.4.1 "The battle load")
+OVER_SCREENS = (0x32, 0x33)               # a2: scene 0x10's pictures after a game over / a cleared run (FUN_0019bf88 [B03])
 PARCHMENTS = tuple(range(0x15c, 0x15c + 27))   # a2 0348 .. 0374: the results' parchments (FUN_002bbe48: 0x15c + FUN_001b1ac0(id))
-SCREENS = LOGOS + LOAD_SCREENS + PARCHMENTS
+SCREENS = LOGOS + LOAD_SCREENS + OVER_SCREENS + PARCHMENTS
 MODE_SELECT_SHEET = 0x16                  # a2: the mode select's sprites (FUN_00292fa8's profile +0x78, docs/03 2.4 "The mode select")
 RANKING_SHEET = 0x76                      # a2: the ranking screen's sprites (chunk 0 of a container, FUN_00285ac8, docs/03 2.4)
 NAME_ENTRY_SHEET = 0x1e                   # a2: Legend's name entry NameEntr (FUN_002b3748, docs/03 2.4.1 "Legend's name entry")

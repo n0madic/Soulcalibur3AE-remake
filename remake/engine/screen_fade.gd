@@ -23,6 +23,7 @@ const TO_COLOR := 1
 const FROM_COLOR := 2
 const HOLD := 2                           # the colour's frames past an end (DAT_0041a740 > 2)
 const DIM_HOLD := 3                       # the brightness's frames at 0 (DAT_0041a744 < 3)
+const DIM_TAIL := DIM_HOLD - 1            # ... of which these come after the dim's own frames (a dim of 30 ends at its 32nd step)
 const DIM_MIN := 0.000999999931           # 0x3a83126e: the brightness a dim starts from at least
 const LOAD_IN := 0x1e                     # FUN_001a7d08's fade in from black
 const VS_IN := 0x3c                       # the battle load's VS set-up: from the colour in 60 frames
@@ -136,8 +137,7 @@ func dim_step() -> bool:
 	return false
 
 
-## The dim's end as the next scene sees it: the game's scenes wait on `dim_step` until it is over (black, the colour black); the
-## port starts the next scene when the goto's delay ran out (GameFlow.goto), without the DIM_HOLD frames.  [L]
+## The dim over at once, black: a scene that starts without waiting it out (GameFlow.start_title, the remake's own way there).
 func end_dim() -> void:
 	if not dimming:
 		return
@@ -149,11 +149,14 @@ func end_dim() -> void:
 
 
 ## FUN_001a7d08 [A10 0x1a7cc8]'s fade (the battle load calls it with its music): a dimmed picture fades in from black in
-## LOAD_IN frames with the brightness back (FUN_001a5ff0 when FUN_001ead08, taken as true [L]).
-func load_in() -> void:
+## LOAD_IN frames; with a loading task of a kind above 0 (`tasked`: FUN_001ead08, a boss fights or a mode 10 / 0x10 / 0x13) the
+## brightness is back at once (FUN_001a5ff0), so that the VS set-up's `vs_in` in the same frame does nothing; else that starts
+## over, VS_IN frames, and the brightness comes back with the fade's first step.  [C code; C capture reload_standard1.json]
+func load_in(tasked: bool) -> void:
 	if brightness <= 0.0:
 		start(0.0, 0.0, 0.0, FROM_COLOR, LOAD_IN)
-		undim()
+		if tasked:
+			undim()
 
 
 ## The battle load's VS set-up (FUN_001a7e70 [A10 0x1a7e30] at its counter's frame 0): from the colour in VS_IN frames.

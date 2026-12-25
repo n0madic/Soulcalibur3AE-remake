@@ -374,7 +374,7 @@ func _end() -> void:
 func _cc8(loud: bool) -> void:
 	if round.screen:
 		round.screen.stop_curtain()
-		round.screen.load_in()
+		round.screen.load_in(vm.gs32(G_TASK_KIND) != 0)
 	_music(loud)
 
 

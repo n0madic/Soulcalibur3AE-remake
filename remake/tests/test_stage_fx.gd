@@ -191,30 +191,6 @@ func _unit_tests() -> void:
 		fx8.sheet_step(sh, cam4, 1.0 / 60.0)
 	check(sh.y < -9.0 and sh.a < 1.0, "after point0.x it drops and fades (y %f, a %f)" % [sh.y, sh.a])
 	check(sh.rep == Vector2(2, 3) and sh.scroll0 == Vector2(-0.3, 0), "UV repeat and scroll")
-	# cherry blossoms (type 0): spawn up to `a` petals ahead of the camera; they fall and lie on the floor
-	var fx9 := StageFx.new({objects = [{type = 0, a = 32.0, b = 150.0, textures = [-1],
-			points = [[0.0, 6.0, -5.0, 1, 0, 0, 0, 0], [3.0, 1.0, 3.0, 1, 0, 0, 0, 0], [16, 11, -7, 1, 0, 0, 0, 0], [4, 6, 6, 1, 0, 0, 0, 0]], matrix = []}]})
-	var pe: Dictionary = fx9.petals[0]
-	var cam5 := Transform3D(Basis.IDENTITY, Vector3(0, 1.5, 6))
-	var landed := 0
-	var low := 100.0
-	for i in 900:
-		fx9.petal_step(pe, cam5, 1.0 / 60.0, null, false)
-	for q in pe.live:
-		landed += int(q.p.y <= StageFx.PETAL_FLOOR + 1e-6)
-		low = minf(low, q.p.y)
-	check(pe.live.size() > 10 and pe.live.size() <= 32, "petals live up to a (%d)" % pe.live.size())
-	# FUN_00163478's Z scale: 1.02 within 1 m of the floor, 0.9 above y 5, else 1; a petal lying on the floor keeps its last
-	check(StageFx.petal_z_scale(0.5, 0.5) == StageFx.PETAL_Z_LOW and StageFx.petal_z_scale(6.0, 6.0) == StageFx.PETAL_Z_HIGH
-			and StageFx.petal_z_scale(3.0, 3.0) == 1.0 and StageFx.petal_z_scale(0.9, 5.5) == StageFx.PETAL_Z_LOW,
-			"petal Z scales by height")
-	var zs := {}
-	for q in pe.live:
-		zs[q.z] = true
-		if q.p.y <= StageFx.PETAL_FLOOR + 1e-6:
-			check(q.z == StageFx.PETAL_Z_LOW, "a petal on the floor: Z scale 1.02 (%f)" % q.z)
-	check(zs.has(StageFx.PETAL_Z_LOW), "petals near the floor take 1.02 (%s)" % zs.keys())
-	check(landed > 0 and low >= StageFx.PETAL_OUT - 1.0, "some lie on the floor (%d), none fall through" % landed)
 	var tm := MeshInstance3D.new()
 	tm.mesh = ArrayMesh.new()
 	StageFx._fill_uv_tris(tm, [[[Vector3.ZERO, Vector2.ZERO, 1.0, 0.9], [Vector3.RIGHT, Vector2.RIGHT, 1.0, 0.9],
@@ -401,24 +377,10 @@ func _thunder() -> void:
 ## Each object draws from the game's generators in its function's order and form (stage-geometry.md 3.1 "Random numbers"):
 ## a copy of the generator taken before the step, drawn as the game's function draws, ends in the same state.
 func _generators() -> void:
-	# FUN_00163260: a petal's three angles (MT, Park-Miller, TT800), its rates (TT800, Park-Miller, MT), its fall (MRG), k (TT800)
 	var fx := StageFx.new({}, -1, 4)
-	var g := fx.rng.copy()
-	var pe := fx._petal_new(Vector3.ZERO, null)
-	var e := Vector3(g.mt_float(), g.pm_float(), g.tt_float())
-	var rate := Vector3((g.tt_float() + 0.5) * 0.43588987, (g.pm_float() + 0.5) * 0.06431242, (g.mt_float() + 0.5) * 0.33166248)
-	var fall := (g.mrg_float() - 0.099999994) * -0.03333333
-	check(pe.e == e and pe.rate == rate and pe.fall == fall and pe.k == g.tt_float() * 0.5 and fx.rng.same_state(g),
-			"petal: the generators of FUN_00163260 in its order")
-	# FUN_00163fd0: the pair (TT800 x n, until one lies ahead), then two TT800 angles
-	g = fx.rng.copy()
-	StageFx.petal_spawn([[Vector3(0, 0, -10), Vector3.ONE]], Transform3D.IDENTITY, fx.rng)
-	for i in 3:
-		g.tt_float()
-	check(fx.rng.same_state(g), "petal spawn: three TT800 draws")
 	# FUN_00166228: a spray particle draws MT, Park-Miller, an MT word, Park-Miller, libc, MT, Park-Miller twice (the
 	# velocity's w unread), libc, MT
-	g = fx.rng.copy()
+	var g := fx.rng.copy()
 	var parts := fx._spray_parts({rec = {level = 3}, height = 1.0, radius = 1.0, pd = 0.0}, Vector3.ZERO)
 	for i in 3:
 		g.mt_float(); g.pm_float(); g.mt_int(); g.pm_float(); g.libc_float(); g.mt_float(); g.pm_float(); g.pm_float()
@@ -466,6 +428,24 @@ func _generators() -> void:
 	sr.snow_step(sr.snows[0], camera, null, Callable())
 	check(sr.rains[0].r1 == g.libc_float() and sr.rains[0].r2 == g.libc_float() and sr.snows[0].r1 == g.libc_float()
 			and sr.snows[0].r2 == g.libc_float() and sr.rng.same_state(g), "rain and snow: the frame's two libc numbers")
+	# regression 2026-12-25: the snow, the rain and the wisps go by the view they make themselves (the weighted eye, the heaviest
+	# sub-camera's angles), not by the drawn one with its shake
+	var own := StageFx.new({"objects": [{"type": StageFx.TYPE_RAIN, "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1],
+			"a": 8.0, "b": 1.0, "points": [], "textures": [-1, -1]}, {"type": StageFx.TYPE_SNOW, "matrix": [], "a": 8.0, "b": 1.0,
+			"points": [], "textures": [-1]}, {type = 13, a = 0.0, b = 0.0, textures = [-1], matrix = [],
+			points = [[1.0, 2.0, 3.0, 1.0, 0.0083, 0.0056, 0, 0]]}]}, -1, 9)
+	own.view = Transform3D(Basis.IDENTITY, Vector3(0, 0, 1000))
+	camera.position = Vector3(0, 0, -1000)
+	for i in 8:
+		own.step(1.0 / 60.0, camera)
+	var apart := func(ps: Array, on: Array) -> bool:
+		for i in ps.size():
+			if on[i] and absf((ps[i] as Vector3).z - 1000.0) > 100.0:
+				return false
+		return on.has(true)
+	check(apart.call(own.snows[0].p, own.snows[0].on), "the snow falls about the tasks' own view")
+	check(apart.call(own.rains[0].p, range(own.rains[0].p.size()).map(func(_i): return true)), "the rain too")
+	check(own.wisps[0].w[0].fade < 1.0, "the wisps fade on the side of that eye")
 	vp.free()
 	# FUN_0016b710: a new meteor segment from seven libc floats
 	var ss := StageSound.new(-1, [], [], 5)

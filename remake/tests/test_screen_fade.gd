@@ -6,7 +6,10 @@ extends SceneTree
 ##
 ## The frame counts and levels are those of the EE's float32 add.s (rounding toward zero), worked out by hand from the code.  With
 ## SC3_DIM_CAPTURE=<absolute path of tools/dim_capture.py json> (work/captures/dim_attract1.json) the dims at two attract bouts'
-## ends too, brightness by brightness, with the display's hold.
+## ends too, brightness by brightness, with the display's hold; with SC3_LEGEND_SCREENS_CAPTURE=<tools/legend_capture.py json that
+## holds `dim`> (legend_player2_full.json, legend_player2_weaken.json, legend_names1.json) every dim of a Legend run: into the title's
+## scenes, the mode select (two steps a frame) and the select, into each next battle and into the results (two steps once their
+## task's files are in).
 
 var failures := 0
 
@@ -18,6 +21,7 @@ func _initialize() -> void:
 	_dim()
 	_hold()
 	_captured()
+	_captured_run()
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
 
@@ -167,3 +171,81 @@ func _captured() -> void:
 			if not on:
 				break
 		check(got == want, "the dim's brightnesses and hold as the game's (%d steps, the game's %d)" % [got.size(), want.size()])
+
+
+const D_ON := 0                            # a capture frame's `dim`: dimming, brightness, hold
+const D_BRIGHT := 1
+const D_HOLD := 2
+const LOAD_STALL := 4                      # the frames a next battle's load may hold the main loop up in its first frame
+
+
+## Each captured dim against the port's run of the same change: a frame's brightness is one of the port's at that frame or beside it
+## (the poll reads before, in or after the update), and the lengths differ by the two ends' polls at most.
+func _captured_run() -> void:
+	var path := OS.get_environment("SC3_LEGEND_SCREENS_CAPTURE")
+	if path == "":
+		print("the Legend run's dims skipped (set SC3_LEGEND_SCREENS_CAPTURE)")
+		return
+	var frames: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	check(frames is Array and not frames.is_empty() and frames[0].has("dim"), "the capture %s holds the dims" % path)
+	if failures:
+		return
+	var seen := {}
+	var i := 1
+	while i < frames.size():
+		if int(frames[i].dim[D_ON]) == 0 or int(frames[i - 1].dim[D_ON]) != 0:
+			i += 1
+			continue
+		var end := i
+		while end < frames.size() and int(frames[end].dim[D_ON]) != 0:
+			end += 1
+		if end == frames.size():
+			break
+		var from := int(frames[i].scene)
+		var to := int(frames[end].scene)
+		var port := _port_dim(from, to)
+		var n := int(frames[end].frame - frames[i].frame)
+		var stall := 0
+		if from == to and to == GameFlow.BATTLE and n > port.size() + 1:
+			stall = LOAD_STALL
+		check(n - stall in [port.size() - 2, port.size() - 1, port.size()], "frame %d, scene %x -> %x: the dim takes %d frames (%d a stall), the port's %d"
+				% [frames[i].frame, from, to, n, stall, port.size()])
+		var off := 0
+		var held := true
+		for j in range(i, end):
+			var k := int(frames[j].frame - frames[i].frame) - stall
+			var b := float(frames[j].dim[D_BRIGHT])
+			var near := false
+			for m in range(maxi(k - 1, -1), k + 3):
+				for v in [1.0] if m < 0 else port[mini(m, port.size() - 1)]:
+					near = near or is_equal_approx(b, v)
+			off += 0 if near or k < 0 and b == 1.0 else 1
+			held = held and int(frames[j].dim[D_HOLD]) != 0
+		check(off == 0 and held, "frame %d, scene %x -> %x: %d brightnesses off, the picture held %s" % [frames[i].frame, from, to, off, held])
+		seen[to] = seen.get(to, 0) + 1
+		i = end
+	print("  the Legend run's dims by the scene they lead to: %s" % seen)
+	check(seen.get(GameFlow.MODE_SELECT, 0) > 0 and seen.get(GameFlow.BATTLE, 0) > 0, "the menu's and the battles' dims are in the capture")
+
+
+## The port's brightnesses in each frame of a dim, one per step: the next battle's (the scene stays) or the flow's change to scene `to`.
+func _port_dim(from: int, to: int) -> Array:
+	var out := []
+	if from == to and to == GameFlow.BATTLE:
+		var s := ScreenFade.new()
+		s.dim(GameFlow.FADE)
+		var on := true
+		while on:
+			on = s.dim_step()
+			out.append([s.brightness])
+		return out
+	var f := GameFlow.new(GameRng.new())
+	f.goto(to, GameFlow.FADE)
+	while f.screen.dimming:
+		var now := []
+		for _n in f._dim_steps():
+			f.screen.dim_step()
+			now.append(f.screen.brightness)
+		out.append(now)
+		f.fade_frame += 1
+	return out

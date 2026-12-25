@@ -19,6 +19,7 @@ func _initialize() -> void:
 	_layout()
 	_kinds()
 	_sprite()
+	_sprite_place()
 	_slides()
 	_mixed_case()
 	_box()
@@ -178,6 +179,21 @@ func _kinds() -> void:
 	check(not t.runs.is_empty() and not t.items.is_empty(), "the line at y = -18 (t = 249) is drawn")
 	_run(t, 1, f)
 	check(t.items.is_empty() and t.runs.is_empty(), "the line at y = -20 (t = 250) is not: -20 < y is the test")
+
+
+## Regression: the roll's sprites are art for a 16:9 screen (FUN_001ffef8 / FUN_002013a8 set the task's +0x6f bit 0x80 and the
+## record's 0xc0, the captured sprites' `flags` / `flags2`): 1.2444 times as wide on the 4:3 one, the pictures cut at its sides.
+func _sprite_place() -> void:
+	var q := StaffView.sprite_place({at = Vector2(320, 224), size = StaffRoll.PICTURE_SIZE}, StaffRoll.PICTURE_SIZE)
+	var seen := 640.0 / BoutHud.WIDE_ART
+	check(q[0] == Rect2(0, 0, 640, 448) and is_equal_approx(q[1].size.x, seen) and is_equal_approx(q[1].position.x, (640.0 - seen) * 0.5)
+			and q[1].size.y == 448.0, "a picture fills the frame with its middle 514 columns (%s)" % [q])
+	q = StaffView.sprite_place({at = Vector2(320, 400), size = Vector2(352, 48)}, Vector2(352, 48))
+	check(q[0].is_equal_approx(Rect2(320.0 - 176.0 * BoutHud.WIDE_ART, 376, 352.0 * BoutHud.WIDE_ART, 48))
+			and q[1].is_equal_approx(Rect2(0, 0, 352, 48)), "the logo whole, 438 wide (%s)" % [q])
+	q = StaffView.sprite_place({at = Vector2(320, 460), size = Vector2(352, 48)}, Vector2(352, 48))
+	check(q[0].end.y == 448.0 and q[1].is_equal_approx(Rect2(0, 0, 352, 12)), "its part below the frame cut (%s)" % [q])
+	check(not StaffView.sprite_place({at = Vector2(320, 500), size = Vector2(352, 48)}, Vector2(352, 48))[0].has_area(), "none off the frame")
 
 
 ## FUN_001fe628: the fades and the commands.
