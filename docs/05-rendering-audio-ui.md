@@ -1941,17 +1941,23 @@ Diagram there is the same class at the scale 1 at (496 + the slide, 212).
   the challenger's music and line, the continue's music and numbers, scene 0x10's track, time and letters (`GameFlow.text`), the
   results' and the staff roll's music, the sliders (above). The stream's preparing frames: after a start CRI's ADXT status is 1
   (reading) then 2 (decoding the header), and the level ramps only in 3: live, a file of bgm.afs 4 frames in 1 and 3 in 2, a file
-  in memory 1 and 3 (music_scenes1.json) [C capture; the read's time on the board's DVD L; corrected: "in memory 4 in 2"]; ported
+  in memory 1 and 3, or 1 and 1 where it cuts off a playing stream (both captured challenger's windows; why: H) (music_scenes2.json) [C capture; the read's time on the board's DVD L; corrected: "in memory 4 in 2"]; ported
   with those counts (`Bgm.prepare_step`, the player starts the file at 3). The frame-skip factor DAT_0039955a + 1 is 1: the word was 0 throughout the capture [C].
   Not ported, as the arcade never reaches them [C code]: FUN_00304108 (the Legend codes 0x15 / 0x16 play 0x14d) and
   FUN_00197520 (mode 0x12): B03 stores the match code DAT_0041970e only as 0 .. 5, 0xe and 0x10 (`remake/engine/round.gd`
   `victory_jingle`); the select has no cancel (`04` 2.2.2 "Buttons"), so no way back from the stage select; the load's cancel
   (unreachable in the port),
   the attract's music: none, the stream's status stays 0 through the attract bout [C live, sound_state1.json].
-* **When a scene's music starts** [C code, B03; C capture, 2026-12-25, `music_scenes1.json` of `tools/sound_capture.py music`, 15,163
+* **When a scene's music starts** [C code, B03; C capture, 2026-12-25, `music_scenes2.json` of `tools/sound_capture.py music`, 15,181
   frames of the attract, a training game to its results and the ranking screen and a Standard bout which a challenger stops].  The
   scene manager FUN_00192768 creates the next scene's task on the frame after its goto, so its init runs on the dim's first frame;
-  only the update waits for the dim (FUN_001a60c8).  Hence, all under the old scene's held picture:
+  only the update waits for the dim (FUN_001a60c8).  It does so only when its list holds no task any more (`+0x30` below 1) and no
+  file read is under way (FUN_00150a98); a system sound's key-on task (FUN_002752a8, FUN_00274df0) stands in that list next to the
+  scene's own and lives 5 frames.  So the two gotos in whose frame the dummy 0x35 is keyed on (FUN_0027c860) wait for it: the title
+  -> an attract bout (its match reset; with SOUND IN ATTRACT MODE off the gate keeps the sound out) and a training game -> its
+  results (phase 3's end).  Their next scene starts 6 frames after the goto, every other change 1; the display holds the picture at
+  full brightness meanwhile and the music goes on [C capture: the manager's step count, its list, the reads, the hold and the
+  brightness on every frame; ported: `GameFlow.start_wait`].  Hence, all under the old scene's held picture:
   * The inits of NAMCO (FUN_0019b618), the title (FUN_0019bad8) and the ranking screen (FUN_0019b9e8), and the start of an attract
     bout (FUN_0019d150, from the title's own update), stop the stream and the voices, set the level 1.0 and reset the sliders
     (FUN_0019a860).
@@ -1965,7 +1971,7 @@ Diagram there is the same class at the scale 1 at (496 + the slide, 212).
 
   Ported: `GameFlow._scene_sounds`, `select_done`, `Bgm.play_memory` / `load_step` / `drop_load`; every captured change played again
   on the port gives the same level, step, stop, track, status and read on every frame (`tests/test_music_scenes.gd`,
-  `SC3_MUSIC_CAPTURE`).  The level steps with the EE's add.s (`SoundBus.add`).
+  `SC3_MUSIC_CAPTURE`), and the same frames from the request to the scene.  The level steps with the EE's add.s (`SoundBus.add`).
 
 ### 5.2 BGM titles known to the code [C names]
 

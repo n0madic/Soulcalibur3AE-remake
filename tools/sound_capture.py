@@ -18,12 +18,14 @@ engine's shift register 0x4e49b0 and the 48 voice records 0x552578, with every b
 (`--attract` seconds), a training game whose clock is run down to its results and the ranking screen, then a Standard bout which a
 challenger stops, to the versus' select.  Every frame: the scene, the one asked for, the phase, the level's words 0x464840 .. 0x464850
 (level, target, the level before, step, stop at the end), the track 0x464858, the file loaded into memory 0x528eb0 (address, file, 1
-once it is in) and the first bytes of the stream's ADXT handle 0x45f3c0 (+1 its status).
+once it is in), the first bytes of the stream's ADXT handle 0x45f3c0 (+1 its status), and the change itself: the scene manager's steps in
+the scene 0x41a714, its tasks (+0x30 of the task 0x41a720), the list of file reads 0x39ba24 (the next scene waits for both to be empty,
+FUN_00192768), the held picture 0x398f5c and the brightness 0x41a75c.
 
     python3 -I tools/sound_capture.py capture --out work/captures/sound_state1.json
     python3 -I tools/sound_capture.py voices --seconds 330 --out work/captures/voices_attract1.json
     python3 -I tools/sound_capture.py voices --play --seconds 90 --out work/captures/voices_standard1.json
-    python3 -I tools/sound_capture.py music --out work/captures/music_scenes1.json
+    python3 -I tools/sound_capture.py music --out work/captures/music_scenes2.json
     python3 -I tools/sound_capture.py summary work/captures/sound_state1.json
 """
 from __future__ import annotations
@@ -58,6 +60,10 @@ LEVEL_AT, LEVEL_READ = 0x464840, 0x1c      # the music's level, target, level be
 MEMORY_AT = 0x528eb0                       # the file loadbgm reads: its address, its id, 1 once it is in
 STREAM, STREAM_READ = 0x45f3c0, 8          # the first ADXT handle; its status at +1
 NEXT_SCENE = 0x41a70c
+STEPS = 0x41a714                           # the scene manager's steps since the scene's task was made
+MANAGER, CHILDREN = 0x41a720, 0x30         # its task; the tasks under it (s16)
+READS = 0x39ba24                           # the list of the file reads under way, 0 without one
+HOLD, BRIGHT = 0x398f5c, 0x41a75c          # the picture held on the display (u8); the picture's brightness
 CLOCK = 0x419794                           # the fight clock's seconds
 FIGHT, FIGHT_START = 2, 60
 SCENE_RANKING = 10
@@ -203,26 +209,31 @@ class MusicPoll:
     def __init__(self, p: Any) -> None:
         self.p = p
         self.handle = 0
+        self.manager = 0
         self.frames: list[dict[str, Any]] = []
 
     def poll(self, part: str) -> None:
         from swing_capture import Batch
         b = Batch()
         for key, at, size in (('fr', L.FRAMES, 4), ('scene', L.SCENE, 4), ('next', NEXT_SCENE, 4), ('phase', PHASE, 4),
-                              ('level', LEVEL_AT, LEVEL_READ), ('memory', MEMORY_AT, 12), ('stream', STREAM, 4)):
+                              ('level', LEVEL_AT, LEVEL_READ), ('memory', MEMORY_AT, 12), ('stream', STREAM, 4), ('steps', STEPS, 4),
+                              ('manager', MANAGER, 4), ('reads', READS, 4), ('hold', HOLD, 1), ('bright', BRIGHT, 4)):
             b.add(key, at, size)
         if self.handle:
             b.add('handle', self.handle, STREAM_READ)
+        if self.manager:
+            b.add('children', self.manager + CHILDREN, 2)
         b.add('fr2', L.FRAMES, 4)
         r1, r2 = b.run(self.p), b.run(self.p)
         read_handle = self.handle != 0
-        a = L.u32(r1['stream'])
-        self.handle = a if 0x100000 <= a < RAM_TOP else 0
+        self.handle, self.manager = (a if 0x100000 <= a < RAM_TOP else 0 for a in (L.u32(r1['stream']), L.u32(r1['manager'])))
         if r1 != r2 or r1['fr'] != r1['fr2']:
             return
         row = {'frame': L.u32(r1['fr']), 'part': part, 'scene': L.s32(r1['scene']), 'next': L.s32(r1['next']), 'phase': L.s32(r1['phase']),
                'level': list(struct.unpack_from('<4f', r1['level'])), 'stop': L.s32(r1['level'], 0x10), 'track': L.s32(r1['level'], 0x18),
-               'memory': list(struct.unpack('<3i', r1['memory'])), 'status': r1['handle'][1] if read_handle else None}
+               'memory': list(struct.unpack('<3i', r1['memory'])), 'status': r1['handle'][1] if read_handle else None,
+               'steps': L.s32(r1['steps']), 'reads': int(L.u32(r1['reads']) != 0), 'hold': r1['hold'][0], 'bright': L.f32(r1['bright']),
+               'children': struct.unpack('<h', r1['children'])[0] if 'children' in r1 else None}
         if self.frames and self.frames[-1]['frame'] == row['frame']:
             self.frames[-1] = row
         else:

@@ -331,7 +331,7 @@ func _window() -> void:
 	while f.challenger >= 0 and ticks < 2 * GameFlow.CHALLENGE_FRAMES:
 		await _tick()
 		ticks += 1
-	check(absi(ticks - GameFlow.CHALLENGE_FRAMES) <= 1, "the window's length (%d ticks)" % ticks)
+	check(ticks == GameFlow.CHALLENGE_FRAMES + 1, "the window's length: its frames 0 .. 0x14a, the last the versus' start (%d ticks)" % ticks)
 	var stood := bout.vm.gs32(ThrowCamera.FRAME_COUNT)
 	check(viewer() == v and stood == frame + ticks - 2, "the bout ran under all of it, to the scene's end (%d of %d)" % [stood - frame, ticks])
 	check(bout.round.phase() == 2, "the fight does not end under it (phase %d)" % bout.round.phase())

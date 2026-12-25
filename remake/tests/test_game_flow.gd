@@ -157,8 +157,8 @@ func _attract() -> void:
 	_until(f, GameFlow.TITLE)
 	var n := _until(f, GameFlow.BATTLE)
 	# regression: the port counted the 660 frames from after the goto's dim, which the game's counter includes
-	check(absi(n - (GameFlow.TITLE_FRAMES - GameFlow.TITLE_DIM + 2 + GameFlow.FADE + ScreenFade.DIM_TAIL)) <= 1,
-			"title: 660 frames with the dim before it, then the fade before the attract bout, got %d" % n)
+	check(absi(n - (GameFlow.TITLE_FRAMES - GameFlow.TITLE_DIM + 2 + GameFlow.KEY_ON_FRAMES + GameFlow.FADE + ScreenFade.DIM_TAIL)) <= 1,
+			"title: 660 frames with the dim before it, then the dummy sound's and the fade before the attract bout, got %d" % n)
 	check(f.mode == GameFlow.MODE_ATTRACT, "the attract bout's mode is 9")
 	var b := f.take_launch()
 	check(b.get("kind") == "bout" and b.battle_kind == GameFlow.KIND_ROTATION, "the first attract bout is the rotation's (kind 1)")
@@ -841,10 +841,42 @@ func _music_continue() -> void:
 	check(letters > 0, "the letters' sounds")
 
 
+## A system sound keyed on in the goto's frame keeps the next scene waiting for its task (FUN_00192768; C capture
+## music_scenes2.json): the title's match reset before an attract bout, unless SOUND IN ATTRACT MODE is off (its gate), and phase
+## 3's end of a training game; the picture stays bright on the display meanwhile, the music goes on.  Regression: the port dimmed
+## at once.
+func _start_waits() -> void:
+	for c in [["title", true, GameFlow.KEY_ON_FRAMES], ["title", false, 0], ["training", true, GameFlow.KEY_ON_FRAMES], ["ranking", true, 0]]:
+		var f := _flow()
+		f.settings.attract_sound = c[1]
+		match c[0]:
+			"title":
+				_until(f, GameFlow.TITLE)
+				while f.next_scene < 0:                      # its own update asks for the bout
+					f.step(PackedInt32Array(IDLE))
+			"training":
+				f.scene = GameFlow.BATTLE
+				f.mode = GameFlow.MODE_TRAINING
+				f.training = Training.new(f.training_time)
+				f.bgm.play_event(3)
+				f.bout_done({"winner": -1})
+			"ranking":
+				f.goto(GameFlow.RANKING)
+		var status := f.bgm.status
+		var n := 0
+		while f.screen.brightness == 1.0 and n < 20:
+			check(f.screen.hold and f.next_scene >= 0 and f.fade_frame == 0, "%s: the display holds the bright picture (%d)" % [c, n])
+			f.step(PackedInt32Array(IDLE))
+			n += 1
+		check(n == int(c[2]) + 1 and f.fade_frame == 1, "%s: the dim's first step %d frames after the goto, want %d" % [c, n, int(c[2]) + 1])
+		check(c[0] != "training" or status != Bgm.STOPPED and f.bgm.file == GameFlow.RESULTS_TRACK, "%s: the results' music with the dim" % [c])
+
+
 ## The other scenes: scene 0x10 after a cleared run (0x14f, 600 frames), the results' 0x65, the staff roll's 0x67 at 0.525 and
 ## Start's 60-frame fade with the results 61 frames on.  The inits' music and sound resets fall on the dim's first frame, those of the
 ## updates after it (GameFlow._scene_sounds).
 func _music_scenes() -> void:
+	_start_waits()
 	var f := _flow()
 	f.player = 0
 	f.in_game = true

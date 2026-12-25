@@ -64,6 +64,12 @@ class SoundCaptureTests(unittest.TestCase):
         p.put(S.MEMORY_AT, struct.pack('<3i', 0x110c000, 0x62, 0))
         p.put(S.STREAM, struct.pack('<I', handle))
         p.put(handle, b'\x01\x03')
+        p.put(S.STEPS, struct.pack('<i', 12))
+        p.put(S.MANAGER, struct.pack('<I', 0x7c0000))
+        p.put(0x7c0000 + S.CHILDREN, struct.pack('<h', 2))
+        p.put(S.READS, struct.pack('<I', 0x3a0000))
+        p.put(S.HOLD, b'\x01')
+        p.put(S.BRIGHT, struct.pack('<f', 0.75))
         m = S.MusicPoll(p)
         m.poll('training')                                  # the first poll finds the stream's handle
         self.assertIsNone(m.frames[0]['status'])
@@ -73,7 +79,8 @@ class SoundCaptureTests(unittest.TestCase):
         m.poll('training')
         self.assertEqual([f['frame'] for f in m.frames], [7, 8])
         self.assertEqual(m.frames[0], {'frame': 7, 'part': 'training', 'scene': 8, 'next': 54, 'phase': 2, 'level': [0.5, 0.25, 1.0, -0.125],
-                                       'stop': 1, 'track': 0x158, 'memory': [0x110c000, 0x62, 0], 'status': 3})
+                                       'stop': 1, 'track': 0x158, 'memory': [0x110c000, 0x62, 0], 'status': 3, 'steps': 12, 'reads': 1,
+                                       'hold': 1, 'bright': 0.75, 'children': 2})
         self.assertEqual(m.frames[1]['memory'][2], 1)
 
     def test_music_summary_has_a_line_a_change(self):

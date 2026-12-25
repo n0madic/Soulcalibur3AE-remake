@@ -92,7 +92,7 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #   tools/sound_capture.py voices --seconds 330 --out work/captures/voices_attract1.json   (the key-ons asleep, the bank engine and
 #                                                     the 48 voices, 05 5.1 "The voices"; --play: a Standard run; replay:
 #                                                     SC3_VOICE_CAPTURE on tests/test_voice_mix.gd)
-#   tools/sound_capture.py music --out work/captures/music_scenes1.json   (the music's stream over the scene changes, 05 5.1 "When a
+#   tools/sound_capture.py music --out work/captures/music_scenes2.json   (the music's stream over the scene changes, 05 5.1 "When a
 #                                                     scene's music starts": the attract, a training game to the ranking screen, a
 #                                                     challenger's window; replay: SC3_MUSIC_CAPTURE on tests/test_music_scenes.gd)
 #   tools/legend_rules_capture.py capture --out work/captures/legend_rules1.json   (a Legend bout's masks, battle rules, ability

@@ -440,7 +440,7 @@ func _flow_bout() -> void:
 		b.round.step()
 	check(f.training.seconds == 237, "the time the bout left (%d)" % f.training.seconds)
 	f.bout_done({"winner": -1})
-	check(f.next_scene == GameFlow.RESULTS, "the match's end: the results")
+	check(f.next_scene == GameFlow.RESULTS and f.start_wait == GameFlow.KEY_ON_FRAMES, "the match's end: the results, behind the dummy sound's task")
 	var g := GameFlow.new(GameRng.new())
 	g.training_time = 100
 	g.player = 0
@@ -484,6 +484,8 @@ func _flow_results() -> void:
 	f.training.wins = 3
 	f.training.ko = [0, 41, 7]
 	f.bout_done({"winner": -1})
+	_fstep(f, IDLE, GameFlow.KEY_ON_FRAMES)
+	check(f.fade_frame == 0 and f.screen.brightness == 1.0, "the dummy sound's task first")
 	var dim := 0
 	while f.next_scene == GameFlow.RESULTS or f.next_scene < 0 and f.scene != GameFlow.RESULTS and dim < 100:
 		_fstep(f)

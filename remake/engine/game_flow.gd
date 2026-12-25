@@ -93,6 +93,8 @@ const RANKING_LEAD := 7
 const RANKING_SHOWN := 2
 const RANKING_STAGE_MAX := 0x19            # FUN_0019b9e8: a last stage word whose id is above this shows stage 1
 const FADE := 30                           # the scene changes' fade (sc3_scene_goto(id, 0x1e))
+const KEY_ON_FRAMES := 5                   # the frames a system sound's key-on task lives (FUN_002752a8's, FUN_00274df0) [C capture
+                                           # music_scenes2.json]: a goto on its frame waits for it (`start_wait`)
 const RESULTS_TASK_IN := 7                 # the frames of the results' dim before their ranking task's files are in (the game loads them: 7
                                            # in legend_player2_full.json, 8 in results_standard1.json) [L]
 const ADX_FADE := 0x3c                     # the ADX logo's goto (sc3_scene_goto(0x24, 0x3c))
@@ -261,6 +263,7 @@ var frame := 0                             # frames since the scene started
 var next_scene := -1                       # DAT_0041ad0c: the scene a goto waits to start
 var fade := 0                              # the delay of the goto that runs (its dim's frames)
 var fade_frame := 0                        # its frames gone
+var start_wait := 0                        # the frames before the next scene's first (`goto`), its picture held at full brightness
 var mode := MODE_NONE
 var in_game := false                       # DAT_00419708 == 2: a player's game runs (the attract does not take a start)
 var player := -1                           # the side whose start began the game
@@ -477,7 +480,9 @@ func step(held: PackedInt32Array, coins := PackedInt32Array([0, 0])) -> void:
 	screen.step()                                  # the scene manager's FUN_001a5ec0, before the scene's update
 	for _i in _dim_steps():
 		screen.dim_step()                          # FUN_001a60c8, which the scenes' updates call first
-	if next_scene >= 0:
+	if next_scene >= 0 and start_wait > 0:         # FUN_00192768 makes no scene while a task of the last one's list is left
+		start_wait -= 1
+	elif next_scene >= 0:
 		fade_frame += 1
 		if fade_frame == 1:
 			_words()
@@ -641,9 +646,14 @@ func step_offer(s: int) -> bool:
 
 ## sc3_scene_goto: the picture dims to black over `delay` frames and the next scene starts with the dim's end (its update waits for
 ## FUN_001a60c8: 32 calls for 30 frames, ScreenFade.DIM_TAIL past them, `_dim_steps` of them a frame); no dim without a delay
-## (FUN_00199dc0), the scene starts at the next step.  `dim` false: sc3_scene_start(id, 0).
-func goto(id: int, delay := FADE, dim := true) -> void:
+## (FUN_00199dc0), the scene starts at the next step.  `dim` false: sc3_scene_start(id, 0).  `keyed`: a system sound was keyed on
+## in this frame (FUN_0027ce18's dummy 0x35 behind its stops); its task stands in the scene manager's list like the scene's own,
+## and the manager starts the next scene only when that list is empty (FUN_00192768: its +0x30 below 1), so the display holds the
+## picture, still bright, KEY_ON_FRAMES frames longer.  [C code B03; C capture music_scenes2.json: the title -> an attract bout
+## and a training game -> its results take 6 frames, the other changes 1]
+func goto(id: int, delay := FADE, dim := true, keyed := false) -> void:
 	next_scene = id
+	start_wait = KEY_ON_FRAMES if keyed else 0
 	fade = maxi(delay, 0)
 	fade_frame = 0
 	if live_bout != null:                          # the battle's task ends, its fighters stand under the dim
@@ -657,6 +667,8 @@ func goto(id: int, delay := FADE, dim := true) -> void:
 ## in which their ranking task is in (sc3_scene36_update_results and RankStan / RankTrai / RankKarm) [C code; C capture
 ## legend_player2_full.json: 16 frames into the mode select, 20 into the results].
 func _dim_steps() -> int:
+	if start_wait > 0:                             # no update of the next scene yet
+		return 0
 	return 2 if next_scene == MODE_SELECT or next_scene == RESULTS and fade_frame >= RESULTS_TASK_IN else 1
 
 
@@ -794,7 +806,7 @@ func _update() -> void:
 			if challenger >= 0:
 				_challenge_window()
 				if challenge_frame == CHALLENGE_FRAMES:    # DAT_0041a0d8, 0 on the start's own frame (regression: one frame
-					_start_versus()                        # early) [C code; C capture music_scenes1.json]
+					_start_versus()                        # early) [C code; C capture music_scenes2.json]
 				else:
 					challenge_frame += 1
 			else:
@@ -1026,11 +1038,12 @@ func attract_bout() -> void:
 		_:
 			b = console_step()
 	attract_count += 1
+	var keyed := scene == TITLE and settings.attract_sound      # the reset's sound 0x35 behind its gate (FUN_00277b38 in scene 6)
 	mode = int(b.mode)
 	kind = int(b.battle_kind)
 	launch = b
 	_sound_reset()                                     # FUN_0019d150, which the title's own update runs
-	goto(BATTLE)
+	goto(BATTLE, FADE, true, keyed)
 
 
 ## The weapon words (+0x235a, +0x235c) each side's fighter carries once its files are in, for fighters of ids `ids`: a CHAR file
@@ -1175,7 +1188,7 @@ func take_launch() -> Dictionary:
 ## against the computer with the game's Training object.  `bout.starts`: where the cursors stood (`cursors`).  The select's exit
 ## (FUN_00264ac8) takes the slider 4 to 0 in 20 frames and closes the curtain (FUN_001f1b20); the choices wait in
 ## `select_exit` until it is closed (`_select_launch`).  The music stops with the exit's first frame (FUN_0027da88 [B03 0x27d4d0];
-## regression: it played on until the battle load's jingle) [C code; C capture music_scenes1.json: 31 frames before scene 8].
+## regression: it played on until the battle load's jingle) [C code; C capture music_scenes2.json: 31 frames before scene 8].
 func select_done(bout: Dictionary) -> void:
 	if scene != LOAD or not select_exit.is_empty():
 		return
@@ -1262,7 +1275,7 @@ func bout_done(result: Dictionary) -> void:
 			_versus_end(int(result.get("winner", -1)))
 		return
 	if mode == MODE_TRAINING and training and not result.is_empty():
-		goto(RESULTS)
+		goto(RESULTS, FADE, true, true)                  # the phase 3 that ends it has just keyed the dummy (RoundFlow.stop_system)
 		return
 	if mode == MODE_LEGEND and not result.is_empty():  # phase 5's result task (game/legend_flow.gd), then FUN_001ad488
 		legend_result = result

@@ -16,7 +16,7 @@ extends RefCounted
 ## and the operator's level are the flow's words `scene`, `attract`, `attract_sound`, `lock` and `level`.  A start first prepares
 ## the stream (CRI ADXT's statuses 1, reading, and 2, decoding the header; no ramp, `busy` already): a file of bgm.afs PREP_READ
 ## frames in 1 and PREP_DECODE in 2, one in memory (`play_memory`, the jingle) PREP_MEMORY and PREP_DECODE, then 3, playing
-## [C capture music_scenes1.json; the DVD's read time decides them on the board, L].  `play_memory`'s file is first read whole
+## [C capture music_scenes2.json; the DVD's read time decides them on the board, L].  `play_memory`'s file is first read whole
 ## (LOAD_FRAMES), while the stream plays on.  The ramp's
 ## frame-skip factor DAT_0039955a + 1 [B03 0x398f5a] is 1 (the port's fixed step; live 0 throughout that capture) [C].  The slider
 ## FUN_00278be8(0) [B03 0x278630] of the output is 1.0: no code sets slider 0 (FUN_00278b90's callers [B03 0x2785d8] set the
@@ -48,6 +48,8 @@ const CHALLENGER_LINE := 0x1a             # ... (FUN_0027c8c8(0, 0x1a) [B03 0x27
 const PREP_READ := 4                      # the frames a start of bgm.afs reads (status 1), ...
 const PREP_DECODE := 3                    # ... then decodes (status 2)
 const PREP_MEMORY := 1                    # ... the same of a file in memory: PREP_MEMORY frames in status 1, PREP_DECODE in 2
+const PREP_DECODE_OVER := 1               # ... and in 2 when it cuts off a playing stream (the select's track over a challenger's
+                                          # window's) [C capture music_scenes2.json, twice; why: H]
 const LOAD_FRAMES := 5                    # the frames the task loadbgm reads track 0x62 (`play_memory`) [C capture, the board's L]
 const RESTART_FRAMES := 0xb4              # FUN_001a6a80: the restarted track rises from 0 in 180 frames
 
@@ -69,6 +71,7 @@ var file := NONE                          # what the stream plays: a bgm.afs ind
 var status := STOPPED
 var prepare := 0                          # the frames the stream has been in the status READING / DECODING
 var memory := false                       # the file plays from memory (no read)
+var over := false                         # its start cut off a playing stream
 var loading := NONE                       # the file the task loadbgm reads into memory for `play_memory`, NONE without one
 var load_frame := 0                       # ... its frames gone
 var serial := 0                           # +1 at each start: the host restarts its player
@@ -140,7 +143,7 @@ func play_event(id: int) -> void:
 ## `id` into memory and a second task (0x276908) starts it from there (sc3_onmembgm) once it is in, LOAD_FRAMES on; until then
 ## the stream plays what it played, at the level 1.0 at once and without its fade.  `track` stays.  The tasks end with their
 ## scene (`drop_load`).  Regression: the port cut the old music at once.  The port plays the file itself.
-## [C code; C capture music_scenes1.json]
+## [C code; C capture music_scenes2.json]
 func play_memory(id: int) -> void:
 	if not allowed():
 		return
@@ -223,7 +226,7 @@ func load_step() -> void:
 
 
 ## The stream's preparing statuses: READING for PREP_READ frames (PREP_MEMORY from memory; the start's own frame the first), then
-## DECODING for PREP_DECODE, then PLAYING, whose first frame already ramps [L].
+## DECODING for PREP_DECODE (PREP_DECODE_OVER from memory over a playing stream), then PLAYING, whose first frame already ramps [L].
 func prepare_step() -> void:
 	if status != READING and status != DECODING:
 		return
@@ -231,7 +234,7 @@ func prepare_step() -> void:
 	if status == READING and prepare > (PREP_MEMORY if memory else PREP_READ):
 		status = DECODING
 		prepare = 1
-	elif status == DECODING and prepare > PREP_DECODE:
+	elif status == DECODING and prepare > (PREP_DECODE_OVER if memory and over else PREP_DECODE):
 		status = PLAYING
 
 
@@ -240,7 +243,7 @@ func prepare_step() -> void:
 func level_step() -> void:
 	if status != PLAYING or absf(step_size) <= EPS:
 		return
-	volume = clampf(SoundBus.add(volume, step_size), 0.0, VOLUME_MAX)   # the EE's add.s [C capture music_scenes1.json]
+	volume = clampf(SoundBus.add(volume, step_size), 0.0, VOLUME_MAX)   # the EE's add.s [C capture music_scenes2.json]
 	if (step_size > 0.0 and target <= volume) or (step_size < 0.0 and volume <= target):
 		step_size = 0.0
 		volume = target
@@ -277,6 +280,7 @@ func out_vol() -> int:
 func _start(f: int, mem := false) -> void:
 	file = f
 	memory = mem
+	over = status == PLAYING
 	status = READING
 	prepare = 0
 	serial += 1

@@ -2,17 +2,16 @@ extends SceneTree
 ## The music over the scene changes (GameFlow._scene_sounds, `select_done`, `challenge`; Bgm.play_memory's read; docs/05 5.1 "The
 ## music outside the battle") frame by frame against the game.
 ##
-##   SC3_MUSIC_CAPTURE=<absolute path of work/captures/music_scenes1.json> godot --headless --path remake --script res://tests/test_music_scenes.gd
+##   SC3_MUSIC_CAPTURE=<absolute path of work/captures/music_scenes2.json> godot --headless --path remake --script res://tests/test_music_scenes.gd
 ##
 ## The capture (`tools/sound_capture.py music`) holds the first stream's words on every VBlank of the attract, a training game to its
 ## results and the ranking screen, and a Standard bout which a challenger stops.  Each scene change of it is played again on a flow
 ## of its own, set to the captured words of the frame before, and the words that follow are compared: the level, the ramp's step,
-## the stop, the track, the stream's status and the read of the track in memory.  Without the capture nothing is checked here: the
+## the stop, the track, the stream's status and the read of the track in memory.  The frames from a change's request (the scene
+## manager's next word) to the scene's first are compared too (`_wait`).  Without the capture nothing is checked here: the
 ## same rules on made-up scenes are test_game_flow.gd's `_music` .. `_music_scenes` and test_bgm.gd's `_prepare`.
 
 const FRAMES := 40                         # compared after a scene's first frame
-const STATUS_SLIPS := 2                    # frames the status may be off in the select's set-up after the window: the ADX server
-#                                            steps on the VBlank; 14893 holds 2 for one frame, not 3, a late frame there [L]
 const IDLE := [0, 0]
 
 var failures := 0
@@ -68,9 +67,34 @@ func _flow(scene: int, i: int, file := Bgm.NONE) -> GameFlow:
 	return f
 
 
+## The frame scene change `i` was asked for: the first with the manager's next word at the new scene.
+func _asked(i: int) -> int:
+	var k := i
+	while int(frames[k - 1].next) == int(frames[i].scene):
+		k -= 1
+	return k
+
+
+## Steps `f` from its goto to the frame before the next scene's first, against the capture: as many frames, the bright picture held,
+## the music going on.
+func _wait(f: GameFlow, i: int, what: String) -> void:
+	var asked := _asked(i)
+	var was := f.scene
+	var n := 0
+	while f.start_wait > 0 and n < 100:
+		f.step(PackedInt32Array(IDLE))
+		n += 1
+		var r: Dictionary = frames[asked + n]
+		check(f.scene == was and f.fade_frame == 0 and f.screen.hold and f.screen.brightness == 1.0 and int(r.hold) == 1
+				and float(r.bright) == 1.0 and f.bgm.volume == EeMem.f(r.level[0]) and f.bgm.status == int(r.status),
+				"%s: frame %d of the wait holds the bright picture, the music goes on" % [what, n])
+	check(n + 1 == i - asked, "%s: %d frames from the request to the scene (port %d)" % [what, i - asked, n + 1])
+	print("%s: the scene starts %d frames after its request" % [what, n + 1])
+
+
 ## Steps `f` along the captured frames from `i` on, `n` of them, and compares its music; the level's words of the first frame may
 ## still be the ones before the scene's set-up, which a long first frame reaches late (the poll reads between).
-func _compare(f: GameFlow, i: int, n: int, what: String, late := true, may_slip := 0) -> void:
+func _compare(f: GameFlow, i: int, n: int, what: String, late := true) -> void:
 	var off := 0
 	var slips := 0
 	var first := ""
@@ -88,7 +112,8 @@ func _compare(f: GameFlow, i: int, n: int, what: String, late := true, may_slip 
 		var loads := b.loading != Bgm.NONE
 		if b.loading != Bgm.NONE:
 			same = same and int(r.memory[1]) == b.loading
-		same = same and loads == (int(r.memory[1]) >= 0 and int(r.memory[2]) == 0)
+		var last := loads and b.load_frame == Bgm.LOAD_FRAMES      # the read is over in this frame, before the poll or after it
+		same = same and (last or loads == (int(r.memory[1]) >= 0 and int(r.memory[2]) == 0))
 		if not same:
 			off += 1
 			if first == "":
@@ -98,7 +123,7 @@ func _compare(f: GameFlow, i: int, n: int, what: String, late := true, may_slip 
 			slips += 1
 			if first == "":
 				first = "frame %d: status %d / %d" % [r.frame, b.status, r.status]
-	check(off == 0 and slips <= may_slip, "%s: %d of %d frames off, %d statuses (%s)" % [what, off, n, slips, first])
+	check(off == 0 and slips == 0, "%s: %d of %d frames off, %d statuses (%s)" % [what, off, n, slips, first])
 	print("%s: %d frames equal but %d, %d statuses off" % [what, n, off, slips])
 
 
@@ -119,7 +144,14 @@ func _attract() -> void:
 	for i in ends:
 		var f := _flow(GameFlow.BATTLE, i - 1)
 		f.goto(GameFlow.RANKING)
+		_wait(f, i, "an attract bout -> ranking")
 		_compare(f, i, FRAMES, "an attract bout -> ranking")
+	var bouts := _changes(GameFlow.TITLE, GameFlow.BATTLE)
+	check(bouts.size() == 1, "one attract bout")
+	for i in bouts:
+		var f := _flow(GameFlow.TITLE, _asked(i))
+		f.attract_bout()
+		_wait(f, i, "title -> attract bout")
 
 
 ## The mode select's music from the ranking screen, the select keeping it, and the select's exit.
@@ -140,16 +172,17 @@ func _menus() -> void:
 		var stop: int = i
 		while int(frames[stop - 1].status) == Bgm.STOPPED:
 			stop -= 1
+		var game := int(frames[i].frame) - int(frames[stop].frame)
 		var f := _flow(GameFlow.LOAD, stop - 1, GameFlow.SELECT_TRACK)
 		f.mode = GameFlow.MODE_VERSUS
 		f.select_done({"stage": 6})
 		f._sound_frame()                               # the select's own frame, whose exit the scene's step sees next
-		var n := 1
+		var n := 0
 		while f.scene == GameFlow.LOAD and n < 100:
 			check(f.bgm.status == Bgm.STOPPED, "the exit keeps the music stopped")
 			f.step(PackedInt32Array(IDLE))
 			n += 1
-		check(absi(n - (i - stop)) <= 1, "the select's exit: the music stops %d frames before scene 8 (port %d)" % [i - stop, n])
+		check(n == game, "the select's exit: the music stops %d frames before scene 8 (port %d)" % [game, n])
 
 
 ## The training game's results, whose music starts with the dim, and the ranking screen after scene 0x10.
@@ -157,8 +190,11 @@ func _results() -> void:
 	var at := _changes(GameFlow.BATTLE, GameFlow.RESULTS)
 	check(at.size() == 1, "one results screen")
 	for i in at:
-		var f := _flow(GameFlow.BATTLE, i - 1, 3)
-		f.goto(GameFlow.RESULTS)
+		var f := _flow(GameFlow.BATTLE, _asked(i), 3)
+		f.mode = GameFlow.MODE_TRAINING
+		f.training = Training.new(GameFlow.new(GameRng.seeded(1)).training_time)
+		f.bout_done({"winner": -1})
+		_wait(f, i, "a training game -> results")
 		_compare(f, i, FRAMES, "a training game -> results", false)
 	for i in _changes(GameFlow.PASSWORD, GameFlow.RANKING):
 		var f := _flow(GameFlow.PASSWORD, i - 1, GameFlow.PASSWORD_TRACKS[0])
@@ -182,4 +218,4 @@ func _challenge() -> void:
 		f.challenger = 1
 		f.challenge_frame = 0
 		check(i - w == GameFlow.CHALLENGE_FRAMES, "the window's %d frames" % (i - w))
-		_compare(f, w, i - w + FRAMES, "a challenger's window -> select", false, STATUS_SLIPS)
+		_compare(f, w, i - w + FRAMES, "a challenger's window -> select", false)

@@ -724,7 +724,7 @@ result lock `DAT_0041974c`, which each reads itself: phase 5 (0x1ade70) runs its
 and no end.  Ported (2026-12-24): the stopped bout stays on the screen until the versus battle's scene (`Bout.challenged` /
 `challenge_over`, `RoundFlow.challenge_stop`), `tests/test_live_bout.gd` [corrected: the port showed its last frame].  The interrupted game is counted by mode in the bookkeeping block 0x455980
 (1 Standard, 2 Standard after a continue, 3 training, 4 Legend) and 0x14a frames after the window's first starts the versus battle
-(`sc3_start_battle(-1, -1, 0)`; `music_scenes1.json`: 14556 -> 14886 [C capture; corrected: the port's window was a frame short]).  At the mode select (`sc3_modeselect_versus_join`, B03 0x293c08) the menu stands while its count
+(`sc3_start_battle(-1, -1, 0)`; `music_scenes2.json`: 14669 -> 14999 [C capture; corrected: the port's window was a frame short]).  At the mode select (`sc3_modeselect_versus_join`, B03 0x293c08) the menu stands while its count
 runs and the versus battle starts once the count is past 0x77 (`sc3_start_battle(2, -1, 0)`); both, and the select's join
 `FUN_00261418`, start the NEW CHALLENGER!! banner `FUN_001f87d8` (docs/05 4.5) [C code, 2026-11-24].  **In the select** (scene
 0x0b) the join calls `FUN_0019e7f8(0, 0)`: no challenger's window and no sliders; outside mode 0xd it keeps the game
@@ -1076,7 +1076,7 @@ goto to the first update (2026-12-25): the scene word changes with the dim's fir
 files are in, and its first update falls on the frame the dim ends: 19 frames after the scene's first in the Legend captures
 `legend_player2_full.json`, `legend_player2_weaken.json`, `legend_names1.json` and `legend_names2.json` (RankKarm), 20 in
 `results_standard1.json`.  The port starts the scene when the dim is over, so its first update falls on the same frame; the music
-`ResuMana`'s init asks for starts with the dim in both [C capture, `music_scenes1.json`; corrected: the port started it after the dim]
+`ResuMana`'s init asks for starts with the dim in both [C capture, `music_scenes2.json`; corrected: the port started it after the dim]
 (`05` 5.1 "When a scene's music starts").]  [Corrected: earlier "sound 0x2b every 4 frames" and "state 1 ... on 120": the
 lines are the narrator's, every 5 frames, and state 1 ends on its count-up, its timer only sets the Start lock 60.]  The draw
 (`FUN_002bd270`, after the reset `FUN_00190990` and `#F#Z#z#W#P#p` 1, 0.081, 1, 1, 0, 1, 1) runs `FUN_002bd398(t)` with t = timer /

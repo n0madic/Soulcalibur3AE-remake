@@ -441,8 +441,8 @@ func _shared() -> void:
 
 
 ## The stream's preparing statuses (CRI ADXT 1 / 2, live music_scenes1.json): a file of bgm.afs 4 frames reading (the start's own
-## frame the first), 3 decoding, then playing; a file in memory 1 and 3, after the 5 frames of its read; busy all along, no ramp before PLAYING; the player starts
-## the file once it plays.
+## frame the first), 3 decoding, then playing; a file in memory 1 and 3, after the 5 frames of its read, 1 and 1 where it cuts off a
+## playing stream (regression: 3 there too); busy all along, no ramp before PLAYING; the player starts the file once it plays.
 func _prepare() -> void:
 	var g := Bgm.new()
 	g.play(3)
@@ -461,12 +461,20 @@ func _prepare() -> void:
 		g.step()
 		seen.append(g.status)
 		check((g.serial == was) == (i < Bgm.LOAD_FRAMES), "the old file until the read is over (frame %d)" % i)
-	check(seen == [3, 3, 3, 3, 3, 1, 2, 2, 2, 3, 3], "from memory: the read's 5 frames, 1 frame of 1, 3 of 2, then 3 (%s)" % [seen])
+	check(seen == [3, 3, 3, 3, 3, 1, 2, 3, 3, 3, 3], "from memory over a playing stream: the read's 5 frames, 1 frame of 1, 1 of 2, then 3 (%s)" % [seen])
+	g.stop()
+	g.play_memory(4)
+	seen = []
+	for i in 11:
+		g.step()
+		seen.append(g.status)
+	check(seen == [0, 0, 0, 0, 0, 1, 2, 2, 2, 3, 3], "after a stop: 3 frames of 2 (%s)" % [seen])
 	g.play_memory(5)
 	g.drop_load()
 	for i in 11:
 		g.step()
 	check(g.file == 4 and g.status == Bgm.PLAYING, "a read ends with its scene")
+	g.stop()
 	g.jingle(Bgm.JINGLE)
 	seen = []
 	for i in 5:
