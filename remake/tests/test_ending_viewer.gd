@@ -9,7 +9,7 @@ extends SceneTree
 ## Needs the viewer assets (make import: fighter_0158 / fighter_0170, motions_0656, a stage, ending_0075.glb); skipped without.
 ## The console's martial-arts demo as `--exhibition` runs it (`BoutSetup.exhibition`): the scene from phase 0x19's frame 0 on the game's
 ## camera, both fighters on their clips, to its end; needs fighter_0068 / fighter_0074, motions_0627 / motions_0629 and
-## exhibition_0161.glb.  Lizardman's demo 0xa0 needs fighter_0080 / fighter_0081, motions_0631, stage_0176 and exhibition_0160.glb.
+## exhibition_0161.glb.  Lizardman's demo 0xa0 needs fighter_0080 / fighter_0081, motions_0631, stage_0216 and exhibition_0160.glb.
 
 const ASSETS := "res://assets/"
 const STAGE := ASSETS + "stage_0102.glb"
@@ -21,7 +21,7 @@ const EYE_AT_5 := Vector3(0.533999, 4.508163, -1.563609)    # the capture's sub-
 const ENDING_FILES := ["fighter_0158.glb", "fighter_0170.glb", "motions_0656.glb", "ending_0075.glb", "stage_0102.glb"]
 const DEMO_FILES := ["fighter_0068.glb", "fighter_0074.glb", "motions_0627.glb", "motions_0629.glb", "exhibition_0161.glb", "stage_0102.glb"]
 const DEMO_END := 1353                    # the demo's end flag at phase frame 1352 (tests/test_ending.gd)
-const LIZARD_FILES := ["fighter_0080.glb", "fighter_0081.glb", "motions_0631.glb", "exhibition_0160.glb", "stage_0176.glb"]
+const LIZARD_FILES := ["fighter_0080.glb", "fighter_0081.glb", "motions_0631.glb", "exhibition_0160.glb", "stage_0216.glb"]
 const LIZARD_SWAP := 537                  # 0xa0: side 1 hidden, side 0 shown at script time 536 (phase frame 537)
 const LIZARD_CLIPS := [[1, 0x3001], [501, 0x3002], [1111, 0x3003]]   # [phase frame, the clip both sides play from it]
 const LIZARD_END := 1232                  # its end flag at phase frame 1231 (script time 1230)
@@ -224,19 +224,19 @@ func _weapons_one(a: Node3D, b: Node3D) -> bool:
 	return true
 
 
-## Lizardman's demo 0xa0 (`--exhibition=0xa0`, EndingScene.EXHIBITION_SIDES): side 0 runs the routing as Lizardman, side 1 as
-## fighter id 56 on Lizardman's second costume; both play the clips 0x3001 .. 0x3003 on one spot, side 1 drawn first, side 0
-## from the swap, when side 1 keeps only its weapon (4008(1, 0, 1)); only side 0's scripts make sounds and effects.
+## Lizardman's demo 0xa0 (`--exhibition=0xa0`, EndingScene.EXHIBITION_SIDES): side 0 runs the routing as fighter id 56 on
+## Lizardman's second costume, side 1 as Lizardman; both play the clips 0x3001 .. 0x3003 on one spot, side 1 drawn first, side 0
+## from the swap, when side 1 keeps only its weapon (4008(1, 0, 1)); only side 1's scripts make sounds and effects.
 func _lizard_demo() -> void:
 	var fs := EndingScene.exhibition_files(EndingScene.SCENE_DEMO_LIZARDMAN)
-	check(fs.fighter == ASSETS + "fighter_0080.glb" and fs.p2 == ASSETS + "fighter_0081.glb" and fs.stage == ASSETS + "stage_0176.glb"
-			and fs.weapon == "" and fs.p2_weapon == WeaponAttach.path_of(EndingScene.LIZARDMAN, 0) and fs.p2_weapon != "",
-			"0xa0's files: Lizardman's costumes A / B, side 1 with side 0's weapon, Lizardman's home stage 10 (%s)" % [fs])
+	check(fs.fighter == ASSETS + "fighter_0081.glb" and fs.p2 == ASSETS + "fighter_0080.glb" and fs.stage == ASSETS + "stage_0216.glb"
+			and fs.p2_weapon == "" and fs.weapon == WeaponAttach.path_of(EndingScene.LIZARDMAN, 0) and fs.weapon != "",
+			"0xa0's files: Lizardman's costumes B / A, side 0 with side 1's weapon, stage 12 (%s)" % [fs])
 	var cli := BoutSetup.new()                          # the command line's `--exhibition=0xa0`
 	cli.exhibition = EndingScene.SCENE_DEMO_LIZARDMAN
 	ViewerArgs.default_files(cli)
-	check(cli.stage == fs.stage and cli.fighter == fs.fighter and cli.p2 == fs.p2 and cli.weapon == ""
-			and cli.p2_weapon == fs.p2_weapon, "--exhibition=0xa0 takes the scene's files, side 1's weapon included")
+	check(cli.stage == fs.stage and cli.fighter == fs.fighter and cli.p2 == fs.p2 and cli.weapon == fs.weapon
+			and cli.p2_weapon == "", "--exhibition=0xa0 takes the scene's files, side 0's weapon included")
 	var b := BoutSetup.files(fs.stage, fs.fighter, ViewerCatalog.motions_of(fs.fighter, "res://assets"), fs.weapon, fs.p2,
 		ViewerCatalog.motions_of(fs.p2, "res://assets"), fs.p2_weapon)
 	b.exhibition = EndingScene.SCENE_DEMO_LIZARDMAN
@@ -265,8 +265,8 @@ func _lizard_demo() -> void:
 				clips_ok = false
 				print("  phase frame %d: clips 0x%x / 0x%x, not 0x%x" % [pt.call(), clip.call(P1), clip.call(P2), c[1]])
 		if pt.call() == 2:
-			check(m.s16(P1 + MotionVM.F_ID) == EndingScene.LIZARDMAN and m.s16(P2 + MotionVM.F_ID) == EndingScene.DEMO_LIZARD_ID,
-					"side 0 routes as Lizardman, side 1 as id 56 (%d / %d)" % [m.s16(P1 + MotionVM.F_ID), m.s16(P2 + MotionVM.F_ID)])
+			check(m.s16(P1 + MotionVM.F_ID) == EndingScene.DEMO_LIZARD_ID and m.s16(P2 + MotionVM.F_ID) == EndingScene.LIZARDMAN,
+					"side 0 routes as id 56, side 1 as Lizardman (%d / %d)" % [m.s16(P1 + MotionVM.F_ID), m.s16(P2 + MotionVM.F_ID)])
 			check(not w.rigs[0].node.visible and w.rigs[1].node.visible, "side 1 alone drawn at first")
 		elif pt.call() == LIZARD_SWAP:
 			check(w.rigs[0].node.visible and _drawn(w.rigs[0].node) == [true, true], "side 0 drawn from the swap, body and weapon")
@@ -280,8 +280,8 @@ func _lizard_demo() -> void:
 			check(_weapons_one(w.rigs[0].node, w.rigs[1].node), "the two weapons drawn after the swap are one: the same meshes on one spot")
 	check(clips_ok, "both sides play 0x3001 / 0x3002 / 0x3003 from the phase frames 1 / 501 / 1111")
 	check(r.ending_over and pt.call() == LIZARD_END, "the demo ends at phase frame %d (%d)" % [LIZARD_END, pt.call()])
-	check(made[1].is_empty() and made[0].has(2000) and made[0].has(1010) and made[0].has(6016),
-			"only side 0 makes sounds and effects (side 0 %s, side 1 %s)" % [made[0].keys(), made[1].keys()])
+	check(made[0].is_empty() and made[1].has(2000) and made[1].has(1010) and made[1].has(6016),
+			"only side 1 makes sounds and effects (side 0 %s, side 1 %s)" % [made[0].keys(), made[1].keys()])
 	check(w.bout.vm.unknown.is_empty(), "nothing unported: %s" % [w.bout.vm.unknown])
 	check(await BoutHarness.drain_sounds(self, w), "Lizardman's demo's sounds let go")
 	w.queue_free()

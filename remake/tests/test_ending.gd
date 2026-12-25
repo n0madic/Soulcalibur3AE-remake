@@ -8,10 +8,11 @@ extends SceneTree
 ## armed entry from the match end.  With the viewer assets fighter_0068 / fighter_0074, motions_0627 / motions_0629 and
 ## exhibition_0161 (make assets, make import): the console's martial-arts demo 0xa1 (Kilik vs Xianghua) as `--exhibition`
 ## plays it, against its script's timeline and the fighters' routing (formats/a3-scene-package.md 3.3).
-## With SC3_ENDING_CAPTURE=<absolute path of work/captures/ending_standard1.json> (tools/ending_capture.py: a Standard run's last
-## battle, Zasalamel against Abyss) and the viewer assets (make import: fighter_0158 / fighter_0170, motions_0656, ending_0075):
-## the scene frame by frame against the game: the event clock, its bytes, both fighters' clip players and draw flags, the screen
-## fade and the event camera's eye.
+## With SC3_ENDING_CAPTURE=<absolute paths of work/captures/ending_standard1.json, ending_abyss2.json and ending_nightterror1.json,
+## comma-separated> (tools/ending_capture.py: the ends of three Standard runs, Zasalamel and Taki against Abyss, scene 0x4b, and
+## Mitsurugi against Night Terror, 0x4c) and the viewer assets (make import: the fighters, their packs, ending_0075 / 0076): the
+## scene frame by frame against the game: the event clock, its bytes, both fighters' clip players and draw flags, the screen fade,
+## the event camera's eye and the drawn view's roll.
 
 const P1 := MotionVM.P1
 const P2 := MotionVM.P2
@@ -21,11 +22,14 @@ const ROOT := 0x100000                    # the views' root (tests/test_throw_ca
 const SUBS := 0x110000
 const FADER := 0x130000
 const THROW := 0x131000
-const HUMAN_ID := 36                      # Zasalamel (the capture's player)
+const HUMAN_ID := 36                      # Zasalamel (the player of ending_standard1.json, which holds no fighters' ids)
 const FINAL_ID := 38                      # Abyss (Zasalamel's pack 0656)
 const ABS := 1e-4
 const VIEW_TOL := 1e-3                    # the drawn view's axes
-const LATE := 20                          # records that hold the view of the frame before
+const LATE_VIEWS := 0.15                  # the share of the records that may hold the drawn view of the frame before (read before the
+										  # camera's task ran; it hangs on the poll: 0.02 .. 0.10 of the captures' records)
+const LATE_READS := 0.01                  # ... that may hold the event clock or the scene camera's eye of the frame before
+const ROLLED_MIN := 80                    # rolled records a capture has at least (96 in ending_abyss2.json, which misses 21 frames)
 const ROLLED := 0.01                      # a rolled picture: the right axis off the horizontal
 const ROOT_TOL := 0.01                    # metres: the root slot's world position vs the captured matrix 1 (float32 and a sample's jitter)
 const ARRAY_ROOT := 0x70                  # the captured matrix array's slot 1 (the root slot) translation: matrix 1 at 0x40, its row 3
@@ -40,6 +44,9 @@ var failures := 0
 var rolled := 0                           # the captured frames with a rolled picture
 var late := 0                             # ... whose view is still the frame before's
 var last_view := Basis.IDENTITY
+var late_reads := 0                       # records whose clock or eye is the frame before's
+var last_clock := 0
+var last_eye := Vector3.INF
 var holder: Node3D
 
 
@@ -50,23 +57,19 @@ func _initialize() -> void:
 	_phase()
 	_spring_resets()
 	_exhibition_commands()
-	var path := OS.get_environment("SC3_ENDING_CAPTURE")
-	var capture := path != ""
-	if not capture:
+	var paths := OS.get_environment("SC3_ENDING_CAPTURE").split(",", false)
+	if paths.is_empty():
 		print("ending capture test skipped (set SC3_ENDING_CAPTURE)")
-	elif not ResourceLoader.exists(ASSETS + "fighter_0158.glb") or not ResourceLoader.exists(ASSETS + "ending_0075.glb"):
-		print("ending capture test skipped (no fighter_0158.glb / ending_0075.glb; run make import)")
-		capture = false
 	var demo := DEMO_FILES.all(func(n: String) -> bool: return ResourceLoader.exists(ASSETS + n))
 	if not demo:
 		print("martial-arts demo test skipped (no %s; run make assets, make import)" % ", ".join(DEMO_FILES))
-	if not capture and not demo:
+	if paths.is_empty() and not demo:
 		_done()
 		return
 	holder = Node3D.new()
 	root.add_child(holder)
 	process_frame.connect(func() -> void:
-		if capture:
+		for path in paths:
 			_capture(path)
 		if demo:
 			_exhibition()
@@ -301,22 +304,24 @@ func _last_win(b: Bout) -> void:
 ## checks each command's argument count argc, the id included): 4042 (id) starts the event track (Bgm.play_event, FUN_0027cb38: no
 ## CHALLENGER line) and sets the level 0.7 (FUN_0027d4f0(0x3f333333)), at another argc nothing; 5003 runs FUN_002e97b8 at argc 3
 ## (not ported: logged), the scripts' argc 4 makes it a no-op.  The scenes' glb and files: 0xa0 / 0xa1 the exhibition's, 0xa1's
-## fighters Kilik / Xianghua, 0xa0's Lizardman's costumes B / A, side 0 routing as fighter id 56 (EXHIBITION_SIDES).
+## fighters Kilik / Xianghua, 0xa0's Lizardman's costumes B / A, side 0 routing as fighter id 56 (EXHIBITION_SIDES), on the stages 12 / 15.
+## Regression: 0xa0 had the sides the other way round and Lizardman's home stage 10, before the console's scene viewer's record.
 func _exhibition_commands() -> void:
 	check(EndingScene.asset_path(0xa1) == "res://assets/exhibition_0161.glb" and EndingScene.asset_path(0xa0) == "res://assets/exhibition_0160.glb"
 			and EndingScene.asset_path(0x4b) == "res://assets/ending_0075.glb", "the scenes' glb: the demos' exhibition_NNNN, the endings' ending_NNNN")
 	check(EndingScene.exhibition_files(0x4b).is_empty(), "no demo files for the ending")
 	var lz := EndingScene.exhibition_files(0xa0)
-	check(lz.fighter in ["", ASSETS + "fighter_0080.glb"] and lz.p2 in ["", ASSETS + "fighter_0081.glb"] and lz.stage in ["", ASSETS + "stage_0176.glb"]
-			and lz.weapon == "" and lz.p2_weapon == WeaponAttach.path_of(14, 0),
-			"0xa0's files: Lizardman's costumes A / B, side 1 with costume A's weapon, Lizardman's home stage 10 (%s)" % [lz])
+	check(lz.fighter in ["", ASSETS + "fighter_0081.glb"] and lz.p2 in ["", ASSETS + "fighter_0080.glb"] and lz.stage in ["", ASSETS + "stage_0216.glb"]
+			and lz.weapon == WeaponAttach.path_of(14, 0) and lz.p2_weapon == "",
+			"0xa0's files: Lizardman's costumes B / A, side 0 with costume A's weapon, stage 12 (%s)" % [lz])
+	check(EndingScene.exhibition_files(0xa1).stage in ["", ASSETS + "stage_0270.glb"], "0xa1's stage 15")
 	check(EndingScene.exhibition_files(0xa1).weapon == "" and EndingScene.exhibition_files(0xa1).p2_weapon == "", "0xa1: the costumes' weapons")
 	var pair := _pair()
 	var lizard := EndingScene.new(pair.round, 0xa0, {})
 	var versus := EndingScene.new(pair.round, 0xa1, {})
-	check(lizard.routing_id(0, 14) == 14 and lizard.routing_id(1, 14) == 56 and lizard.routing_id(1, 3) == 3
+	check(lizard.routing_id(0, 14) == 56 and lizard.routing_id(1, 14) == 14 and lizard.routing_id(0, 3) == 3
 			and versus.routing_id(0, 12) == 12 and versus.routing_id(1, 2) == 2,
-			"the routing ids: 0xa0's side 1 on Lizardman's model runs as 56, a picked fighter keeps its own")
+			"the routing ids: 0xa0's side 0 on Lizardman's model runs as 56, a picked fighter keeps its own")
 	pair.dispose()
 	var b := _pair()
 	var r := b.round
@@ -426,23 +431,36 @@ func _camera_world(m: EeMem) -> void:
 
 func _capture(path: String) -> void:
 	var cap = JSON.parse_string(FileAccess.get_file_as_string(path))
+	rolled = 0
+	late = 0
+	last_view = Basis.IDENTITY
+	late_reads = 0
+	last_clock = 0
+	last_eye = Vector3.INF
 	var recs := {}                                        # phase frame -> record
 	for rec in cap.records:
 		recs[int(rec.c)] = rec
+	var who: Array = cap.meta.get("fighters", [[HUMAN_ID, 0, 0], [FINAL_ID, 0, 0]])     # [id, costume, weapon] a side
+	var scene := EndingScene.scene_of(int(who[1][0]))
+	var files := []
+	for w: Array in who:
+		var glb := ASSETS + "fighter_%04d.glb" % Roster.char_slot(int(w[0]), int(w[1]))
+		if not ResourceLoader.exists(glb) or EndingScene.assets(scene).is_empty():
+			print("%s skipped (no %s or the scene 0x%x's assets; run make import)" % [path.get_file(), glb.get_file(), scene])
+			return
+		files.append([glb.get_file(), ViewerCatalog.motions_of(glb, ASSETS).get_file()])
 	var bh := BoutHarness.new(holder)
-	var t := bh.bout(["fighter_0158.glb", "motions_0656.glb"], ["fighter_0170.glb", "motions_0656.glb"], 2.0)
+	var t := bh.bout(files[0], files[1], 2.0)
 	var bt: Bout = t[0]
 	var m := bt.m
 	bt.set_mode(1)
 	bt.set_humans([true, false])
-	m.w16(P1 + 0x2320, HUMAN_ID)
-	m.w16(P2 + 0x2320, FINAL_ID)
-	var a := EndingScene.assets(0x4b)
-	check(not a.is_empty() and a.lib != null and a.event.has("script"), "ending_0075.glb: the scene's script, cameras and clips")
-	if a.is_empty():
-		return
+	m.w16(P1 + 0x2320, int(who[0][0]))
+	m.w16(P2 + 0x2320, int(who[1][0]))
+	var a := EndingScene.assets(scene)
+	check(a.lib != null and a.event.has("script"), "scene 0x%x: its script, cameras and clips" % scene)
 	var r := bt.round
-	var e := EndingScene.new(r, 0x4b, a.event)
+	var e := EndingScene.new(r, scene, a.event)
 	for k in 2:
 		(t[1 + k] as FighterRig).set_event_clips(e.frames, a.lib, a.extras)
 	var screen := ScreenFade.new()
@@ -464,16 +482,18 @@ func _capture(path: String) -> void:
 		if recs.has(pt):
 			seen += 1
 			_compare(recs[pt], pt, bt, screen, off, [t[1], t[2]])
-	print("ending vs %s: %d frames compared, ended at phase frame %d" % [path.get_file(), seen, bt.vm.gs32(RoundFlow.G_PHASE_TIME)])
+	print("ending vs %s: scene 0x%x, %s and %s, %d frames compared, ended at phase frame %d" % [path.get_file(), scene, files[0][0], files[1][0],
+			seen, bt.vm.gs32(RoundFlow.G_PHASE_TIME)])
 	for k in off:
 		print("  %s: %d frames off, first %d: %s" % [k, off[k][0], off[k][1], off[k][2]])
 	var worst := 0
 	for k in off:
 		worst = maxi(worst, off[k][0])
-	# a record is not one instant: PINE reads its blocks one after the other, so now and then one block is a step behind or ahead
-	# (records 61 / 121: the clock or the camera of the frame before, 201: a clip a step on, 504: the fade a step on)
+	# a record is not one instant: PINE reads its blocks one after the other, so now and then one block is a step behind (the clock and
+	# the eye are held to the frame before's exact values) or ahead (ending_standard1.json's records 201: a clip, 504: the fade)
 	check(seen > 700 and worst <= JITTER, "the ending equals the game frame by frame (up to %d records of capture jitter per word)" % JITTER)
-	check(rolled > 100 and late <= LATE, "the scene's cameras roll the picture (%d frames, %d views a step late)" % [rolled, late])
+	check(late_reads <= LATE_READS * seen, "the clock and the camera a frame behind in single records alone (%d of %d)" % [late_reads, seen])
+	check(rolled >= ROLLED_MIN and late <= LATE_VIEWS * seen, "the scene's cameras roll the picture (%d frames, %d views a step late)" % [rolled, late])
 	check(r.ending_over and bt.vm.gs32(RoundFlow.G_PHASE_TIME) == 742, "the scene ends at phase frame 742 (the end flag set at 741)")
 	BoutHarness.free_bout(t)
 
@@ -493,8 +513,11 @@ func _compare(rec: Dictionary, pt: int, bt: Bout, screen: ScreenFade, off: Dicti
 	var m := bt.m
 	var ev := _bytes(rec, "ev")
 	var ev_at := MotionVM.g(MotionQuery.EVENT)
-	if m.s32(ev_at) != ev.decode_s32(0x10):
-		_note(off, "clock", pt, "game %d port %d" % [ev.decode_s32(0x10), m.s32(ev_at)])
+	var clock := m.s32(ev_at)
+	var behind := clock != ev.decode_s32(0x10) and ev.decode_s32(0x10) == last_clock      # a poll that read this block a frame early
+	if clock != ev.decode_s32(0x10) and not behind:
+		_note(off, "clock", pt, "game %d port %d" % [ev.decode_s32(0x10), clock])
+	last_clock = clock
 	if m.u8(ev_at + EndingScene.E_PHASE) != ev[0x1c] or m.u8(ev_at + EndingScene.E_END) != ev[0x1f]:
 		_note(off, "bytes", pt, "game %d / %d port %d / %d" % [ev[0x1c], ev[0x1f], m.u8(ev_at + EndingScene.E_PHASE), m.u8(ev_at + EndingScene.E_END)])
 	for k in 2:
@@ -533,7 +556,12 @@ func _compare(rec: Dictionary, pt: int, bt: Bout, screen: ScreenFade, off: Dicti
 	var cam := m.u32(ROOT + 0xf8 + 4 * ThrowCamera.ORBIT_VIEW)             # the track's camera (setup_event_track sets its own)
 	var mine_eye := Vector3(m.f32(cam + 0x10), m.f32(cam + 0x14), m.f32(cam + 0x18))
 	if eye.distance_to(mine_eye) > 1e-3:
-		_note(off, "camera eye", pt, "game %s port %s" % [eye, mine_eye])
+		if eye.distance_to(last_eye) <= 1e-3:
+			behind = true
+		else:
+			_note(off, "camera eye", pt, "game %s port %s" % [eye, mine_eye])
+	last_eye = mine_eye
+	late_reads += int(behind)
 	# the drawn view, its roll too (regression 2026-12-25: rolled the other way; the eye alone did not show it): the context's
 	# world -> camera rows are left, up, forward
 	var v := _bytes(rec, "cam").to_float32_array()

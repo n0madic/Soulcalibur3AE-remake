@@ -45,6 +45,10 @@ PACK_BYTES = 0x400
 EXTRA_G = {'ev': (0x41a880, 0x41a9a0), 'evid': (0x41a690, 0x41a6b0), 'fade': (0x41ad30, 0x41ad90), 'bgmv': (0x464e30, 0x464e60),
            'buses': (0x53c600, 0x53c650)}
 EXTRA_F = {'fmot': (0x0, 0xba0), 'flay': (0x1940, 0x1d60), 'fpack': (0x4274, 0x4290), 'f4250': (0x4250, 0x4540)}
+F_ID, F_COSTUME, F_WEAPON = 0x2320, 0x232e, 0x235a
+F_SCORE = 0x4e84                         # the run's score, an f32: at FIGHT COUNT x 320 or more a fast run meets Night Terror (docs/04 2.2.3)
+NIGHT_TERROR_SCORE = 1e6
+LAST_BATTLE = 9
 ARRAY_SLOTS = 40                         # the current matrix array's slots read (K.ARRAY_BYTES)
 
 
@@ -53,8 +57,9 @@ class Done(Exception):
 
 
 class Driver(R.Driver):
-    def run_to_ending(self, seconds):
-        """The Standard run up to the ending: returns once battle phase 0x19 runs."""
+    def run_to_ending(self, seconds, rights=0, night_terror=False):
+        """The Standard run up to the ending: returns once battle phase 0x19 runs.  `rights`: the cells right of the select's start
+        cell of the human's fighter; `night_terror`: the score written before the last battle's pick makes it Night Terror's."""
         log.info('mode select %s', self.until_scene(L.SCENE_MODES, L.PAD_START, 300, 'join'))
         self.hold(0, 1.0, 'mode')
         if not self.to_standard():
@@ -62,6 +67,9 @@ class Driver(R.Driver):
         self.hold(0, 0.6, 'mode')
         log.info('select %s', self.until_scene(L.SCENE_SELECT, L.PAD_A, 30, 'mode'))
         self.hold(0, 2.0, 'select')
+        for _ in range(rights):
+            self.one_frame(L.PAD_RIGHT)
+            self.hold(0, 0.5, 'select')
         log.info('battle %s', self.until_scene(L.SCENE_BATTLE, L.PAD_A, 90, 'select', 1.2))
         if L.decode_g(self.read(L.G, L.G_SIZE))[2] != L.MODE_STANDARD:
             raise SystemExit('the battle is not a Standard bout')
@@ -83,8 +91,14 @@ class Driver(R.Driver):
                 self.pad(L.PAD_A | L.PAD_RIGHT if polls % 6 < 3 else 0)
             else:
                 self.pad(0)
+            if night_terror and g[3] == LAST_BATTLE - 1:
+                self._write([(L.FIGHTERS[0] + F_SCORE, struct.unpack('<I', struct.pack('<f', NIGHT_TERROR_SCORE))[0])])
             self.free()
         raise SystemExit('the ending did not start')
+
+    def fighters(self) -> list:
+        """Per fighter: the id, the costume and the weapon word."""
+        return [[struct.unpack('<h', self.read(f + o, 2))[0] for o in (F_ID, F_COSTUME, F_WEAPON)] for f in L.FIGHTERS]
 
     def packs(self):
         """Per fighter: the motion table and the bank packs' addresses and first bytes (matched against the a3 file offline)."""
@@ -108,6 +122,8 @@ class Driver(R.Driver):
         if shot_dir:
             os.makedirs(shot_dir, exist_ok=True)
         packs, a3 = self.packs()
+        who = self.fighters()
+        log.info('fighters (id, costume, weapon) %s', who)
         K.G_BLOCKS.update(EXTRA_G)
         K.F_BLOCKS.update(EXTRA_F)
         K.ARRAY_BYTES = 0x40 * ARRAY_SLOTS
@@ -135,7 +151,7 @@ class Driver(R.Driver):
             K.capture(self.p, 'B03', frames, timeout, director=True, hook=hook, keep_all=True)
         except Done:
             log.info('the ending is over')
-        return {'meta': {'seconds': round(time.time() - t0, 1), 'a3_at': a3, 'shots': shot_log, 'blocks': {
+        return {'meta': {'seconds': round(time.time() - t0, 1), 'a3_at': a3, 'fighters': who, 'shots': shot_log, 'blocks': {
             'G': {k: list(v) for k, v in K.G_BLOCKS.items()}, 'F': {k: list(v) for k, v in K.F_BLOCKS.items()}}},
             'packs': packs, 'records': records}
 
@@ -161,6 +177,8 @@ def main(argv):
     sub = ap.add_subparsers(dest='cmd', required=True)
     c = sub.add_parser('capture')
     c.add_argument('--seconds', type=float, default=2400.0, help='the run up to the ending')
+    c.add_argument('--rights', type=int, default=0, help='the select\'s cells right of the start cell to the human\'s fighter')
+    c.add_argument('--night-terror', action='store_true', help='the last battle against Night Terror (scene 0x4c), by the score')
     c.add_argument('--frames', type=int, default=900)
     c.add_argument('--timeout', type=float, default=120.0)
     c.add_argument('--shots', default='5,200,390,500,600,735')
@@ -178,7 +196,7 @@ def main(argv):
     p = L.connect()
     d = Driver(p)
     try:
-        d.run_to_ending(a.seconds)
+        d.run_to_ending(a.seconds, a.rights, a.night_terror)
         cap = d.capture(a.frames, a.timeout, [int(x) for x in a.shots.split(',') if x], a.shot_dir)
     finally:
         p.close()

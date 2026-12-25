@@ -46,8 +46,6 @@ var copies := 0                          # the copies made so far
 var tasks: Array[Dictionary] = []        # {stage, frames, elapsed, alpha}
 var bound := false                       # a running bout steps it (RoundFlow.use_xfade), else its owner (GameFlow)
 var on_copy := Callable()                # () -> void: the host takes the copy (CrossFadeView: the picture last shown)
-var bands_only := false                  # the next copy holds the intro's black bands but none of the 2D lines drawn in them: an attract
-										 # bout's cut from the intro to the fight, in all 6 captured copies (xfade_attract3 / 4); why: H; cleared by the copy
 var older := false                       # the next copy is the picture before the last one (the host keeps the last two while it is set):
 										 # the game's render shows the battle load's lift (BattleLoad state 2, count 2) a frame after its
 										 # word, the port's in the same frame [L]; frame_end clears it
@@ -100,7 +98,6 @@ func frame_end() -> void:
 		if on_copy.is_valid():
 			on_copy.call()
 		older = false
-		bands_only = false
 
 
 ## The sprites drawn this frame: each fading task's alpha (+0x9c: the inline sprite record's A, `gs_alpha` packs it).

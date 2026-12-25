@@ -262,9 +262,11 @@ then 9 for Zasalamel and 6 then 11 for Tira and Setsuka (query 0x59 on the fight
 phase 0x14's frame 0 both sides read 1, side 1 too, which has no model (`+0x2340` 0).  The picture over the load is the load task's VS
 picture with NOW LOADING, which it draws in the modes 7 / 10 / 0x10 / 0x13 ("The screen" below) [C code; no shot of the load was taken].
 The load runs 140 .. 166 frames, the counter up to 137 / 159 / 161 for Setsuka / Tira / Zasalamel and the same on every lap
-of the capture (seven or eight each), Setsuka's shorter than the arcade's floor (the task's state 1 to step 163, a bout's 172
-frames) [C capture `console_enbu_2.json`, 2026-12-11]: the console reads the fighter's files behind the screen, its length
-following them [L; open: the console task's own floor, not read].  The remake runs the same with `--now-loading` (`BattleLoad.quick_screens` off: 173 frames on the arcade's task;
+of every capture (six to eight each) [C capture `console_enbu_2.json`, 2026-12-11 and again 2026-12-25].  The task's floor is the arcade's
+[C code, 2026-12-25: `FUN_001e9ac0` steps as B03's `FUN_001eae28`: state 0 leaves at step 0x28, state 1 counts two a step until it is past
+0xf5], since the counter alone is shorter: it stands at 0 until the fighter's files are in, 23 .. 29 frames after the fighter's words change;
+from that change to phase 0x14 Setsuka's load takes 162 / 163 frames, Tira's 189 and Zasalamel's 192, on each lap the same [C capture];
+that the two longer ones wait for their files [L] [corrected: earlier "shorter than the arcade's floor", "open: the console task's own floor"].  The remake runs the same with `--now-loading` (`BattleLoad.quick_screens` off: 173 frames on the arcade's task;
 `test_enbu_demo.gd`); by default it skips that screen in the modes 10 / 0x13 (`BattleLoad.quick`, a remake choice: its files are in
 before the bout, so the wait would load nothing): no picture, no NOW LOADING, the task's floor gone, the load's end at the stage's
 slot-8 read (about 11 frames), and the end's 60-frame cross-fade brings the bout in from black; Zasalamel's clip 0x1402 has 118 frames in the arcade's a5/0000, 120 on the console [C
@@ -279,9 +281,12 @@ length the scene goes to the NAMCO logo (`sc3_scene_goto(0xd, 0)`), as after the
 frames run 59.9 a second (one a frame), Zasalamel's kata changes its record every 500 frames (0 .. 3), and the lengths are the records'
 (1660, 1720, 1820).  The remake plays it (`remake/engine/enbu_demo.gd`, the viewer's `--demo[=ID]`, and the arcade's attract with
 `--console-attract`, `GameFlow.console_step`; on without the flag in the release build, there with every fighter's
-demonstration, `--console-attract=all`): P1's place equals the capture's on every phase frame of the three fighters (median 0,
-99th percentile at most 0.03), the eye too (median 0, 99th percentile at most 0.14 where the track cuts), `remake/tests/test_enbu_demo.gd`
-with `SC3_ENBU_CAPTURE` [C port].  Not ported: the caption DEMONSTRATION the console draws under the picture (the string is in the arcade's
+demonstration, `--console-attract=all`): on all 19 runs of the three fighters in the capture (retaken 2026-12-25, 1,320 .. 1,820 frames
+each) P1's place is the capture's (99th percentile at most 0.9 mm, 10 mm in reads inside the write) and the drawn eye with the camera
+shake within 5 um, 2 mm in one torn read; a run enters the phase on an odd or an even frame counter, on which the shake turns (`05` 3.2
+"The shake"), so the port plays each demonstration on both; `remake/tests/test_enbu_demo.gd` with `SC3_ENBU_CAPTURE` [C port] [corrected:
+earlier "99th percentile at most 0.14 where the track cuts": it was the port's track, a frame ahead of the kata and its shakes, `05` 3.2
+"The frame's order"].  Not ported: the caption DEMONSTRATION the console draws under the picture (the string is in the arcade's
 text banks a2/0009 .. 0015 and four times in B03; its drawer is not identified), the selector task `FUN_00223be0`, the counter
 `FUN_001ab338`, `FUN_0027d8b0` and the word `PTR_DAT_0039b570 +0x158` of the phase handler.  Read since [C code, 2026-12-25]: the counter
 (`FUN_001ab338` / `FUN_001ab380`) counts the demonstrations of the console's theatre (kind 0) alone; the selector `FUN_00223be0` is the
@@ -355,7 +360,9 @@ battle `DAT_00419854` (`FUN_003011e8`, `FUN_00301c68`), a saved 0xd becoming 1, 
 counts the win in the winner's versus record (`FUN_001e59c0`: the wins `+0` and the streak `+6` up by one, the 32-byte list `+8`
 shifted, the beaten fighter's id first, Inferno's copied fighter `+0x2322` for Inferno; `05` 4.4) and arms the VS name entry for
 the winner (`FUN_001a2668`: the result record, a place in VS by the wins, mask 2); the Standard game over arms it for the human too
-(`FUN_0019bf88`, the scene-0x10 loader, in mode 1 unless `DAT_0041970e` is 5 [open: that flag]).
+(`FUN_0019bf88`, the scene-0x10 loader, in mode 1 unless the match code `DAT_0041970e` is 5: the loader itself sets it to 5 for the
+pictures `DAT_00522ad8` 1 .. 4, a cleared run's, and to 0 for the default one, GAME OVER, so only a lost run's human enters the name
+here [C code, 2026-12-25; the port entered a cleared run's too, `test_versus.gd` `_vs_entry`]).
 **The ending** (result 5 in mode 1) [C code, 2026-11-22; corrected: earlier "the chunk 0x4c20f0 of `DAT_0041ab3c`" without its
 source]: the round-end phase 3 loads it beforehand: at its frame 80 in battle 9 (`DAT_00419720`), while the human fighter has no
 round-result code `+0x39d8` (`06` 2.1), `FUN_001a7e10` loads **a3 slot 0x4c "ラスボス２死亡" (last boss 2 dies) when the final
@@ -407,9 +414,9 @@ the fighters' step of frame 1 after the init through `Bout._step_fighters`), `Fi
 `_arm_ending` / `BoutCameras._ending_camera` (`BoutSetup.ending`, `GameFlow.standard_bout`), the converter's `ending_0075.glb` / `ending_0076.glb` (`tools/sc3_gltf.py` `ending_gltf`);
 `GameFlow._ending_done` then goes to the staff roll.  Checked frame by frame against the capture (event clock and bytes, both fighters' five clip players, draw flags,
 position, the screen fade's mode, rate and level, the sub-camera's eye; `SC3_ENDING_CAPTURE`, `tests/test_ending.gd`): equal in every record but one block of four
-records (61, 121, 201, 504), where the capture's reads straddle a frame (the PINE reads of a record are not one instant: the eye or the clock of the frame before, a clip or the
-fade one step on).  Another human fighter's pack routes the event id 75 / 76 to its own motions (the port plays what the VM resolves): every roster fighter as the human plays the scene to its end
-with the human on the scene's clip 0x3003 and the opponent on 0x3002 / 0x3004, no command or query unported (`tests/test_ending_fighters.gd`, `SC3_ENDING_ALL=1`, 2026-11-25) [C code]; [L] that the game routes the same for a fighter other than the captured Zasalamel, whose run alone is captured; the springs' reset at the camera track's cuts is ported (2026-11-26, `EndingScene.spring_resets` / `cut_window`): the
+records of `ending_standard1.json` (61, 121, 201, 504), where the capture's reads straddle a frame (the PINE reads of a record are not one instant: the eye or the clock of the frame before, a clip or the
+fade one step on); in `ending_abyss2.json` and `ending_nightterror1.json` (2026-12-25) every word equals but the clock and the eye of three and four records, which hold the frame before's exact values.  Another human fighter's pack routes the event id 75 / 76 to its own motions (the port plays what the VM resolves): every roster fighter as the human plays the scene to its end
+with the human on the scene's clip 0x3003 and the opponent on 0x3002 / 0x3004, no command or query unported (`tests/test_ending_fighters.gd`, `SC3_ENDING_ALL=1`, 2026-11-25) [C code]; the game routes the same in the three runs captured: Zasalamel (`ending_standard1.json`) and Taki (`ending_abyss2.json`) against Abyss in 0x4b, Mitsurugi against Night Terror in 0x4c (`ending_nightterror1.json`; the run's score is written before the last battle, so that its pick is Night Terror) [C capture, 2026-12-25; corrected: "[L] ... Zasalamel, whose run alone is captured"]; the springs' reset at the camera track's cuts is ported (2026-11-26, `EndingScene.spring_resets` / `cut_window`): the
 event update FUN_0028efb8 [B03] sets the reset request (fighter `+0x22a0`, FUN_001e8f60) of each side whose word `+0x20 + 2 i`
 has bit 0 and not bit 1 on a frame whose script set a track (`+0x14`) or whose time `+8` lies in a cut's window of the event
 track (FUN_00224d18 [B03]: the slot's track `+0x74`, cut count u16 `+0x48`, cut frames u16 `+0x4a ..`; window
@@ -621,8 +628,10 @@ A10 or B03 stores, 2.3 [C code]).
   with the mode 0x13 nothing and no names), else by the mode copy `DAT_00419e48` [A10] (FUN_001a8b10's copy of the mode `DAT_00419d1e`):
   1 STANDARD MODE (0x6000001) over STAGE %d (0x60000b4, the battle `DAT_00419d20`) or FINAL STAGE (0x60000bd) at battle 9, 0xd VERSUS,
   0x1a TRAINING MODE, 0x1b LEGEND MODE (0x6000003) over FINAL BATTLE (0x60000a5) when FUN_001a1e18(1) (battle > 7) or BATTLE %d
-  (0x60000c2); 7 / 10 / 0x10 / 0x13 nothing and no names; 3 / 8 / 0xb / 0x12 / 0x15 / 0x16 / 0x19 text 0 (bank 0's string 0 [open: the
-  console's modes]); 0x14 text 0 (with `DAT_00419d24` = 1 the STAGE %d line and the names too); any other mode `$m#z#C` (1, 1, white) and
+  (0x60000c2); 7 / 10 / 0x10 / 0x13 nothing and no names; 3 / 8 / 0xb / 0x12 / 0x15 / 0x16 / 0x19 text 0 (bank 0's string 0: the console's
+  modes, whose titles its own `FUN_0019d220` takes from its text bank 4: 3 / 0xd VS STANDARD, 8 FREE TRAINING, 0xb BATTLE THEATER, 0x12
+  TALES OF SOULS, 0x15 VS COMPETITION, 0x16 WORLD COMPETITION, 0x19 VS SPECIAL, 1 CREATION BATTLE, 0x14 SOUL ARENA, and 7, without
+  names, Tutorial [C code, SLUS_212.16; C live, the strings read from its memory, 2026-12-25]); 0x14 text 0 (with `DAT_00419d24` = 1 the STAGE %d line and the names too); any other mode `$m#z#C` (1, 1, white) and
   STAGE %d centred on (320, 30), without shadows. A line is the medium font centred on x 320 (title y 30, subtitle y 60): white at priority
   3, then under `$b1` three black copies at priority 2 scaled 1.01 / 1.03 / 1.05, 2 / 4 / 7 px lower, the colour words 0xd8000000 /
   0x80000000 / 0x20000000.
@@ -737,8 +746,8 @@ resumption word `DAT_0041984c`): in a bout the game's mode (the attract's 9 give
 the select only a Standard run that has begun (mode 1 with the human's `+0x3de8`, which the select's exit `FUN_00264ac8` sets in
 mode 1 and the mode select's set-up clears: a continue's re-pick with CHARACTER CHANGE AT CONTINUE), so a challenge at the first
 pick of a Standard, training or Legend game ends that game and the versus winner goes to the mode select [C code, 2026-11-24].
-The remake takes the select's join until its exit (`GameFlow._select_join`, `_keep_game`; the game's exit state no longer looks
-for a second player, the port takes no start there [L]).
+The remake takes the select's join until its exit (`GameFlow._select_join`, `_keep_game`); a start pressed during the exit is kept
+for scene 8 by the overlay's gate (2.4 "The gate") [C code; corrected 2026-12-25: "the port takes no start there [L]"].
 **The credit overlay** `sc3_hud_credit_prompts` (0x19d998 [0x19d990]) [C code, B03, 2026-11-24; corrected: earlier read as a
 list of strings]: `FUN_0019e5e8` calls it for P1, then P2, from the scene manager `FUN_00192768` every frame, before the scene's
 tasks.  Its layout word `DAT_00522af0` (the match reset `sc3_match_state_reset` sets 1) persists across frames:
@@ -774,6 +783,19 @@ tasks.  Its layout word `DAT_00522af0` (the match reset `sc3_match_state_reset` 
 * layout 1: P1's call alone draws the start line `PRESS P1 START` / `PRESS P2 START` / `PRESS P1/P2 START` (PTR 0x421a80 by who has
   a credit), in turn with `DEMONSTRATION` (text 0x148) in an attract bout, centred at x 320, y 400 in scene 8, 334 in the title,
   408 in the ranking, 340 elsewhere; P2's call draws the credit line `#X#Y#C%s` at (640 - w - 16, 448 - h - 16).
+**The gate** `DAT_00421a90` [B03; A10 0x422090] [C code; C capture `credit_gate1.json`, 2026-12-25]: while it is 0 (and the game is not paused,
+`DAT_00419700`) `FUN_0019e5e8` calls neither side's overlay, so no line is drawn and no start taken; it only keeps the starts pressed meanwhile
+(`DAT_00522af8` P1, `DAT_00522afc` P2, a coin in `DAT_00421a94`).  In the first frame with the gate on again it puts the kept starts back into
+the pads' pressed words (`0x398494` / `0x398564`), for the overlay and for every task after it.  `FUN_0019e550` turns it on, `FUN_0019e560` off:
+* off by `sc3_start_battle` (`FUN_0019d728`), on by the select's set-up (`FUN_0025fdd8`, at the end of the dim) and the mode select's (`FUN_00292fa8`);
+* off by the select's exit (its state 0xb), on by scene 8's init (`sc3_scene08_init_battle`);
+* off when the load's state word leaves 1 (`sc3_stage_load_task`'s state 3, frame 165 of the load) and again at a player's load end, on at
+  frame 3 of phase 6 (a player's bout) or of phase 1 (an attract bout);
+* off in the last 5 frames of phase 1 (from frame 115, 150 in an attract bout), on at phase 2's frame 0;
+* off in phase 0xa (one frame between two rounds, Olcadan's whole reload), on as it ends; on by the match reset.
+In the capture P1's start, pressed during an attract bout's load, was kept for 8 frames and joined in the frame after the gate came on.
+In the remake `GameFlow.gate` / `_gate_frame` and `RoundFlow.gate` run it: all 7 bouts and 6 round changes of the capture equal the port's
+(`tests/test_credit_prompts.gd`).
 The game mode outside a game is the match reset's 1 (the boot, the ranking's set-up), so the title shows `CANNOT JOIN` for no side;
 the versus end (`FUN_001ad1b8`) keeps mode 0xd at the champion's mode select, where the other side may join again.  Not traced: the
 coin counter setting `FUN_00271698` (setting 4 of 0x45ef65; its 1 draws P1's credit bottom left and `sc3_format_join_prompt` as P1's
@@ -786,7 +808,7 @@ start the overlay takes therefore dims, and opens the window, in its own frame [
 before the screen's step and the scene's start or update, its runs drawn after the scene's texts; the bout's phase, result, HUD
 flag, pause and run clock come in through `GameFlow.battle_words` = `CreditPrompts.words_of`) draws the overlay in the system font
 with the game's layouts, texts and positions, and its starts (`GameFlow._overlay_starts`: the join outside a game, a challenge in
-one, none while a scene change runs) take its rule `CreditPrompts.joinable` / `GameFlow.can_challenge`; the pad lock bit 0x4000
+one; none while a scene change runs, but for the dim into an attract bout, whose scene 8 takes one [C code]) take its rule `CreditPrompts.joinable` / `GameFlow.can_challenge`; the pad lock bit 0x4000
 and the Japanese 0.75 texts are not ported; the blink's vsync count `GameFlow.ticks` runs a frame a step and, in the arcade, also through the time its
 frame loop drops, as the game's vblank handler does through a load's stall (`GameFlow.stall`); `tests/test_credit_prompts.gd`.  **Compared with the game** (2026-11-24,
 `tools/credit_capture.py`) [C capture]: the layout word equals the remake's in every compared frame of `credit_standard1.json`
@@ -1137,8 +1159,10 @@ arrows 0x94 / 0x96 20 px left of it and right of its width, swinging out by 8 - 
 FUN_002f9f38: `$s#X#Y#Z#C%i` at (x, 63) in the colour, the same at (x - 1, 65) in 0xff000000, then, on the human pad's
 0x8000, the width of `$s%i` (FUN_0011fa78) and `$m#X#Y#Z#C` + 0x94 / 0x96 at y 62 in the text's colour, depth 0.0811 for all;
 the arrows have no shadow, and in one ordering-table entry each later call lies behind the earlier ones, so the shadow and
-the arrows are under the text [C code, 2026-11-24]; nothing here sets `$P`, so the pitch is what the global text state holds
-[L: the fixed pitch of the reset, as the port draws]); the damage
+the arrows are under the text [C code, 2026-11-24]; nothing here sets `$P`, so the pitch is what the global text state holds:
+the fixed one, since the credit overlay, which runs before every task of the frame, resets the state (`FUN_0011fc88(0)`, then `$P0$s`) and each
+of its lines ends with `$P0` [C code, 2026-12-25; corrected: "[L: the fixed pitch of the reset ...]"; L in the frames the overlay's gate is
+off, 2.4 "The gate"]); the damage
 dealt and taken from the damage pool (`FUN_002fa1e0`), the combo damage, the quickest K.O. time, the phase-2 frames in each mode,
 and the labels COMBO DAMAGE .. JUST IMPACT (texts 0x6000037 .. 3e, the message task `MsgMan`) of the hit bits `+0x46ec` that
 `FUN_002fb6d0` writes.  A challenger may stop it under CHALLENGER AT TRAINING; after the versus game `FUN_001a22e0` resumes it with

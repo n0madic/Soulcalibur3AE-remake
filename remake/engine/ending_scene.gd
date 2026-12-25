@@ -27,9 +27,10 @@ extends RefCounted
 ## (BGM 45 at the level 0.7) and 5003, which their argument count makes a no-op.  `--exhibition=0xa0` (リザードマン演武) runs
 ## two Lizardman-type fighters on one spot: Lizardman's pack 0631 routes fighter id 56 to scripts without sounds, effect lights or
 ## dust and every other id to those with them, both on the same clips, and the script shows side 1 to frame 536, then side 0,
-## side 1's weapon still drawn (4008's third argument).  Id 56 (info 0x38: Lizardman's motions and body, a CHAR of its own that
-## the arcade's DVD lacks) is side 1, which the port draws with Lizardman's second costume, Lizardman side 0, on his home stage
-## (EXHIBITION_SIDES) [H].  [C data + code; how the console starts them is not on the DVD]
+## side 1's weapon still drawn (4008's third argument).  The console's scene viewer has a record of both scenes (its a2/0530, chunk
+## 1; no cell of the viewer shows them): 0xa0 with Lizardman on side 1 and id 56 (info 0x38: Lizardman's motions and body, a CHAR
+## of its own that the arcade's DVD lacks) on side 0, stage 12 [C data + code].  The port draws id 56 with Lizardman's second
+## costume [H] (EXHIBITION_SIDES).
 
 const PHASE := 0x19
 const SCENE_ABYSS := 0x4b                  # DAT_0041a0a0 for the final opponent Abyss (and any but Night Terror)
@@ -46,23 +47,25 @@ const FLAG_INPUT := 0x1e                   # sc3_set_flag(player 1, 0x1e, 1, 4):
 const STEP := MotionQuery.EVENT_TICK       # +0xd: (int)(frame time x 300 + 0.5) = 5 at 60 Hz
 const BANK := 3
 const ASSET := "res://assets/ending_%04d.glb"   # tools/convert.py `ending` jobs (select/ending_NNNN.glb), copied by make import
-const SCENE_DEMO_LIZARDMAN := 0xa0         # a3/0160 リザードマン演武: Lizardman (side 0) and fighter id 56 (side 1), pack 0631
+const SCENE_DEMO_LIZARDMAN := 0xa0         # a3/0160 リザードマン演武: fighter id 56 (side 0) and Lizardman (side 1), pack 0631
 const SCENE_DEMO_VERSUS := 0xa1            # a3/0161 対戦演武: Kilik vs Xianghua
 const EXHIBITION_ASSET := "res://assets/exhibition_%04d.glb"   # tools/convert.py EXHIBITION_SCENES (select/exhibition_NNNN.glb)
 const LIZARDMAN := 14
 const DEMO_LIZARD_ID := 0x38               # the fighter id 0xa0's silent routing asks for (B03 info 0x427678: the aliases +0xa / +0xc
                                            # 14, age / height / weight Lizardman's, its own CHAR id +0xe 56 with no roster row)
 ## The martial-arts demos' sides, P1 / P2: [the fighter id the scene's routing (query 4006) reads, the id and variant k of the
-## model the side is drawn with, its weapon index w (-1: the costume's)].  0xa0's side 1 is id 56 [H: a pick; the scene's camera
-## track clears Lizardman's home stage 10 (and the console's attract stage 15) where on id 56's 24 it runs through a statue, and the
-## console's attract shows its stage does not follow the sides; the sounding set's sounds come one part late in the data, also on
-## the console, docs/formats/a3-scene-package.md 3.3], drawn as Lizardman in his
-## second costume with the first costume's weapon, side 0's,
+## model the side is drawn with, its weapon index w (-1: the costume's)].  0xa0's as the console's scene viewer has them (its record
+## 26: the human, scene side 0, id 56, the other 14, both in variant 0) [C data + code, docs/formats/a3-scene-package.md 3.3], the
+## sounding set's sounds one part late in the data, also on the console; id 56 is drawn as Lizardman in his
+## second costume with the first costume's weapon, side 1's,
 ## so that the two weapons drawn after the swap are one [H: its own CHAR and weapon files are not on the arcade's DVD].
 const EXHIBITION_SIDES := {
-	SCENE_DEMO_LIZARDMAN: [[LIZARDMAN, LIZARDMAN, 0, -1], [DEMO_LIZARD_ID, LIZARDMAN, 1, 0]],
+	SCENE_DEMO_LIZARDMAN: [[DEMO_LIZARD_ID, LIZARDMAN, 1, 0], [LIZARDMAN, LIZARDMAN, 0, -1]],
 	SCENE_DEMO_VERSUS: [[12, 12, 0, -1], [13, 13, 0, -1]],
 }
+## Their stages, layout 0: 0xa0's of the scene viewer's record 26, 0xa1's an immediate of the attract's FUN_0019c2f0(1) (the scene
+## viewer's record 27 has 22) [C data + code, the console's].
+const EXHIBITION_STAGES := {SCENE_DEMO_LIZARDMAN: 12, SCENE_DEMO_VERSUS: 15}
 const EVENT_BGM_VOLUME := 0.7              # 4042: FUN_0027d4f0(0x3f333333) [B03] after the track's start
 const ARGC_EVENT_BGM := 2                  # the command interpreter's argument counts (the id included) of 4042 ...
 const ARGC_5003 := 3                       # ... and 5003 (FUN_002e97b8, the 演武 scripts pass 4: skipped)
@@ -142,18 +145,16 @@ static func asset_path(scene_id: int) -> String:
 
 
 ## The files a martial-arts demo `scene_id` plays with in `dir`: {fighter, p2} the glb files of its sides' models
-## (EXHIBITION_SIDES), {weapon, p2_weapon} their weapons' ("" the costume's), {stage} the home stage of P1's routing id
-## (Roster.home_stage; layout 0 [H: the console's choice is not on the DVD]); {} for a scene without known fighters, "" for a
-## missing file.
+## (EXHIBITION_SIDES), {weapon, p2_weapon} their weapons' ("" the costume's), {stage} the scene's (EXHIBITION_STAGES); {} for a
+## scene without known fighters, "" for a missing file.
 static func exhibition_files(scene_id: int, dir := "res://assets") -> Dictionary:
 	var sides: Array = EXHIBITION_SIDES.get(scene_id, [])
 	if sides.is_empty():
 		return {}
 	var sm := SelectModel.new(dir)
-	var home := Roster.home_stage(sides[0][0])
 	var weapon := func(side: Array) -> String: return WeaponAttach.path_of(side[1], side[3], dir) if side[3] >= 0 else ""
 	return {"fighter": sm.fighter_path(sides[0][1], sides[0][2]), "p2": sm.fighter_path(sides[1][1], sides[1][2]),
-		"weapon": weapon.call(sides[0]), "p2_weapon": weapon.call(sides[1]), "stage": sm.stage_path(Vector2i(home, 0))}
+		"weapon": weapon.call(sides[0]), "p2_weapon": weapon.call(sides[1]), "stage": sm.stage_path(Vector2i(EXHIBITION_STAGES[scene_id], 0))}
 
 
 ## The fighter id side `i` of the scene runs its routing with: a stand-in's (EXHIBITION_SIDES: drawn with another id's model) when

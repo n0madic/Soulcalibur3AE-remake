@@ -252,26 +252,6 @@ func _load_end() -> void:
 	x.copy_state = CrossFade.COPY_ASKED
 	x.frame_end()
 	check(not x.older and x.copies == 1, "the copy clears the request")
-	# the attract's cut from the intro to the fight holds the bands alone (all 6 captured copies); the other phases' copies hold the lines
-	var pb := _pair()
-	for c in [[2, 1, true], [2, 0, false], [5, 1, false], [1, 1, false]]:
-		pb.round.xfade.clear()
-		pb.round.xfade.bands_only = false
-		pb.m.w8(MotionVM.g(RoundFlow.G_SPECIAL), c[1])
-		pb.round.set_phase(c[0])
-		check(pb.round.xfade.bands_only == c[2], "phase %d, attract kind %d: bands only %s" % [c[0], c[1], c[2]])
-	pb.dispose()
-	var bx := CrossFade.new()
-	bx.bands_only = true
-	bx.copy_state = CrossFade.COPY_ASKED
-	bx.frame_end()
-	check(not bx.bands_only, "the copy clears bands_only")
-	var wide := Image.create(640, 480, false, Image.FORMAT_RGBA8)
-	wide.fill(Color.WHITE)
-	CrossFadeView.blank(wide, AttractDirector.BANDS)
-	check(wide.get_pixel(5, 5) == Color.BLACK and wide.get_pixel(5, 68) == Color.BLACK and wide.get_pixel(5, 69) == Color.WHITE
-			and wide.get_pixel(5, 410) == Color.WHITE and wide.get_pixel(5, 413) == Color.BLACK and wide.get_pixel(639, 479) == Color.BLACK,
-			"blank: the top band 64 lines and the bottom one from 384 on the 4:3 fit (x 480 / 448)")
 	var a := Image.create(2, 2, false, Image.FORMAT_RGBA8)
 	var o := Image.create(2, 2, false, Image.FORMAT_RGBA8)
 	check(CrossFadeView.pick(false, a, o) == a and CrossFadeView.pick(true, a, o) == o and CrossFadeView.pick(true, a, null) == a,

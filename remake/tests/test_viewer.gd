@@ -498,12 +498,14 @@ func _flow_bout_checks() -> void:
 	# great camera alone on sub-camera 3, handed back to the GameCamera from frame 60) and mode 4 from phase 2's frame 0
 	# (ThrowCamera.round_intro, intro_standard1.json).
 	w.bout.round.set_phase(1)
-	var intro := []                                       # per phase-1 frame: [start_cam, GameCamera weight, sub-camera 3 weight]
+	# A tick ends with the head of the game's next frame (RoundFlow.step), so the camera's frame k meets the fighters' step k in the
+	# tick after k + 1 (regression: the phases' cameras ran a frame ahead of the fighters; console_enbu_2.json, BoutCameras._stands).
+	var intro := []                                       # per tick from phase 1's frame 0: [start_cam, GameCamera weight, sub-camera 3 weight]
 	for k in RoundFlow.INTRO + 2:
 		w._vm_tick()
 		intro.append([w.cameras.start_cam, w.cameras.throw_cam.weight(0), w.cameras.throw_cam.weight(ThrowCamera.ORBIT_VIEW)])
-	check(intro[0][0] == 1 and intro[30] == [1, 0.0, 1.0] and intro[59][1] == 0.0 and intro[60][1] > 0.0 and intro[60][1] < 0.001,
-			"phase 1: the great camera alone to frame 59, the hand-back from 60 (%s %s %s)" % [intro[0], intro[30], intro[60]])
+	check(intro[0][0] == 1 and intro[30] == [1, 0.0, 1.0] and intro[60][1] == 0.0 and intro[61][1] > 0.0 and intro[61][1] < 0.001,
+			"phase 1: the great camera alone to frame 59, the hand-back from 60 (%s %s %s)" % [intro[0], intro[30], intro[61]])
 	var last: Array = intro[RoundFlow.INTRO + 1]
 	check(intro[RoundFlow.INTRO][0] == 1 and w.bout.round.phase() == 2 and last[0] == 0 and absf(last[1] - 0.999315) < 1e-5
 			and last[2] == 0.0 and w.cameras.throw_cam.d.view(0) == BoutCameras.BOUT_CAM_AT,
@@ -592,8 +594,8 @@ func _flow_bout_checks() -> void:
 	while a.bout.round.phase() == 1 and k < 400:
 		a._vm_tick()
 		k += 1
-	check(a.bout.vm.gs32(RoundFlow.G_PHASE_TIME) == -1 and sm.s32(showcase) == RoundFlow.INTRO_SPECIAL + 1 and sm.s32(showcase + 0x2c) == 5,
-			"phase 2's hand-over frame: the sweep still runs, 156 frames on (camera_director2.json: counter 156, sub-mode 5)")
+	check(a.bout.vm.gs32(RoundFlow.G_PHASE_TIME) == -1 and sm.s32(showcase) == RoundFlow.INTRO_SPECIAL and sm.s32(showcase + 0x2c) == 5,
+			"the tick before phase 2's hand-over frame: the sweep still runs, 155 frames on (camera_director2.json: counter 156 in that frame, sub-mode 5)")
 	a._vm_tick()
 	check(a.bout.round.phase() == 2 and a.bout.vm.gs32(RoundFlow.G_PHASE_TIME) == 0 and a.cameras.showcase_phase == 2
 			and sm.s32(showcase + 0x2c) == 0 and sm.s32(showcase) == 1 and a.cameras.throw_cam.weight(ThrowCamera.ORBIT_VIEW) == 1.0

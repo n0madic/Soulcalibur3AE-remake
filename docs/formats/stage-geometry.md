@@ -184,7 +184,8 @@ compares the XF stream word too.
 the tasks (StageFx with the lightning, StageAnim's movers / instance motion / gimmicks, StageHaze's grid, the type-68 sounds
 `StageSound.step`, the grass, cascade, water and breath objects) from `BattleLoad.stage_in` (`_stage_in`, which also makes the
 MeteoSun and LgtLight there), the model's draw (`StageAnim.step(.., drawn)`'s stream `_run_stream`, `apply`, StageTex, the
-StageShade / StageGlow copies) from `BattleLoad.stage_shown`; the fighters' parts in `_stage_frame` (their UV, the step dust and
+StageShade / StageGlow copies) from `BattleLoad.stage_shown`, each in the tick after the load reaches it, with the fighters' step of that
+frame (`stage_due` / `stream_due`, `../05-rendering-audio-ui.md` 3.2 "A phase's camera and the fighters"); the fighters' parts in `_stage_frame` (their UV, the step dust and
 grass blades, the wall-hit dust) and the buses run on; `tests/test_stage_clock.gd`, whose 0074 mover equals the game's t and place
 bit for bit on the 170 frames of `load_tasks0074.json` (`SC3_LOAD_CAPTURE`).
 
@@ -1584,11 +1585,13 @@ L where marked]. The constructor creates, once per stage, the sound task `LgtSE`
   (state 3) plays 0xcc and rests `3 fps (0.2 r + 0.2)` in state 5, state 4 plays 0xce after its wait and rests `2 fps (0.4 r +
   0.8)` (fps = DAT_0039955f = 60; 12..36, 72..120, 36..72, 96..144 frames). Every sound sounds at (0, 10, 100) through FUN_0027c460.
   The whole update is skipped with DAT_00419d1c set or in the scenes 6, 0xd, 10, 0x24 (DAT_0041ad08) unless DAT_0055bd63 is set
-  (FUN_002780f0, the gate of every stage sound; corrected 2026-11-23: earlier "the game modes", `05` 5.1). Its task is created before LgtSuper's, so it takes a request the frame after [L]. Ported (`StageFx.lgt_se_step`,
-  the gate not modelled); 0592's bank holds silent 56-sample entries at 0xca / 0xcc / 0xce, 0344's only 0xca is a real sound.
+  (FUN_002780f0, the gate of every stage sound; corrected 2026-11-23: earlier "the game modes", `05` 5.1). Its task is created before LgtSuper's, so it takes a request the frame after
+  [C code, 2026-12-25: `sc3_task_create` puts a child behind its parent's last one]. Ported (`StageFx.lgt_se_step`; the gate closed,
+  `StageFx.muted`, keeps the requests and the counter; corrected 2026-12-25: "the gate not modelled"); 0592's bank holds silent 56-sample entries at 0xca / 0xcc / 0xce, 0344's only 0xca is a real sound.
   The engine's
-  random generator (FUN_001549d8 / FUN_00155078) is replaced by the port's own [L]; whether a task created during a frame
-  runs its first update in the same frame is not checked (the port starts it the next frame) [L].
+  random generator (FUN_001549d8 / FUN_00155078) is the port's shared one (`GameRng`, `StageFx.share`).  A task made during
+  a frame runs its first update in that frame when it stands behind its maker in the list (`sc3_task_run`), so the bolts and their
+  branches are there in the strike's own frame [C code, 2026-12-25; corrected: the port started them the frame after].
 
 **Meteor strike** (type 22, FUN_0016b4c8 / update FUN_0016b710; 0324, 0331) [C code; C capture
 `work/captures/light_meteor0324.json` (`tools/light_capture.py --force 18 --tasks 0x4b2490,0x4b2430,0x4b2460`): 270 clean steps,
@@ -2186,7 +2189,7 @@ then ntri  x 64 B  polygons     { 3 x { f32 x, y, z; u32 attr },  f32 nx, ny, nz
 * Verified: the polygons overlay the visual ring/walls exactly (`docs/samples/a4/a4_0284_collision_overlay.png`; red = floor-like (|ny| > 0.7), blue = walls).
   Polygon counts: 105 .. 490 per stage (14,921 in total), cells 111 .. 1,569.
 * Floors are at a constant `y` per ring (e.g. 15 in a4/0284), vertical walls/boundary boxes continue below and above (y -31 .. 25 seen) -> ring-out is
-  presumably "fall below the floor / leave the floor polygons" [H].
+  the ground query's: a fighter below a triangle of the surface class 0xc, or below y = -3.0 in phase 3 (`06` 5 [C code]).
 * a2/0038..0043 carry an identical 132,352-byte table (cell 1.0, 490 polygons): a default arena for the sky-only stages.
 
 ## 7. Camera track files (116 non-container files) [C]
@@ -2196,7 +2199,7 @@ u32 1; u32 n_blocks (1, 2 or 4); n_blocks x { s16 moving; s16 end; u32 size };  
 block (size bytes each, back to back from 0x48): u16 1, u16 2, u32 frames, f32 0.9, u32 1, u32 0, u32 128, u32 frames*24, u32 0   (0x20 byte header)
   then frames x { f32 eye.x, eye.y, eye.z, target.x, target.y, target.z }
 ```
-`block.size == 0x20 + frames*24`, file length = `0x48 + sum(size)`; 116/116 verified. Frame rate is probably 60 per second [H]: slot K+1 tracks have 600-690
+`block.size == 0x20 + frames*24`, file length = `0x48 + sum(size)`; 116/116 verified. One frame a tick, 59.94 a second [C capture: `track_intro1.json`, `track_ranking1.json`, "The tracks that move with the stage"]: slot K+1 tracks have 600-690
 frames (10-11.5 s; one 376, one 1200), slot K+3 tracks 1799-2401 frames (30-40 s). 7 of the K+1 tracks have a static target (look-at point), 5 of the K+3
 tracks have a static eye (rotating "turret" shots, e.g. a4/0017: eye fixed at (0, 0.87, 0), target orbiting at radius 10; a4/0003: eye (0, 6.5, 0), target walking
 the perimeter of a 30x30 square). The 2-block files (13) and 4-block files (a4/0781, 0795: 4 x 500 frames) hold several shots concatenated. Interpretation as eye/target (and not
@@ -2213,7 +2216,7 @@ blending; the MotionCamera keeps its fixed 54.77-degree horizontal fov (0x425b18
 file frame by frame on 0103 (601 frames) and 0781 (four blocks, 2,000 frames) with the loop, and on **all 116 track files** (2026-11-03: 111 equal to the file, with the loop; 0177 / 0184 / 0191 have 39 frames whose eye lies below the floor, which `motion_step` lifts to y = 0 (FUN_0022abd8 keeps the eye above the floor and the stage's ground, here an empty world); 0131 / 0138 have 24 frames whose keys are more than 1.8 m apart, so the camera shows the next key (the cut rule above)) (`tests/test_throw_camera.gd`,
 `SC3_A4_DIR`); the viewer's `--camera=intro=<a4 file>` / `--camera=panorama=<a4 file>`
 (`docs/samples/remake/viewer_0008_stage0102_intro_camera_0103_frames_60_300.png`). The viewer also follows one with
-`--track=res://assets/track_NNNN.csv`, one frame per tick from the stage's first frame [H: 60 / s; the block's 0.9 is unused]; on 0102
+`--track=res://assets/track_NNNN.csv`, one frame per tick from the stage's first frame, as the game (the block's 0.9 is unused); on 0102
 with 0103 / 0105 some views show the frame background (4.1 "Frame background"; black in the viewer before 2026-10-30) where the
 sky planes end or a camera zone hides them [L].
 

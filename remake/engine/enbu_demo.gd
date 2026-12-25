@@ -193,8 +193,7 @@ func _start() -> void:
 	var bgm := round.bgm
 	bgm.fade(-1.0, START_LEVEL, START_FADE, false)
 	round._sliders(START_SLIDERS)
-	if m.has(MotionVM.g(RoundFlow.G_INTRO_FLAG), 4):
-		m.w32(MotionVM.g(RoundFlow.G_INTRO_FLAG), 1)
+	round.gate(true)
 	round.world_start()
 	var id := m.s16(fighter + MotionVM.F_ID)
 	if m.has(MotionVM.g(G_DEMO_SIDE), 1):

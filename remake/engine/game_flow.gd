@@ -247,6 +247,7 @@ var _vblank_carry := 0.0                   # the stalls' fractions of a vblank
 var kind := 0                              # DAT_0041971c: the battle kind (1 / 2 the attract's bouts, 6 after the ranking's set-up)
 var battle_words := {}                     # the running or last bout's words the overlay reads (CreditPrompts.words_of): they stay
                                            # after the bout, as the game's globals do, until the match reset (the ranking)
+var kept_starts := [false, false]          # DAT_00522af8 / fc: the starts pressed while the overlay's gate was off (`gate`)
 var select_exit := {}                      # the select's choices while its exit closes the curtain (FUN_00264ac8), {} none
 var select_join := -1                      # a challenger's side the running select has yet to take (FUN_00261418), -1 none
 var legend_words := {}                     # the Legend battle's words the credit overlay reads (`legend_intro`)
@@ -475,9 +476,11 @@ func step(held: PackedInt32Array, coins := PackedInt32Array([0, 0])) -> void:
 	ticks += 1
 	scene_draws = []
 	_words()
-	_overlay_runs = overlay()                      # FUN_00192768: the overlay FUN_0019e5e8 first, before the scene's start / update
 	var asked := next_scene
-	_overlay_starts()
+	_overlay_runs = []
+	if _gate_frame():                              # FUN_00192768: the overlay FUN_0019e5e8 first, before the scene's start / update
+		_overlay_runs = overlay()
+		_overlay_starts()
 	if next_scene != asked:                        # its goto runs in the scene manager's own task: FUN_00199dc0 ends every task of
 		key_on = 0                                 # the list there and then, and the next scene starts in this frame
 	screen.step()                                  # the scene manager's FUN_001a5ec0, before the scene's update
@@ -713,9 +716,14 @@ func _start(id: int) -> void:
 			menu_seconds = MENU_SECONDS
 			menu_frames = 0
 			_sort_legend()                         # sc3_scene07_init_modeselect (FUN_00293cf8)
-		PASSWORD:                                  # FUN_0019bf88 in mode 1: the human's VS name entry (FUN_001a2668)
-			password_kind = int(ending != 0)       # ... and DAT_00419d0e by DAT_00522ad8 (its picture, OVER_PICTURES)
-			if mode == MODE_STANDARD and player >= 0 and not human_pick.is_empty():
+		BATTLE:                                    # its init: the phase 0 (FUN_001a8b50), the overlay's gate on
+			if not battle_words.is_empty():
+				battle_words.phase = 0
+				battle_words.gate = true
+		PASSWORD:                                  # FUN_0019bf88: DAT_00419d0e by DAT_00522ad8 (its picture, OVER_PICTURES)
+			password_kind = int(ending != 0)       # ... and in mode 1 a lost run's VS name entry (FUN_001a2668); a cleared run's
+			                                       # was the results' (RANK_ENTRY)
+			if mode == MODE_STANDARD and not password_kind and player >= 0 and not human_pick.is_empty():
 				_vs_entry(player, human_pick)
 		RESULTS:
 			if entry and not entry.active():
@@ -824,14 +832,47 @@ func _update() -> void:
 				_battle_phase()
 
 
+## DAT_00421a90, the credit overlay's gate: off, FUN_0019e5e8 draws neither side's lines and takes no start.  sc3_start_battle turns
+## it off (FUN_0019e560) and the select's set-up on again (FUN_0019e550 in FUN_0025fdd8); the select's exit turns it off until
+## scene 8's init; in a battle it is the bout's word (RoundFlow.gate); it is on in every other scene.  [C code, B03; C capture
+## credit_gate1.json]
+func gate() -> bool:
+	if next_scene == LOAD:
+		return false
+	match scene:
+		LOAD:
+			return select_exit.is_empty() and next_scene < 0
+		BATTLE:
+			return bool(battle_words.get("gate", true))
+	return true
+
+
+## FUN_0019e5e8's gate for this frame: off, it only keeps the starts pressed meanwhile; on again, it presses them anew, for the
+## overlay and for the frame's update after it.  A pause (DAT_00419700) draws the overlay with the gate off too.
+func _gate_frame() -> bool:
+	if battle_words.get("paused", false):
+		return true
+	var on := gate()
+	for s in 2:
+		if not on:
+			kept_starts[s] = kept_starts[s] or pressed[s] & PAD_START != 0
+		elif kept_starts[s]:
+			kept_starts[s] = false
+			pressed[s] |= PAD_START
+	return on
+
+
 ## The overlay's starts (FUN_0019ea20 from FUN_0019e5e8 in the scene manager FUN_00192768, before the screen's step and the
-## scene's task): a join outside a game, a challenge in one; none while a scene change runs.
+## scene's task): a join outside a game, a challenge in one; none while a scene change runs but for an attract bout's: scene 8
+## takes a start under its own dim, where the logos, the title and the ranking (CreditPrompts.FADE_SCENES) wait for its end [C
+## code].
 func _overlay_starts() -> void:
-	if next_scene >= 0:
+	var dim_in := next_scene == BATTLE and fade_frame > 0       # the scene word is the battle's from the dim's first frame on
+	if next_scene >= 0 and not (dim_in and not in_game):
 		return
 	if not in_game:
 		for s in 2:
-			if pressed[s] & PAD_START and has_credit(s) and CreditPrompts.joinable(self, s):
+			if pressed[s] & PAD_START and has_credit(s) and CreditPrompts.joinable(self, s, BATTLE if dim_in else scene):
 				join(s)
 				if event_mode:
 					event_join(s)
@@ -1764,8 +1805,8 @@ func book_pick(s: int, id: int, k: int) -> void:
 ## versus, training with CHALLENGER AT TRAINING, Legend with CHALLENGER AT LEGEND), the battle not waiting (PLEASE WAIT)).  So a
 ## Standard, training or Legend bout (the Legend's load and result screens too: its run is scene 8's), the champion's mode select
 ## after a versus (the mode stays 0xd), not the mode select after a join (mode 0: CANNOT JOIN), and the select until its exit
-## (FUN_00264ac8, whose state 0xb no longer looks for a second player: the port takes no start from then on [L: the game's would
-## turn the mode to 0xd under the running exit]).
+## (FUN_00264ac8, whose state 0xb no longer looks for a second player: the overlay's gate keeps a start from then on for scene 8,
+## `gate`).
 func can_challenge(s: int) -> bool:
 	if s == player or scene == LOAD and (not select_exit.is_empty() or next_scene >= 0 or select_join >= 0):
 		return false

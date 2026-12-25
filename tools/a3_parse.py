@@ -54,9 +54,12 @@ def parse_script(c) -> dict[str, Any]:
     w = struct.unpack_from('<%dI' % ((hsize - 0x28) // 4), c, 0x28)
     d = dict(name=name, header_size=hsize, words=list(w))
     if hsize == 0x48:
-        d.update(code_base=w[0], char_id=w[1], variants=list(w[2:5]), unk_ff=list(w[5:7]), entry_count=w[7])
+        # the cast of FUN_0028d7f0 [B03]: per actor its fighter id and costume (byte 0 / 2 of its word) and its weapon (-1 the costume's)
+        weapons = struct.unpack_from('<4h', c, 0x3c)
+        d.update(code_base=w[0], actors=[(c[0x2c + 4 * i], c[0x2e + 4 * i], weapons[i]) for i in range(4)],
+                 stage=struct.unpack_from('<H', c, 0x44)[0])
     else:
-        d.update(code_base=w[0], entry_count=w[-1])
+        d.update(code_base=w[0])
     d['code_len'] = len(c.rstrip(b'\0')) - hsize
     return d
 

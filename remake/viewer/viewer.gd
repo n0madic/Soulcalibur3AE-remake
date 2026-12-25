@@ -202,10 +202,13 @@ var stage_acc := 0.0
 var stage_time := 0.0
 ## A flow bout's battle load holds the stage's clocks (_stage_clock): its node records' tasks until the stage load's case 3
 ## (stage_fx.waiting, _stage_in), its model's draw (transform stream, flip-books, UV animations) until the stage is shown
-## (BattleLoad.stage_shown); each VM tick before holds one stage step of its frame (frame_steps: one a tick).
+## (BattleLoad.stage_shown); each VM tick before holds one stage step of its frame (frame_steps: one a tick).  Both come a tick
+## after the load reaches them (`stage_due`, `stream_due`), with the fighters' step of that frame.
 var stage_held := 0
+var stage_due := false
 var stream_waiting := false
 var stream_held := 0
+var stream_due := false
 var collision_table := PackedByteArray()   # the stage's raw collision table (extras.sc3_collision_table): the stage push
 var fx_off := false                 # --fx=off
 var look_off := false               # --look=off: no upper-body / head look (FighterPose.look)
@@ -1545,19 +1548,23 @@ func _curtain_frame() -> void:
 			audio.play_sound(audio.sound.sub0_request(l))
 
 
-## One frame of the battle load's stage clocks and screen: the stage load's case 3 (_stage_in) when the load reaches it, the wind
-## root's scale as the load leaves it, then the load's screen and its VS scene (BattleLoadView.frame).
+## One frame of the battle load's stage clocks and screen: the stage load's case 3 (_stage_in) the tick after the load reaches it,
+## the wind root's scale as the load leaves it, then the load's screen and its VS scene (BattleLoadView.frame).
+## The load runs in the phase machine, the head of the game's next frame, at the tick's end (RoundFlow.step), while the fighters'
+## step of that frame is the next tick's (BoutCameras._stands): the stage's tasks, its lights and its wind record go with them.
+## Regression: they started in the load's own tick and stayed a frame ahead of the fighters through the bout.
 func _loading_frame() -> void:
 	var ld := bout.round.load
-	if stage_fx and stage_fx.waiting and (ld == null or ld.stage_in()):
+	if stage_fx and stage_fx.waiting and (stage_due or ld == null):
 		_stage_in()
+	stage_due = ld != null and ld.stage_in()
 	if wind and (ld == null or ld.wind >= 0.0):          # before its VS set-up the root keeps the scale the scene before left
 		wind.scale = ld.wind if ld else BattleLoad.RUN_WIND
 	loading.frame(ld)
 
 
 ## One VM tick of the stage's clocks in a battle load (after _loading_frame, which runs _stage_in at the stage load's case 3):
-## a tick before the case holds that tick's stage step, a tick before the stage is shown (BattleLoad.stage_shown) its model's
+## a tick before _stage_in holds that tick's stage step, a tick up to the stage shown (BattleLoad.stage_shown) its model's
 ## draw [C code, B03 0x1e9850 / 0x1e9640: the node records' tasks are STG_MDL's children from the case 3, the model's draw
 ## from +0x69; C live 2026-12-11, attract loads: STG_MDL's first update at step 165, its model's entry in the render context and
 ## its stream's first step at 171].
@@ -1566,11 +1573,12 @@ func _stage_clock() -> void:
 		stage_held += 1
 	if stream_waiting:
 		var ld := bout.round.load
-		if ld == null or ld.stage_shown():
+		if stream_due or ld == null:
 			stream_waiting = false
 			_fx_drawn(true)
 		else:
 			stream_held += 1
+			stream_due = ld.stage_shown()
 
 
 ## The stage's effect objects drawn or not: sc3_task_run skips the draw of a task with both 0x200 and 0x800, and STG_MDL, whose
@@ -2255,6 +2263,7 @@ func _stage_frame(dt: float, present := true) -> void:
 		wall_crack = -1
 		wall_break = -1
 	if tasks:
+		stage_fx.muted = bout != null and not SoundSE.allowed(bout.vm)
 		stage_fx.lightning_step(cameras.weighted_eye(camera), stage_anim)   # writes the weight words this frame's node programs read
 		stage_anim.wind = wind.far if wind else Vector3.ZERO
 		stage_anim.step(dt, camera.global_transform, camera.get_frustum(), _occluder_targets(), drawn, cameras.weighted_eye(camera))

@@ -6,7 +6,10 @@ extends SceneTree
 ## transform stream (FUN_00104300: animation records, node programs, flip-books), from the frame the stage is shown (+0x69: the
 ## loading word 3, step 171) [C code, B03 0x1e9850 / 0x1e9640; C live 2026-12-11, attract loads of stage ids 25, 24, 20 and two
 ## forced to stage id 4 (0074)].
-## Regression: the port ran the whole stage from the load's first frame, 165 game frames ahead of the game's at the fight.
+## The port runs the load, a part of the phase machine, at its tick's end, the head of the game's next frame, and the fighters' step
+## of that frame in the next tick: the stage starts in that one too, one tick after the load's words (BoutViewer.stage_due).
+## Regressions: the port ran the whole stage from the load's first frame, 165 game frames ahead of the game's at the fight; then
+## from the load's own tick, a frame ahead of the fighters and of the cameras that stand with them.
 ##
 ##   godot --headless --path remake --script res://tests/test_stage_clock.gd
 ## Needs the viewer assets (`make import`: stage_0310.glb, stage_0074.glb, fighter_0008.glb, motions_0608.glb; the reel's
@@ -111,7 +114,7 @@ static func _stream_state(w: BoutViewer) -> int:
 	return str([w.stage_anim.anims, w.stage_anim.world, w.stage_anim.weights]).hash()
 
 
-## A flow bout through its load: nothing of the stage runs before its stage load; its tasks from the tick the stage load comes
+## A flow bout through its load: nothing of the stage runs before its stage load; its tasks from the tick after the stage load came
 ## (BattleLoad.stage_in), its model's draw SHOWN_AFTER ticks later (BattleLoad.stage_shown) in a full load; both on to the
 ## load's end and after.  -> the frame the stage load came at (-1 when it never came).
 func _flow_clock(w: BoutViewer, full: bool) -> int:
@@ -125,49 +128,56 @@ func _flow_clock(w: BoutViewer, full: bool) -> int:
 	var n := 0
 	var early := 0
 	var faded := 0                                          # frames with a light's fader before STG_MDL (FUN_00144118)
+	var bare := 0                                           # ticks past the load without the stage's draw
 	var fx_seen := 0                                        # frames with StageFx drawn before the stage is shown
 	while r.load and not r.load.stage_in() and n < LOAD_FRAMES:
 		_frame(w)
 		n += 1
-		if not r.load or not r.load.stage_in():
-			early += int(w.stage_steps != steps0 or w.stream_steps != draws0 or _tasks_state(w) != tasks0
-					or _stream_state(w) != stream0)
-			faded += int(w.lights != null and (w.lights.stage_model or not w.lights.faders.is_empty()))
-			fx_seen += int(_fx_visible(w))
-	check(early == 0, "%s: no stage step before its stage load (%d frames with one)" % [name, early])
-	check(faded == 0, "%s: no STG_MDL and no light fader before the stage load (%d frames with one)" % [name, faded])
+		early += int(w.stage_steps != steps0 or w.stream_steps != draws0 or _tasks_state(w) != tasks0
+				or _stream_state(w) != stream0)
+		faded += int(w.lights != null and (w.lights.stage_model or not w.lights.faders.is_empty()))
+		fx_seen += int(_fx_visible(w))
+	check(early == 0, "%s: no stage step up to its stage load's tick (%d frames with one)" % [name, early])
+	check(faded == 0, "%s: no STG_MDL and no light fader up to the stage load's tick (%d frames with one)" % [name, faded])
 	if r.load == null or not r.load.stage_in():
 		check(false, "%s: the stage load during the battle load (%d frames)" % [name, n])
 		w.queue_free()
 		await process_frame
 		return -1
-	var at := n
+	var loaded := n
+	var shown := n if r.load.stage_shown() else -1          # the tick the load shows the stage in
+	_frame(w)
+	n += 1
+	var at := n                                             # the stage's first tick
 	check(w.stage_steps == steps0 + 1 and w.stage_anim.flock_frame == tasks0[0] + 1,
-			"%s: the stage's tasks run from the stage load's tick (frame %d: %d steps)" % [name, at, w.stage_steps - steps0])
-	check(w.lights.stage_model, "%s: STG_MDL lives from the stage load's frame" % name)
+			"%s: the stage's tasks run from the tick after the stage load's (frame %d: %d steps)" % [name, at, w.stage_steps - steps0])
+	check(w.lights.stage_model, "%s: STG_MDL lives from the stage's first tick" % name)
 	if full:                                                # 0310's two kind-6 lights of type 1 (C live on 0324 / 0344: 6 / 1)
 		var want := w.lights.order.filter(func(i: int) -> bool: return w.lights.lights[i][0xc] == 1).size()
 		check(want == 2 and w.lights.faders.size() == want,
-				"the list's flickering lights get their faders in the stage load's frame (%d of %d)" % [w.lights.faders.size(), want])
+				"the list's flickering lights get their faders in the stage's first tick (%d of %d)" % [w.lights.faders.size(), want])
 	if w.stage_haze:
 		check(w.stage_haze.grid != tasks0[1], "%s: the haze filter task ran its grid at the stage load" % name)
-	var shown := n if r.load.stage_shown() else -1
-	while shown < 0 and r.load and n < LOAD_FRAMES:
+	if shown < 0 and r.load and r.load.stage_shown():
+		shown = n
+	while shown != n - 1 and r.load and n < LOAD_FRAMES:
 		check(w.stream_steps == draws0 and _stream_state(w) == stream0,
-				"%s: no model draw before the stage is shown (frame %d)" % [name, n])
+				"%s: no model draw up to the tick the stage is shown in (frame %d)" % [name, n])
 		fx_seen += int(_fx_visible(w))
 		_frame(w)
 		n += 1
-		if r.load == null or r.load.stage_shown():
+		bare += int(not r.loading() and w.stream_waiting)
+		if shown < 0 and (r.load == null or r.load.stage_shown()):
 			shown = n
+	check(bare == 0, "%s: the stage is drawn in the load's last tick (%d ticks without it)" % [name, bare])
 	check(shown >= 0 and w.stream_steps == draws0 + 1 and _stream_state(w) != stream0,
-			"%s: the model's draw from the frame the stage is shown (frame %d, %d draws)" % [name, shown, w.stream_steps - draws0])
+			"%s: the model's draw from the tick after the stage is shown (frame %d, %d draws)" % [name, shown, w.stream_steps - draws0])
 	check(fx_seen == 0 and _fx_visible(w), "%s: the stage's effect objects draw from the stage shown (%d frames before, %s then)" % [
 			name, fx_seen, _fx_visible(w)])
-	check(w.stage_steps - steps0 == shown - at + 1, "%s: the tasks every frame since the stage load (%d steps in %d frames)" % [
-			name, w.stage_steps - steps0, shown - at + 1])
+	check(w.stage_steps - steps0 == n - at + 1, "%s: the tasks every frame since the stage load (%d steps in %d frames)" % [
+			name, w.stage_steps - steps0, n - at + 1])
 	if full:
-		check(shown - at == SHOWN_AFTER, "the stage shown %d frames after its stage load (%d)" % [SHOWN_AFTER, shown - at])
+		check(shown - loaded == SHOWN_AFTER, "the stage shown %d frames after its stage load (%d)" % [SHOWN_AFTER, shown - loaded])
 	while r.loading() and n < LOAD_FRAMES:
 		_frame(w)
 		n += 1
@@ -177,12 +187,12 @@ func _flow_clock(w: BoutViewer, full: bool) -> int:
 	for i in AFTER:
 		_frame(w)
 		n += 1
-	check(w.stage_steps - steps0 == n - at + 1 and w.stream_steps - draws0 == n - shown + 1,
+	check(w.stage_steps - steps0 == n - at + 1 and w.stream_steps - draws0 == n - shown,
 			"%s: both clocks on after the load (%d / %d steps)" % [name, w.stage_steps - steps0, w.stream_steps - draws0])
 	check(await BoutHarness.drain_sounds(self, w), "%s: the bout's sounds let go" % name)
 	w.queue_free()
 	await process_frame
-	return at
+	return loaded
 
 
 ## StageFx drawn: its meshes' node and its flares' CanvasLayer (BoutViewer._fx_drawn: the 0x200 / 0x800 rule of sc3_task_run).
@@ -201,10 +211,14 @@ func _mover_clock() -> void:
 		n += 1
 	check(w.stage_anim.movers.size() == 1, "0074 has one mover (%d)" % w.stage_anim.movers.size())
 	if w.stage_anim.movers.size() == 1:
+		_frame(w)                                           # the stage's step of the load's frame: the tick after's
+		n += 1
 		_check_mover(w, 0, "the stage load's frame %d" % n)
 		while r.loading() and n < LOAD_FRAMES:
 			_frame(w)
 			n += 1
+		_frame(w)
+		n += 1
 		_check_mover(w, 1, "the fight's first frame %d" % n)
 	check(await BoutHarness.drain_sounds(self, w), "0074: the bout's sounds let go")
 	w.queue_free()
@@ -225,6 +239,7 @@ func _mover_capture(path: String) -> void:
 	while w.bout.round.load and not w.bout.round.load.stage_in() and n < LOAD_FRAMES:
 		_frame(w)
 		n += 1
+	_frame(w)                                               # the stage's step of the load's frame
 	var off := []
 	for k in int(game.keys().max()) + 1:
 		if k > 0:
@@ -305,7 +320,10 @@ func _wind_root() -> void:
 			kept = kept and gf.wind_root.para == before
 			scale_ok = scale_ok and gf.wind_root.scale == (BattleLoad.VS_WIND if r.load.posed else StageWind.SCALE_NEW)
 	check(kept, "the root keeps the scene before's emitters to the stage load")
-	check(r.load and r.load.stage_in() and gf.wind_root.para == before, "and through the stage load's own frame %d" % n)
+	check(r.load and r.load.stage_in() and gf.wind_root.para == before, "and through the stage load's tick %d" % n)
+	_frame(w)                                               # the game's frame of the stage load: the record's commands wait
+	n += 1
+	check(gf.wind_root.para == before, "and through the stage load's own frame, the tick after")
 	_frame(w)
 	n += 1
 	check(scale_ok, "the scene before's scale to the VS set-up, then 0.2")
@@ -322,19 +340,19 @@ func _wind_root() -> void:
 	GameFlow.current = null
 
 
-## _process with two VM ticks in one drawn frame, the stage load's tick the second: the first tick's stage step is held, the
+## _process with two VM ticks in one drawn frame, the stage's first tick the second: the first tick's stage step is held, the
 ## second's runs (frame_steps: the stage steps once a tick, after all of the frame's ticks).
 func _process_frame(at: int) -> void:
 	var w := _viewer(STAGE)
-	for i in at - 2:
+	for i in at - 1:
 		_frame(w)
 	var steps := w.stage_steps
 	var flock := w.stage_anim.flock_frame
-	check(not w.bout.round.load.stage_in(), "two ticks before the stage load")
+	check(not w.bout.round.load.stage_in(), "the tick before the stage load")
 	w._process(BoutViewer.FRAME * 2.5)
-	check(w.bout.round.load.stage_in(), "the drawn frame's second tick is the stage load's")
+	check(w.bout.round.load.stage_in(), "the drawn frame's first tick is the stage load's")
 	check(w.stage_steps == steps + 1 and w.stage_anim.flock_frame == flock + 1,
-			"one stage step of the frame's two: the stage load's tick (%d)" % [w.stage_steps - steps])
+			"one stage step of the frame's two: the tick after the stage load's (%d)" % [w.stage_steps - steps])
 	check(await BoutHarness.drain_sounds(self, w), "the bout's sounds let go")
 	w.queue_free()
 	await process_frame

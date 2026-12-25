@@ -71,7 +71,9 @@ const G_HUD := 0x419e18                   # B03 DAT_00419818 (s16): the battle H
 const G_WORLD := 0x419d10                 # DAT_00419d10 (s16, read with lh): the world tasks run (`world_start` / `world_stop`)
 const WORLD_FEET_AFTER := 2               # the feet task (B03 FUN_001ddc58) runs the feet once its count +0x28 is above this
 const WORLD_AGE_MAX := 0x10000            # ... the count stops here
-const G_INTRO_FLAG := 0x422090            # DAT_00422090: set at the intro's frame 3, cleared from its length - 5 (FUN_0019e510 / 0x19e520)
+const G_GATE := 0x422090                  # DAT_00422090 [B03 0x421a90], the credit overlay's gate (`gate`, GameFlow.gate)
+const GATE_ON_AT := 3                     # ... on at this frame of the phases 1 and 6, ...
+const GATE_OFF_TAIL := 5                  # ... off in this many last frames of the intro
 const HOLD := 0x5a                        # phase 3: 90 frames, 120 after a ring out, 180 with a winner (FUN_001abb68)
 const HOLD_RING_OUT := 0x78
 const HOLD_WINNER := 0xb4
@@ -381,12 +383,23 @@ func set_phase(p: int) -> void:
 		2:
 			if m.has(MotionVM.g(G_SPECIAL), 1) and vm.gs8(G_SPECIAL) != 0:
 				xfade.start()
-				xfade.bands_only = true             # the copy has the intro's bands but not the lines drawn in them [C capture]
 		4, 5, CONTINUE, 0x13, RING_RESTART, 0x1f:
 			xfade.start()
 		GAME_OVER:
 			for f in fighters:
 				m.w32(f + F_OFFER, 0)
+		NEXT_ROUND:
+			gate(false)
+
+
+## FUN_0019e510 / FUN_0019e520 [B03 0x19e550 / 0x19e560]: the credit overlay's gate, which GameFlow.gate reads.  Off, the overlay
+## draws no lines and keeps the starts pressed meanwhile: from the load's phase 2 (BattleLoad) to the frame 3 of phase 6 or 1, in
+## the intro's last 5 frames up to the fight's first, and in phase 0xa.  [C code; C capture credit_gate1.json]
+func gate(on: bool) -> void:
+	var a := MotionVM.g(G_GATE)
+	if not m.has(a, 4):
+		m.alloc(a, 4)
+	m.w32(a, int(on))
 
 
 ## The freeze DAT_00419838 (phase 4): the fighters' tasks only copy their matrices, the world task stops.
@@ -616,6 +629,7 @@ func reload() -> bool:
 		if not reloading[0] and not reloading[1]:
 			if _the_curtain() != null:
 				_the_curtain().word = Curtain.CLOSED_WORD
+			gate(true)
 			set_phase(1)
 			return true
 		if _share() <= 0.0:
@@ -647,6 +661,7 @@ func reload() -> bool:
 			screen.start(ScreenFade.KEEP, ScreenFade.KEEP, ScreenFade.KEEP, ScreenFade.FROM_COLOR, RELOAD_FADE)
 		else:
 			curtain().word = 1
+		gate(true)
 		set_phase(1)
 		return true
 	_loader(t)
@@ -856,9 +871,8 @@ func stage_intro() -> void:
 				m.w32(fighters[0] + F_ENTER, -1)
 			elif m.s32(fighters[1] + F_ENTER) == 1:
 				m.w32(fighters[1] + F_ENTER, -1)
-		3:
-			if m.has(MotionVM.g(G_INTRO_FLAG), 4):
-				m.w32(MotionVM.g(G_INTRO_FLAG), 1)
+		GATE_ON_AT:
+			gate(true)
 		NARRATOR_AT:
 			narrator = narrator_line()
 	var stage := vm.gs32(G_STAGE) & 0xff
@@ -1127,11 +1141,10 @@ func intro() -> void:
 	elif t == Ai.FILE_FRAMES and ai != null:
 		ai.file_in()                                      # ... in (the loader's task FUN_00234df0)
 	var hold := vm.gs32(G_HOLD)
-	if m.has(MotionVM.g(G_INTRO_FLAG), 4):
-		if t == 3:
-			m.w32(MotionVM.g(G_INTRO_FLAG), 1)
-		if t >= hold - 5:
-			m.w32(MotionVM.g(G_INTRO_FLAG), 0)
+	if t == GATE_ON_AT:
+		gate(true)
+	if t >= hold - GATE_OFF_TAIL:
+		gate(false)
 	if t >= hold:
 		set_phase(2)
 
@@ -1142,6 +1155,7 @@ func intro() -> void:
 ## game's time left (Training.G_TIME).
 func fight() -> void:
 	if vm.gs32(G_PHASE_TIME) == 0:
+		gate(true)
 		bgm.fade(-1.0, BGM_FIGHT, BGM_FADE, false)
 		_sliders(SLIDER_FIGHT)
 		if ai != null:                                  # the block's end: FUN_0019f9c0 for both fighters, FUN_00242940

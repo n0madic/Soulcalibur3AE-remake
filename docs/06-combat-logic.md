@@ -284,8 +284,8 @@ part of the clip's root the port drops]", then "the step of the frame that moves
 
 **The round intro** FUN_001aa8d0 (phase 1) [C code]: at its frame 0 the fighters are reset (FUN_001e1c28) and its length
 DAT_00419d30 is set, 0x78 = 120 frames, or 0x9b = 155 with DAT_00419d1c = 1 .. 2 (the attract demo: `motion_world2.json`
-reads 155); at frame 3 DAT_00422090 = 1, from length - 5 on 0 (FUN_0019e510 / FUN_0019e520; DAT_00422090 gates the pads'
-buffering of FUN_0019e5a8); at the length phase 2. In the attract capture both fighters start motion 6 at the intro's frame
+reads 155); at frame 3 DAT_00422090 = 1, from length - 5 on 0 (FUN_0019e510 / FUN_0019e520; DAT_00422090 is the credit
+overlay's gate, `03` 2.4 "The gate"); at the length phase 2. In the attract capture both fighters start motion 6 at the intro's frame
 150 (= length - 5): their stance script does it (the VM run from the captured frame 150 starts it), on the fighter flag 8,
 which only the demo scene's code sets (FUN_0028dda8 from phase 0x17's handler, FUN_0028ec00 a task method, FUN_0028fb48) [L]:
 an attract-only intro pose. FUN_00220778 is the camera director's mode setup (mode 3 the great camera in a player's bout, mode 7
@@ -502,7 +502,7 @@ Additionally `y < -3.0` during phase 3 (KO phase) sets flag 0x33. Flag 0x33 (`fi
 
 ## 6. Pad -> action pipeline (summary) **[C]**
 See 07 section 3.3 (pad words), section 6 (move scripts / queries), section 1 (AI). A human move starts when a running motion's script (executed at the start of the motion and on scheduled events) evaluates input queries (`QUERY 0x24/0x25/0x20`, history ring buffer) and issues `NEXT_MOTION`/`COMMIT_TRANSITION`.
-Auto-guard "neutral guard" option: operator setting "NEUTRAL GUARD" (string 0x4d5498) [H: flag read in the guard decision]. Run/8-way behaviour is encoded in the common motion set (a5/0000 commands `CmdFDash`, `CmdLv1Dash`.. `CmdLv9Dash`, 8-way steps `CmdLv*Step`).
+Auto-guard "neutral guard" option: operator setting "NEUTRAL GUARD" (string 0x4d5498): a human fighter's `+0x39b8` (`04` 5.1), read by the script query 0x2d in mode 1 (no direction held -> flag 0x36, `MotionQuery._guard_input`) [C code; corrected 2026-12-25: "H: flag read in the guard decision"]. Run/8-way behaviour is encoded in the common motion set (a5/0000 commands `CmdFDash`, `CmdLv1Dash`.. `CmdLv9Dash`, 8-way steps `CmdLv*Step`).
 
 ## 7. Balance patches applied at load time **[C]** (`0x1e28e8` state 3, `sc3_patch_byte` 0x1e28c0)
 **Caveat [L, checked 2026-10]: none of these patches fires on the DVD data.** The expected byte values were searched at the stated offsets in every chunk of every `root.olk` a5 package (35 patch sites): 33 hold neither the old nor the new value, so the DVD data was rebuilt after the A10 code (the data stamps are 2006-04-06, the A10 build 2006-03-22) and the patch list is dead code for it. **Confirmed from the B03 code (2026-10-15): the DVD build has no patch function** (`sc3_patch_byte` and the patch tail of the state machine are removed, `02` section 6.7). The formats themselves are unchanged (all KH11 packages decode with the A10 semantics).

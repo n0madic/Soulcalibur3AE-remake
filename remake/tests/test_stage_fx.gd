@@ -348,6 +348,9 @@ func _lightning() -> void:
 		fx.sounds.clear()
 		if strike < 0 and int(c.state) == 2:
 			strike = f + 1
+			# a task runs in the frame that makes it (sc3_task_create puts it behind its maker, sc3_task_run goes on to it).
+			# Regression: the bolt and its branches began a frame late each
+			check(int(c.bolts[0].step) == 1 and not (c.bolts[0].pts as Array).is_empty(), "the bolt's points in the strike's frame")
 		if lit < 0 and c.flash > 0.0:
 			lit = f + 1
 			check(c.bolts.any(func(bo): return bo.shown) and c.clouds.all(func(cl): return cl.shown), "bolt and clouds shown with the flash")
@@ -357,6 +360,19 @@ func _lightning() -> void:
 		peak = maxf(peak, c.flash)
 		words_ok = words_ok and anim.consts[100][0] == c.flash and anim.consts[200][0] == maxf(1.0 - c.flash * 0.5, 0.0)
 	check(strike == 182, "the first strike on frame 182 (%d)" % strike)
+	# a branch goes behind the bolt that makes it, so its points are laid in that frame too
+	var straight: Array = []
+	for k in 12:
+		straight.append(Vector3(0.0, 0.0, float(k)) if k < 3 else Vector3(float(k - 2), 0.0, 2.0))    # one bend of 1/4 turn
+	fx.lgt.budget = StageFx.LGT_BUILD
+	c.bolts.clear()
+	c.made = 0
+	c.done = 0
+	fx._lgt_bolt(c, false, 1.0, 1.0, 100.0, 1.0, straight[0], straight[-1])
+	c.bolts[0].merge({"pts": straight, "step": 2}, true)
+	fx._lgt_bolts(c, Vector3(0, 2, 40))
+	check(c.bolts.size() == 2 and int(c.bolts[0].step) == 3 and int(c.bolts[1].step) == 1 and int(fx.lgt.budget) == StageFx.LGT_BUILD - 2,
+			"a branch is built from its maker's frame on (%d bolts)" % c.bolts.size())
 	check(lit > strike + 3 and lit < strike + 40, "the flash after the bolt is built (frame %d)" % lit)
 	check(dark > lit and int(fx.lgt.active) >= 0 and peak <= 2.0 and peak >= 0.5, "the flash ends (frame %d, peak %.2f)" % [dark, peak])
 	check(words_ok, "word 1 = the flash, word 2 = 1 - flash / 2")
@@ -390,6 +406,12 @@ func _thunder() -> void:
 		check(idle - at >= 36 and idle - at <= 72, "then 36..72 frames of rest (%d)" % (idle - at))
 	check(ignored, "requests are dropped while busy")
 	fx.lgt_se_request(StageFx.LGT_SE_FLAG_ROLL)
+	fx.muted = true                                      # FUN_002780f0 closed: the update returns at once
+	var held := fx.rng.copy()
+	fx.lgt_se_step()
+	check(int(fx.lgt_se.flags) == StageFx.LGT_SE_FLAG_ROLL and fx.sounds.is_empty() and fx.rng.same_state(held),
+			"a closed gate: the request kept, nothing sounds, no draw")
+	fx.muted = false
 	fx.lgt_se_step()
 	check(fx.sounds.size() == 1 and fx.sounds[0][0] == StageFx.LGT_SE_ROLL, "flag 4: 0xce at once")
 

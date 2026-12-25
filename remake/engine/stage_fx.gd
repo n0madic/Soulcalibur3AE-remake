@@ -330,7 +330,7 @@ func _init(extras: Dictionary, stage := -1, seed_value := 0) -> void:
 	model_words = mt.get("words", [])
 	model_mats = mt.get("mats", [])
 	if not lightning.is_empty():
-		lgt = {state = 0, f = 0, wait = 0, active = 0, hits = 0, round = 0, budget = 0, frame = 0, delays = [], rounds = []}
+		lgt = {state = 0, f = 0, wait = 0, active = 0, hits = 0, round = 0, budget = 0, delays = [], rounds = []}
 		for c in lightning:
 			lgt.delays.append(0)
 			lgt.rounds.append(0)
@@ -1745,6 +1745,7 @@ void fragment() {
 var lightning: Array = []               # LgtCtrl records: [{tex, flag, seg, width, budget, cloud, near, start, points, ctl, ctl_pos, cnt,
 										#   last, state, t, flash, shown, made, done, target, bolts, clouds, spark, bits, meshes}]
 var lgt_se := {state = 0, flags = 0, f = 0, wait = 0}   # LgtSE: +0x50 state, +0x54 requests, +0x58 counter, +0x5c wait
+var muted := false                      # the sound engine's gate FUN_002780f0 is closed (the host's: SoundSE.allowed, Bgm.allowed)
 var stage_sound: StageSound             # the stage's sound slots (the meteor moves 2 / 3), null without
 var sounds: Array = []                  # [[stage-bank entry, scene point]]: this step's FUN_0027c460 requests (the caller plays and clears them)
 var lgt := {}                           # LgtSuper: {state, f, wait, active, hits, round, budget, frame, delays, rounds}
@@ -1884,8 +1885,10 @@ func lgt_se_request(flag: int) -> void:
 		lgt_se.flags = int(lgt_se.flags) | flag
 
 
-## FUN_001594c0 (once a frame; the game's gate FUN_002780f0, silent in the game modes 6, 0xd, 10 and 0x24, is not modelled).
+## FUN_001594c0 (once a frame): nothing at all, no draw either, while the sound engine's gate FUN_002780f0 is closed (`muted`).
 func lgt_se_step() -> void:
+	if muted:
+		return
 	var s := lgt_se
 	if int(s.state) == 0:
 		var fl := int(s.flags)
@@ -2136,17 +2139,17 @@ func _lgt_bolt(c: Dictionary, branch: bool, seg: float, width: float, budget: fl
 	c.made += 1
 	c.bolts.append({branch = branch, seg = seg, width = width if width != 0.0 else LGT_WIDTH,
 			budget = budget if budget != 0.0 else LGT_BUDGET, bright = bright, start = a, end = b,
-			n = int(2.0 * a.distance_to(b) / seg), pts = [], verts = [], step = 0, shown = false, born = lgt.frame})
+			n = int(2.0 * a.distance_to(b) / seg), pts = [], verts = [], step = 0, shown = false})
 
 
-## FUN_00156e90 for the bolts of one record: each build step takes one of the controller's steps of this frame.
+## FUN_00156e90 for the bolts of one record: each build step takes one of the controller's steps of this frame.  A bolt made in
+## this frame runs in it, a branch behind the bolt that made it: sc3_task_create puts a task behind its siblings, in front of
+## sc3_task_run's walk [C code].
 func _lgt_bolts(c: Dictionary, cam: Vector3) -> void:
 	var i := 0
 	while i < c.bolts.size():
 		var bo: Dictionary = c.bolts[i]
 		i += 1
-		if int(bo.born) == int(lgt.frame):  # a task created this frame runs from the next one [L]
-			continue
 		if int(bo.n) < 3:
 			c.done += 1
 			c.bolts.erase(bo)
@@ -2331,8 +2334,7 @@ func lightning_step(cam: Vector3, anim: StageAnim = null) -> void:
 		_meteor_step(m, anim)
 	if lightning.is_empty():
 		return
-	lgt.frame += 1
-	lgt_se_step()                       # its task was made before LgtSuper's: it takes last frame's requests [L]
+	lgt_se_step()                       # FUN_00159dc8 makes its task before LgtSuper's: it takes last frame's requests [C code]
 	_lgt_super()
 	for c in lightning:
 		_lgt_ctrl(c, cam, anim)

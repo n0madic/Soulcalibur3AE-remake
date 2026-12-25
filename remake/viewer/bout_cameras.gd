@@ -14,6 +14,7 @@ const CAMERA_SETS_AT := [0x1f40000, 0x2800000]   # each side's camera sets (extr
 const INTRO_FILE_AT := 0x1f80000    # the track file in the VM memory
 const SHOWCASE_CAM := 0x70          # start_cam: the attract's showcase (the director's mode 7)
 const SHOWCASE_PHASES := [1, 2, 3]  # the phases it keeps the view through (phase 5 hands it to the victory camera)
+const STANDS := 2                   # `stands` of a camera started in this tick (_stands)
 const REPLAY_CAMS_AT := 0x1f30000   # the K.O. replay's views 1 and 5 (ThrowCamera.replay_start) in the VM memory
 
 var host: BoutViewer                # the viewer: its rigs (their camera sets and command 47) and floors (the throw camera's ground)
@@ -50,6 +51,7 @@ var moved_target := Vector3.ZERO
 var stop_cam := 0                    # the camera of a challenger's window or of phase 8 / 9 (_stop_camera): the fighter it was set
 var stop_watch := false              # on, 0 none; director mode 8 (the watch), else 6 (the circle)
 var stop_slot := 0                   # its slot object
+var stands := 0                      # ticks until the phase's camera, just started, leaves its frame 0 (_stands)
 var demo_slot := 0                   # the demonstration's camera track's slot object (director mode 0x11), 0 before phase 0x14's frame 0
 
 
@@ -140,6 +142,19 @@ func step() -> void:
 	if throw_cam:
 		faded = not throw_cam.tasks.is_empty()
 		throw_cam.tasks_step()
+
+
+## A phase's camera started in this tick (`stands` = STANDS) stands on its frame 0 for the next one too, which is true here.  The port
+## runs the phase machine, the head of the game's next frame, at the tick's end (RoundFlow.step), so a phase's cut and draw flags
+## show with the fighters' last step of the phase before; from the second tick on the camera's step t meets the fighters'
+## step t, as in the game's frame (the phase machine, the fighters, the cameras).  Not the K.O. replay's and Night Terror's
+## return's cameras, whose phases place the fighters themselves, nor the ending's: its frame 1 steps them (RoundFlow.ending_step).
+## [C capture: console_enbu_2.json; regression: the camera ran a frame ahead of the fighters]
+func _stands() -> bool:
+	if stands == 0:
+		return false
+	stands -= 1
+	return stands == 0
 
 
 ## The GameCamera's own step and the root's blend, after the slots of the camera that has the views; the sub-cameras step in the
@@ -344,7 +359,10 @@ func _victory_camera() -> bool:
 			victory_slot = throw_cam.victory_start(REPLAY_CAMS_AT, r.victory_fighter, r.victory_record)
 		else:
 			victory_slot = throw_cam.drift_start()
-	if victory_cam == RoundFlow.VIEW_VICTORY:
+		stands = STANDS
+	if _stands():
+		pass
+	elif victory_cam == RoundFlow.VIEW_VICTORY:
 		throw_cam.victory_step(victory_slot)
 	else:
 		throw_cam.drift_step(victory_slot)
@@ -377,10 +395,12 @@ func _demo_camera() -> bool:
 		d.camera_pending = false
 		ThrowCamera.setup_bout(m, DIRECTOR_AT, BOUT_CAM_AT)
 		demo_slot = throw_cam.setup_fighter_track(host.rigs[0].fm.f)
+		stands = STANDS
 	if demo_slot == 0:
 		return false
-	throw_cam.track_slot(demo_slot, ThrowCamera.FIGHTER_TRACK)
-	throw_cam.motion_step(throw_cam.d.view(ThrowCamera.ORBIT_VIEW))   # the track's MotionCamera is sub-camera 3 itself
+	if not _stands():
+		throw_cam.track_slot(demo_slot, ThrowCamera.FIGHTER_TRACK)
+		throw_cam.motion_step(throw_cam.d.view(ThrowCamera.ORBIT_VIEW))   # the track's MotionCamera is sub-camera 3 itself
 	_blend()
 	return true
 
@@ -404,12 +424,14 @@ func _stop_camera() -> bool:
 		stop_watch = watch
 		ThrowCamera.setup_bout(bout.m, DIRECTOR_AT, BOUT_CAM_AT)   # the views' memory as the bout lays it out (as mode 3's)
 		stop_slot = throw_cam.watch_start(on) if watch else throw_cam.spin_start(on)
+		stands = STANDS
 	throw_commands()                                     # a command 47 under way starts the slot's task again
-	if watch:
-		throw_cam.watch_step(stop_slot)
-	else:
-		throw_cam.spin_step(stop_slot)
-	throw_cam.fader_step()
+	if not _stands():
+		if watch:
+			throw_cam.watch_step(stop_slot)
+		else:
+			throw_cam.spin_step(stop_slot)
+		throw_cam.fader_step()
 	_blend()
 	return true
 
@@ -435,11 +457,13 @@ func _start_camera() -> bool:
 			and not (start_cam == SHOWCASE_CAM and showcase_phase == ph):
 		start_slot = throw_cam.showcase_start()
 		start_cam = SHOWCASE_CAM
+		stands = STANDS
 		showcase_phase = ph
 	if ph == 1 and start_cam != 1 and t == 0 and player and throw_cam:
 		ThrowCamera.setup_bout(m, DIRECTOR_AT, BOUT_CAM_AT)   # the views' memory as the bout lays it out (sub-camera 3 at +0x1000)
 		start_slot = throw_cam.round_intro()
 		start_cam = 1
+		stands = STANDS
 	if ph == 6 and start_cam == 0 and intro_track.size() > 0x48 and throw_cam:
 		m.add(INTRO_FILE_AT, intro_track)
 		start_slot = ThrowCamera.setup_track(m, DIRECTOR_AT, INTRO_FILE_AT)
@@ -447,17 +471,22 @@ func _start_camera() -> bool:
 		for k in 8:                                                   # view 2 off until setup_bout, or the blend adds it twice
 			throw_cam.set_weight(k, 1.0 if k == ThrowCamera.ORBIT_VIEW else 0.0)
 		start_cam = 6
+		stands = STANDS
 	if ph == 7 and bout.round.entering != 0 and throw_cam:
 		throw_cam.round_start(bout.round.entering, int(m.u8(bout.round.entering + 0x23ae) != 0))
 		start_cam = 7
+		stands = STANDS
 	var intro_next := ph == 1 and t < 0 and player                    # phase 1's frame 0 (mode 3) comes next
 	if start_cam != 0 and ph != 6 and ph != 7 and not intro_next and not (start_cam == 1 and (ph == 1 or t < 0)) \
 			and not (start_cam == SHOWCASE_CAM and ph in SHOWCASE_PHASES):
 		ThrowCamera.setup_bout(m, DIRECTOR_AT, BOUT_CAM_AT, start_cam == 1)
 		start_cam = 0
-	match start_cam:
+	if start_cam == 0:
+		return false
+	if start_cam == SHOWCASE_CAM:
+		throw_commands()                                      # a command 47 sets the mode word 4 only (DAT_00419d1c)
+	match 0 if _stands() else start_cam:
 		SHOWCASE_CAM:
-			throw_commands()                                  # a command 47 sets the mode word 4 only (DAT_00419d1c)
 			throw_cam.d.showcase(start_slot)
 			throw_cam.fader_step()
 			throw_cam.d.camera_step(throw_cam.d.view(ThrowCamera.ORBIT_VIEW))
@@ -470,7 +499,5 @@ func _start_camera() -> bool:
 			throw_cam.motion_step(DIRECTOR_AT + 0x1400)
 		7:
 			throw_cam.stare_step(throw_cam.d.view(ThrowCamera.ORBIT_VIEW))
-		_:
-			return false
 	_blend()
 	return true

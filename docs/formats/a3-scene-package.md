@@ -36,9 +36,9 @@ Slot indexes of the olnk directory are stable ids. The scene name is stored as a
 | slots | group | evidence |
 |---|---|---|
 | 0x00 | test event | name `てすという゛ぇんと` |
-| 0x01..0x25 | **character endings**, `slot == character id` | script header field `char_id` equals the slot for all 24 endings (table in section 3.2) |
+| 0x01..0x25 | **character endings**, `slot == character id` | the script header's first actor is the slot's fighter for all 24 endings (table in section 3.2) |
 | 0x30..0x33 | Lost Cross ending, two developer tests, Siegfried vs Nightmare | names |
-| 0x40..0x4C | boss/mid-boss/event entrances (Engetsu, Great Scythe, Astaroth/Cervantes/Raphael "assault", new last boss ...) | names |
+| 0x40..0x4C | boss/mid-boss/event entrances ("Engetsu" = Tira, "Great Scythe" = Zasalamel, 3.1; Astaroth/Cervantes/Raphael "assault", new last boss ...) | names |
 | 0x50..0x5C | Lost Cross events 1-13 | names `ロスクロ１..１３` |
 | 0x60..0x6B | variants of 0x40-0x4C (alternate camera/script versions; same motion packs) | shared chunks, section 10 |
 | 0x70, 0x71 | the two 0x40 events "for E3" (`Ｅ３用`) | names (E3 = trade-show build) |
@@ -56,12 +56,28 @@ u32 magic = 0x74564587      // bytes 87 45 56 74
 u32 header_size             // 0x48 (89 files) or 0x40 (test scene a3/0000)
 char name[0x20]             // Shift-JIS (cp932), NUL padded: the scene name shown in appendix A
 u32 code_base      @0x28    // 0x258 in 88 files, 0x10258 in a3/0073, 0x708 in the 0x40-header test scene  [hypothesis: version/size]
-u32 char_id        @0x2c    // slot id for slot 1..37, 0x60 for slot 48, other values for tests/events
-u32 variants[3]    @0x30..0x38   // e.g. Mitsurugi 0x20084,0x30084,0x10084; Maxi 0xc,0x25,0x10008   [hypothesis: costume/prop asset ids]
-u32 minus_one[2]   @0x3c,0x40    // (0xffffffff,0xffffffff) in 79 files, (0,0) in 6, (0xffff0005|0xffff0000, 0xffffffff) in 4
-u32 entry_count    @0x44    // 0x1b (27) in 59 files, 0x27 in 11, 2 in 4, 4 in 3, rest 2..0x27  [meaning unknown]
+u8  actor[4][4]    @0x2c    // byte 0 the fighter id (0 none, 0x84 / 0x8c a figure of its own), byte 2 its costume (0x10 the human's)
+s16 weapon[4]      @0x3c    // per actor, -1 the costume's
+u16 stage          @0x44    // 27 in 59 files, 39 in 11, 2 in 4, 4 in 3
+u16                @0x46    // 0
 byte code from header_size to the end of the payload (chunk is zero padded to 0x80)
 ```
+
+The cast and the stage are read by B03's FUN_0028d7f0 (the event scene's set-up): per actor `sc3_player_set_fighter` with the
+id, the costume and the weapon (actor 0 takes the human's costume and, at -1, weapon; an actor with id 0 is left out), then `+0x44`
+into the word FUN_0028df78 loads the stage from (FUN_001e9318 in game mode 0x13, else FUN_001e9250) [C code, 2026-12-25; corrected:
+earlier `char_id`, "variants: costume/prop asset ids" [H], "minus_one", "entry_count, meaning unknown"].  Only the endings and a
+few entrances have casts of their own: 円月さん ("Mr. Engetsu", 0x40, 0x60, 0x70) is fighter 35, **Tira**, on stage 4, 大鎌さん ("Mr.
+Great-Scythe", 0x41, 0x71) fighter 36, **Zasalamel**, on stage 2 [C data; the scene viewer's records below have the same].  The
+rest hold a placeholder, fighter 1 four times on stage 27; a scene that plays between a mission's own fighters does not read it.
+`tools/a3_parse.py` `parse_script` returns `actors` and `stage`.
+
+**The console's scene viewer** (`FUN_002de010` of SLUS_212.16, table built by `FUN_002ddb38` from chunk 1 of its a2/0530) has the
+same for the scenes 0x40 .. 0x6b, 0xa0 and 0xa1 [C code + data, 2026-12-25]: `u32 count` (28), records of 12 bytes `{u32 text id,
+u16 scene (0 the fighter's ending), u16 the other fighter's id | costume << 8, u16 the human's fighter (0 the one picked), u16
+stage}`, then 15 u16 record numbers per fighter id, the cells of his page.  0x40 Tira on 4, 0x41 Zasalamel on 2, 0x42 Astaroth on
+10, 0x43 Cervantes on 19, 0x44 Raphael on 21, 0x45 / 0x46 Olcadan on 16 / 12, 0x47 Nightmare against Siegfried on 12 (0x6b the other
+way round), 0x48 / 0x49 / 0x4a Zasalamel on 12, 0x4b Abyss on 18, 0x4c Night Terror on 25.
 
 ### 3.2 Character ids [confirmed]
 
@@ -154,13 +170,15 @@ origin, one shown at a time, and exactly one of them sounds: the scene is made f
 `+0xa` / `+0xc` (motions, resources) 14, its own CHAR id `+0xe` 56, 26 variants, home stage `+0x12` 24 (Silk Road Ruin) and the class
 byte `+7` 4, which the records 0x36 (CHAR 54, 26 variants) and 0x37 (CHAR 55, 4 variants) share: three Lizardman-type fighters on his
 moves with bodies of their own.  The arcade's id-to-roster table covers the ids 0 .. 0x30 only, so it has no files for them;
-`FUN_001d4540` gives 0x38 Lizardman's `MODE DATA` record [C data + code].  Which slot id 56 takes is open [corrected twice: was L, "side 0,
-as side 1's weapon is the one kept", a reason that fits either side; then H, "side 1, Lizardman side 0: the camera fits his home
-stage 10, side 0's by the rule the viewer takes for 0xa1", a rule the console's attract does not follow, below]; the port puts
-Lizardman on slot 0 and id 56 on slot 1 [H: a pick].  The scene's camera track only rules out id 56's home stage 24 (Silk Road
-Ruin), where it runs through a statue at frames 675 .. 750; on Lizardman's home stage 10 (Grand Shrine of Palgaea, layout 0), as on
-the console's stage 15, it centres the kata on the floor's round medallion from above and passes through no geometry [C port
-renders and console shots, 2026-12-08].  When the second set's events fire says nothing of the
+`FUN_001d4540` gives 0x38 Lizardman's `MODE DATA` record [C data + code].  **Id 56 is scene side 0, Lizardman side 1, the stage 12** [C data +
+code, 2026-12-25; corrected: open before, with Lizardman on side 0 and his home stage 10 as the port's pick]: the record 26 of the
+console's scene viewer (3.1) has the scene 0xa0 with 14 as the other fighter, 56 as the human's and stage 12, and the human is scene
+side 0 (`EndingScene.side_fighter`).  No fighter's page holds the records 26 and 27 (0xa1: Kilik the human's, Xianghua the other,
+stage 22), so the viewer shows neither, and no other data starts 0xa0: the story mode's scripts (archive 0, chunk 0, one file per
+fighter) name the scenes 0x40 .. 0x49, 0x4b, 0x4c, 0x60 .. 0x6b and 0x80 .. 0x92, and the 21 missions of archive 7 (chunk 5) 0x50 ..
+0x5c.  On stage 12 the camera has the kata in the middle of the
+floor's star, the waterfall's two statues left and right of it, and the altar behind it for the second fighter's part [C port
+renders].  So Lizardman's own kata comes first, with its sounds, and id 56 takes over at 536.  When the second set's events fire says nothing of the
 sides, as they lag their moves by a part.  In a bout none of them waits for its fighter's body (the lights of 1012 are of kind 0,
 and only kinds above 2 with an owner follow its body's draw byte, `motion-commands.md` 5 "Hit effects"; the 1010 point hangs under
 the effect root); in scene 0x2d (`DAT_0041a708`, a console-only scene) the floor dust of 6016 is made only while its fighter's body
@@ -176,20 +194,21 @@ a console scenario fills (`../03-engine-and-game-flow.md` 2.3), `FUN_00199238` a
 `DAT_0041a0a0` (A10 0x41a6a0), which outside those mission paths the arcade stores only as -1 and as the ending's slot, and
 `FUN_001a7e10` the ending's 0x4b / 0x4c.  **On the console** [C code, the US executable SLUS_212.16 of a modified ("Deluxe") disc
 image, 2026-12-08]: the attract's `FUN_0019c2f0(1)` sets the slot 0xa1 (`DAT_004ed888`, the query 4004's word) in game mode 0x13 with
-the fighters 12 / 13 and the stage -1, so 0xa1 is the console's attract exhibition; the other writers of that word are the endings
-(0x4b, `FUN_0029f9b8`'s slot) and the story mode's records (`+0x1012` / `+0x103e` of its state `DAT_004ee43c`), and no code holds the
-value 0xa0, so 0xa0 comes from the story data [L].  The remake plays both in the viewer (`--exhibition[=0xa0]`,
+the fighters 12 / 13 and the stage 15 (the tenth argument of its battle set-up `FUN_001afa00`, on the stack: 0x19c3bc / 0x19c3fc;
+corrected 2026-12-25: "the stage -1", which is the ninth, the second fighter's weapon), so 0xa1 is the console's attract exhibition;
+the other writers of that word are the endings (0x4b, `FUN_0029f9b8`'s slot), the story mode's records (`+0x1012` / `+0x103e` of its
+state `DAT_004ee43c`, filled by the opcode 0x12 of its scripts, `FUN_0018ed30`), the scene viewer and the missions of
+Chronicles of the Sword (`FUN_0029e428`, the byte +4 of their event records), and no code holds the value 0xa0.  The remake plays both in the viewer (`--exhibition[=0xa0]`,
 `remake/engine/ending_scene.gd`, the glb files `select/exhibition_0160.glb` / `0161.glb` of `tools/convert.py`), the scene from battle
-phase 0x19's frame 0 as the ending's controller runs it.  0xa1: Kilik and Xianghua on Kilik's home stage 15 [C capture: the console's attract loads
-stage 15, below]; the clips start at the phase frames 1, 424, 812 and 1072 and the end flag ends it at 1353, as the script's times say
-(`tests/test_ending.gd`).  0xa0 (`EndingScene.EXHIBITION_SIDES`): side 0 runs the routing as Lizardman (fighter_0080), side 1 as
-id 56 on Lizardman's second costume (fighter_0081) with the first costume's weapon, side 0's, so the two weapons drawn after the
-swap are one [H: its own CHAR and weapon files are not on the arcade's DVD], on Lizardman's home stage 10 (stage_0176) [H: a stage the
-camera track clears, above]; both play the clips from the phase frames 1, 501 and 1111, side 0 is drawn from 537 with side 1's weapon, only side
-0 sounds, and the scene ends at 1232 (`tests/test_ending_viewer.gd`).  [C port, from the data; both timelines equal the console's,
+phase 0x19's frame 0 as the ending's controller runs it.  0xa1: Kilik and Xianghua on stage 15 [C code + capture: an immediate of the console's attract, below]; the clips start at the phase frames 1, 424, 812 and 1072 and the end flag ends it at 1353, as the script's times say
+(`tests/test_ending.gd`).  0xa0 (`EndingScene.EXHIBITION_SIDES`): side 0 runs the routing as
+id 56 on Lizardman's second costume (fighter_0081) with the first costume's weapon, side 1's, so the two weapons drawn after the
+swap are one [H: its own CHAR and weapon files are not on the arcade's DVD], side 1 as Lizardman (fighter_0080), on stage 12
+(stage_0216); both play the clips from the phase frames 1, 501 and 1111, side 0 is drawn from 537 with side 1's weapon, only side
+1 sounds, and the scene ends at 1232 (`tests/test_ending_viewer.gd`).  [C port, from the data; both timelines equal the console's,
 below.]
 
-**Checked on the console** [C capture, 2026-12-08: `tools/console_capture.py`, `work/captures/console_a1_1.json` /
+**Checked on the console** [C capture, 2026-12-08, taken again with the same result 2026-12-25: `tools/console_capture.py`, `work/captures/console_a1_1.json` /
 `console_a0_1.json` and their shots].  The image is the fan-modified "Deluxe" one: its models are not the console's (0xa1's
 shots show Kilik's 2p slot as Seong Mi-na with Kilik's rod and Xianghua's 2p as Soulcalibur II's Lizardman, as its changelog says,
 which also gives Xianghua's slot another moveset), so the run checks the motion VM's timeline on the routing records, not what is
@@ -211,12 +230,8 @@ arcade's +0x820) and the words +0x2300 .. at +0x2100 (id +0x2120, resource id +0
   frames; L: that it sounds them, no sound was recorded]: at 0x11d2's jump sounds (SE 39 at its frames 204 / 238) the shots show
   the drawn fighter, P2 on the same clip at the same frame, standing, and at 0x11d1's jumps (206 / 240) P1 jumping with no list.  With the human side 1 the scene's slot 1 is P1 (the port's
   `EndingScene.side_fighter`): P1 drawn from frame 1, at 537 its body word 0 with its weapon word kept 1, P2 drawn.  So this run
-  pairs the slots the other way round from the port's [H] above (slot 0 id 56, slot 1 Lizardman): the patch chose the order, and
-  the run says nothing of the story's.
-  The stage is 15 here too: the attract's exhibition stage does not follow its fighters (the info records' home stages are the
-  arcade's bytes: Lizardman 10, Kilik 15) [open: where mode 0x13's stage -1 becomes 15], so 0xa0's own stage (the story's) stays
-  open; so do the sides and costumes, which the patch chose.  The scene's camera also clears stage 15 at the kata's spot (its floor
-  medallion, as stage 10's), so the camera rules out stage 24 rather than pointing at stage 10.
+  had the slots as the scene viewer's record has them (slot 0 id 56, slot 1 Lizardman), by the patch's choice.
+  The stage is 15 here too, as it is the attract's immediate, not the fighters'.
 * The hidden side's weapon is drawn, as the port draws it (4008's third argument, `FighterRig.show_drawn`) [C code + capture,
   `work/captures/console_a0_weapon1.txt`, `console_a0_hide1/`]: the console's WPNMDL (`FUN_001e00f8`, B03 `FUN_001e1878`'s
   instructions on the console's offsets: the words 0x200 lower, but the flag `+0x2197` for the arcade's `+0x239b` and the task's
@@ -436,9 +451,9 @@ Chunks are *shared verbatim* between files (22 MB of 61 MB is redundancy). Clust
 | 23 Cassandra ending, 50 Nimura test | identical pack, 9 identical camera tracks -> the test scene is a copy of the ending |
 | 34 Setsuka ending, 49 Kenny ending | identical pack, 9 identical cameras |
 | 51, 71, 98, 99, 107 (Siegfried vs Nightmare) | five versions of one scene; 98/99 also share the script |
-| 64, 96, 112 (Engetsu appears; 96 = alternate, 112 = E3) | 11 identical tracks between 64 and 112 |
-| 65, 113 (Great Scythe appears; 113 = E3) | identical pack + models |
-| 69, 97 (new deputy master) ; 72, 100 (Great Scythe mid boss) | pairs |
+| 64, 96, 112 (Tira appears; 96 = alternate, 112 = E3) | 11 identical tracks between 64 and 112 |
+| 65, 113 (Zasalamel appears; 113 = E3) | identical pack + models |
+| 69, 97 (new deputy master, Olcadan) ; 72, 100 (Zasalamel as the mid boss) | pairs |
 | 73, 74, 101..106 (last boss 1/2 appearances) | **eight scenes sharing the same 1.34 MB motion pack and the same 3-model container** (319,872 B) |
 
 Model-container clusters: `{4,6,7,8,21,22,90}` (one 128,000-byte container: a single 127,872-byte model), `{13,14,36}`,
@@ -471,7 +486,7 @@ Open questions:
 1. Meaning of the 16 camera slots: the event camera command 4014 (358 calls in the scripts) plays track n < 16 of the event block's
    list `+0x34` (section 3.3; `remake/engine/throw_camera.gd`) [L: entry n = chunk 2 + n, the list's filler not traced].
 2. ~~Clip payload compression~~ **closed**: the KH11 codec (`animation.md`).
-3. `variants[3]` words and `code_base`; of the event commands (section 3.3, solved 2026-11-21) the a3 ids the command table lacks
+3. The header's `code_base` (its cast and stage: 3.1); of the event commands (section 3.3, solved 2026-11-21) the a3 ids the command table lacks
    (61, 64, 66, 2026, 2028, 6021, part of 5003 .. 5018).  [solved 2026-11-21] The readers of the bytes `+0xf` (4017) and `+0xe`
    (4021): the event controllers (A10 0x28e0f0 / FUN_0028e530) end the scene on `+0xf` or the human side's START; the scene task
    (FUN_0028f570) keeps `+0xe` from each script run, and set, its next readiness check (FUN_0028fb48) holds the script while an actor
@@ -481,12 +496,12 @@ Open questions:
    over 60 / 120 frames, the other language's a 1-frame fade-in from the other colour first and that fade 2 frames later
    (`motion-commands.md` 4 "misc").
 4. ~~Node table and vertex stream of the model blob~~ **closed**: those of the arena models (section 7); open: an export.
-5. Names of the 7-letter record names (hash? XOR?) in the parameter tables; semantics of the other floats.
+5. The 7-letter record names in the parameter tables (unread by the game, as `A-SPEC` and the others: `root-a4.md` 4); semantics of the other floats.
 6. Whether scene slots 0x60..0x6B are alternate arcade-route versions (so the game picks the variant at runtime).
 
 ## Appendix A - scene catalogue (all 90 files)
 
-Columns: slot, `N`, Shift-JIS scene name, translation (literal; `Engetsu`, `Great-Scythe` are names of unknown identity - hypothesis), non-empty
+Columns: slot, `N`, Shift-JIS scene name, translation (literal; `Engetsu` is Tira, `Great-Scythe` Zasalamel, 3.1), non-empty
 motion clips, real camera tracks / stubs, models / decoded textures, sound entries, parameter tables.
 
 | slot | N | scene name (Shift-JIS) | translation | clips | cam tracks/stubs | models/textures | sfx | params |

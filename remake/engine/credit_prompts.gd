@@ -310,8 +310,7 @@ static func _waits(f: GameFlow, s: int) -> bool:
 
 ## Whether side `s`'s start (with a credit) joins this frame (the prompts' FUN_0019ea20): a scene that takes a start (not while the
 ## screen fades in the logo and attract scenes), no challenger's window, no pause (DAT_00419700), and the branch OPEN.
-static func joinable(f: GameFlow, s: int) -> bool:
-	var sc := f.scene
+static func joinable(f: GameFlow, s: int, sc := f.scene) -> bool:
 	if sc in RETURN_SCENES or sc in SILENT_SCENES or f.challenger >= 0 or f.battle_words.get("paused", false):
 		return false
 	if sc in FADE_SCENES:
@@ -327,12 +326,12 @@ static func fade_busy(sf: ScreenFade) -> bool:
 	return sf.dimming or sf.mode != 0 and sf.level >= FADE_BUSY or sf.brightness == 0.0
 
 
-## The words of a running bout the overlay reads (GameFlow.battle_words): the phase, the result code, the HUD flag, the pause and
-## the human's run clock.
+## The words of a running bout the overlay reads (GameFlow.battle_words): the phase, the result code, the HUD flag, the pause, the
+## overlay's gate (GameFlow.gate) and the human's run clock.
 static func words_of(b: Bout) -> Dictionary:
 	var vm := b.vm
 	var w := {"phase": b.round.phase(), "result": vm.gs8(RoundFlow.G_MATCH_CODE), "hud": vm.gs16(RoundFlow.G_HUD) != 0,
-		"paused": vm.gs16(RoundFlow.G_PAUSED) != 0}
+		"paused": vm.gs16(RoundFlow.G_PAUSED) != 0, "gate": vm.gs32(RoundFlow.G_GATE) != 0}
 	var c := b.run_clock()
 	if not c.is_empty():
 		w.clock = c

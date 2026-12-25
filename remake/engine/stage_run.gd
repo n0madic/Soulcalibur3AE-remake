@@ -156,6 +156,7 @@ func release() -> void:
 ## voices' mix.  `target` = the camera's look-at point (its +0x20), which the positional mix hears from.
 func frame(anim: StageAnim, camera: Camera3D, target: Vector3, drawn := true) -> void:
 	var cam := camera.global_transform
+	fx.muted = bgm != null and not bgm.allowed()
 	fx.lightning_step(cam.origin, anim)
 	anim.wind = wind.sample(StageWind.FAR_POINT) if wind else Vector3.ZERO       # this frame's: `wind.step` below returns the same
 	anim.step(TICK, cam, camera.get_frustum(), [], drawn)

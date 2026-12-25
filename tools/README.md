@@ -279,6 +279,8 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     `--state SLOT` takes the pictures from save states written over that slot
 #                                                     (keep a copy of it) instead of the window, a locked screen will do, and adds
 #                                                     the logos and scene 0x10; `--game-over` loses and lets CONTINUE? run out;
+#                                                     `--gate-start` joins by a Start pressed while the overlay's gate is off
+#                                                     (credit_gate1.json: `--attract 150 --gate-start --lose-first --seconds 420`);
 #                                                     tools/legend_capture.py and tools/staff_capture.py take `--state` too)
 #   tools/xfade_capture.py capture --out work/captures/xfade_attract1.json --pictures work/captures/xfade_pictures1
 #                                                     (the attract without a pad: per poll the vsync count, the scene, the
@@ -296,7 +298,10 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     frame of battle phase 0x19, the ending's a3 scene 0x4b / 0x4c: the event
 #                                                     block (clock, bytes, per-side words), the screen fade, both fighters' clip
 #                                                     players, draw flags, position, the views' sub-cameras; window shots at given
-#                                                     event clocks; `summary FILE`; replay: SC3_ENDING_CAPTURE make test-godot,
+#                                                     event clocks; `summary FILE`; `--rights N` another fighter, N cells right of
+#                                                     the start cell; `--night-terror` the last battle against him, by the score
+#                                                     (ending_abyss2.json: `--rights 2`; ending_nightterror1.json: `--rights 3
+#                                                     --night-terror`); replay: SC3_ENDING_CAPTURE make test-godot,
 #                                                     docs/03 2.4.1 "The ending's scene")
 SC3_SETUP_ARGS='38c460 4e4a80 77310 4ec8f0 100000,100250,3228e8' tools/ee_ghidra.sh import $W/b03/sc3game_B03.bin $W/b03   # Ghidra project, B03 layout
 tools/ee_ghidra.sh import $W/sc3game_A10.bin $W/a10                                  # same for A10 (default layout)
@@ -332,7 +337,9 @@ the `.sc3cap` ones are unpacked first, `tools/capture_pack.py unpack`).
 
 Read by no check: single live probes and pictures whose result the docs state and a test holds as numbers (`vs_load1`, `vs_tasks1`,
 `vs_shots1`, `vs_states1`, `credit_attract3`, `credit_shots2` / `3`, `xfade_pictures3` / `4`, `stage_tex_95`; `swing_p1`, the other side of
-`swing_p2`).  Without a replacement: the console's `console_*`, which need the console game's disc, patched (`console_capture.py patch`).
+`swing_p2`).  The console's `console_enbu_2`, `console_a1_1` and `console_a0_1` were taken again on 2026-12-25 on patched clones of the
+console game's disc image (`console_capture.py patch`, `demo`, `capture`; stock PCSX2, the image outside this folder); `console_a0_weapon1`
+and `console_a0_hide1`, the live probes of a hidden side's weapon, were not (a3-scene-package.md 3.3 states their result).
 
 ## Index
 

@@ -9,8 +9,7 @@ extends SceneTree
 ## The bout and viewer parts need make import's assets/data/mode_data.bin and Zasalamel (fighter_0158, his small
 ## pack motions_0657, stage_0000 .. ); skipped without.  With SC3_ENBU_CAPTURE=<absolute path of tools/console_capture.py demo-ref
 ## json> (work/captures/console_enbu_2_ref.json) every captured fighter's demonstration runs in the viewer against every captured
-## run of it: P1's place (the capture reads it a frame after the port's tick), the render context's eye (a frame behind the
-## director's root), the stage and the length.
+## run of it: P1's place, the render context's eye (the drawn one, with the camera shake), the stage and the length.
 
 const P1 := MotionVM.P1
 const P2 := MotionVM.P2
@@ -25,14 +24,13 @@ const LOAD_POSES := [[ZASALAMEL, 4, 9, 0x1402, 118, 0], [TIRA, 6, 11, 0x1353, 80
 const RECORDS := {0x22: [1820, 20, 0.7, -5.8, 0.0], 0x23: [1720, 4, -5.4, -3.9, -0.11], 0x24: [1660, 2, 0.0, -3.7, 0.0],
 	0x0c: [3830, 15, 9.0, 1.7, 0.0], 0x0d: [3576, 22, -2.4, -0.5, 0.0]}
 const KATA_RECORD := 500                  # Zasalamel's kata: records 0 .. 3, each 500 frames (the capture's)
-const EYE_AT_1 := Vector3(-1.576, 1.377, -0.073)   # console_enbu_2.json: Zasalamel's eye at phase frame 1 (the port's frame 0)
+const EYE_AT_1 := Vector3(-1.576, 1.377, -0.073)   # console_enbu_2.json: Zasalamel's eye of phase frame 0 (read in frame 1, before its cameras)
 const EYE_TOLERANCE := 0.002
-## The capture against the port, per run: the median and the 99th percentile of P1's place and the eye (the medians are 0: the
-## port equals the game on most frames; the rest are reads torn by the frame's update and the track's cuts).
-const POS_MEDIAN := 0.001
-const POS_P99 := 0.035
-const EYE_MEDIAN := 0.002
-const EYE_P99 := 0.14
+## The capture against the port, per run: the 99th percentile of P1's place and the eye, each with this frame's or the last's.
+const POS_P99 := 0.002                    # m; a few reads fall inside the write of the place: TORN
+const TORN := 0.02
+const EYE_P99 := 0.00001                  # m
+const LATE := 0.15                        # the share of the places read before the frame's own step at most
 const MIN_ROWS := 0.9                     # the share of a run's phase frames the capture read (its last run is cut short)
 ## The 25 fighters with a demonstration record (MODE DATA +0xc), as EnbuDemo.all_fighters lists them: the console's three first.
 const ALL_DEMOS := [0x24, 0x23, 0x22, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x11, 0x12, 0x14,
@@ -211,6 +209,12 @@ func _viewer() -> void:
 	var eye := Vector3(w.bout.m.f32(at + 0x10), w.bout.m.f32(at + 0x14), w.bout.m.f32(at + 0x18))
 	check(w.cameras.demo_slot != 0 and w.cameras.throw_cam.weight(ThrowCamera.ORBIT_VIEW) == 1.0, "the track on sub-camera 3 alone")
 	check(eye.distance_to(EYE_AT_1) < EYE_TOLERANCE, "the track's first eye %s (the console's %s)" % [eye, EYE_AT_1])
+	# Regression: the track ran a frame ahead of the kata and its shakes (console_enbu_2.json: both on the phase frame's step).
+	var eyes := [eye]
+	for k in 2:
+		w._vm_tick()
+		eyes.append(w.bout.m.v3(at + 0x10))
+	check(eyes[1] == eyes[0] and eyes[2] != eyes[0], "the track's frame 0 stands through the kata's first step, then runs on (%s)" % [eyes])
 	check(not w.rigs[1].node.visible and w.rigs[0].node.visible, "side 1 hidden")
 	check(w.bout.m.s16(P1 + 0x235a) == EnbuDemo.WEAPON and w.bout.m.s16(P1 + 0x235c) == EnbuDemo.WEAPON, "P1's weapon words 1")
 	var n := 0
@@ -509,7 +513,8 @@ func _all_katas() -> void:
 		w.queue_free()
 
 
-## SC3_ENBU_CAPTURE: each captured fighter's demonstration in the viewer against every captured run of it.
+## SC3_ENBU_CAPTURE: each captured fighter's demonstration in the viewer against every captured run of it.  A camera shake turns on
+## one bit of the game's frame counter (CameraShake), which each run enters its phase with odd or even: the port runs with both.
 func _capture(path: String) -> void:
 	var ref: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if ref == null or not ref.has("runs"):
@@ -522,19 +527,8 @@ func _capture(path: String) -> void:
 		if EnbuDemo.files(id).is_empty():
 			print("capture of 0x%x skipped (no files: make import)" % id)
 			continue
-		var w := _demo_viewer(id)
-		var m := w.bout.m
-		var port := {}
-		var at := BoutCameras.DIRECTOR_AT
-		var demo := w.bout.round.demo
-		var n := 0
-		while demo != null and not demo.over and n < EnbuDemo.record(0).length:
-			w._vm_tick()
-			n += 1
-			if w.bout.round.phase() == EnbuDemo.PHASE:
-				port[w.bout.vm.gs32(RoundFlow.G_PHASE_TIME)] = [Vector3(m.f32(P1 + 0x4420), m.f32(P1 + 0x4424), m.f32(P1 + 0x4428)),
-					Vector3(m.f32(at + 0x10), m.f32(at + 0x14), m.f32(at + 0x18))]
-		var length := demo.length if demo != null else 0
+		var ports := [await _demo_frames(id, 0), await _demo_frames(id, 1)]
+		var length: int = ports[0].length
 		for run in ref.runs:
 			if int(run.id) != id:
 				continue
@@ -543,20 +537,53 @@ func _capture(path: String) -> void:
 			var rows := {}
 			for f in run.frames:                         # the last read of each phase frame (a frame's first may be torn)
 				rows[int(f[0])] = f
-			var dp := []
-			var de := []
-			for pf in rows:
-				var f: Array = rows[pf]
-				if port.has(pf + 1):
-					dp.append(Vector3(f[1], f[2], f[3]).distance_to(port[pf + 1][0]))
-				if pf >= 1 and port.has(pf - 1):
-					de.append(Vector3(f[5], f[6], f[7]).distance_to(port[pf - 1][1]))
-			dp.sort()
-			de.sort()
-			var q := func(a: Array, p: float) -> float: return a[mini(int(a.size() * p), a.size() - 1)] if not a.is_empty() else INF
-			check(q.call(dp, 0.5) <= POS_MEDIAN and q.call(dp, 0.99) <= POS_P99 and q.call(de, 0.5) <= EYE_MEDIAN
-					and q.call(de, 0.99) <= EYE_P99 and rows.size() > (rows.keys().max() - rows.keys().min()) * MIN_ROWS,
-					"0x%x (%d frames): place median %.4f p99 %.4f, eye median %.4f p99 %.4f" % [id, rows.size(), q.call(dp, 0.5),
-					q.call(dp, 0.99), q.call(de, 0.5), q.call(de, 0.99)])
-		check(await BoutHarness.drain_sounds(self, w), "0x%x: the sounds let go" % id)
-		w.queue_free()
+			var fits := ports.map(func(p: Dictionary) -> Dictionary: return _fit(rows, p.frames))
+			var fit: Dictionary = fits[0] if fits[0].eye_sum <= fits[1].eye_sum else fits[1]
+			check(fit.places > 0 and fit.place_p99 <= POS_P99 and fit.place_max <= TORN and fit.late <= fit.places * LATE
+					and fit.eye_p99 <= EYE_P99 and rows.size() > (rows.keys().max() - rows.keys().min()) * MIN_ROWS,
+					"0x%x (%d frames, %d late): place p99 %.4f max %.4f, eye p99 %.6f max %.4f" % [id, rows.size(), fit.late,
+					fit.place_p99, fit.place_max, fit.eye_p99, fit.eye_max])
+
+
+## The port's demonstration of `id`: {length, frames: phase frame -> [P1's place, the drawn eye]}, the frame counter `odd` later.
+func _demo_frames(id: int, odd: int) -> Dictionary:
+	var w := _demo_viewer(id)
+	var m := w.bout.m
+	w.vm_frames += odd                               # the frame counter DAT_00399590 (_vm_tick)
+	var frames := {}
+	var demo := w.bout.round.demo
+	var n := 0
+	while demo != null and not demo.over and n < EnbuDemo.record(0).length:
+		w._vm_tick()
+		n += 1
+		if w.bout.round.phase() == EnbuDemo.PHASE:
+			frames[w.bout.vm.gs32(RoundFlow.G_PHASE_TIME)] = [Vector3(m.f32(P1 + 0x4420), m.f32(P1 + 0x4424), m.f32(P1 + 0x4428)),
+				w.cameras.shown.origin]
+	var length := demo.length if demo != null else 0
+	check(await BoutHarness.drain_sounds(self, w), "0x%x: the sounds let go" % id)
+	w.queue_free()
+	return {length = length, frames = frames}
+
+
+## A captured run's rows (phase frame -> demo-ref's frame) on the port's `frames`: the distances of the places and the eyes.  The
+## game's frame t is the port's tick that ends with the head of t + 1; a read before the frame's own step shows the frame before.
+func _fit(rows: Dictionary, frames: Dictionary) -> Dictionary:
+	var dp := []
+	var de := []
+	var late := 0
+	for pf in rows:
+		if pf < 1 or not frames.has(pf) or not frames.has(pf + 1):
+			continue
+		var f: Array = rows[pf]
+		var place := Vector3(f[1], f[2], f[3])
+		var now := place.distance_to(frames[pf + 1][0])
+		var before := place.distance_to(frames[pf][0])
+		late += int(before < now)
+		dp.append(minf(now, before))
+		var eye := Vector3(f[5], f[6], f[7])
+		de.append(minf(eye.distance_to(frames[pf + 1][1]), eye.distance_to(frames[pf][1])))
+	dp.sort()
+	de.sort()
+	var q := func(a: Array, p: float) -> float: return a[mini(int(a.size() * p), a.size() - 1)] if not a.is_empty() else INF
+	return {places = dp.size(), late = late, place_p99 = q.call(dp, 0.99), place_max = q.call(dp, 1.0), eye_p99 = q.call(de, 0.99),
+			eye_max = q.call(de, 1.0), eye_sum = de.reduce(func(a: float, d: float) -> float: return a + d, 0.0)}

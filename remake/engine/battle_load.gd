@@ -201,6 +201,7 @@ func _init(r: RoundFlow) -> void:
 	round.world_stop()                                  # FUN_001ddbb0: no world step until phase 7 (the VS stands hold)
 	round.set_phase(0)
 	m.w16(MotionVM.g(RoundFlow.G_HUD), 0)
+	round.gate(true)                                    # scene 8's init (FUN_0019e550 [B03])
 	for f in round.fighters:
 		round.show(f, false)
 	quick = quick_screens and vm.gs16(HitReact.G_MODE_ID) in QUICK_MODES
@@ -256,6 +257,7 @@ func _loader() -> void:
 	if vm.gs32(G_STAGE_LOAD) == STAGE_WAITING:
 		var w := vm.gs32(G_TASK)
 		if w >= 2 or w == 0:
+			round.gate(false)                           # ... with the credit overlay's gate off (FUN_0019e560 [B03])
 			m.w32(MotionVM.g(G_STAGE_LOAD), STAGE_IN)
 			camera_wait = CAMERA_READ
 	elif camera_wait > 0:
@@ -336,7 +338,7 @@ func _voice() -> void:
 		round.own_sound = Vector2i(round.own_slot(k), VOICE_ENTRY)
 
 
-## The load's end: the intro flag off (FUN_0019e520) in a player's bout, both fighters shown, phase 6 (DAT_00419d1c 0 or 5) or 1,
+## The load's end: the credit overlay's gate off (FUN_0019e520) in a player's bout, both fighters shown, phase 6 (DAT_00419d1c 0 or 5) or 1,
 ## the profile 1 with its counter at -1 (FUN_001a8b10(1)).  Game mode 10 (the demonstration, kind 5) goes to phase 0x14 at once
 ## without the stage's track, as the console's battle start FUN_001a4bb0 does (its kinds 0 / 4: mode 8 phase 1, mode 10 phase
 ## 0x14, mode 0x10 phase 0x15, mode 7 phase 0x1b, else phase 6 with FUN_002aba78 and FUN_001e8268); B03 dropped those branches
@@ -345,8 +347,8 @@ func _voice() -> void:
 ## frame after the load (C capture console_enbu_2.json), by kind 1's phase 1 and match reset (C code, SLUS FUN_001a4bb0).
 func _end() -> void:
 	var kind := vm.gs8(RoundFlow.G_SPECIAL)
-	if kind == 0 and m.has(MotionVM.g(RoundFlow.G_INTRO_FLAG), 4):
-		m.w32(MotionVM.g(RoundFlow.G_INTRO_FLAG), 0)
+	if kind == 0:
+		round.gate(false)
 	wind = RUN_WIND                                     # FUN_0022b770(the stage's chunk 2): the host's lights back
 	posed = false
 	for f in round.fighters:

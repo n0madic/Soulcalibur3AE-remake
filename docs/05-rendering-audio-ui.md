@@ -125,9 +125,9 @@ This document describes *what the engine does* so the remake can reproduce the l
   of sections 1 / 2 and the alpha-tested ones' holes too and no back faces: not measured again, formats/model.md 2.2 "Draw sections"): state 532's fighter pixels of
   those rows agree on 0.986 of 846 (the count equal on 0.975), state 1003's on 0.863 of 3682 (0.812): the port darkens 462
   pixels the game leaves white, 403 of them inside one volume of side 1 (kind 2, at (0.48, 0.30, 1.63)) that both darken
-  on 525 others, so that volume ends sooner in the game [open; measured with the camera of the wrong frame for the newest step,
-  above, and the state is gone]; other array ages and shifts of the mask by up to 3 pixels
-  agree less.
+  on 525 others, as if that volume ended sooner in the game: measured with the camera of the wrong frame for the newest step
+  (above), as the 34 volumes "up to 1.12 m off" below; the state is gone, and no state taken since shows such a volume [L: that camera alone];
+  other array ages and shifts of the mask by up to 3 pixels agree less.
   **Checked against the game** [C state, 2026-11-27]: in twelve PCSX2x6 save states of the attract (`tools/state_capture.py`,
   `remake/tests/test_shadow_volumes.gd` with `SC3_SHADOW_STATES`) every one of the 36 volumes of each state matches the port's
   build (fields equal) and each drawn one's matrix equals the port's to 1.4e-6 on the fighters' current matrix arrays and the
@@ -551,6 +551,18 @@ arrows, the mice, the flip-books and the petals' spawner and depth.  On the othe
 at -10000 and the drawn blend at -9999.  Ported: `BoutCameras.begin` / `step` / `weighted_eye` (`test_viewer.gd` `_camera_order`); before,
 the port stepped the GameCamera first and drew a fade's weight a frame early.  Each effect takes the eye or view of the list above
 (`CameraBlend.weighted_eye` / `task_view`, `BoutCameras`) [corrected 2026-12-25: the port gave all of them the drawn view].
+*A phase's camera and the fighters* (2026-12-25): the phase machine runs at the head of the frame (`FUN_001a73f8`), so in the frame a phase
+sets its camera the fighters take their first step of that phase before the camera takes its own [C code; C capture `console_enbu_2.json`:
+at every demonstration's phase frame t the kata, its shake and its camera track are on their step t].  The port runs that head at the
+tick's end (`06` 12 "Order in a frame"), with the cut and the draw flags, and stepped the new camera there and then, so it stayed a frame ahead of the
+fighters through the phase; now a camera started so stands on its frame 0 for one more tick (`BoutCameras._stands`): the demonstration's,
+phase 5's, a challenger's window's, CONTINUE?'s and the game over's, the stage intro's, the entrances', the round intro's and the
+attract's showcase.  The K.O. replay and Night Terror's return place the fighters in the phase itself and the ending steps them at its
+frame 1, so theirs were right (`test_enbu_demo.gd` `_viewer`, `test_viewer.gd`).
+The stage goes with them: its tasks (its lights and its wind record too) start in the battle load's frame of the stage load [C code], which the port runs
+at a tick's end as well, so they too start in the next tick, the fighters' step of that frame (`BoutViewer.stage_due` / `stream_due`); before, the
+scenery ran a frame ahead of the fighters through the bout, and with the camera alone held the intros of 0040 and 0250, whose tracks turn with the
+stage, were a frame off the game's (`track_intro1.json`, `test_stage_clock.gd`).
 
 **The shake** (2026-12-23) [C code, A10 addresses (B03 in brackets); C capture where marked]: one shake for the whole bout.  Its state lies in the views object
 (A10 0x445820 [0x445220], `+0x10` = the camera root = the render context + 0x470), a vec4 per word group, x = across the view, y = up, z = along it: the
@@ -759,11 +771,11 @@ sprites are the host's, `viewer/cross_fade_view.gd` `CrossFadeView`).
   the pacing and clears the busy flag. FUN_0014e2b8 (an external alpha) has no caller in the arcade's flow [L].
 * **What the copy holds**: the picture last shown, its 2D texts included: the battle load's VS picture, the fighters and its texts (docs/03
   2.4.1 "The VS texts") at a bout's start; the fight with DEMONSTRATION and CREDIT(S) at phase 5. At an attract bout's cut from its intro to
-  the fight it holds the intro's 3D and the black bands without the 2D lines drawn in them (DEMONSTRATION, CREDIT(S)), though the
-  intro's frames show them: in every captured phase-2 copy (`xfade_pictures3` / `xfade_pictures4`: six of six, kinds 1 and 2; the first
-  capture's one was a torn read), while the copies of phase 1 (the load's end), 4 and 5 hold them [C capture; the mechanism, why the
-  frame's 2D draws are not in the copy there: H, the copy words and buffer objects are the same for all]; the port blanks the bands'
-  rectangles in that copy (`CrossFade.bands_only`, set by phase 2's start in an attract bout, `CrossFadeView.blank`).
+  the fight it holds the intro's 3D and the black bands without the 2D lines of the credit overlay (DEMONSTRATION, CREDIT(S)): in every captured
+  phase-2 copy (`xfade_pictures3` / `xfade_pictures4`: six of six, kinds 1 and 2; the first capture's one was a torn read), while the copies of
+  phase 1 (the load's end), 4 and 5 hold them [C capture].  The overlay's gate `DAT_00421a90` [B03] is off in the intro's last 5 frames (`03` 2.4
+  "The gate"), so the picture last shown has no lines [C code + capture `credit_gate1.json`, 2026-12-25; corrected: "the mechanism ... H", and the
+  port, which blanked the bands' rectangles in that copy: `CrossFade.bands_only`, gone].
 * **The callers** [C code]: sc3_battle_set_phase (`RoundFlow.set_phase`: phase 1 without the curtain, phase 2 of an attract bout, 4, 5, 8, 0x13,
   0x1d, 0x1f), each entrance (`RoundFlow.entrances`), Night Terror's return (`RoundFlow.ring_return`), the battle load's end (`BattleLoad`,
   60 frames; an attract bout's load end starts it in the same frame as phase 1's 30-frame one, in either order), the continue and the
@@ -780,13 +792,11 @@ sprites are the host's, `viewer/cross_fade_view.gd` `CrossFadeView`).
   render before the last (`CrossFadeView.pick`, two renders kept while it is set) [C capture for the picture; L for the one-frame lag
   of the draw behind the word].  The capture test (`SC3_XFADE_CAPTURE`: `xfade_attract1` .. `4`, 6 + 4 + 4 + 14 fades) reads a fade's lag
   from its first fade poll's elapsed frames (a phase 5 copy that took two vsyncs leaves torn polls).
-* **Status of the open parts** (2026-11-24): (1) *Why the attract intro's copy lacks the 2D lines*: a copy asked for by hand (`tools/xfade_capture.py probe`: one data
-  byte, +0xef = 5, at chosen frames, `work/captures/xfade_probe1` .. `3`) holds the lines (INSERT COIN / DEMONSTRATION and CREDIT(S) 0) in the middle of an intro (phase 1
-  frames 31 .. 147) and of the fight (phase 5), and holds none at phase 1's frame 152 (two bouts of two), so the X-Fade's copy is the picture last shown and the
-  intro's last frames show no lines; the frame they vanish in lies between 147 and 152 [C live].  FUN_001a2708's words (both fighters' `+0x2344`) are 0 there, so the
-  overlay's early return is not the cause; the condition that hides them in the intro's last frames is not found [H: the intro's end, flag `DAT_00422090` cleared at
-  its length - 5].  The port's `CrossFade.bands_only` blanks the lines in that copy as the captures show; whether the displayed frames lose them too (the port draws them
-  to the intro's end) is open.  FUN_0012f0d0 copies from the renderer's buffer `+8` for the copy mode 5 (`+4` for mode 1, `+0xc` for modes 2 / 3 with `DAT_00398fab`) [C code]. (2) *The one-frame
+* **Status of the open parts** (2026-11-24): (1) *Why the attract intro's copy lacks the 2D lines*:
+  closed 2026-12-25 (above): a copy asked for by hand (`tools/xfade_capture.py probe`: one data byte, +0xef = 5, at chosen frames, `work/captures/xfade_probe1` .. `3`)
+  holds the lines (INSERT COIN / DEMONSTRATION and CREDIT(S) 0) in the middle of an intro (phase 1 frames 31 .. 147) and of the fight (phase 5), and none
+  at phase 1's frame 152 [C live]: the overlay's gate goes off at frame 150 [corrected: "the condition that hides them ... is not found [H: ... flag
+  `DAT_00422090`]", which is that gate's A10 address; "whether the displayed frames lose them too ... is open": they do].  FUN_0012f0d0 copies from the renderer's buffer `+8` for the copy mode 5 (`+4` for mode 1, `+0xc` for modes 2 / 3 with `DAT_00398fab`) [C code]. (2) *The one-frame
   draw lag [L]*: the picture of the load's end copy shows the fighters' lift a frame after the count's word in the captures (`vs_shots1`); the port
   keeps the render before the last for that copy alone (`CrossFade.older`); the code's reading, that a copy holds the buffer displayed before the frame
   in progress, is consistent with it but its cause (the GS draws a frame's packets while the next frame runs) is not traced to the packet kick.  (3) *The
@@ -1634,7 +1644,7 @@ the median and 5 in the mean over the letters after the emulator's scaling, more
   `FUN_00124bb8` packs the colour x 255 and the alpha x 128 (`FUN_0011a9c8`), so the alphas are the GS's As as they stand.
 
 The remake runs it on the flow's `BattleText` (`BattleText.ChallengerBanner`, `GameFlow._challenge_window` /
-`_mode_select_join`), the triangles as `tri` draws of `BattleTextView` before the texts [H: the context-3 layer's place];
+`_mode_select_join`), the triangles as `tri` draws of `BattleTextView` before the texts (the entries 0x1fea .. 0x1ff6, linked after the text's: "The sprites" above [C code]);
 `tests/test_battle_text.gd` (`_challenger`) and `tests/test_versus.gd`.  The select's join (`FUN_00261418`: the select restarted
 as a versus pick, `04` 2.2.2 "The side states") shows it for 180 visits (`GameFlow._select_join`, 2026-11-24).
 

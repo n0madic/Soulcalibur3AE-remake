@@ -255,8 +255,8 @@ static func _frame(w: BoutViewer) -> void:
 
 ## An attract bout on 0324 through its battle load: no MeteoSun before the stage load (the VS set-up's table in between), MeteoSun
 ## on the stage's table from it (the first kind-9 light of channels 0 and 1), the same slots after the load's end, which loads
-## the table again, the copies back on their channels.  While the stage is hidden (to BattleLoad.stage_shown, step 171) the meteor
-## stands and the copies wait off the lists [C code, B03 0x16b710 / 0x16a978; C capture `load_tasks0324.json`].
+## the table again, the copies back on their channels.  While the stage is hidden (to BattleLoad.stage_shown, step 171; the port's
+## draw from the tick after) the meteor stands and the copies wait off the lists [C code, B03 0x16b710 / 0x16a978; C capture `load_tasks0324.json`].
 ## Regression: both ran from the stage load on, the ambient darkened by the copies six frames early.
 func _flow_meteor() -> void:
 	var w := _viewer("res://assets/stage_0324.glb")
@@ -269,11 +269,14 @@ func _flow_meteor() -> void:
 		_frame(w)
 		n += 1
 		vs_seen = vs_seen or w.loading.vs_posed
-		early += int(not w.lights.meteo.is_empty() and not r.load.stage_in())
+		early += int(not w.lights.meteo.is_empty())
 	check(vs_seen and early == 0, "the VS set-up's table with no MeteoSun (%d frames with one)" % early)
+	_frame(w)                                               # the stage's first tick, the one after the load's (BoutViewer.stage_due)
+	n += 1
 	check(r.loading() and r.load.stage_in() and not w.stage_fx.waiting, "the stage load during the battle load (frame %d)" % n)
 	var gen := w.lights.generation
 	_frame(w)
+	n += 1
 	var slots: Array = (w.lights.meteo.get("slots", [-1, -1]) as Array).duplicate()
 	var want := []
 	for mask in [StageLights.BG_MASK, 0x80000002]:          # the first kind-9 light of each mask's first channel
@@ -291,12 +294,13 @@ func _flow_meteor() -> void:
 	var at := [m.pos, m.prev, m.heading, m.elev, m.level, m.flash]
 	var moved := 0
 	var linked := 0
-	while r.load and not r.load.stage_shown() and n < LOAD_FRAMES:
+	while w.stream_waiting and n < LOAD_FRAMES:
 		linked += w.lights.meteo.copies.filter(func(cp: StageLights.Copy) -> bool: return cp.li >= 0).size()
 		linked += int(w.lights.meteo.copies.size() != 2)
 		moved += int(at != [m.pos, m.prev, m.heading, m.elev, m.level, m.flash])
 		_frame(w)
 		n += 1
+	check(not r.loading(), "the stage's first draw in the load's last tick")
 	check(moved == 0, "the meteor stands while the stage is hidden (%d frames)" % moved)
 	check(linked == 0, "MeteoSun's two copies off the lists while hidden (%d)" % linked)
 	check(w.lights.lights.size() == 17 + 2 and at != [m.pos, m.prev, m.heading, m.elev, m.level, m.flash],
@@ -330,7 +334,7 @@ func _flow_lightning() -> void:
 	while not r.load.stage_in() and n < LOAD_FRAMES:
 		_frame(w)
 		n += 1
-		early += int(not w.lights.lgt.is_empty() and not r.load.stage_in())
+		early += int(not w.lights.lgt.is_empty())
 	check(early == 0, "no LgtLight on the VS set-up's table (%d frames)" % early)
 	_frame(w)
 	check(not w.lights.lgt.is_empty(), "LgtLight made at the stage load")
@@ -358,8 +362,8 @@ func _demo_piece(id: int) -> BoutViewer:
 
 ## The demonstration reel (`--demo-reel`, Left / Right `GameFlow.reel_step`): Abyss's demonstration on 0324 as a fresh BoutViewer
 ## after another piece (Olcadan's).  Its short load's VS set-up puts the VS table on the list (fewer lights than the stage's), the
-## stage load after it the stage's table with MeteoSun, whose copies' lights lie past the VS table's, and the load's end the
-## stage's table again: the copies on their channels at every frame from then on, the slots kept.  Regression: the release build
+## stage load after it the stage's table with MeteoSun, and the load's end the stage's table again, in the tick the copies' lights
+## come, past the VS table's: the copies on their channels at every frame from then on, the slots kept.  Regression: the release build
 ## died there (exit 139, EXC_BAD_ACCESS at 0x18) where the debug build printed "Out of bounds get index 17" from
 ## StageLights.meteo_step's link: the copies kept their light indices (17, 18) across the load's table loads.
 func _reel_meteor() -> void:
@@ -401,8 +405,8 @@ func _reel_meteor() -> void:
 		if slots.is_empty() and not meteo.is_empty():
 			slots = (meteo.slots as Array).duplicate()
 			gen = w.lights.generation
-		if r.loading():                                      # linked from the stage shown on, a frame before the load's end
-			past = maxi(past, meteo.get("copies", []).filter(func(cp: StageLights.Copy) -> bool: return cp.li >= vs_lights).size())
+		past = maxi(past, meteo.get("copies", []).filter(func(cp: StageLights.Copy) -> bool: return cp.li >= vs_lights).size())
+		if r.loading():
 			continue
 		after += 1
 		check(not meteo.is_empty() and meteo.slots == slots, "frame %d: the slots kept (%s, %s)" % [n, meteo.get("slots"), slots])
@@ -411,7 +415,7 @@ func _reel_meteor() -> void:
 					or not w.lights.linked(cp.li, cp.mask))
 	check(vs_lights > 0 and vs_lights < 17 and early == 0, "the VS table (%d lights) with no MeteoSun (%d frames with one)" % [
 			vs_lights, early])
-	check(past == 2, "MeteoSun's two copies past the VS table's lights before the load's end (%d)" % past)
+	check(past == 2, "MeteoSun's two copies past the VS table's lights (%d)" % past)
 	check(after == PIECE_FRAMES and w.lights.generation > gen, "the load's end loaded the stage's table again (frame %d)" % n)
 	check(off == 0 and (w.lights.meteo.get("copies", []) as Array).size() == 2, "the copies on their channels after the load (%d off)" % off)
 	check(await BoutHarness.drain_sounds(self, w), "Abyss's piece's sounds let go")

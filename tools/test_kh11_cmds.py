@@ -109,6 +109,15 @@ class A3Tests(unittest.TestCase):
         self.assertEqual(stats[('cmd', 4004)]['ex'], K.collections.Counter({(0x126,): 1}))
         self.assertNotIn(('query', 0), stats)
 
+    def test_script_header(self):
+        # the cast and stage FUN_0028d7f0 [B03] reads (docs/formats/a3-scene-package.md 1): 4 actors' id and costume, the weapons, the stage
+        head = struct.pack('<II', K.a3_parse.SCRIPT_MAGIC, 0x48) + '\u6b21'.encode('cp932').ljust(0x20, b'\0') + struct.pack('<I', 0x30)
+        cast = bytes([35, 9, 2, 9, 1, 9, 0, 9, 36, 9, 1, 9, 0, 9, 0, 9]) + struct.pack('<4h', -1, 2, 3, -1) + struct.pack('<HH', 4, 0)
+        d = K.a3_parse.parse_script(head + cast + bytes([2]))
+        self.assertEqual((d['name'], d['header_size'], d['code_base'], d['code_len']), ('\u6b21', 0x48, 0x30, 1))
+        self.assertEqual(d['actors'], [(35, 2, -1), (1, 0, 2), (36, 1, 3), (0, 0, -1)])
+        self.assertEqual(d['stage'], 4)
+
     def test_event_entries_documented(self):
         self.assertEqual(M.CMDS[4004][1], 'SET_STAGE')
         self.assertEqual(M.CMDS[4010][1], 'SET_ACTOR')
@@ -133,6 +142,10 @@ class A3Tests(unittest.TestCase):
             self.assertEqual(sum(L for (t, L, succ) in flow.values()), K.a3_parse.parse_script(c0)['code_len'], name)
             n += 1
         self.assertEqual((n, scenes), (90, 90))
+        # two story scenes' casts: 0x40 Tira on stage 4, 0x41 Zasalamel on stage 2
+        heads = {name: K.a3_parse.parse_script(c0) for name, c0, _, _ in K.a3_scripts(os.environ['SC3_A3_DIR'])}
+        self.assertEqual([([a[0] for a in heads[n]['actors']].count(i), heads[n]['stage']) for n, i in (('0064', 0x23), ('0065', 0x24))],
+                         [(1, 4), (1, 2)])
         self.assertEqual((stats[('cmd', 4004)]['uses'], stats[('cmd', 4010)]['uses']), (31, 31))
         self.assertEqual(stats[('query', 4001)]['uses'], 6438)
         # the a3 counts the command and query tables quote ("a3: N calls in M scenes", "N calls in M a3 scenes") are the

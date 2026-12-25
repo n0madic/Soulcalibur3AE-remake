@@ -5,8 +5,8 @@ extends SceneTree
 ## (Abyss with a3 0x4b, Night Terror with 0x4c) and the scene runs from phase 0x19's frame 0: the human must end on the scene's
 ## clip 0x3003 and the opponent on 0x3002 (0x4b) / 0x3004 (0x4c: Night Terror's own; a human Night Terror ends on it too), with no
 ## command or query the port lacks, and (the whole scene with SC3_ENDING_ALL=1) the scene must end at phase frame 742 with both
-## fighters' positions finite.  The ported routes of the game's 28 fighters are the pack scripts' own [C code; L that the game
-## routes the same: only a Zasalamel / Abyss run of 0x4b is captured, tests/test_ending.gd].
+## fighters' positions finite.  The ported routes of the game's 28 fighters are the pack scripts' own [C code]; the game's are the
+## same in the three captured runs (tests/test_ending.gd: Zasalamel and Taki in 0x4b, Mitsurugi in 0x4c).
 ##
 ##   godot --headless --path remake --script res://tests/test_ending_fighters.gd
 ##   SC3_ENDING_ALL=1 godot --headless --path remake --script res://tests/test_ending_fighters.gd     # the whole scene for each

@@ -34,7 +34,7 @@ samples: `docs/samples/a4/`.
 
 Containers sit at slots 0, 14, 21, 28, 40, 54, 61, 74, 88, 102, 116, 130, 137, 150, 157, 164, 176, 183, 190, 202, 216, 223, 236, 250, 257, 270, 284, 291, 298, 310,
 324, 331, 344, 358, 372, 386, 400, 414, 428, 442, 449, 456, 463, 474, 488, 495, 508, 522, 536, 550, 564, 578, 592, 606, 613, 626, 640, 647, 660, 674, 688, 750, 764, 778, 792.
-Slot spacing is 7 between variants of a stage and 12..14 between stages [H: one stage record = 7 slots: container, track, empty, track, 3 reserved]; slot numbers are not strictly `7*k`. Stage ids themselves are in the game executable.
+Slot spacing is 7 between variants of a stage and 12..14 between stages [H: one stage record = 7 slots: container, track, empty, track, 3 reserved]; slot numbers are not strictly `7*k`. The stage ids and their first slots are the executable's table 0x42a438 (`04-content-tables.md` 3) [C data].
 
 ### 2.1 Container chunks [C]
 
@@ -135,7 +135,8 @@ Decoded example a4/0284: 15 records with scrambled 7-letter names (`DLWRCIW`, `I
 then `A-SPEC` (specular direction vector, e.g. (0.863, 0.505, 0.011)), `CONSTANT`, `AMBIENT` (two records each, flag words 1 and 6: the channel
 masks of the background's and the fighters' lights, 4.1). The header's floats (e.g. 2.5, 0.3, 0.3, 1.0, 25.0, 150.0, 0.25, 0.95) are the stage's fog (4.2) [C code; corrected 2026-12-22:
 "probably fog/ambient parameters" H].
-The scrambled names are most likely hashed references from the model nodes to lights [H].
+The names, `A-SPEC` .. included, are the tools' leftovers: the loader takes a record by its kind +0x24, and the executable holds none of these strings
+[C code + data, 2026-12-25; corrected: "most likely hashed references from the model nodes to lights [H]"].
 The table's tail holds the **frame background** (`stage-geometry.md` 4.1 "Frame background") [C code + capture]: +0x1650 HSV (hue in
 sixths, saturation, value) of the colour above the split line, +0x165c HSV of the colour below it, +0x1668 the line's height, +0x166c
 the split's switch (0 / 1 / 0x80 over the stages: != 0 draws the two colours at the line, 0 one fill of +0x1650's colour over
@@ -457,10 +458,10 @@ Sample: `docs/samples/a4/a4_0088_sfx206.wav` (entry 206 of stage 88, 2.2 s).
   sky textures), chunk 1 = the same collision table format (identical 132,352-byte table in all six: cell 1.0, 490 polygons, built 2004-12-14), chunk 2 lighting table.
   They are therefore *sky-only default stages*, the same kind as a4/0750 and a4/0764; `a4_parse.parse_stage` parses them without change. This answers a2's open
   question 6 ("which archive holds the stage geometry"): a4.
-* **a3** (event scenes): the stage geometry is *not* in a3 (a3 holds only props); the scenes presumably load a stage from a4 [H]. a3 camera coordinates (x about -27,000) are
+* **a3** (event scenes): the stage geometry is *not* in a3 (a3 holds only props); a scene's script header names its stage, loaded from a4 (`a3-scene-package.md` 3.1) [C code]. a3 camera coordinates (x about -27,000) are
   on a different scale from the a4 stages (|x| < 10,000, rings < 80 units), so they use their own frame.
 * **a5** (6/10-chunk containers, character models with `0x0b1c0e09` blobs): characters. The a4 stage blobs use the same VIF/GIF/GS tooling but a different node layout (versions 2..6).
-* a1 data tables (`root-a1-data-tables.md`) presumably contain the stage list/IDs that map to a4 slots [H] - not checked.
+* a1 data tables (`root-a1-data-tables.md`) do not hold the stage list: the executable does (`04-content-tables.md` 3) [C data; corrected 2026-12-25: "presumably ... [H]"].
 
 ## 7. Corrections to teammates' documents
 
@@ -489,7 +490,7 @@ Open questions:
 3. Draw command ops 0x07 and 0x0a (animated-packet calls); ops 0x05 and 0x09 and the other ops, the flip-book rates and the per-draw
    GS blend state are decoded in [stage-geometry.md](stage-geometry.md) 3 and 4.
 4. The collision attribute words beyond the surface class and the ring-edge level, and the cell record `lo/hi` floats ([stage-geometry.md](stage-geometry.md) 6).
-5. Mapping stage id -> slot (game executable / a1 tables) and real stage names; which variant is used in which game mode (day/night, arcade route).
+5. ~~Mapping stage id -> slot and real stage names~~: `04-content-tables.md` 3 (the base slots 0x42a438, `s16[56]` by stage id; the names of the select's table), the stage of each mode in its 2.2.2.
 6. ~~Which of K+1 / K+3 is used for what, the fov / roll~~: answered (stage-geometry.md 7: intro / panorama, the MotionCamera's fixed 54.77 degrees, no roll).
 7. Light record fields (+0x10..+0x70), link from node records to light ids.
 8. Nine texture descriptors without pixel data and the exact segment selection rule when two segments contain the same VRAM address.

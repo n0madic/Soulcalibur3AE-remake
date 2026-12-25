@@ -10,8 +10,9 @@ extends SceneTree
 ## Legend by their settings), the players' status lines (STAGE n with the run's time, CHAMPION / CHALLENGER by the records, the
 ## hints), the continue layout and VERSUS CONTINUE? with its count stepped and cleared.
 ## With SC3_CREDIT_CAPTURE=<absolute path of a tools/credit_capture.py json> (`work/captures/credit_standard1.json`: the attract, a
-## Standard run with a lost first battle and its continue, the ending; `credit_standard2.json`: the attract, the menus, a fight)
-## the layout word DAT_00522af0 frame by frame against the game.
+## Standard run with a lost first battle and its continue, the ending; `credit_standard2.json`: the attract, the menus, a fight;
+## `credit_gate1.json`: the attract, a join by a start pressed while the overlay's gate is off, five battles, the gate too) the
+## layout word DAT_00522af0 frame by frame against the game.
 
 var failures := 0
 
@@ -24,6 +25,8 @@ func _initialize() -> void:
 	_versus()
 	_modes()
 	_flow_join()
+	_gate()
+	_bout_gate()
 	_stall()
 	_capture()
 	print("FAILED (%d)" % failures if failures else "OK")
@@ -286,6 +289,151 @@ func _flow_join() -> void:
 
 
 
+## The overlay's gate (GameFlow.gate, FUN_0019e5e8): off, no lines and no start, but the starts pressed meanwhile are pressed anew
+## in the frame it is on again.  Regression: the port drew the lines and lost such a start in the select's exit and dims.
+func _gate() -> void:
+	var none := PackedInt32Array([0, 0])
+	var p2 := PackedInt32Array([0, GameFlow.PAD_START])
+	var f := _game(GameFlow.MODE_STANDARD)
+	f.step(none)
+	check(not f._overlay_runs.is_empty() or not f.text.font.ok, "the gate on: the overlay's lines")
+	f.battle_words.gate = false
+	f.step(p2)
+	f.step(none)
+	check(f._overlay_runs.is_empty() and f.challenger < 0 and f.kept_starts == [false, true], "off: no lines, P2's start kept")
+	f.battle_words.paused = true
+	f.step(none)
+	check(not f._overlay_runs.is_empty() or not f.text.font.ok, "a pause draws the overlay with the gate off")
+	f.battle_words.paused = false
+	f.battle_words.gate = true
+	f.step(none)
+	check(f.challenger == 1 and f.kept_starts == [false, false], "on again: the kept start challenges")
+	# the select's exit keeps a start for scene 8's first frame
+	var g := _game(GameFlow.MODE_STANDARD)
+	g.scene = GameFlow.LOAD
+	check(g.gate(), "the select: on")
+	g.select_exit = {"legend": true}
+	check(not g.gate(), "its exit: off")
+	g.step(p2)
+	g.select_exit = {}
+	g.goto(GameFlow.BATTLE, 0, false)
+	check(not g.gate(), "... until scene 8's init")
+	g.battle_words.phase = 5
+	g.battle_words.result = 5
+	g.step(none)
+	check(g.scene == GameFlow.BATTLE and g.challenger < 0 and g.battle_words.phase == 0, "scene 8 starts in phase 0")
+	g.step(none)
+	check(g.challenger == 1, "... and takes the start kept from the select's exit")
+	g = _game(GameFlow.MODE_STANDARD)
+	g.scene = GameFlow.MODE_SELECT
+	g.goto(GameFlow.LOAD)
+	check(not g.gate(), "sc3_start_battle's dim into the select: off")
+	# scene 8 takes a start under an attract bout's dim, the title under its own does not
+	for c in [[GameFlow.BATTLE, true], [GameFlow.TITLE, false]]:
+		var a := _flow()
+		a.scene = GameFlow.RANKING if c[0] == GameFlow.TITLE else GameFlow.TITLE
+		a.mode = GameFlow.MODE_ATTRACT
+		a.kind = GameFlow.KIND_ROTATION
+		a.goto(c[0])
+		a.step(PackedInt32Array([GameFlow.PAD_START, 0]))
+		check(not a.in_game, "the goto's own frame, scene 0x%x's word not in yet: no start" % c[0])
+		a.step(none)
+		a.step(PackedInt32Array([GameFlow.PAD_START, 0]))
+		check(a.in_game == c[1] and (a.next_scene == GameFlow.MODE_SELECT) == c[1], "a start under the dim into scene 0x%x: %s" % c)
+
+
+## A bout's changes of the gate from its load to its fight: [phase, phase time, load task's state, gate] of each.  `special`: an
+## attract bout.
+func _gates(special: bool) -> Array:
+	var b := _bout(GameFlow.MODE_ATTRACT if special else GameFlow.MODE_STANDARD, special)
+	b.battle_load()
+	var out := []
+	var last := -1
+	for _i in 1600:
+		b.step(PackedInt32Array([0, 0]), [])
+		b.world_step()
+		var on := int(CreditPrompts.words_of(b).gate)
+		if on != last:
+			out.append([b.round.phase(), b.vm.gs32(RoundFlow.G_PHASE_TIME), b.vm.gs32(BattleLoad.G_TASK), on])
+			last = on
+		if b.round.phase() == 2 and b.vm.gs32(RoundFlow.G_PHASE_TIME) > 0:
+			break
+	b.dispose()
+	return out
+
+
+func _bout(mode: int, special: bool) -> Bout:
+	var b := Bout.new()
+	b.add({}, Vector3(-1, 0, 0), 0.25)
+	b.add({}, Vector3(1, 0, 0), 0.75)
+	b.set_mode(mode)
+	b.set_humans([not special, false])
+	b.legs_on = false
+	b.m.w8(MotionVM.g(RoundFlow.G_SPECIAL), GameFlow.KIND_ROTATION if special else 0)
+	return b
+
+
+## The bout's word of the gate (RoundFlow.gate): on at the load's start, off with its task's state 2, on at frame 3 of phase 6 (a
+## player's bout) or 1 (the attract's), off in the intro's last 5 frames, on at the fight's frame 0; off for phase 0xa's one frame.
+func _bout_gate() -> void:
+	var off := RoundFlow.INTRO - RoundFlow.GATE_OFF_TAIL
+	var got := _gates(false)
+	check(got == [[0, 0, 1, 1], [0, 0, 2, 0], [6, 3, 0, 1], [1, off, 0, 0], [2, 0, 0, 1]], "a player's bout: the gate %s" % [got])
+	got = _gates(true)
+	off = RoundFlow.INTRO_SPECIAL - RoundFlow.GATE_OFF_TAIL
+	check(got == [[0, 0, 1, 1], [0, 0, 2, 0], [1, 3, 0, 1], [1, off, 0, 0], [2, 0, 0, 1]], "an attract bout: the gate %s" % [got])
+	var b := _bout(GameFlow.MODE_STANDARD, false)
+	b.round.set_phase(RoundFlow.NEXT_ROUND)
+	check(not CreditPrompts.words_of(b).gate, "phase 0xa: off")
+	b.step(PackedInt32Array([0, 0]), [])
+	b.world_step()
+	check(b.round.phase() == 1 and CreditPrompts.words_of(b).gate, "the next round's intro: on")
+	b.dispose()
+
+
+## The gate of every bout of a capture that holds it (credit_gate1.json) from its load to its fight, and the rounds' phase 0xa,
+## against the port's (`_gates`).  A read inside the tick finds the time a set phase starts from, -1, for the frame 0.  The start
+## kept while the gate was off joins in the frame after it is on.
+func _gate_capture(frames: Array) -> void:
+	var want := {true: _gates(true), false: _gates(false)}
+	var bouts := 0
+	var rounds := 0
+	var bad := []
+	var kept := -1
+	for i in range(1, frames.size()):
+		var w: Dictionary = frames[i]
+		var prev: Dictionary = frames[i - 1]
+		if w.latches[0] and not prev.latches[0]:
+			kept = i
+			check(int(w.gate) == 0, "a start is kept while the gate is off")
+		if prev.latches[0] and not w.latches[0]:
+			check(int(prev.gate) == 1 and int(w.frame) - int(prev.frame) == 1 and int(w.scene) == GameFlow.MODE_SELECT
+					and int(frames[i - 2].gate) == 0, "the kept start joins in the frame after the gate is on")
+		if int(w.scene) != GameFlow.BATTLE:
+			continue
+		if int(w.phase) == RoundFlow.NEXT_ROUND:
+			rounds += 1
+			check(int(w.gate) == 0 and int(frames[i + 1].gate) == 1 and int(frames[i + 1].phase) == 1, "phase 0xa: off for its frame")
+		if int(w.load) != 1 or int(prev.load) == 1:
+			continue
+		var got := []
+		var last := -1
+		for j in range(i, frames.size()):
+			var x: Dictionary = frames[j]
+			if int(x.scene) != GameFlow.BATTLE:
+				break
+			if int(x.gate) != last:
+				last = int(x.gate)
+				got.append([int(x.phase), maxi(int(x.phase_frame), 0), int(x.load), last])
+			if int(x.phase) == 2 and int(x.phase_frame) > 0:
+				bouts += 1
+				if got != want[int(w.kind) != 0]:
+					bad.append([int(w.frame), got])
+				break
+	print("the overlay's gate: %d bouts, %d rounds, a kept start %s, off %s" % [bouts, rounds, kept >= 0, bad.slice(0, 3)])
+	check(bouts >= 5 and rounds >= 4 and kept >= 0 and bad.is_empty(), "the gate equals the game's in every bout")
+
+
 ## The layout word DAT_00522af0 against `credit_standard1.json` frame by frame.  The overlay runs first in the game's frame
 ## (FUN_00192768), so frame k's overlay sees the words frame k - 1 ended with (the scene, the battle kind, the mode, the phase, the
 ## result code, the human side, the HUD flag) and frame k's vsync count; a frame whose predecessor was not polled takes the
@@ -300,6 +448,8 @@ func _capture() -> void:
 		return
 	var cap: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
 	var frames: Array = cap.frames
+	if frames[0].has("gate"):
+		_gate_capture(frames)
 	var first := 0
 	while first < frames.size() and int(frames[first].layout) == 0:
 		first += 1
@@ -317,7 +467,8 @@ func _capture() -> void:
 			continue
 		var before := f.prompts.mode
 		_words(f, prev, int(fr.frame))
-		f.overlay()
+		if int(prev.get("gate", 1)) != 0:            # off, the overlay does not run (`_gate_capture`)
+			f.overlay()
 		compared += 1
 		seen[int(fr.layout)] = seen.get(int(fr.layout), 0) + 1
 		if f.prompts.mode == int(fr.layout):

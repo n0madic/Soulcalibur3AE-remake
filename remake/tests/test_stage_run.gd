@@ -207,10 +207,12 @@ func _lightning() -> void:
 	var run: StageRun = st.run
 	check(st.lights != null and not (st.lights as StageLights).lgt.is_empty() and not run.fx.lightning.is_empty(),
 			"LgtLight on the scene's lights")
-	var f0: int = run.fx.lgt.frame
+	var f0: int = run.fx.lgt.f
+	var state: int = run.fx.lgt.state
 	for i in 3:
 		run.frame(st.anim, v.cam, TARGET)
-	check(int(run.fx.lgt.frame) == f0 + 3, "the lightning steps once a frame")
+	check(state == 0 and int(run.fx.lgt.state) == state and int(run.fx.lgt.f) == f0 + 3 * 2,      # LgtSuper's state 0: 2 a frame
+			"the lightning steps once a frame (%d -> %d)" % [f0, run.fx.lgt.f])
 	_free(v)
 
 

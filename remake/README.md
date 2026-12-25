@@ -164,8 +164,8 @@ clip from its start to t with the physics running, then pauses; `--training` pla
 the computer, for SECONDS (default 300) over the rounds, Start (1 / 2) held with left / right changes the computer's mode; `--exhibition` plays the
 console's martial-arts demo (the a3 scene 0xa1 対戦演武, `select/exhibition_0161.glb` of `make assets` / `make import`: Kilik and Xianghua by
 default on Kilik's home stage, `--fighter` / `--p2` / `--stage` replace them; the scene's camera, its BGM 45, again from its start once it
-ends; `--exhibition=0xa0` Lizardman's kata, `select/exhibition_0160.glb`: two sides on one spot, Lizardman's costumes A and B (as the fighter
-id 56) on his home stage, the Grand Shrine of Palgaea, the second side's body giving way to the first's at frame 537; `engine/ending_scene.gd`,
+ends; `--exhibition=0xa0` Lizardman's kata, `select/exhibition_0160.glb`: two sides on one spot, Lizardman's costumes B (as the fighter
+id 56) and A on stage 12, the second side's body giving way to the first's at frame 537; `engine/ending_scene.gd`,
 `docs/formats/a3-scene-package.md` 3.3 "The martial-arts demos"); `--demo[=ID]` plays the console's demonstration (演武, game mode 10,
 battle phase 0x14; `engine/enbu_demo.gd`): fighter ID (default Zasalamel 0x24; Tira 0x23 and Setsuka 0x22 are the console attract's
 others; any of the 25 fighters with a MODE DATA record plays, Olcadan 0x25 his own kata, Abyss 0x26 Zasalamel's on his model) alone runs its kata, the small KH11 file after its pack, under that file's camera track, with weapon 1 and EnbuWind, on the
@@ -668,13 +668,13 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   `engine/legend_change.gd`) and after battle 8 the summary and its name entry (docs/05 4.6, docs/03 2.4); the intro, the help windows
   and BATTLE RESULT equal a captured run frame by frame (`SC3_LEGEND_SCREENS_CAPTURE`, `tests/test_legend_screens.gd`).
 * Game flow (docs/08 phase 5, "Open after phase 5"): the arcade's screens draw their 2D art (plain text only where an asset or font is missing, and in the standalone `game/legend.tscn`); the Standard ending (the boss-death scene of a3 0x4b / 0x4c, `engine/ending_scene.gd`) plays in the last battle's bout (battle phase 0x19: the scene's camera track, the clips of bank 3, the draw flags, the fade to black, the end by the script or Start; equal to a captured run, `SC3_ENDING_CAPTURE`, `tests/test_ending.gd`, `tests/test_ending_viewer.gd`; needs `ending_0075.glb` / `ending_0076.glb` from `make import`) and goes on to the staff roll; the console's martial-arts demo 0xa1
-  plays outside the arcade loop (`--exhibition`: its timeline and Kilik's home stage 15 equal the console's attract,
+  plays outside the arcade loop (`--exhibition`: its timeline and stage 15 equal the console's attract,
   `tools/console_capture.py`), and so does the Lizardman demo 0xa0 (`--exhibition=0xa0`, its timeline equal to the console's on a
-  patched attract), whose second side is the Lizardman-type fighter id 56 (with `--console-attract` the arcade's attract plays 0xa1 and
+  patched attract), whose first side is the Lizardman-type fighter id 56 (with `--console-attract` the arcade's attract plays 0xa1 and
   the demonstrations of game mode 10 as the console's step 2; the demonstration's caption DEMONSTRATION is not drawn; of the 25
   demonstrations `--console-attract=all` plays, only the console's three (Zasalamel, Tira, Setsuka) are checked against the console; the
   others run their records and katas from the code and are tested in costume 0 only): its own model is not on the arcade's DVD, the viewer draws
-  it with Lizardman's second costume, and its slots, stage 10 and costumes are picks (the story's set-up is not on the DVD); the test
+  it with Lizardman's second costume, and the costumes are picks: its slots and stage 12 are those of the console's scene viewer; the test
   menu screens and the password / 2D code are not ported; the
   coin settings are the remake's defaults [H]; the life rates per LIFE BAR are computed from the code, not captured; only the select's
   texts follow the Japanese bank.

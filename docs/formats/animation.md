@@ -27,9 +27,9 @@ u32 off[count]       clip offsets, 8-aligned; off[i] == off[i+1] -> empty clip i
 +0x04 u32 flags       see 2.1
 +0x08 u64 mask        channel-slot presence mask (bit s set -> slot s is stored); only the first 45 slots are defined
 +0x10 u16             high nibble: the body's base turn in 1/16 turns (2.3; 0x8 on 192 clips - the throws' victim clips -, 0xc on 30,
-                      0x4 on 29, 0 on the other 11,650); low 12 bits 0..9 (1 on 5,809, 2 on 1,908, 0 on 3,862; meaning unknown)
+                      0x4 on 29, 0 on the other 11,650); low 12 bits 0..9 (1 on 5,809, 2 on 1,908, 0 on 3,862; never read, 2.1)
 +0x12 s8[9]           parents of the extra bones 21..29 (2.2)
-+0x1b u8              unknown
++0x1b u8              never read (2.1)
 +0x1c u16 T           group-size table, see 3
 ```
 The first `S` is the sum of the per-slot short counts over the present slots (section 5): `S == nshorts` in **11,901/11,901** clips of the 54 KH11 files [C].
@@ -45,7 +45,14 @@ The first `S` is the sum of the per-slot short counts over the present slots (se
 | 0x8000 | selects the second channel-type table (`0x4c30e8`); not seen in a5 (flags 0x40010000 / 0x2001xxxx occur and decode with table 1) [L] |
 | 0x1000 | grip tilt: the weapons the weapon layer puts in a hand (parent byte -2 / -3, layer parent `te_r` / `te_l`) turn +-24 degrees about z unless the layer clip has 0x100000 (2.4) [C code; L for the record it turns] (6,659 clips, e.g. flags 0x11004 = half rate + 0x1000 + 0x10000) |
 | 0x100000 | in a weapon layer clip: no grip tilt (2.4) [C code] |
-| 0x2000, low nibble | usage unknown [H] |
+| 0x2000, 0x1, 0x2 | never read [C code, below] |
+
+**The fields no code reads** [C code, B03, 2026-12-25; corrected: earlier "usage unknown" [H]]: every reader takes a clip through
+`FUN_001c3318(player, index)` (`pack + off[index]`, the current clip for a negative index), and its callers read `frames` (the clip
+players' ends and the stage's clip objects), `hlen`, `T` (FUN_001c3340, the decoder), the mask and the flags 0x4, 0x8, 0x10
+(FUN_001c3790, the sampler), 0x4000 (FUN_001c39a0), 0x1000, 0x8000 and 0x100000 (FUN_001c5ed8), the nine parent bytes `+0x12 ..
++0x1a` (FUN_001c5ed8) and `+0x10 & 0xf000` (FUN_001c39a0, `sc3_native_commit_transition`, FUN_001b5198, FUN_001d92a0).  The flag
+0x2000, the low 12 bits of `+0x10` and the byte `+0x1b` are the tools' leavings.
 
 Flag words seen (top): `0x10000` 3385, `0x11000` 2900, `0x11004` 2823, `0x10004` 833, `0x40010000` 208, `0x20010000` 140, ...
 (`0x10000` is always set: format version). **Playback rate [C, resolved from the engine]**: the rate is not stored in the clip; the motion channel advances **one playback frame per game tick**
@@ -309,8 +316,9 @@ last stored frame to the first). Fades come from two sources, both motion-script
   (player 2: 0x1327 at time 6 on frame 1129 -> 0x1b5 at 0; the ring-out's reaction [L]): the game's matrices of frame 1130 are
   the old clip one step on (0x1327 at time 8) without the anchor, and the port's pose evaluator on those inputs equals them
   (slots 1, 2 and 5: 0.0000 m and rotation) [C capture, 2026-12-07; corrected: "the port's pose of that frame is still 1.2 m
-  off ... [open: one frame]"]; whether the port's bout starts that motion at the same point of the frame is not checked, and
-  the pose check (`test_fighter_pose.gd`) still poses the captured layers there (one miss); a fighter rung out since the
+  off ... [open: one frame]"]; the port's bout starts that motion in the same frame
+  as the game: the free run of `stats_pads1.json` set 1 (P2 over the edge from frame 2023 on, 124 frames) has the game's motion ids on
+  every frame to its end [C capture, 2026-12-25; corrected: "is not checked"], and the pose check (`test_fighter_pose.gd`) still poses the captured layers there (one miss); a fighter rung out since the
   frame before, under a 0.4 blend, equals the
   unblended pose too (`motion_attract3.json`, 0.0000 m; the blend would put it 0.147 m off). The port: `PoseBlend.run`
   (`engine/pose_blend.gd`) at the end of `GroundPass.ground`, after LegIK, skipped with it for a rung-out fighter; its source
@@ -681,7 +689,7 @@ in chunk 0 (`root-a5.md` section 4). Names are not stored (the chunk-2 name list
 
 ## 9. Open questions
 
-1. ~~Playback rate~~ **closed** (section 2: one playback frame per 1/59.94 s tick); the meaning of flag 0x2000, of the low 12 bits of the u16 at +0x10 and of the byte +0x1b is still open (0x8000: 2.1, 2.3; 0x1000: 2.4; the high nibble of +0x10: 2.3; +0x12..+0x1a: 2.2).
+1. ~~Playback rate~~ **closed** (section 2: one playback frame per 1/59.94 s tick); the flag 0x2000, the low 12 bits of the u16 at +0x10 and the byte +0x1b are read by no code (2.1; 0x8000: 2.1, 2.3; 0x1000: 2.4; the high nibble of +0x10: 2.3; +0x12..+0x1a: 2.2).
 2. ~~Default (rest) values of slots absent from a clip, the extra-bone slot mapping (25..44) and the weapon-slot vectors (23, 24)~~ **closed**
    (`model.md` 5.1 rest rotations; section 4: pairs 25/26.. = bones 21..29, slots 23/24 = hand IK targets; 2.2 parents); the second motion
    layer behind the parent bytes -2/-3 is the weapon layer of 2.4 (closed 2026-10-18). Closed 2026-10: +0xbe0 (section 4); 0x4c3220 / 0x4c3260 are the toes' defaults [C code]:

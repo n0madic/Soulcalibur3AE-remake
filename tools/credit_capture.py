@@ -50,6 +50,9 @@ log = logging.getLogger('credit_capture')
 
 HUD = 0x419818
 LAYOUT = 0x522af0
+GATE = 0x421a90                          # 0: FUN_0019e5e8 draws no overlay and only keeps the starts pressed meanwhile (FUN_0019e550 / 60)
+LATCHES = 0x522af8                       # the two starts it keeps until the gate is on again (+0 P1, +4 P2)
+LOAD_PHASE = 0x429ff4                    # the battle load's phase (FUN_001ead18)
 F_SIDE = 0x22c6
 SCENE_TITLE, SCENE_RANKING, SCENE_RESULTS, SCENE_OVER = 6, 0xa, 0x36, 0x10
 PICTURES = {0x1d: 'logo_adx', 0xd: 'logo_namco', 0x24: 'logo_psoul', SCENE_OVER: 'game_over'}
@@ -177,12 +180,16 @@ class Driver(R.Driver):
         b.add('g', L.G, L.G_SIZE)
         b.add('hud', HUD, 2)
         b.add('layout', LAYOUT, 4)
+        b.add('gate', GATE, 4)
+        b.add('latches', LATCHES, 8)
+        b.add('load', LOAD_PHASE, 4)
         for k, f in enumerate(L.FIGHTERS):
             b.add('side%d' % k, f + F_SIDE, 1)
         b.add('fr2', L.FRAMES, 4)
         r = b.run(self.p)
         s = {'frame': L.u32(r['fr']), 'clean': L.u32(r['fr']) == L.u32(r['fr2']), 'part': part, 'scene': L.s32(r['scene'])}
         s.update(decode(r['g'], r['hud'], r['layout'], [r['side0'][0], r['side1'][0]]))
+        s.update(gate=L.s32(r['gate']), latches=[L.s32(r['latches']), L.s32(r['latches'], 4)], load=L.s32(r['load']))
         self.samples.append(s)
         if s['clean'] and self.shots_dir:
             self._maybe_shoot(s)
@@ -244,6 +251,21 @@ class Driver(R.Driver):
             self.pad(0)
             self.free()
             self.sample('attract')
+
+    def gated_start(self, seconds):
+        """P1's Start in an attract bout while the gate is off, let go once the overlay has kept it: the join comes with the gate."""
+        t0 = time.time()
+        pressed = False
+        while time.time() - t0 < seconds:
+            s = self.sample('gate')
+            if s['scene'] == L.SCENE_MODES:
+                return True
+            if s['latches'][0]:
+                pressed = True
+            at = s['scene'] == L.SCENE_BATTLE and s['kind'] == 1 and s['gate'] == 0
+            self.pad(L.PAD_START if at and not pressed else 0)
+            self.free()
+        return False
 
     def _keep_life(self, fighter):
         """Puts a fighter's life back to the most it had."""
@@ -331,6 +353,7 @@ def main(argv):
     c.add_argument('--game-over', action='store_true', help='lose the first battle and let CONTINUE? run out')
     c.add_argument('--shots', default='', help='the folder for the screenshots (none without it)')
     c.add_argument('--state', type=int, default=0, metavar='SLOT', help='take the pictures from save states in this slot')
+    c.add_argument('--gate-start', action='store_true', help='join by a Start pressed while the overlay\'s gate is off')
     c.add_argument('--attract-only', action='store_true', help='stop after the attract (no Start, no run)')
     c.add_argument('--out', required=True)
     w = sub.add_parser('ladder')
@@ -355,6 +378,8 @@ def main(argv):
     d = Driver(p, a.shots or None, a.state)
     try:
         d.attract(a.attract)
+        if a.gate_start:
+            log.info('mode select by a kept start: %s', d.gated_start(300))
         cap = reduce(d.samples, d.shots) if a.attract_only else d.run_with_continue(a.seconds, a.lose_first, a.game_over)
     except (OSError, KeyError, struct.error):
         log.exception('the capture stopped; the frames so far are kept')

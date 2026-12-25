@@ -397,6 +397,20 @@ func _vs_entry() -> void:
 	while f.rank_state < GameFlow.RANK_ENTRY:
 		_step(f)
 	check(f.entry.mask == NameEntry.MASK_MODE | NameEntry.MASK_VS and f.entry_record.wins == 1, "both lists in the results")
+	# scene 0x10 arms the VS list for the human of a lost run alone (FUN_0019bf88: not with its code 5, a cleared run's picture).
+	# Regression: a cleared run's human entered the name twice
+	f.entry = null
+	f.goto(GameFlow.PASSWORD, 0)
+	_step(f)
+	check(f.scene == GameFlow.PASSWORD and f.password_kind == 1 and f.entry == null, "a cleared run's scene 0x10: no second name entry")
+	var lost := _standard()
+	lost.take_launch()
+	lost.human_pick = {"id": 1, "k": 0}
+	lost.versus[lost.player].wins = 3
+	lost.goto(GameFlow.PASSWORD, 0)
+	_step(lost)
+	check(lost.password_kind == 0 and lost.entry != null and lost.entry.mask == NameEntry.MASK_VS and lost.entry_record.wins == 3,
+			"a lost run's: the VS list")
 	var g := _standard()
 	g.versus[0].wins = 3
 	g.cont.arm()

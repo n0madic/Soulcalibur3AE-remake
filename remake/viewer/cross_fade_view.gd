@@ -60,15 +60,6 @@ static func pick(older: bool, newer: Image, older_image: Image) -> Image:
 	return older_image if older and older_image != null else newer
 
 
-## `img` (a viewport's picture) with the game-screen rectangles `rects` (640 x 448) painted black on the 4:3 fit of the viewport:
-## the intro's bands, where the 2D lines were drawn, so the copy keeps the bands alone.
-static func blank(img: Image, rects: Array) -> void:
-	var f := BoutHud.fit_rect(Vector2(img.get_size()))
-	var k := f.size / Vector2(640.0, 448.0)
-	for r: Rect2 in rects:
-		img.fill_rect(Rect2i(Vector2i((f.position + r.position * k).round()), Vector2i((r.size * k).round())), Color.BLACK)
-
-
 func _copy() -> void:
 	var live := grab(get_viewport()) if is_inside_tree() else null
 	var img := pick(fade.older, live, _older)
@@ -76,8 +67,6 @@ func _copy() -> void:
 	_older = null
 	if img == null or img.is_empty():
 		return
-	if fade.bands_only:
-		blank(img, AttractDirector.BANDS)
 	picture = img
 	if _tex and _tex.get_size() == Vector2(img.get_size()):
 		_tex.update(img)

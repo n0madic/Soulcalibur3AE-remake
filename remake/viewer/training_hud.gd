@@ -6,8 +6,8 @@ extends Node2D
 ## white, or orange (0xff1999ff) while the flash counter +0x6c has bit 4 in the 60 frames after a change; while the human holds
 ## Start the arrows 0x94 / 0x96 of the medium font at y 62, 20 px left of the text and right of its width, swinging out by
 ## 8 - (20 - n % 20)^3 x 0.000125 x 8 px (n the frame counter DAT_00398f90); the arrows have no shadow, and the game's later
-## calls lie under its earlier ones (the shadow and arrows under the text) [C code].  The pitch is the global text state's [L:
-## the reset's fixed pitch].
+## calls lie under its earlier ones (the shadow and arrows under the text) [C code].  The pitch is the global text state's:
+## the fixed one, set by the credit overlay that runs before it (docs/03 2.4) [C code].
 ## The hit labels (the label tasks FUN_002faee0, Training.labels): the small font at their x and scale, centred on the line of
 ## y = 63 + half the height of "COMBO" at scale 1 (FUN_002faca8), white with a black copy at (x - 1, y + 2) under it, both at the
 ## label's alpha (blend 1); newer ones under older ones (the later draws of a frame lie behind) [C code; L: the older label tasks

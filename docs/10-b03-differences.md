@@ -64,7 +64,7 @@ update_fighter(f):
 
 ## 4. What stays uncertain
 
-1. The meaning of the removed G3 special cases is clear in code but not tied to a visible behaviour; **[L]** they may have been moved into KH11 data (Yun-seong move `0x116`, Nightmare move `0x171`) - not checked. Either way the remake runs the DVD data without them.
+1. ~~Where the removed G3 special cases went~~ **closed** [C data, 2026-12-25; corrected: "may have been moved into KH11 data [L], not checked"]: into the DVD's motion scripts, which the remake runs. Yun-seong's `0x116` (a5/0649) issues `POSE_BLEND 0` (command 14: the same `0x1e3dc8(fighter, 0)`) at the motion's start (query 16), and Nightmare's `0x171` (a5/0635) `SET_VALUE(9, 0)` (native 20) at its end (query 84).
 2. Names "landing" / "airborne" (flag 0x15, `+0x2385`) and "collision response" (`0x1c7680`) are interpretations **[L]**; the guard conditions themselves are exact.
 3. The data comparison covers the initial image only; values that either build computes at run time are covered by the code comparison.
-4. Nothing here was verified by playing the game; a trace comparison against the emulator (`08-remake-plan.md` section 6) should include a ring-out scenario (launch a fighter over a void edge, check no landing snap and no wall push-back).
+4. ~~Nothing here was verified by playing the game~~ **closed**: B03 is what the emulator runs, and the port of its rules equals the captured fights to their ends (`08-remake-plan.md` 5.1), a fall over the edge among them (`stats_pads1.json` set 1: P2 rung out for 124 frames, no landing snap, no push-back) [C capture, 2026-12-25; corrected].
