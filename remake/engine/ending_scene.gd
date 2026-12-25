@@ -71,6 +71,9 @@ const CONSOLE_SIDE := {SCENE_DEMO_LIZARDMAN: ["console_fighter_0672.glb", "conso
 ## Their stages, layout 0: 0xa0's of the scene viewer's record 26, 0xa1's an immediate of the attract's FUN_0019c2f0(1) (the scene
 ## viewer's record 27 has 22) [C data + code, the console's].
 const EXHIBITION_STAGES := {SCENE_DEMO_LIZARDMAN: 12, SCENE_DEMO_VERSUS: 15}
+## The weight word of the severed tail in the colours of the costume and colour number k: script 0 of the pack 0632, Lizardman's
+## demonstration, clears the words 1 .. 4 and sets this one [C data + C capture, console_enbu_tail1.json: k 0 and 1].
+const TAIL_WORDS := {0: 1, 1: 2, 8: 3, 9: 4}
 const EVENT_BGM_VOLUME := 0.7              # 4042: FUN_0027d4f0(0x3f333333) [B03] after the track's start
 const ARGC_EVENT_BGM := 2                  # the command interpreter's argument counts (the id included) of 4042 ...
 const ARGC_5003 := 3                       # ... and 5003 (FUN_002e97b8, the 演武 scripts pass 4: skipped)
@@ -224,8 +227,19 @@ func start() -> void:
 		m.w16(_ev(E_SIDES + 8 + 2 * i), 1)
 		round.special_motion(f, MOTION)
 		vm.set_flag(f, FLAG_SCENE, 1, 3)
+		if scene == SCENE_DEMO_LIZARDMAN and m.s16(f + MotionVM.F_ID) == DEMO_LIZARD_ID:
+			_one_tail(f)
 	round.world_stop()                                  # FUN_001ddb90: the world's tasks end (the fighters overlap at the origin)
 	update()
+
+
+## The one tail of fighter `f`'s costume left on his weapon (TAIL_WORDS), by the same command 4050 the demonstration's script uses.
+## The remake's own step: the scene never calls 4050 and leaves all four tails on, one over another, so that the last costumes'
+## blue shows on the green fighter [C capture on an image patched to start it: no menu or attract of the console does].
+func _one_tail(f: int) -> void:
+	var own: int = TAIL_WORDS.get(m.s16(f + 0x232e), 0)
+	for i: int in TAIL_WORDS.values():
+		MotionCmd.weapon_weight(vm, f, i, int(i == own))
 
 
 ## The event control's update (FUN_0028efb8 with FUN_0028f590 and FUN_0028e488): the running flag off, then with the fighters

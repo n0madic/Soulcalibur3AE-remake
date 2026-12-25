@@ -1963,6 +1963,15 @@ func _weapon_weight_unit() -> void:
 		for flag in 2:
 			cmd.call(index, flag)
 	check(m.region(own) == before and vm.unknown.is_empty(), "Lizardman's calls leave the bout fighter's weapon file as it was")
+	check(FighterMotion.words_off(m, f) == 0, "an empty table hides nothing")
+	# the console's weapon with the four severed tails (extras.sc3_weapon.weights): the script 0 of Lizardman's demonstration
+	FighterMotion.alloc_weapon(m, 0, [null, 1.0, 1.0, 1.0, 1.0])
+	check(FighterMotion.words_off(m, f) == 0, "the file's words are all on")
+	for index in range(1, 5):
+		cmd.call(index, 0)
+	check(FighterMotion.words_off(m, f) == 0b11110, "its four words cleared, the null entry 0 none (%d)" % FighterMotion.words_off(m, f))
+	cmd.call(2, 1)
+	check(FighterMotion.words_off(m, f) == 0b11010, "the costume's word on again (%d)" % FighterMotion.words_off(m, f))
 	var a5 := OS.get_environment("SC3_A5_DIR")
 	if a5 == "":
 		return

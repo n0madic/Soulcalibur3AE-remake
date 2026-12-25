@@ -413,7 +413,7 @@ func _ready() -> void:
 func _show_drawn(node: Node3D, f: int) -> void:
 	var model := bout.m.s32(f + BattleLoad.F_LOADED) != 0
 	FighterRig.show_drawn(node, model and bout.m.s32(f + RoundFlow.F_SHOWN) != 0,
-			model and bout.m.s32(f + RoundFlow.F_WEAPON_SHOWN) != 0)
+			model and bout.m.s32(f + RoundFlow.F_WEAPON_SHOWN) != 0, FighterMotion.words_off(bout.m, f))
 	RoundFlow.model_word(bout.m, f, bout.vm.gs16(BattleLoad.G_PROFILE))
 
 
@@ -735,6 +735,7 @@ func _setup_vm() -> void:
 	if demo_id >= 0:                                      # the demonstration: P1 a player's side, P2 none (FUN_001afa00's mode 10),
 		bout.set_humans([true, false])                    # no brain; the kata, phase 0x14 (EnbuDemo), EnbuWind on its fighter
 		bout.absent(1)
+		bout.m.w16(MotionVM.P1 + MotionVM.F_ID, EnbuDemo.id_on(bout.m.s16(MotionVM.P1 + MotionVM.F_ID), fighter_path))
 		bout.round.arm_demo(EnbuDemo.new(bout.round, MotionVM.P1))
 		cameras.demo_slot = 0
 		if enbu_id < 0:

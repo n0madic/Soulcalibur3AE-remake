@@ -10,6 +10,7 @@ extends RefCounted
 ## viewer) sees one fighter with its weapon, as when the weapon was part of the fighter glb.
 
 const ASSETS := "res://assets"
+const WORD := &"sc3_weapon_word"          # .. and on a part under a weight word of the file (extras.sc3_weapon.weights): its entry
 const PART := &"sc3_weapon_part"          # node meta on the weapon's meshes once attached (the WPNMDL task's draw, FUN_001e1878)
 const NO_PARENT := 0xff                   # parent_bone of a record without a parent
 const HAND_RIGHT_SLOT := 21               # buki_1 sits in te_r, the other kind-1 bones in te_l (the fighter file's rest, [H])
@@ -92,7 +93,7 @@ static func engine_ids(bones: Array, base: int) -> Dictionary:
 
 
 ## The fighter root's extras with the weapon's merged in: the springs / colliders / joints with engine numbers, the hand IK
-## mode, mechanisms, hit shapes, the glare records (`sc3_glare`, WeaponGlare), the weapon's sound bank and its env passes and light
+## mode, mechanisms, hit shapes, the glare records (`sc3_glare`, WeaponGlare), the weight words, the weapon's sound bank and its env passes and light
 ## constants.  `body`: extras of the fighter glb root (untouched), `wx`: extras.sc3_weapon.
 static func merged_extras(body: Dictionary, wx: Dictionary) -> Dictionary:
 	var ex := body.duplicate(true)
@@ -119,6 +120,8 @@ static func merged_extras(body: Dictionary, wx: Dictionary) -> Dictionary:
 		ex["sc3_hit_shapes"] = wx.hit_shapes
 	if wx.has("glare"):
 		ex["sc3_glare"] = wx.glare
+	if wx.has("weights"):                                   # the values of its weight words (FighterMotion.alloc_weapon)
+		ex["sc3_weapon_weights"] = wx.weights.values
 	if wx.has("sound"):
 		var snd: Dictionary = ex.get("sc3_sound", {})
 		snd["weapon"] = wx.sound
@@ -222,12 +225,15 @@ static func attach(scene: Node, weapon_path: String) -> bool:
 		mi.owner = null
 		mi.set_meta(PART, true)
 		attachments[bone].add_child(mi)
-	if wx.has("skinned"):                                   # its skin binds the bones by name
-		var sk := ws.find_child(String(wx.skinned), true, false) as MeshInstance3D
+	var words: Dictionary = wx.get("weights", {}).get("nodes", {})
+	for node_name in ([wx.skinned] if wx.has("skinned") else []) + words.keys():   # its skin binds the bones by name
+		var sk := ws.find_child(String(node_name), true, false) as MeshInstance3D
 		if sk:
 			sk.get_parent().remove_child(sk)
 			sk.owner = null
 			sk.set_meta(PART, true)
+			if words.has(node_name):
+				sk.set_meta(WORD, int(words[node_name]))
 			skeleton.add_child(sk)
 			sk.skeleton = NodePath("..")
 	skeleton.force_update_all_bone_transforms()

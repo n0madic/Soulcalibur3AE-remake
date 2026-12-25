@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""console_assets.py: the console's files of the a3 scene 0xa0 found in a disc image (docs/formats/a3-scene-package.md 3.3).
+"""console_assets.py: the console's files of the Lizardman without his tail found in a disc image (docs/formats/a3-scene-package.md 3.3).
 
     python3 -I -W error tools/test_console_assets.py
 
-on synthetic images; SC3_CONSOLE_ISO=<an image of the console disc> also converts the two real files.
+on synthetic images; SC3_CONSOLE_ISO=<an image of the console disc> also converts the real files.
 """
 from __future__ import annotations
 
@@ -89,12 +89,14 @@ class TailFiles(unittest.TestCase):
             return C.tail_files(self.root(*archives))
 
     def test_the_archive_with_the_tail(self):
-        n = C.WEAPON_SLOT + 1
-        small = archive({C.BODY_SLOT: b'body'}, C.BODY_SLOT + 1)
-        plain = archive({C.BODY_SLOT: b'body', C.WEAPON_SLOT: b'axe'}, n)
-        tail = archive({C.BODY_SLOT: b'body', C.WEAPON_SLOT: b'axe and tail'}, n)
+        n = max(C.WEAPON_SLOTS) + 1
+        bodies = {s: b'body' for s in C.BODY_SLOTS}
+        small = archive(bodies, max(C.BODY_SLOTS) + 1)
+        plain = archive(bodies | {C.WEAPON_SLOTS[0]: b'axe and tail', C.WEAPON_SLOTS[1]: b'axe'}, n)
+        files = bodies | {s: b'axe and tail' for s in C.WEAPON_SLOTS}
+        tail = archive(files, n)
         bones = {b'body': ['koshi'], b'axe': ['buki_1', 'buki_2'], b'axe and tail': ['buki_1', 'buki_3', 'LIZ1p_SHIPPO01__SWING']}
-        self.assertEqual(self.files(bones, small, plain, tail), {C.BODY_SLOT: b'body', C.WEAPON_SLOT: b'axe and tail'})
+        self.assertEqual(self.files(bones, small, plain, tail), files)
         with self.assertRaisesRegex(ValueError, 'no archive'):
             self.files(bones, small, plain)
 
@@ -116,12 +118,24 @@ class RealImage(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out:
             paths = C.convert(str(ISO), out)
             self.assertEqual([os.path.basename(p) for p in paths], list(C.OUTPUTS.values()))
-            names = []
+            docs = []
             for p in paths:
                 with open(p, 'rb') as f:
-                    names.append({n.get('name') for n in gltf.read_glb(f.read())[0]['nodes']})
-        self.assertIn('koshi', names[0])
-        self.assertEqual(sum('LIZ1p_SHIPPO' in (n or '') and (n or '').endswith('__SWING') for n in names[1]), TAIL_BONES)
+                    docs.append(gltf.read_glb(f.read())[0])
+        names = [{n.get('name') for n in j['nodes']} for j in docs]
+        for i in (0, 1):
+            self.assertIn('koshi', names[i])
+        for j, own in zip(docs[2:], names[2:]):
+            self.assertEqual(sum('_SHIPPO' in (n or '') and (n or '').endswith('__SWING') for n in own), TAIL_BONES)
+            # one tail per weight word, each a node of its own (regression: all four in one mesh, the blue over the others)
+            ex = next(n['extras']['sc3_weapon'] for n in j['nodes'] if 'sc3_weapon' in n.get('extras', {}))
+            self.assertEqual(ex['weights'], dict(values=[None, 1.0, 1.0, 1.0, 1.0],
+                                                 nodes={'weapon_skinned_w%d' % w: w for w in ex['weights']['nodes'].values()}))
+            self.assertEqual(sorted(ex['weights']['nodes'].values()), [1, 2, 3, 4])
+            self.assertNotIn('skinned', ex)
+            tails = {n['name']: {j['materials'][p['material']]['name'][:15] for p in j['meshes'][n['mesh']]['primitives']}
+                     for n in j['nodes'] if n.get('name') in ex['weights']['nodes']}
+            self.assertEqual(len(set(map(frozenset, tails.values()))), 4)      # each its own textures
 
 
 if __name__ == '__main__':

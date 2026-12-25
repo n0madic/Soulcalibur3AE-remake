@@ -12,7 +12,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import console_capture as C  # noqa: E402
 
-TEXT_OFF, TEXT_SIZE = 0x1000, 0x100000
+TEXT_OFF, TEXT_SIZE = 0x1000, 0x400000                     # up to the demonstrations' table 0x4eeaf8
 
 
 def elf_image() -> bytes:
@@ -22,7 +22,7 @@ def elf_image() -> bytes:
     struct.pack_into('<I', elf, 0x1c, 0x34)                     # e_phoff
     struct.pack_into('<HH', elf, 0x2a, 0x20, 1)                 # e_phentsize, e_phnum
     struct.pack_into('<5I', elf, 0x34, 1, TEXT_OFF, C.ELF_BASE, C.ELF_BASE, TEXT_SIZE)
-    for addr, shipped, _ in C.patch_words(0xa1, 12, 13):
+    for addr, shipped, _ in C.patch_words(0xa1, 12, 13) + [(C.DEMO_TABLE, C.DEMO_TABLE_SHIPPED, 0)]:
         struct.pack_into('<I', elf, TEXT_OFF + addr - C.ELF_BASE, shipped)
     elf[0x40:0x48] = b'SLUS-ID!'                                # unique bytes in the first sector
     return bytes(elf)
@@ -129,6 +129,19 @@ def demo_row(mode, phase, frame, fid, x, z, facing=0.0, eye=(1.0, 2.0, 3.0), len
     return row
 
 
+class FakeBatch:
+    """The reads of a swing_capture.Batch as a list, for a fake memory."""
+
+    def __init__(self):
+        self.reads = []
+
+    def add(self, key, addr, size):
+        self.reads.append((key, addr, size))
+
+    def items(self):
+        return self.reads
+
+
 class Step2Test(unittest.TestCase):
     def test_words(self):
         w = {a: (old, new) for a, old, new in C.step2_words()}
@@ -138,6 +151,27 @@ class Step2Test(unittest.TestCase):
         for a in (C.SCENE_AT, C.FIGHTER0_AT, C.FIGHTER1_AT):
             self.assertEqual(w[a], (C.SHIPPED[a], C.SHIPPED[a]))  # the exhibition's immediates as shipped
 
+    def test_demos(self):
+        """`--demos 56`: the exhibition stays the table's first entry, the three demonstrations are the given fighter's."""
+        w = {a: (old, new) for a, old, new in C.step2_words(56)}
+        self.assertEqual(w[C.DEMO_TABLE], (0x2223240c, 0x3838380c))
+        self.assertEqual({a: (old, new) for a, old, new in C.step2_words()}[C.DEMO_TABLE], (0x2223240c, 0x2223240c))
+
+    def test_weight_words(self):
+        """The weapon file's table +0x44 behind the fighter's weapon object: {count, word pointers}, the first null."""
+        mem = {C.FIGHTERS[0] + 0x20d4: 0x200000, 0x200050: 0x300000, 0x300044: 0x300154, 0x300154: 5, 0x300158: 0,
+               0x30015c: 0x300170, 0x300160: 0x30016c, 0x300164: 0x300174, 0x300168: 0x300178}
+
+        def run(b):
+            return {k: struct.pack('<I', mem.get(a, 0)) for k, a, _ in b.items()}
+        import swing_capture
+        real, swing_capture.Batch = swing_capture.Batch, FakeBatch
+        try:
+            self.assertEqual(C.weight_words(run, C.FIGHTERS[0]), [0, 0x300170, 0x30016c, 0x300174, 0x300178])
+            self.assertEqual(C.weight_words(run, C.FIGHTERS[1]), [])       # no weapon object
+        finally:
+            swing_capture.Batch = real
+
     def test_patch_after_exhibition(self):
         elf = elf_image()
         with tempfile.TemporaryDirectory() as d:
@@ -145,13 +179,15 @@ class Step2Test(unittest.TestCase):
             with open(img, 'wb') as f:
                 f.write(elf)
             C.patch_image(img, elf, C.patch_words(0xa0, 14, 56))
-            C.patch_image(img, elf, C.step2_words())
+            C.patch_image(img, elf, C.step2_words(56))
+            C.patch_image(img, elf, C.step2_words())                  # and the three demonstrations again
             with open(img, 'rb') as f:
                 out = f.read()
             word = lambda a: struct.unpack_from('<I', out, TEXT_OFF + a - C.ELF_BASE)[0]   # noqa: E731
             self.assertEqual(word(0x19a680), 0x14600005)
             self.assertEqual(word(C.SCENE_AT), 0x240400a1)
             self.assertEqual(word(0x19a5a4), 0x24020002)
+            self.assertEqual(word(C.DEMO_TABLE), C.DEMO_TABLE_SHIPPED)
 
 
 class DemoTest(unittest.TestCase):
@@ -176,6 +212,10 @@ class DemoTest(unittest.TestCase):
         runs = ref['runs']
         self.assertEqual([(r['id'], r['stage'], r['length'], len(r['frames'])) for r in runs],
                          [(0x23, 4, 1720, 3), (0x22, 20, 1820, 2), (0x24, 2, 1660, 1), (0x24, 2, 1660, 1)])
+        self.assertEqual([(r['k'], r['words']) for r in runs], [(0, [])] * 4)          # no weapon with weight words read
+        rows[0]['w1'], rows[1]['w1'], rows[2]['w1'] = (struct.pack('<f', x).hex() for x in (1.0, 0.0, 0.0))
+        rows[0]['w3'], rows[1]['w3'], rows[2]['w3'] = (struct.pack('<f', 1.0).hex(),) * 3
+        self.assertEqual(C.demo_reference({'rows': rows})['runs'][0]['words'], [0.0, 0.0, 0.0, 1.0])   # after the kata's script
         f = runs[0]['frames'][2]
         self.assertEqual(f[0], 2)
         self.assertAlmostEqual(f[1], -5.3, places=5)

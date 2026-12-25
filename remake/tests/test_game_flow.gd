@@ -466,8 +466,7 @@ func _console_attract() -> void:
 		steps.append(l.p1 if l.mode == GameFlow.MODE_DEMO else -1)
 		if l.mode == GameFlow.MODE_EXHIBITION:
 			check(l.battle_kind == GameFlow.KIND_EXHIBITION and l.p1 == 0x0c and l.p2 == 0x0d and l.exhibition == 0xa1
-					and l.stage == Roster.home_stage(0x0c) and l.k1 == laps % Roster.variants(0x0c)
-					and l.k2 == laps % Roster.variants(0x0d), "the exhibition: Kilik vs Xianghua in mode 0x13 on his stage: %s" % [l])
+					and l.stage == Roster.home_stage(0x0c) and l.k1 == laps % 2 and l.k2 == laps % 2, "the exhibition: Kilik vs Xianghua in mode 0x13 on his stage: %s" % [l])
 			var n := maxi((r.rand() & 0xf) - 1, 0)
 			var want := (rot + n) % GameFlow.ROTATION.size()
 			check(f.rotation == want and f.laps == laps + int(rot + n >= GameFlow.ROTATION.size()),
@@ -475,10 +474,19 @@ func _console_attract() -> void:
 		else:
 			check(l.battle_kind == EnbuDemo.KIND and l.demo == l.p1 and not l.has("p2") and l.stage == EnbuDemo.stage_of(l.p1)
 					and l.w1 == EnbuDemo.WEAPON
-					and l.k1 == (f.demo_laps - int(f.demo_index == 0)) % Roster.variants(l.p1),
+					and l.k1 == (f.demo_laps - int(f.demo_index == 0)) % 2,
 					"the demonstration of 0x%x: mode 10, P1 alone, the lap's costume: %s" % [l.p1, l])
 	check(steps == [-1, 0x24, 0x23, 0x22], "step 2's order: the exhibition, 0x24, 0x23, 0x22: %s" % [steps])
 	check(f.demo_index == 0 and f.demo_laps == 1, "the index wraps and counts a lap")
+	# the costumes of step 2: the first two in turn, as the console's laps show (console_enbu_2.json; regression: the third lap took k 2)
+	f.demo_laps = 2
+	f.laps = 2
+	var costumes := []
+	for i in 4:
+		var l := f.console_step()
+		costumes.append([l.k1, l.get("k2", -1)])
+	check(costumes == [[0, 0], [0, -1], [0, -1], [0, -1]], "the third lap is in the first costume again: %s" % [costumes])
+	check(GameFlow.console_costumes(0x0c) == 2 and GameFlow.console_costumes(0x0e) == 2, "two costumes of a fighter with more variants")
 	var g := _flow()                                    # --console-attract=all: more demonstrations after the exhibition
 	g.console_attract = true
 	g.demo_fighters = [0x24, 0x23, 0x22, 0x01, 0x26]

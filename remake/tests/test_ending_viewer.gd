@@ -297,6 +297,8 @@ func _lizard_demo() -> void:
 			check(not w.rigs[0].node.visible and w.rigs[1].node.visible, "side 1 alone drawn at first")
 		elif pt.call() == LIZARD_SWAP:
 			check(w.rigs[0].node.visible and _drawn(w.rigs[0].node) == [true, true], "side 0 drawn from the swap, body and weapon")
+			if console:                                    # regression: the blue tail of another costume lay over the green fighter's
+				check(BoutHarness.word_parts(w.rigs[0].node) == ["weapon_skinned_w1"], "the tail of his costume alone: %s" % [BoutHarness.word_parts(w.rigs[0].node)])
 			check(m.s32(P2 + RoundFlow.F_SHOWN) == 0 and m.s32(P2 + RoundFlow.F_WEAPON_SHOWN) == 1 and w.rigs[1].node.visible
 					and _drawn(w.rigs[1].node) == [false, true], "side 1 keeps its weapon, its body hidden (%s)" % [_drawn(w.rigs[1].node)])
 			# regression: the effects read the body's draw byte (+0x22d0's +0x69), not the node drawn for its weapon alone

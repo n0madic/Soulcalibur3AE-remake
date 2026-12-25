@@ -1319,7 +1319,9 @@ different kind-1 roots (12,423 vertices in the 233 files), so a weapon's skin do
 * `weapons/weapon_NNNN.glb` (one per WEAP slot, 233 files; the four old-magic packages 590 / 591 / 598 / 599 have none): the bones as nodes in the
   weapon's bind pose (`a5.weapon_bind`, 5.5), the rigid parts `weapon_<bone>` below their bones, `<name>_skinned` (vertices in that bind pose, inverse
   binds = that pose's inverses) and `extras.sc3_weapon`: `bones` (parents first: `name`, WEAP index `i`, `parent`, local rest `t` / `q`, `slot` 21..29 for
-  a kind-1 bone), `rigid` ({node: bone}), `skinned`, `swing` (springs, colliders and kind-1 `joints` as in `extras.sc3_swing`, `bone` /
+  a kind-1 bone), `rigid` ({node: bone}), `skinned`, `weights` (a file with two weight words or more, the console's 1267 .. alone: `values`,
+  the words of the table +0x44 by entry, null for a null pointer, and `nodes`, {skinned node: the entry whose word weighs its draws};
+  `FighterMotion.words_off` / `FighterRig.show_drawn` leave a part out while its word is 0, `a3-scene-package.md` 3.3 "The tail comes off"), `swing` (springs, colliders and kind-1 `joints` as in `extras.sc3_swing`, `bone` /
   `parent_bone` = WEAP indices, `weapon: true` on the records), `mech`, `hit_shapes` (base64), `sound` (the SE bank), `ik_mode` (the kind-1 count,
   the hand IK runs for 1), `env`, `light` (the materials' env passes and light constants, as `sc3_env` / `sc3_light` of the body), `glare`
   (chunk 2's records, 5.10).

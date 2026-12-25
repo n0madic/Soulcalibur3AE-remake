@@ -202,8 +202,8 @@ Chronicles of the Sword (`FUN_0029e428`, the byte +4 of their event records), an
 `remake/engine/ending_scene.gd`, the glb files `select/exhibition_0160.glb` / `0161.glb` of `tools/convert.py`), the scene from battle
 phase 0x19's frame 0 as the ending's controller runs it.  0xa1: Kilik and Xianghua on stage 15 [C code + capture: an immediate of the console's attract, below]; the clips start at the phase frames 1, 424, 812 and 1072 and the end flag ends it at 1353, as the script's times say
 (`tests/test_ending.gd`).  0xa0 (`EndingScene.EXHIBITION_SIDES`): side 0 runs the routing as
-id 56 on the console's two files ("The tail comes off" below), or without them on Lizardman's second costume (fighter_0081) with the
-first costume's weapon, side 1's, side 1 as Lizardman (fighter_0080), on stage 12
+id 56 on the console's files ("The tail comes off" below), or without them on Lizardman's second costume (fighter_0081) with the
+first costume's weapon, side 1's; side 1 as Lizardman (fighter_0080), on stage 12
 (stage_0216); both play the clips from the phase frames 1, 501 and 1111, side 0 is drawn from 537 with side 1's weapon, only side
 1 sounds, and the scene ends at 1232 (`tests/test_ending_viewer.gd`).  [C port, from the data; both timelines equal the console's,
 below.]
@@ -212,31 +212,49 @@ below.]
 and weapon files are not on the arcade's DVD" [H]].  This is what the second fighter is for: Lizardman swings his axe through his own
 tail, and from the swap at 537 on the scene shows a body without one.  The console's roster gives the id 56 the CHAR slot 672 and the
 WEAP slot 1267 of the sixth archive of its ROOT.OLK (1413 slots; the arcade's a5 ends long before) [C data, the "Deluxe" image].  The
-image is a modified one, but both files are Namco's own [L; no unmodified disc to compare with]:
+image is a modified one, but the files are Namco's own [L; no unmodified disc to compare with]:
 * the archive is one build of 2005-09-16: its 1,078 stamped slots rise from 13:39:11 to 13:41:16 UTC without a step back, 672 (13:39:51)
-  and 1267 (13:41:04) in their places [C data];
+  and 1267 (13:41:04) in their places; the five slots without a stamp (315, 718, 719, 762, 763) hold the arcade's own
+  Night Terror, Hwang and Li Long (bodies 0176, 0056, 0057, 0140, 0141: 99.9 % of their pieces of 64 bytes, half of 0057's), which the
+  modification brought to the console [C data], so a file it put in carries no stamp [L];
+* its own list of changes names Lizardman's third and fourth costumes and two of his weapons, and neither this scene nor a tail [C text];
 * 33 of the body's 34 textures are those of the arcade's `fighter_0080`, 14 of the weapon's 19 are in the arcade's Lizardman files (the
   axe's and the shield's seven in weapon 0464, seven of the tail's in bodies 0080 / 0081) and two of the tail's in bodies 0170 .. 0173 [C data];
 * the next seven slots, 1268 .. 1274, hold the same tail (3,871 .. 3,934 of the 4,327 pieces of 64 bytes the arcade's Lizardman files lack), so all
   eight weapons of the id have it, not the one the scene shows [C data];
-* the arcade's own pack 0632 addresses this file's weight words, 1 .. 4 of a table of five, by command 4050, which no weapon on the
-  arcade's DVD has [C data].
+* script 0 of the arcade's own pack 0632 addresses this file's weight words, 1 .. 4 of a table of five, by command 4050, which no
+  weapon on the arcade's DVD has [C data].
 
 What they hold:
-* CHAR 672 (9 chunks: no weapon package) is the body of Lizardman's first costume with a black stump where the tail was;
+* CHAR 672 (9 chunks: no weapon package) is the body of Lizardman's first costume with a black stump where the tail was, 673 his
+  second costume's, 674 and 675 are empty;
 * WEAP 1267 holds the axe on `buki_1`, the shield on `buki_2` (4 cm off weapon 0456's) and **the severed tail on `buki_3`**, skinned
   on ten nested springs `LIZ1p_SHIPPO01 .. 10__SWING` (`model.md` 5.6).  The clips 0x3002 / 0x3003 move `buki_3` themselves: at the hip
   to 545, up in the air (560 .. 600), on the floor from about 700 to the end, in front of the camera, while he looks round; the springs
   let the rest of it drag and settle.
 
-The file draws **four tails over one another** [C data]: four draw nodes under the weight words 1 .. 4 of its table +0x44 (count 5, all
-1.0), green, grey, blue and green.  They are one per colour of the fighter: Lizardman's pack 0632, script 0, clears the four words by
-command 4050 and sets the one of his variant (query 142: k = 0, 1, 8 or 9).  The scene's scripts are not that one, and no word changes
-in the whole run, so all four stay on, and the blue one with green patches is what the console shows [C port run + console shots].  Five of its
-21 entries start with the draw-list op 0x0a (`model.md` 2.2), which no arcade file has.
+The file holds **four tails in one place, one per colour of the fighter** [C data]: the draws' weights come from the words of its table
++0x44 (five pointers, the first null, the others to words of 1.0), each draw node's modifier naming its word by the address (op 3 on
+the pointer, `model.md` 3.2; the draws lie in the order of the entries 2, 1, 3, 4).  Entry 1 is green with an orange belly, 2 grey with
+spikes (the second costume's), 3 blue, 4 a purer green.  Script 0 of Lizardman's small pack 0632, his demonstration (game mode 10),
+clears the four words by command 4050 and sets the one of his costume and colour number k (query 142): k = 0 -> 1, 1 -> 2, 8 -> 3, 9 -> 4.
+**That demonstration is where the console cuts the tail off**: it plays the clips of this scene (records 0 .. 2 on 0x3001 .. 0x3003 from
+the phase frames 0, 500 and 1110) on stage 24 with the weapon 1, WEAP 1268, and its theatre gives it the id 56 for 14 (`../03-engine-and-game-flow.md`
+2.3 "The demonstration on the console").  Captured with the id 56 patched into the attract's table [C capture 2026-12-25,
+`console_enbu_tail1.json` / `console_enbu_tail2.json`, `tools/console_capture.py patch --step2 --demos 56`, twelve runs]: all four words
+1.0 while it loads, then (1, 0, 0, 0) for k = 0 and (0, 1, 0, 0) for k = 1 to the end, and the shots show one tail in the body's
+colours.  k = 8 and 9 were not captured.  Five of the file's 21 entries start with the draw-list op 0x0a (`model.md` 2.2), which no arcade file has.
 
-`tools/console_assets.py` (`make console-assets CONSOLE=<image>`, then `make import`) takes the two files from an image of the console's
-disc; `EndingScene.CONSOLE_SIDE` uses them when they are there.  The port's run against the console's [C capture,
+The scene 0xa0 does not run that script: started by the patched image, it leaves the four words at 1.0, the four tails lie one over
+another and the blue one shows with green patches [C capture + shots].  Neither a menu nor the attract of the console starts it [C code, above], so
+this is the look of a path nobody finished, not of the game [L]; the port leaves the costume's tail alone there too (`EndingScene._one_tail`,
+the remake's own step) [corrected 2026-12-25: "the blue one with green patches is what the console shows", which the port copied].
+
+`tools/console_assets.py` (`make console-assets CONSOLE=<image>`, then `make import`) takes four files from an image of the console's
+disc, CHAR 672 / 673 and WEAP 1267 / 1268, each tail a node of its own (`extras.sc3_weapon.weights`; `WeaponAttach.WORD`,
+`FighterRig.show_drawn`); `EndingScene.CONSOLE_SIDE` and Lizardman's demonstration (`EnbuDemo.files`: `--demo=14`, `--demo-reel`,
+`--console-attract=all`) use them when they are there.  The demonstration equals the twelve captured runs: P1's place within 0.4 mm
+(99th percentile), the drawn eye within 2 um, the words, the stage and the length (`test_enbu_demo.gd` with `SC3_ENBU_CAPTURE`).  The scene's run against the console's [C capture,
 `console_tail_swing1.json` and `console_tail_swing2.json`: two runs of one motion, 750 of the 761 frames read after the same pass equal to the
 byte; `test_ending_viewer.gd` with `SC3_TAIL_CAPTURE`]:
 `buki_3` and the tail's ten bones within 0.81 mm on the 695 frames read from 537 on, but for one of the first run (861, 22 mm), read as

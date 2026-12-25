@@ -298,8 +298,10 @@ var attract_count := 0                     # DAT_0041a71c: even -> the rotation 
 ## fighter's demonstration (`console_attract_of`, --console-attract[=all|off]).
 var console_attract := false
 var demo_index := 0                        # the console's DAT_004ed9a0 (FUN_0019c480's random start is not called: 0)
+const CONSOLE_COSTUMES := 2                # console_costumes
 ## The demonstrations after the exhibition, by the index less one: the console's table (0x4eeaf8 [1 .. 3]); game/arcade.gd's
-## --console-attract=all gives every fighter with a demonstration record (EnbuDemo.all_fighters) [H: no console path plays them].
+## --console-attract=all gives every fighter with a demonstration record (EnbuDemo.all_fighters): the console shows those only in its
+## theatre (FUN_001a86a8), never in the attract [C code].
 var demo_fighters: Array = EnbuDemo.ATTRACT_FIGHTERS.slice(1)
 var demo_laps := 0                         # DAT_004ed9a4
 ## The remake's demonstration reel (game/arcade.gd --demo-reel) [H: no game path plays it]: every attract bout is step 2's next
@@ -1161,6 +1163,12 @@ func boss_bout(rank: int) -> Dictionary:
 		"stage": BOSS_STAGE, "boss": rank}
 
 
+## The costumes the console's step 2 goes through: min(the fighter's variants, 2) (console FUN_001e74b0, a pminw with 2; the arcade's
+## count is min(+0x10, 6)) [C code + C capture: k = 0, 1, 0 in the laps of console_enbu_2.json].
+static func console_costumes(id: int) -> int:
+	return clampi(Roster.variants(id), 1, CONSOLE_COSTUMES)
+
+
 ## The console's attract step 2 (MODE_DEMO / MODE_EXHIBITION above): the exhibition at index 0, else a demonstration; the index
 ## advances.  The exhibition's launch carries "exhibition" (the a3 scene), a demonstration's "demo" (its fighter, P1 alone).
 func console_step() -> Dictionary:
@@ -1169,8 +1177,8 @@ func console_step() -> Dictionary:
 	if demo_index == 0:                                   # FUN_0019c2f0(1)
 		var p1: int = EXHIBITION_SIDES[0]
 		var p2: int = EXHIBITION_SIDES[1]
-		b = {"kind": "bout", "mode": MODE_EXHIBITION, "battle_kind": KIND_EXHIBITION, "p1": p1, "k1": laps % maxi(Roster.variants(p1), 1),
-			"p2": p2, "k2": laps % maxi(Roster.variants(p2), 1), "stage": Roster.home_stage(p1),
+		b = {"kind": "bout", "mode": MODE_EXHIBITION, "battle_kind": KIND_EXHIBITION, "p1": p1, "k1": laps % console_costumes(p1),
+			"p2": p2, "k2": laps % console_costumes(p2), "stage": Roster.home_stage(p1),
 			"exhibition": EndingScene.SCENE_DEMO_VERSUS}
 		_demo_step()
 		for _i in maxi((rng.rand() & 0xf) - 1, 0):        # FUN_00152fe8 & 0xf, less one, of FUN_0019c278
@@ -1178,7 +1186,7 @@ func console_step() -> Dictionary:
 	else:                                                 # FUN_0019c510
 		var id: int = demo_fighters[demo_index - 1]
 		b = {"kind": "bout", "mode": MODE_DEMO, "battle_kind": EnbuDemo.KIND, "p1": id,
-			"k1": demo_laps % maxi(Roster.variants(id), 1), "w1": EnbuDemo.WEAPON, "stage": EnbuDemo.stage_of(id), "demo": id}
+			"k1": demo_laps % console_costumes(id), "w1": EnbuDemo.WEAPON, "stage": EnbuDemo.stage_of(id), "demo": id}
 		_demo_step()
 	return b
 

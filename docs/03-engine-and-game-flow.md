@@ -228,7 +228,14 @@ Xianghua's exhibition, then the katas of Zasalamel, Tira and Setsuka.  `FUN_0019
 five calls of `FUN_001afa00`: the attract's two, two of mode 0xf in `FUN_002b4ea0`, one of 0x16 in `FUN_00399200`) [C code], although
 MODE DATA has demonstration records (`+0xc` 1) for 25 fighters (ids 1 .. 8, 0xb .. 0xf, 0x11, 0x12, 0x14 .. 0x17, 0x1a, 0x22 .. 0x26)
 and the arcade DVD has the kata of each of them (the small KH11 file after the fighter's pack; Olcadan's 659 after his 658, Abyss
-Zasalamel's 657 through the remap) [C data]: no other kata is reached by the attract [C code; L: by the console at all].  The remake
+Zasalamel's 657 through the remap) [C data]: no other kata is reached by the attract [C code].  The others belong to the console's
+theatre [C code, `FUN_001a86a8`, phase 0x14's step; not captured, its menu's start not traced; corrected 2026-12-25: "L: by the console
+at all"]: with the battle kind 0 the end of a demonstration starts the next one by the playback word `DAT_004ed9aa` (0 leaves, 1 the
+same fighter again, 2 the next of the list `DAT_004ed9ab`), in the costume chosen for the fighter % its count (`FUN_001a8658`), + 8 half
+the time (the second colours), with a random weapon of his (`FUN_0019eb20`; Olcadan none).  There a next fighter 0xe becomes **0x38**,
+the Lizardman without a tail, whose weapon holds the severed one (`formats/a3-scene-package.md` 3.3 "The tail comes off").  The step's
+costume count `FUN_001e74b0` is min(the fighter's variants, 2), so the attract's laps show the first two costumes in turn [C code + C
+capture: k 0, 1, 0, 1, 0, 1, 0; corrected 2026-12-25: the port took the arcade's count of up to 6, `GameFlow.console_costumes`].  The remake
 plays every one of them with `--console-attract=all`, the release build's default (`EnbuDemo.all_fighters`, `GameFlow.demo_fighters`: after the exhibition the
 console's three, then the other 22 in id order), an option beyond the console, whose own list has those three alone [C code: the index 0 .. 3], and `--demo-reel` plays
 the exhibition and the 25 back to back from the start, each end starting the next piece after the scene change's 30-frame dim,
@@ -237,12 +244,12 @@ end the playing piece for the one before or after it, wrapping both ways, `GameF
 `BattleLoad.quick`, below; the credit overlay's lines, which the game
 shows over a demonstration, not drawn over the reel's pieces, `GameFlow.overlay`, its starts still taken): each runs to its record's length
 with nothing unported and P1 at its record's place (`test_enbu_demo.gd`, `SC3_ENBU_ALL=1` to the end), drawn as the
-console's three are (renders of Mitsurugi, Kilik, Abyss and Olcadan, 2026-12-10); none but the console's three is checked against
-the console.  Olcadan keeps his id in mode 10 (`FUN_001a1568`: no random pick), so his 858 frames play his own kata 659 with his
+console's three are (renders of Mitsurugi, Kilik, Abyss and Olcadan, 2026-12-10); besides the console's three only Lizardman's, as
+0x38 on the console's files (`make console-assets`; without them his own, tail and all), is checked against the console [C capture
+2026-12-25, `console_enbu_tail1.json`, both costumes].  Olcadan keeps his id in mode 10 (`FUN_001a1568`: no random pick), so his 858 frames play his own kata 659 with his
 weapon 1, WEAP 577 (`04` 2.2.1): a wooden box with an owl painted on it, 12 triangles of 0.42 x 0.48 x 0.43 m, the same box in
 all eight files of his group 576 .. 583 [C data, 2026-12-11]: a stand-in, since a bout never draws his own group (the pick's group,
-w 7, `04` 2.2.1) and only mode 10, which skips the pick, reaches it [C code; L that the console would show the box too: no console
-path plays his demonstration]; Abyss plays Zasalamel's kata on his own model (`formats/animation.md` 2.4).  Each step advances the index (`FUN_0019c4d8`: past 3 back to 0, `DAT_004ed9a4` counts
+w 7, `04` 2.2.1) and only mode 10, which skips the pick, reaches it [C code; L that the console's theatre shows the box too]; Abyss plays Zasalamel's kata on his own model (`formats/animation.md` 2.4).  Each step advances the index (`FUN_0019c4d8`: past 3 back to 0, `DAT_004ed9a4` counts
 the laps); `FUN_0019c480` starts it at 0 and advances it `rand % 100` times.  `FUN_001afa00` writes the set-up block `0x5fccf0`: per side
 the fighter id, the costume and a weapon word `max(w, -1)` (the demonstration's P1 1, the exhibition's -1: the costume's), and in mode 10
 the sides' `+0x20c6` (the arcade's `+0x22c6`) 0 and 2: P1 a human, P2 none.  The demonstration's fighter wears weapon 1 whatever its
@@ -287,8 +294,9 @@ each) P1's place is the capture's (99th percentile at most 0.9 mm, 10 mm in read
 shake within 5 um, 2 mm in one torn read; a run enters the phase on an odd or an even frame counter, on which the shake turns (`05` 3.2
 "The shake"), so the port plays each demonstration on both; `remake/tests/test_enbu_demo.gd` with `SC3_ENBU_CAPTURE` [C port] [corrected:
 earlier "99th percentile at most 0.14 where the track cuts": it was the port's track, a frame ahead of the kata and its shakes, `05` 3.2
-"The frame's order"].  Not ported: the caption DEMONSTRATION the console draws under the picture (the string is in the arcade's
-text banks a2/0009 .. 0015 and four times in B03; its drawer is not identified), the selector task `FUN_00223be0`, the counter
+"The frame's order"].  The caption DEMONSTRATION under the picture, in turn with the start line, is the credit overlay's (2.4 "The
+credit overlay", text 0x148), which the port draws under `--console-attract` and the viewer's `--demo` leaves out [corrected 2026-12-25:
+"not ported, its drawer is not identified"].  Not ported: the selector task `FUN_00223be0`, the counter
 `FUN_001ab338`, `FUN_0027d8b0` and the word `PTR_DAT_0039b570 +0x158` of the phase handler.  Read since [C code, 2026-12-25]: the counter
 (`FUN_001ab338` / `FUN_001ab380`) counts the demonstrations of the console's theatre (kind 0) alone; the selector `FUN_00223be0` is the
 theatre's camera choice and dies at once outside the director's mode 0x11, `DAT_00443418` staying 0; `FUN_0027d8b0` asks the sound driver

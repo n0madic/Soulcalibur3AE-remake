@@ -814,6 +814,7 @@ ANIM_RECORD = {1: 0x10, 2: 0x20, 3: 0x20, 4: 0x10, 5: 0x10, 6: 0x20, 7: 0x50, 9:
 ANIM_HEADER = 0x10
 ANIM_ROTATION, ANIM_FLICKER, ANIM_FADE = 4, 6, 0xd             # the record types the a5 models use (stage-geometry.md 3.2)
 PROG_MIN = 3                   # modifier op: weight min= the operand, a program that starts with a weight op from 2.0
+WEIGHT_TABLE = 0x44            # model header: the address of the table of weight words (`weight_words`), 0 none
 PROG_LOCAL_MATRIX = 0x41       # modifier op: current := operand x current, the node's own frame first
 
 
@@ -884,6 +885,25 @@ def draw_spin(model, draw: dict[str, Any]) -> tuple[int, dict[str, float]] | Non
     for op, form, k, _flags, *_ in draw.get('modifier') or ():
         if op == PROG_LOCAL_MATRIX and form == 0:
             return k, model.anim['matrices'][k]
+    return None
+
+
+def weight_words(c: bytes) -> list[tuple[int, float | None]]:
+    """The weight words a model's scripts can switch (command 4050, formats/motion-commands.md): (address, value) per entry of the
+    table +0x44 {count, word pointers}, (0, None) for a null entry; [] without a table."""
+    at = struct.unpack_from('<I', c, WEIGHT_TABLE)[0]
+    if not 0 < at < len(c) - 4:
+        return []
+    ptrs = struct.unpack_from('<%dI' % struct.unpack_from('<I', c, at)[0], c, at + 4)
+    return [(p, struct.unpack_from('<f', c, p)[0] if p else None) for p in ptrs]
+
+
+def draw_word(draw: dict[str, Any], words: list[tuple[int, float | None]]) -> int | None:
+    """The entry of `weight_words` a draw's node takes its weight from (op 3 on a pointer), else None: a node of weight 0 is not
+    drawn.  The table's order is not the draws' (the console's weapon 1267: entry 1 the second node, entry 2 the first)."""
+    for op, form, _k, _flags, *at in draw.get('modifier') or ():
+        if op == PROG_MIN and form == 1:
+            return next((i for i, (p, _) in enumerate(words) if p and p == at[0]), None)
     return None
 
 

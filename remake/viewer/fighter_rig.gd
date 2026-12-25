@@ -18,7 +18,7 @@ const HIP_REF := 0.15999998               # momo_r's x offset / it = the hip sca
 const TICKS := 59.94
 const WEAPON_ENV := "weapon_env_"         # the name prefix of a weapon's env pass (tools/sc3_gltf.py env_materials)
 const RECORDED := 87                      # the matrix slots 1 .. 87 of a K.O. replay's frame (FUN_001c99b0): engine bones .. 85
-const DRAWN := &"sc3_drawn"               # fighter scene meta: the draw flags show_drawn applied last (body | weapon << 1)
+const DRAWN := &"sc3_drawn"               # fighter scene meta: the draw flags show_drawn applied last (body | weapon << 1 | off << 2)
 
 static var _common := {}                  # motions_0000.glb: lib, yaw, slots (loaded once)
 static var _ivy := {}                     # motions_0003.glb: lib, extras, frames (loaded once)
@@ -88,6 +88,8 @@ func _init(fighter_path := "", motions_path := "", parent: Node = null, ik_off :
 	ik_clips = mx.get("sc3_ik", {})
 	kh11 = mx.get("sc3_kh11", {})
 	kh11 = pack_for(kh11, fighter_path, weapon_path)
+	if not kh11.is_empty() and extras.has("sc3_weapon_weights"):   # pack_for made it a copy
+		kh11["weapon_weights"] = extras.sc3_weapon_weights
 	clip_yaw = mx.get("sc3_clip_yaw", {})
 	clip_slots = mx.get("sc3_clip_slots", {})
 	clip_parents = mx.get("sc3_clip_parents", {})
@@ -123,16 +125,19 @@ func _turn_spins() -> void:
 
 ## FUN_001e1c20's draw flags on the fighter scene `node`: the body's meshes drawn while `body` (+0x2334), the weapon's
 ## (WeaponAttach.PART) while `weapon` (+0x2338), each layer (DrawLayers) with its mesh; applied when they change.  The a3 command
-## 4008 sets them apart: 0xa0's side 1 keeps its weapon once its body goes.
-static func show_drawn(node: Node3D, body: bool, weapon: bool) -> void:
-	var bits := int(body) | int(weapon) << 1
+## 4008 sets them apart: 0xa0's side 1 keeps its weapon once its body goes.  `off`: the entries of the weapon file's table of weight
+## words that hold 0 (FighterMotion.words_off), as bits: the engine does not draw a node of weight 0, so a part under one
+## (WeaponAttach.WORD: the severed tails, one per costume) stays hidden.
+static func show_drawn(node: Node3D, body: bool, weapon: bool, off := 0) -> void:
+	var bits := int(body) | int(weapon) << 1 | off << 2
 	if int(node.get_meta(DRAWN, -1)) == bits:
 		return
 	node.set_meta(DRAWN, bits)
-	node.visible = bits != 0
+	node.visible = body or weapon
 	for mi in node.find_children("*", "MeshInstance3D", true, false):
 		if not mi.has_meta(DrawLayers.META):
-			mi.visible = weapon if mi.has_meta(WeaponAttach.PART) else body
+			mi.visible = weapon and not (mi.has_meta(WeaponAttach.WORD) and off >> int(mi.get_meta(WeaponAttach.WORD)) & 1) \
+					if mi.has_meta(WeaponAttach.PART) else body
 
 
 ## Whether show_drawn last drew the body of `node` (the body model's draw byte, +0x22d0's +0x69, which the effects read; a

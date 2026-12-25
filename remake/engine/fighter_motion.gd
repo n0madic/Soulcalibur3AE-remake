@@ -19,14 +19,16 @@ const F_SCENE_FLAG := MotionVM.F_FLAGS + 8  # +0x2378: the a3 scene's flag 8 (En
 const PARAMS_SIDE := 0x40
 const WEAPON_AT := 0x01910000             # a zeroed weapon object per side (+0x22d4: FUN_001e6c10 needs one, FUN_001e6838 writes +0x6a)
 ## The head of the weapon's model file per side, the object's +0x50 (command 4050, MotionCmd.weapon_weight): version 9014 and
-## the table of weight words +0x44 at WEAPON_FILE_TABLE, empty.  Of the WEAP groups 368 .. 607 the 227 files of version 9014
+## the table of weight words +0x44 at WEAPON_FILE_TABLE, empty for every arcade weapon.  Of the WEAP groups 368 .. 607 the 227 files of version 9014
 ## have an empty table, Night Terror's 592 .. 597 one word (entry 1, 1.0) and 590 / 591 / 598 / 599 (version 9000) none
 ## (formats/motion-commands.md 4050); no script but Lizardman's calls 4050 and no other code touches a weapon's table (the
-## other writers work on the stage model), so Night Terror's word keeps its file value and the empty table is every weapon's here
-## (the console's file with the four tails, tools/console_assets.py, has their weights 1 .. 4, but its scene calls no 4050).
+## other writers work on the stage model), so Night Terror's word keeps its file value and the empty table is every weapon's here,
+## but for the console's files with the four severed tails (tools/console_assets.py; extras.sc3_weapon.weights): their words 1 .. 4,
+## of which the script 0 of his demonstration's pack leaves the one of the costume on (`words_off`).
 const WEAPON_FILE_AT := 0x01918000
 const WEAPON_FILE_VERSION := [9, 14]      # bytes 0, 1: 1000 x 9 + 14
 const WEAPON_FILE_TABLE := 0x48
+const WEAPON_FILE_WORDS := 0x80           # .. and the words themselves
 const SHAPES_AT := 0x01920000             # the collision shape objects (HitShapes), SHAPES_SIDE bytes per side
 const SHAPES_SIDE := 0x4000
 const PACK_OWN := 0x02000000              # pack addresses: keys the VM passes back (only compared, never read); PACK_SIDE per side
@@ -100,7 +102,7 @@ func spawn(into: Bout, slot: int, kh11: Dictionary, pos: Vector3, facing: float,
 		var raw := Marshalls.base64_to_raw(kh11.get(t[1], ""))
 		if not raw.is_empty() and not m.has(t[0], 4):
 			m.add(t[0], raw)
-	alloc_weapon(m, side)
+	alloc_weapon(m, side, kh11.get("weapon_weights", []))
 	vm.packs[PACK_COMMON] = PackedInt32Array(kh11.get("common_frames", []))
 	if kh11.has("ivy_frames"):                    # one pack of the whole bout (DAT_00429d88): a side without it keeps the other's
 		vm.packs[PACK_IVY] = PackedInt32Array(kh11.ivy_frames)
@@ -139,7 +141,7 @@ func new_files(kh11: Dictionary, own: AnimationLibrary) -> void:
 	_map_pack(kh11)
 	libs[0] = own
 	_resource(vm, f, int(kh11.get("resource_id", kh11.get("fighter_id", 0))))
-	alloc_weapon(m, side)
+	alloc_weapon(m, side, kh11.get("weapon_weights", []))
 	m.w16(f + 0x235a, Roster.RANDOM_WEAPON)
 	WeaponEffects.init_block(vm, f, m.s16(f + MotionVM.F_RES_ID), Roster.RANDOM_WEAPON)
 
@@ -171,8 +173,8 @@ func bind(into: Bout, fi: int, own: AnimationLibrary = null, common: AnimationLi
 
 
 ## The weapon object of `side` (zeroed) and the head of its model file at the object's +0x50 (WEAPON_FILE_AT: the version and
-## the empty table of weight words); returns the object's address.
-static func alloc_weapon(mem: EeMem, side: int) -> int:
+## the table of weight words, one entry per `weights`, null for a null pointer; empty by default); returns the object's address.
+static func alloc_weapon(mem: EeMem, side: int, weights := []) -> int:
 	var obj := WEAPON_AT + 0x100 * side
 	var file := WEAPON_FILE_AT + 0x100 * side
 	mem.alloc(obj, 0x100)
@@ -180,8 +182,26 @@ static func alloc_weapon(mem: EeMem, side: int) -> int:
 	mem.w8(file, WEAPON_FILE_VERSION[0])
 	mem.w8(file + 1, WEAPON_FILE_VERSION[1])
 	mem.w32(file + MotionCmd.MODEL_TABLE, file + WEAPON_FILE_TABLE)
+	mem.w32(file + WEAPON_FILE_TABLE, weights.size())
+	for i in weights.size():
+		if weights[i] != null:
+			mem.w32(file + WEAPON_FILE_TABLE + 4 + 4 * i, file + WEAPON_FILE_WORDS + 4 * i)
+			mem.wf(file + WEAPON_FILE_WORDS + 4 * i, weights[i])
 	mem.w32(obj + 0x50, file)
 	return obj
+
+
+## The entries of the table of weight words in fighter `fi`'s weapon file whose word is 0, as bits (FighterRig.show_drawn); 0 for a
+## fighter without the port's weapon object (a loaded state's).
+static func words_off(mem: EeMem, fi: int) -> int:
+	var file := WEAPON_FILE_AT + 0x100 * int(fi != MotionVM.P1)
+	if not mem.has(file, 0x100):
+		return 0
+	var off := 0
+	for i in mem.s32(file + WEAPON_FILE_TABLE):
+		if mem.u32(file + WEAPON_FILE_TABLE + 4 + 4 * i) != 0 and mem.f32(file + WEAPON_FILE_WORDS + 4 * i) == 0.0:
+			off |= 1 << i
+	return off
 
 
 ## sc3_player_set_fighter's words for the fighter's variant and weapon: the variant k (+0x232e, at most the fighter's limit; the

@@ -17,8 +17,10 @@ static func block_of(slot: int) -> int:
 
 
 ## The console disc's files (`make console-assets`, tools/console_assets.py) and the arcade file each plays as: the console's
-## roster gives the fighter id 56 Lizardman's resource id 14, so his pack, variant 0 and weapon index 0.  `list` leaves them out.
-const CONSOLE_FILES := {"console_fighter_0672": "fighter_0080", "console_weapon_1267": "weapon_0456"}
+## roster gives the fighter id 56 Lizardman's resource id 14, so his pack, his variants 0 / 1 and weapon indices 0 / 1.  `list`
+## leaves them out.
+const CONSOLE_FILES := {"console_fighter_0672": "fighter_0080", "console_fighter_0673": "fighter_0081",
+	"console_weapon_1267": "weapon_0456", "console_weapon_1268": "weapon_0457"}
 
 
 ## The slot number of a `prefix`NNNN.glb path (a console file's: the arcade file's it plays as), -1 for another name.

@@ -18,6 +18,8 @@ const MATCH_TICKS := 2500                  # ticks at most from a K.O. to the ph
 const SPIN_TICKS := 60                     # ticks the camera circles before the checks
 const SPIN := 11                           # slot 3's types: the circle and the watch
 const WATCH := 7
+const WATCH_OUT := 0x50                  # its object's eye: the distance to the fighter, from 10 m in (ThrowCamera.watch_step)
+const WATCH_FIRST := 9.9673              # ... after the first step
 
 var failures := 0
 var arc: Node
@@ -341,6 +343,8 @@ func _window() -> void:
 	var eye := v.cameras.still_eye
 	var ticks := 1
 	var behind := {}                                   # [the window's frames, the bout's since the fight] less its camera's updates -> ticks
+	var first := [f.challenge_frame, bout.m.s32(v.cameras.stop_slot), snappedf(bout.m.f32(v.cameras.stop_slot + WATCH_OUT), 0.0001)]
+	check(first == [1, 1, WATCH_FIRST], "the start's tick is the window's frame 1, its camera one step in [C capture camera_window1.json] (%s)" % [first])
 	while f.challenger >= 0 and ticks < 2 * GameFlow.CHALLENGE_FRAMES:
 		var updates := bout.m.s32(v.cameras.stop_slot)
 		var late := [f.challenge_frame - updates, time - last - updates]

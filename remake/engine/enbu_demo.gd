@@ -24,6 +24,13 @@ const RECORD_SIZE := 40
 const RECORDS := 40
 const DEMO_ID_ALIAS := 0x38                # FUN_001d4540: id 0x38 reads 0xe's record
 const DEMO_ID_ALIAS_OF := 0xe
+## Lizardman's demonstration is the one whose last swing cuts his tail off, and the console shows it with the fighter id 0x38, not 0xe: its
+## theatre's demonstrations replace him (FUN_001a86a8 [console]: `if (next == 0xe) next = 0x38`) [C code].  His files are the console
+## disc's: the costumes k = 0, 1 without the tail and the weapon WEAPON with the severed one, of which the kata's script leaves the
+## costume's on (command 4050) [C capture: console_enbu_tail1.json, the attract's table patched to 0x38].  Without them (`make
+## console-assets`, ViewerCatalog.CONSOLE_FILES) the demonstration is Lizardman's own, tail and all.
+const LIZARD_BODIES := ["console_fighter_0672.glb", "console_fighter_0673.glb"]
+const LIZARD_WEAPON := "console_weapon_1268.glb"
 const DATA := "res://assets/data/mode_data.bin"   # a2/0534 raw (tools/viewer_assets.py --mode-data, make import)
 ## The console's attract table of step 2 (SLUS 0x4eeaf8; B03 holds it too, 0x421a98): index 0 plays the exhibition a3 0xa1
 ## (Kilik vs Xianghua), 1 .. 3 the demonstrations of Zasalamel, Tira and Setsuka (FUN_0019c510).
@@ -118,7 +125,10 @@ static func pack_path(id: int, dir := "res://assets") -> String:
 ## its pack or the records.  Olcadan, the random-fighter id, keeps his id in mode 10 (FUN_001a1568 [B03]: FUN_001d5fa8(f, +0x2320),
 ## no pick, no weapon 7): his body, his own kata (658 + 1) and his own weapon WEAPON (WEAP 577) [C code].
 ## `sm`: a SelectModel of `dir` to use (`all_fighters` shares one), else a new one.
+## Lizardman (0xe, or 0x38 itself) takes the console's files of 0x38 when `dir` has them (LIZARD_BODIES), {id: 0x38} then.
 static func files(id: int, kk := 0, dir := "res://assets", sm: SelectModel = null) -> Dictionary:
+	if id == DEMO_ID_ALIAS:
+		id = DEMO_ID_ALIAS_OF
 	if sm == null:
 		sm = SelectModel.new(dir)
 	var v := sm.variants_of(id)
@@ -134,6 +144,11 @@ static func files(id: int, kk := 0, dir := "res://assets", sm: SelectModel = nul
 		out.weapon = WeaponAttach.path_of(id, out.w, dir)
 	out.motions = pack_path(id, dir)
 	out.stage = sm.stage_path(Vector2i(stage_of(id), 0))
+	if id == DEMO_ID_ALIAS_OF:
+		var body := "%s/%s" % [dir, LIZARD_BODIES[Roster.costume_of(kk)]]
+		var tail := "%s/%s" % [dir, LIZARD_WEAPON]
+		if ResourceLoader.exists(body) and ResourceLoader.exists(tail):
+			out.merge({"id": DEMO_ID_ALIAS, "k": Roster.costume_of(kk), "w": WEAPON, "fighter": body, "weapon": tail}, true)
 	return {} if out.motions == "" or out.stage == "" else out
 
 
@@ -148,6 +163,11 @@ static func all_fighters(dir := "res://assets") -> Array:
 		if not out.has(id) and int(record(id, bytes).get("has", 0)) == 1 and not files(id, 0, dir, sm).is_empty():
 			out.append(id)
 	return out
+
+
+## The fighter id a demonstration on the body `fighter_path` runs with: 0x38 on the console's bodies, else its own `id`.
+static func id_on(id: int, fighter_path: String) -> int:
+	return DEMO_ID_ALIAS if LIZARD_BODIES.has(fighter_path.get_file()) else id
 
 
 ## The phase's frames for `rec`: its length over the frame step (FUN_001d4758: (int)(length / DAT_00398f70)).

@@ -925,7 +925,9 @@ def weapon_gltf(weap_bytes, name='weapon'):
     rigid parts `weapon_<bone>` children of the bone that draws them (vertices in its frame), the skinned part
     `<name>_skinned` (if any) on a skin of all bones in the pose it was authored in (`a5.weapon_bind`).  `extras.sc3_weapon` carries what the runtime
     attaches (remake/engine/weapon_attach.gd): `bones` (parents first: name, WEAP index `i`, `parent`, rest translation `t` and
-    quaternion `q`, `slot` = the fighter slot 21..29 of a kind-1 bone), `rigid` ({node: bone}), `skinned` (the node), `swing`
+    quaternion `q`, `slot` = the fighter slot 21..29 of a kind-1 bone), `rigid` ({node: bone}), `skinned` (the node), `weights` (a
+    file whose table +0x44 holds several weight words, `a5.weight_words`: their `values` by entry, null for none, and `nodes`, {node:
+    entry} of the skinned parts under one, which draw while it is not 0), `swing`
     (`weapon_swing`), `mech` (model.md 5.8), `glare` (chunk 2's records, `a5.glare`, model.md 5.10), `hit_shapes` (base64, `weapon_hit_shapes`), `sound` (the SE bank name), `ik_mode`
     (`a5.ik_mode`), `env` / `light` (the extras `sc3_env` / `sc3_light` entries of the weapon's materials)."""
     ch = split(weap_bytes)
@@ -962,26 +964,40 @@ def weapon_gltf(weap_bytes, name='weapon'):
     rigid = {}
     rigid_batches = _weapon_batches(w, wkeys)
     jidx = {i: k for k, i in enumerate(valid)}
-    sb, nv = _Batches(True, in_order=True), 0
+    words = a5.weight_words(ch[0])
+    if sum(1 for p, _ in words if p) < 2:     # one word alone (Night Terror's): no script switches it
+        words = []
+    skinned: dict[int | None, _Batches] = {}  # by the weight word of the draw's node, None for a draw under none
+    nv = 0
     for di, d in enumerate(w.draws):
         sc = a5.draw_uv_scale(w, d['entry'])
+        sb = skinned.setdefault(a5.draw_word(d, words), _Batches(True, in_order=True))
         for pk in d['skinned']:
             P, N, UV, J, W = _skinned_packet(pk, d['palette'], Bw, jidx)
             T, wound = packet_triangles(d['entry'], pk)
             sb.add(wkeys[di], P, N, np.asarray(UV, float) * sc, T, J, W, col=_packet_colour(pk),
                    uv2=np.tile([1.0, 0.0], (len(P), 1)), wound=wound)
             nv += len(pk['verts'])
-    scale_lit_colours(g, [*rigid_batches.values(), sb], wm, lit)
+    scale_lit_colours(g, [*rigid_batches.values(), *skinned.values()], wm, lit)
     for wi, wb in sorted(rigid_batches.items()):
         nm = 'weapon_' + w.bones[wi]['name']
         g.node(nm, parent=nodes[wi], mesh=g.mesh(nm, wb.primitives(wm)))
         rigid[nm] = w.bones[wi]['name']
     skin = g.skin([nodes[i] for i in valid], [np.linalg.inv(Bw[i]) for i in valid], name=name + '_skin')
     ex: dict[str, Any] = dict(bones=bones, rigid=rigid, swing=weapon_swing(w), ik_mode=a5.ik_mode(w))
-    prims = sb.primitives(wm, normal_materials(g, wm, lit, env_list))
-    if prims:
-        g.node(name + '_skinned', parent=root, mesh=g.mesh(name + '_skinned', prims), skin=skin)
-        ex['skinned'] = name + '_skinned'
+    normal = normal_materials(g, wm, lit, env_list)
+    by_word = {}
+    for word, sb in skinned.items():
+        prims = sb.primitives(wm, normal)
+        if prims:
+            nm = name + '_skinned' + ('' if word is None else '_w%d' % word)
+            g.node(nm, parent=root, mesh=g.mesh(nm, prims), skin=skin)
+            if word is None:
+                ex['skinned'] = nm
+            else:
+                by_word[nm] = word
+    if by_word:
+        ex['weights'] = dict(values=[v for _, v in words], nodes=by_word)
     mech = [dict(bone=e['name'], kind=e['kind'], parent=w.bones[e['parent']]['name'] if e['parent'] is not None else None,
                  rot=list(a5.mat_to_quat(e['rot'])), t=e['t'], a=e['a'], b=e['b'], side=e['side'], direct=e['direct'])
             for e in a5.mechanisms(w)]

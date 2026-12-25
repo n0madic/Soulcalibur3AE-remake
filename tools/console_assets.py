@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""The console game's own files for the a3 scene 0xa0 (docs/formats/a3-scene-package.md 3.3): the Lizardman whose tail comes off.
+"""The console game's own files of the Lizardman whose tail comes off (docs/formats/a3-scene-package.md 3.3): the fighter id 56 of
+Lizardman's demonstration (game mode 10) and of the a3 scene 0xa0.
 
-The scene's second fighter is the id 56.  The console's roster gives him the CHAR slot 672, Lizardman's body without his tail,
-and the WEAP slot 1267, Lizardman's axe and shield with the severed tail as a third part on the weapon joint `buki_3`, which the
-scene's clips move from the hip to the floor.  The arcade's DVD holds the scene and its clips but neither file, so the remake
-takes them from an image of the console disc when there is one, and draws him in Lizardman's second costume without them.
+The console's roster gives the id 56 the CHAR slots 672 and 673, Lizardman's two costumes without the tail, and the WEAP group
+1267 .. 1274, Lizardman's weapons with the severed tail as a third part on the weapon joint `buki_3`, which the clips move from
+the hip to the floor.  The scene wears the weapon 0 (1267), the demonstration the weapon 1 (1268).  The arcade's DVD holds the
+scripts and the clips but none of these files, so the remake takes them from an image of the console disc when there is one;
+without them the demonstration is Lizardman's own and the scene draws his second costume.
 
     python3 -I tools/console_assets.py IMAGE.iso OUT_DIR
 
-writes console_fighter_0672.glb and console_weapon_1267.glb (`make console-assets CONSOLE=IMAGE.iso` puts them into the remake).
-The file ROOT.OLK is found in the image's directory, its archive by the two slots' contents.  The sound banks are left out: the
-scene's scripts for this fighter make no sound, and the arcade's banks do not hold the console's.
+writes console_fighter_0672 / 0673.glb and console_weapon_1267 / 1268.glb (`make console-assets CONSOLE=IMAGE.iso` puts them into the remake).
+The file ROOT.OLK is found in the image's directory, its archive by the contents of 672 and 1267.  The sound banks are left out: the
+arcade's banks do not hold the console's.
 """
 from __future__ import annotations
 
@@ -30,9 +32,11 @@ from chunks import split  # noqa: E402
 ROOT_OLK = 'ROOT.OLK'
 PVD_SECTOR, PVD_ROOT = 16, 156            # the primary volume descriptor and its root directory record
 BODY_SLOT, WEAPON_SLOT = 672, 1267        # the console roster's row of the fighter id 56
+BODY_SLOTS = (BODY_SLOT, BODY_SLOT + 1)             # the costumes k = 0, 1
+WEAPON_SLOTS = (WEAPON_SLOT, WEAPON_SLOT + 1)       # the weapons w = 0 (the scene's), 1 (the demonstration's)
 BODY_CHUNKS, WEAPON_CHUNKS = 9, 6         # the console's CHAR file has no weapon package of its own (the arcade's has ten chunks)
 TAIL_JOINT, TAIL_BONE = 'buki_3', 'SHIPPO'
-OUTPUTS = {BODY_SLOT: 'console_fighter_%04d.glb' % BODY_SLOT, WEAPON_SLOT: 'console_weapon_%04d.glb' % WEAPON_SLOT}
+OUTPUTS = {s: 'console_fighter_%04d.glb' % s for s in BODY_SLOTS} | {s: 'console_weapon_%04d.glb' % s for s in WEAPON_SLOTS}
 
 
 class Window:
@@ -75,18 +79,19 @@ def model_bones(data: bytes, count: int) -> list[str]:
 
 
 def tail_files(root: Window) -> dict[int, bytes]:
-    """{slot: file} of the two files, from the archive of ROOT.OLK whose slots hold a fighter's body and a weapon with the tail."""
+    """{slot: file} of OUTPUTS, from the archive of ROOT.OLK whose slots all hold a fighter's body or a weapon with the tail."""
     for _, base in olk.top_archives(root):
         count, data_at, _, _, entries = olk.read_dir(root, base)
-        if count <= WEAPON_SLOT:
+        if count <= max(OUTPUTS):
             continue
         files = {}
         for slot in OUTPUTS:
             _, off, size, _ = entries[slot]
             root.seek(base + data_at + off)
             files[slot] = root.read(size)
-        tail = model_bones(files[WEAPON_SLOT], WEAPON_CHUNKS)
-        if TAIL_JOINT in tail and any(TAIL_BONE in n for n in tail) and model_bones(files[BODY_SLOT], BODY_CHUNKS):
+        tails = [model_bones(files[s], WEAPON_CHUNKS) for s in WEAPON_SLOTS]
+        if all(TAIL_JOINT in t and any(TAIL_BONE in n for n in t) for t in tails) and all(
+                model_bones(files[s], BODY_CHUNKS) for s in BODY_SLOTS):
             return files
     raise ValueError('no archive holds the body %d and the tail %d' % (BODY_SLOT, WEAPON_SLOT))
 
@@ -101,13 +106,13 @@ def silent(g: Any) -> Any:
 
 
 def convert(image: str, out: str) -> list[str]:
-    """Writes the two glb files of `image` into `out`; their paths."""
+    """Writes the glb files of `image` (OUTPUTS) into `out`; their paths."""
     with open(image, 'rb') as f:
         files = tail_files(Window(f, find_file(f, ROOT_OLK)))
     os.makedirs(out, exist_ok=True)
     paths = []
-    for slot, exporter in ((BODY_SLOT, sc3_gltf.fighter_gltf), (WEAPON_SLOT, sc3_gltf.weapon_gltf)):
-        g, _ = exporter(files[slot])
+    for slot, data in files.items():
+        g, _ = (sc3_gltf.fighter_gltf if slot in BODY_SLOTS else sc3_gltf.weapon_gltf)(data)
         paths.append(os.path.join(out, OUTPUTS[slot]))
         silent(g).write(paths[-1])
     return paths

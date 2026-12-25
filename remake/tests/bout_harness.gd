@@ -44,6 +44,13 @@ static func demo_bout(fs: Dictionary, id: int, flow := LegendFlow.SCENE) -> Bout
 	return b
 
 
+## The names of the weapon parts under a weight word of their file (WeaponAttach.WORD: the console's severed tails) that the fighter
+## scene `node` draws.
+static func word_parts(node: Node3D) -> Array:
+	return node.find_children("*", "MeshInstance3D", true, false).filter(func(mi: MeshInstance3D) -> bool:
+		return mi.has_meta(WeaponAttach.WORD) and mi.is_visible_in_tree()).map(func(mi: MeshInstance3D) -> String: return mi.name)
+
+
 ## Every bout new_bout made drops its cycles (Bout.dispose): the run ends without leaked objects.
 static func dispose_all() -> void:
 	for b in _made:

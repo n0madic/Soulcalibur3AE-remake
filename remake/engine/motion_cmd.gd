@@ -313,7 +313,8 @@ static func event_word(vm: MotionVM, f: int, v: int) -> void:
 ## file at +0x50) of a version above 9004, the word that entry `index` of the table +0x44 {count, word pointers} points at :=
 ## 1.0 for flag 1, else 0.  The bound is index <= count with no lower one, so index = count takes the word after the list; a null
 ## entry is skipped.  The weapon files the roster wears have empty tables (FighterMotion.WEAPON_FILE_AT), so Lizardman's calls
-## (pack 0632) write nothing, as in the game.
+## (his demonstration's script, pack 0632) write nothing, as in the game; on the console's weapon with the severed tails
+## (extras.sc3_weapon.weights) they leave the costume's on.
 static func weapon_weight(vm: MotionVM, f: int, index: int, flag: int) -> void:
 	var m := vm.m
 	var file := m.u32(m.u32(f + 0x22d4) + 0x50)

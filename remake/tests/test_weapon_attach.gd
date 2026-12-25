@@ -16,6 +16,7 @@ func _initialize() -> void:
 	_merge()
 	_placement()
 	_paths()
+	_words()
 	_real()
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
@@ -25,6 +26,30 @@ func check(cond: bool, what: String) -> void:
 	if not cond:
 		failures += 1
 		print("FAIL: ", what)
+
+
+## A weapon part under a weight word (WORD) is drawn while the word is not 0 (FighterRig.show_drawn's `off`), whatever the draw flags
+## do in between.  Regression: the four severed tails of the console's weapon all drew.
+func _words() -> void:
+	var node := Node3D.new()
+	var parts := {}
+	for e: Array in [["body", false, -1], ["axe", true, -1], ["tail1", true, 1], ["tail2", true, 2]]:
+		var mi := MeshInstance3D.new()
+		mi.name = e[0]
+		if e[1]:
+			mi.set_meta(WeaponAttach.PART, true)
+		if e[2] >= 0:
+			mi.set_meta(WeaponAttach.WORD, e[2])
+		node.add_child(mi)
+		parts[e[0]] = mi
+	var shown := func() -> Array: return parts.keys().filter(func(k: String) -> bool: return parts[k].visible)
+	for e: Array in [[true, true, 0, ["body", "axe", "tail1", "tail2"]], [true, true, 1 << 2, ["body", "axe", "tail1"]],
+			[false, true, 1 << 2, ["axe", "tail1"]], [true, false, 1 << 1, ["body"]], [true, true, 1 << 1, ["body", "axe", "tail2"]]]:
+		FighterRig.show_drawn(node, e[0], e[1], e[2])
+		check(shown.call() == e[3] and node.visible, "body %s, weapon %s, words off %d: %s drawn" % [e[0], e[1], e[2], shown.call()])
+	FighterRig.show_drawn(node, false, false, 1 << 1)
+	check(not node.visible and not FighterRig.body_drawn(node), "hidden with a word off")
+	node.free()
 
 
 ## buki_1 (kind 1, slot 21) > KEN1__SWING (spring) > a second spring; a chained kind-1 bone (slot 22) below buki_1.
