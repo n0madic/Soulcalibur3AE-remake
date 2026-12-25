@@ -52,7 +52,12 @@ const PHASE_TIME := 0x2c                                           # g419d: the 
 const SCENE_MODES := [2, 6, 8, 0xb]                               # the director's modes of SC3_SCENES_CAPTURE
 const SCENE_SLOT := {2: [], 6: [0x0, 0x4, 0x10, 0x18, 0x1c], 0xb: [0x0, 0x10, 0x20],   # slot 3's words each type writes
 		8: [0x0, 0x10, 0x20, 0x24, 0x28, 0x50, 0x60, 0x68, 0x90, 0x94, 0x98, 0x9c, 0xa0, 0xa4, 0xa8, 0xb0, 0xb4, 0xb8, 0xc0, 0xc4]}   # (the rest is left over)
-const SCENE_KNOWN := {"camera_scenes1.json": [7, 1]}              # steps over frames read torn, eyes read before their clamp
+const STARE_UPDATES := 0x230             # the StareCamera's updates (ThrowCamera.stare_step)
+## Per capture: steps over frames read torn; eyes read before their clamp; frames read before the entrance camera's update; and per
+## mode the starts and steps off.  camera_scenes2.json, taken for the window's first frames and its clock: the window's start fell on
+## a tick between two reads (its phase time 84), the entrance's and the spin's were read half written.
+const SCENE_KNOWN := {"camera_scenes1.json": [7, 1, 4, {}], "camera_scenes2.json": [22, 0, 3, {2: [1, 0], 6: [1, 1], 8: [1, 0]}]}
+const SCENE_ALL := [0, 0, 0, {}]
 const SCENE_ANGLES := [0x40, 0x44, 0x48, 0x120, 0x124, 0x128]
 const REPLAY_PHASE := 4
 const REPLAY_FIELDS := {0: [0x10, 0x14, 0x18], ThrowCamera.STILL_VIEW: [0x10, 0x14, 0x18, 0x278, 0x27c, 0x284], ThrowCamera.REPLAY_VIEW: [0x10, 0x14, 0x18, 0x148, 0x180, 0x190, 0x1b0]}
@@ -915,9 +920,10 @@ static func _far(game: float, port: float, angle: bool) -> bool:
 ## entrance's also where its own counter falls back), else stepped, on every likely number of updates between the two reads.
 func _scenes_capture(path: String) -> void:
 	var frames: Array = JSON.parse_string(FileAccess.get_file_as_string(path))
+	_entrance_clock(path, frames)
 	var verbose := OS.get_environment("SC3_SCENES_VERBOSE").to_int()
 	var stats := {}
-	var known: Array = SCENE_KNOWN.get(path.get_file(), [0, 0])
+	var known: Array = SCENE_KNOWN.get(path.get_file(), SCENE_ALL)
 	var unread := 0                                              # steps over a frame whose fighters were not read whole
 	_unclamped = 0
 	for mode: int in SCENE_MODES:
@@ -969,11 +975,42 @@ func _scenes_capture(path: String) -> void:
 			print("  mode %d %s %d -> %d (v %d): %s" % [mode, "start" if fresh else "step", i, j, int(b.v), best])
 	print("scene cameras %s: %s, %d over lost frames, %d read before the eye's clamp" % [path.get_file(), stats, unread, _unclamped])
 	check(unread <= int(known[0]) and _unclamped <= int(known[1]),
-			"no more frames left out than the capture's known ones (%d, %d of %s)" % [unread, _unclamped, known])
+			"no more frames left out than the capture's known ones (%d, %d of %s)" % [unread, _unclamped, known.slice(0, 2)])
 	for mode: int in stats:
 		var st: Dictionary = stats[mode]
-		check(st.starts > 0 and st.starts_equal == st.starts and st.steps > 0 and st.equal == st.steps,
+		var off: Array = known[3].get(mode, [0, 0])
+		check(st.starts > 0 and st.starts - st.starts_equal <= int(off[0]) and st.steps > 0 and st.steps - st.equal <= int(off[1]),
 				"director mode %d equals the game's (starts %d of %d, steps %d of %d)" % [mode, st.starts_equal, st.starts, st.equal, st.steps])
+
+
+## The scene cameras' clocks on every whole frame of the capture: the entrances' StareCamera has had t updates (+0x230) in the
+## frame of phase 7's time t, the second entrant's t - RoundFlow.ENTRANCE; a challenger's window's camera (its slot's count) as many
+## as the window has frames (DAT_0041a0d8, in the captures that hold it).  A frame read between the phase's step and the camera's
+## shows it one behind (SCENE_KNOWN).  The port's: test_stage_clock.gd `_round_intro_clock`,
+## test_live_bout.gd `_window`.
+func _entrance_clock(path: String, frames: Array) -> void:
+	var stare := {}
+	var window := {}
+	var so := ThrowCamera.THROW_SLOT * CameraDirector.SLOT_STRIDE + CameraDirector.SLOT_OBJ
+	for b: Dictionary in frames:
+		if not b.ok:
+			continue
+		var g := (b.g419d as String).hex_decode()
+		match (b.dir as String).hex_decode().decode_s32(0):
+			2 when g.decode_s32(0x28) == 7:
+				var late := g.decode_s32(0x2c) - (b.sub[str(ThrowCamera.ORBIT_VIEW)] as String).hex_decode().decode_s32(STARE_UPDATES)
+				stare[late] = int(stare.get(late, 0)) + 1
+			8 when b.has("g41a6d"):
+				var late := (b.g41a6d as String).hex_decode().decode_s32(8) - (b.slots as String).hex_decode().decode_s32(so)
+				window[late] = int(window.get(late, 0)) + 1
+	print("scene clocks %s: the entrances' time less their camera's updates %s, the window's frames less its camera's %s" % [path.get_file(), stare, window])
+	var early: int = stare.get(1, 0)
+	stare.erase(1)
+	var late_keys := stare.keys()
+	late_keys.sort()
+	check(late_keys == [0, RoundFlow.ENTRANCE] and early <= int(SCENE_KNOWN.get(path.get_file(), SCENE_ALL)[2]),
+			"the entrances' cameras on the phase's step (%s, %d read before it)" % [stare, early])
+	check(window.is_empty() or window.keys() == [0], "the window's camera on the window's frame (%s)" % window)
 
 
 ## The updates on `worlds` from frame a's cameras: `mode`'s camera, started before the update `from` as frame b shows it started.

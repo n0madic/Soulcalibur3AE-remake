@@ -230,7 +230,7 @@ MODE DATA has demonstration records (`+0xc` 1) for 25 fighters (ids 1 .. 8, 0xb 
 and the arcade DVD has the kata of each of them (the small KH11 file after the fighter's pack; Olcadan's 659 after his 658, Abyss
 Zasalamel's 657 through the remap) [C data]: no other kata is reached by the attract [C code; L: by the console at all].  The remake
 plays every one of them with `--console-attract=all`, the release build's default (`EnbuDemo.all_fighters`, `GameFlow.demo_fighters`: after the exhibition the
-console's three, then the other 22 in id order), an option beyond the console [H: no console path], and `--demo-reel` plays
+console's three, then the other 22 in id order), an option beyond the console, whose own list has those three alone [C code: the index 0 .. 3], and `--demo-reel` plays
 the exhibition and the 25 back to back from the start, each end starting the next piece after the scene change's 30-frame dim,
 with no other attract bout and no NAMCO logo, title or ranking screen between them (`GameFlow.demo_reel`, a remake option; Left / Right
 end the playing piece for the one before or after it, wrapping both ways, `GameFlow.reel_step`; the load before each skipped,

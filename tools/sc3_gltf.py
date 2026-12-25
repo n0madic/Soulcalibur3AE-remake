@@ -12,7 +12,7 @@ Helper bones (model.md 5.3, kinds 4/5/7/9) follow engine rules of the body pose;
 Weapons (model.md 5.5, animation.md 2.2): the WEAP kind-1 bones (`buki_1`..`buki_9` = extra bones 21..29) are joints below
 `body` with the fighter's weapon scale (`a5_parse.weapon_scale`); every clip names their parent bone in its header and stores their local transform in slots 25+2k/26+2k, so the motion
 files carry their body-relative transform as baked tracks (clips with parent bytes -2 / -3 take the fighter's weapon layer,
-a5/0000 chunk 9 (animation.md 2.4), when the converter passes it; otherwise, and for -1, the most common placement of the pack [H]).
+a5/0000 chunk 9 (animation.md 2.4), when the converter passes it; otherwise, and for -1, the most common placement of the pack, the export's own choice).
 The fighter file holds the body only; its `extras.sc3_mount` (`weapon_mount`) says where a weapon goes: the rest of `te_r` / `te_l`
 (`buki_1` sits in `te_r`, the others in `te_l`), the weapon scale and the number the engine numbers the weapon's springs from.
 A weapon is a file of its own (`weapon_gltf`, one per WEAP package, the game's WPNMDL task): its bones, rigid parts, skinned part

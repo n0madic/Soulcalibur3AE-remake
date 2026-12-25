@@ -558,12 +558,16 @@ the slot of its camera has had t + 1 updates, `camera_director3.json` / `camera_
 round's phase 5 and in phase 8].  The port runs that head at the
 tick's end (`06` 12 "Order in a frame"), with the cut and the draw flags, and stepped the new camera there and then, so it stayed a frame ahead of the
 fighters through the phase; now a camera started so stands on its frame 0 for one more tick (`BoutCameras._stands`): the demonstration's,
-phase 5's, a challenger's window's, CONTINUE?'s and the game over's, the stage intro's, the entrances', the round intro's and the
+phase 5's, CONTINUE?'s and the game over's, the stage intro's, the entrances', the round intro's and the
 attract's showcase.  The K.O. replay and Night Terror's return place the fighters in the phase itself and the ending steps them at its
 frame 1, so theirs were right.  The port's slots count as the game's (`test_stage_clock.gd` `_showcase_clock`, `test_live_bout.gd` `_on_step`,
 `test_enbu_demo.gd` `_viewer`); the round intro's weights equal the game's at each phase time of `intro_standard2.json` (121 frames,
-`test_stage_clock.gd` `_round_intro_clock`) [C capture]; the entrances' camera keeps no count in its slot and the window's first three frames are
-not in `camera_scenes1.json`, so those two follow the code alone.
+`test_stage_clock.gd` `_round_intro_clock`) [C capture].  The entrances' camera counts in the sub-camera itself (`+0x230`): t updates
+in the frame of phase 7's time t for the first entrant, t - 240 for the second, on 1,299 of the 1,306 whole frames of
+`camera_scenes1.json` / `camera_scenes2.json`, the other seven read before the camera's update [C capture, 2026-12-25; corrected: "those two follow the
+code alone"].  **The challenger's window is not such a phase**: the flow opens it before the bout's step, so its camera's count equals the
+window's own frame counter DAT_0041a0d8 (A10 0x41a6d8) on all 274 whole frames of `camera_scenes2.json` [C capture, 2026-12-25; corrected:
+the port held that camera for a tick too, a frame behind; `BoutCameras._stop_camera`, `test_live_bout.gd` `_window`].
 The stage goes with them: its tasks (its lights and its wind record too) start in the battle load's frame of the stage load [C code], which the port runs
 at a tick's end as well, so they too start in the next tick, the fighters' step of that frame (`BoutViewer.stage_due` / `stream_due`); before, the
 scenery ran a frame ahead of the fighters through the bout: 0074's mover is on the game's update at every phase time of `load_tasks0074.json`,

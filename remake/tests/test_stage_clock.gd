@@ -26,6 +26,7 @@ const ABYSS := 0x26                      # a demonstration reel piece (game mode
 ## after the fight's first frame (phase 1), 7 frames later; the positions as read, to 3 places.
 const STAGE_MOVER := "res://assets/stage_0074.glb"
 const INTRO_STAGE := "res://assets/stage_0400.glb"   # a player's bout from its load to the fight (_round_intro_clock)
+const STARE_UPDATES := 0x230             # the StareCamera's updates (ThrowCamera.stare_step)
 const MOVER_T := [0.008333333767950535, 0.03749999776482582]
 const MOVER_POS := [Vector3(0.119, 0.0, -0.026), Vector3(0.964, 0.0, -0.215)]
 const POS_EPS := 0.0006
@@ -298,13 +299,16 @@ func _showcase_clock() -> void:
 ## The round intro's camera by phase 1's time in a player's bout, from its load through the stage intro and the entrances: the
 ## weights of the sub-cameras 0 and 3 after the frame of each phase time.  By the code's own shares (the GameCamera's
 ## (1 - cos(pi n / 60)) / 2 from the frame ThrowCamera.GREAT_BACK on, n = time - 59), and with SC3_INTRO_CAPTURE
-## (tools/intro_capture.py, intro_standard2.json) by the captured frames of the same phase time.
+## (tools/intro_capture.py, intro_standard2.json) by the captured frames of the same phase time.  Before it the entrances: the
+## StareCamera's updates (+0x230) after the frame of phase 7's time t are t, the second entrant's t - RoundFlow.ENTRANCE, as in
+## the game (test_camera_director.gd `_entrance_clock` on camera_scenes1.json); the tick that starts it shows the cut alone.
 func _round_intro_clock() -> void:
 	BoutViewer.next_bout = BoutHarness.flow_bout(INTRO_STAGE, GameFlow.MODE_STANDARD, 0, [true, false])
 	var w: BoutViewer = load("res://viewer/viewer.gd").new()
 	root.add_child(w)
 	w.set_process(false)
 	var got := {}                                           # phase 1's time -> the weights [0, 3]
+	var stare := {}                                         # phase 7's time less the StareCamera's updates -> frames
 	var n := 0
 	while w.bout.round.phase() != 2 and n < 6 * LOAD_FRAMES:
 		var at := [w.bout.round.phase(), w.bout.vm.gs32(RoundFlow.G_PHASE_TIME)]
@@ -312,6 +316,11 @@ func _round_intro_clock() -> void:
 		n += 1
 		if at[0] == 1 and at[1] >= 0:
 			got[at[1]] = [w.cameras.throw_cam.weight(0), w.cameras.throw_cam.weight(ThrowCamera.ORBIT_VIEW)]
+		if at[0] == 7 and w.cameras.start_cam == 7 and w.bout.round.phase() == 7 and w.bout.round.entering == 0:
+			var late: int = at[1] - w.bout.m.s32(w.cameras.throw_cam.d.view(ThrowCamera.ORBIT_VIEW) + STARE_UPDATES)
+			stare[late] = int(stare.get(late, 0)) + 1
+	check(stare.keys() == [0, RoundFlow.ENTRANCE] and stare[0] >= RoundFlow.ENTRANCE - 2 and stare[RoundFlow.ENTRANCE] >= RoundFlow.ENTRANCE - 3,
+			"the entrances' cameras on the phase's step (%s)" % stare)
 	var bad := 0
 	for t in got:
 		var share := (1.0 - cos(PI * clampi(t - ThrowCamera.GREAT_BACK + 1, 0, ThrowCamera.GREAT_BACK - 1) / ThrowCamera.GREAT_BACK)) / 2.0

@@ -505,7 +505,9 @@ turned by the quaternion `(0, 0, +-0.2079, 0.9781)` (+-24 degrees about z, FUN_0
 [C code; L that the record turned is the bone's local rotation]. A layer parent byte of -3 leaves the bone's local the identity:
 it stands on its table slot (2.2) [C capture].
 Export: `a5.weapon_layer_clip` + `sc3_gltf.weapon_layer` / `weapon_defaults(..., layer)`; `convert.py` passes a5/0000 and the
-fighter id of the KH11 file (`a5.KH11_IDS`); the bones the layer does not place keep the most common placement of the pack [H].
+fighter id of the KH11 file (`a5.KH11_IDS`); the bones the layer does not place (and a byte -1, in
+the game a skip: the slot keeps what it had [C code]) get the pack's most common placement, the export's own choice for a pose without the
+motion VM.
 These bake the body-relative tracks of the pack's own model; the runtime takes the bytes -2 / -3 from the playing fighter's entry,
 since fighters share packs (style 0x15 plays a pack whose owner's layer holds buki_2 in te_l, its own leaves it on koshi):
 `motions_0000.glb` carries every entry (`extras.sc3_weapon_layers`: id -> joint -> [slot byte, t before the size, q, tilt],

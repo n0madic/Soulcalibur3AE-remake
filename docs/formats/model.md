@@ -796,7 +796,7 @@ stored local is in (header bytes +0x12..+0x1a) and stores that local (slots 25+2
 51 clips and in `te_l` in 2; the remaining clips (-2/-3) take the weapon placement from the weapon layer (pose layer 5, a5/0000 chunk 9 per
 fighter id; `animation.md` 2.4).
 The exporter (`sc3_gltf.derived_tracks`) bakes the body-relative transform of every weapon joint per clip; clips with -2/-3 use the weapon layer
-(with the grip tilt of flag 0x1000), -1 and the bones the layer does not place the most common placement of the pack [H] (0608: scabbard on `koshi`);
+(with the grip tilt of flag 0x1000), for -1 (the game's sampler skips the slot, which keeps what it had [C code]) and the bones the layer does not place the pack's most common placement, the export's own choice (0608: scabbard on `koshi`);
 the runtime places them by the table and each clip's locals instead (`FighterPose`, `animation.md` 2.2), the baked tracks serving a pose without
 the motion VM (the viewer's `--vm=off`). Render: `docs/samples/remake/viewer_0008_clip000_weapons.png` (katana in the right hand,
 scabbard on the left hip).

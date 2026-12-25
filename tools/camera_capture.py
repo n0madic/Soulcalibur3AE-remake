@@ -59,6 +59,7 @@ G_BLOCKS = {'g3995': (0x399500, 0x3995c0), 'g419d': (0x419d00, 0x419e40), 'g41a6
             'g425b': (0x425b50, 0x425b60), 'g425d': (0x425d80, 0x425dc0), 'g4659': (0x465fd0, 0x4662a0), 'g5239': (0x5239f0, 0x5239f8),
             'g5237': (0x5237b0, 0x5237c0), 'g41b3': (0x41b310, 0x41b318),
             'g4435': (0x4435a0, 0x4435c0), 'g443a': (0x443a30, 0x443a70),    # the throw camera's globals, the orbit's flags by group
+            'g41a6d': (0x41a6d0, 0x41a6e0), 'g41a88': (0x41a880, 0x41a890),    # +8 the challenger window's frames; the entrances' state, frames
             'slots': (SLOTS, SLOTS + 0x400)}
 CONTACT_CODES, MESH_CODE = 0x3bc4, 3                 # fighter: its 19 contact codes; the one whose sparks start a spark mesh
 PHASE_OFF = 0x28                                     # the g419d block's battle phase, then its timer

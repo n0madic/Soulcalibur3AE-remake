@@ -148,7 +148,8 @@ func step() -> void:
 ## runs the phase machine, the head of the game's next frame, at the tick's end (RoundFlow.step), so a phase's cut and draw flags
 ## show with the fighters' last step of the phase before; from the second tick on the camera's step t meets the fighters'
 ## step t, as in the game's frame (the phase machine, the fighters, the cameras).  Not the K.O. replay's and Night Terror's
-## return's cameras, whose phases place the fighters themselves, nor the ending's: its frame 1 steps them (RoundFlow.ending_step).
+## return's cameras, whose phases place the fighters themselves, nor the ending's: its frame 1 steps them (RoundFlow.ending_step),
+## nor a challenger's window's: GameFlow's step comes before the bout's tick, so its frame 0 is that tick's (camera_scenes2.json).
 ## [C capture: console_enbu_2.json; regression: the camera ran a frame ahead of the fighters]
 func _stands() -> bool:
 	if stands == 0:
@@ -424,7 +425,7 @@ func _stop_camera() -> bool:
 		stop_watch = watch
 		ThrowCamera.setup_bout(bout.m, DIRECTOR_AT, BOUT_CAM_AT)   # the views' memory as the bout lays it out (as mode 3's)
 		stop_slot = throw_cam.watch_start(on) if watch else throw_cam.spin_start(on)
-		stands = STANDS
+		stands = 0 if watch else STANDS                  # the flow opens the window at the tick's head, before the fighters' step
 	throw_commands()                                     # a command 47 under way starts the slot's task again
 	if not _stands():
 		if watch:

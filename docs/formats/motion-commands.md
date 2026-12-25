@@ -1066,8 +1066,11 @@ velocity); the point is the group's source (none: the 1010 follow point).  [C co
   turned about z by k / 16 turn, FUN_00214338, x `0.3 + 0.7 r`) scaled by half size x channel 2, turned about z by
   channel 4 and then by the velocity read as three angles (FUN_0020ba88 [0x20bf70] with FUN_00101638: Rz Ry Rx),
   scaled per axis by 0x43f000 (= 1), around the ring head; centre UV the cell's centre, rim UV on the cell's
-  circle at the angle of the list's next entry (`+0x1c`; the last entry's is the word after the list, a heap word [H: the
-  port takes 1]); alpha channel 6 x the colour's alpha; ALPHA 0x48.
+  circle at the angle of the list's next entry (`+0x1c`; the last entry's is the word after the list's
+  0x100 heap bytes, 0 in all 58 save states read (every folder of `work/captures`) [C capture; corrected 2026-12-25: "a heap word [H: the
+  port takes 1]", a turn off and so the same UV]; the 16 radii are the same in those states too, `0.3 + 0.7 r` of taus88 seeded with the prime
+  397 (`../03-engine-and-game-flow.md` 4.1, the boot's chain) after 423355 draws, which no other prime of the chain gives: the emulator boots
+  the same way each time, a board's list differs from boot to boot, and the port makes one of its own); alpha channel 6 x the colour's alpha; ALPHA 0x48.
 * **FUN_00207358** (class 0x25, 0x1001005; update FUN_002075d8): per particle an annulus of 32 segments: (0, 0, 1)
   turned about x by the polar angles `0.1 ch` and `0.1 ch + 0.025` turn (ch = channel 2; FUN_00214070 [0x214558]), then
   about z by k / 32, moved by (0, 0, -1) and scaled by the half size, turned to the burst's direction (FUN_00214400

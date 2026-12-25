@@ -94,7 +94,7 @@ system font, `game/settings_hint.gd`, a text of the remake's own; the game's FRE
 `--console-attract` / `--console-attract=all` / `--console-attract=off` (the console's attract step 2: every third attract bout, in turn
 the exhibition a3 0xa1 and the demonstrations of Zasalamel, Tira and Setsuka, each followed by the NAMCO logo; `=all` plays after the
 exhibition every fighter's demonstration, the 25 of MODE DATA, `EnbuDemo.all_fighters`, which the console never does; `GameFlow.console_step`, docs/03 2.3; the
-arcade's own attract has no such step [H: the order among the arcade's two bouts]; without any of them the release build
+arcade's own attract has no such step, so its place, every third attract bout, is the remake's choice; without any of them the release build
 (`make run-release`, the export template) plays it with all 25 demonstrations (`=all`) and a debug run (the editor binary, the tests)
 does not, `Arcade.console_attract_of`), `--demo-reel` (the exhibition and the 25 demonstrations back to back from the start, about
 16 minutes a lap, with no other attract bout and no logo, title or ranking screen between them, `GameFlow.demo_reel`; a remake option,
@@ -678,7 +678,7 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   others run their records and katas from the code and are tested in costume 0 only): its own two files are not on the arcade's DVD, so they
   come from the console's disc (`make console-assets`), and without that image the viewer draws Lizardman's second costume, whose tail stays on; its slots and stage 12 are those of the console's scene viewer; the test
   menu screens and the password / 2D code are not ported; the
-  coin settings are the remake's defaults [H]; the life rates per LIFE BAR are computed from the code, not captured; only the select's
+  coin settings are the remake's own (free play); the life rates per LIFE BAR are computed from the code, not captured; only the select's
   texts follow the Japanese bank.
 * Content (docs/08 5.1, phase 4): every roster entry plays (Abyss and Night Terror with the packs of Zasalamel and Nightmare, Olcadan on his own body with a random fighter's pack and its weapon 7, another one every round behind the curtain: `docs/04` 2.2.1 "Olcadan's reload"), in every
   costume and colour, with any weapon of its group (a fighter glb is the body; `weapons/weapon_NNNN.glb`, one per WEAP package, is put on it at load time:
@@ -718,7 +718,7 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   takes the layer's IK target there, and a clip's placement byte 0 stands in the placement's frame less the root's x / z
   (`FighterPose._placement_local`; equal to the game on Rock's and Astaroth's time-up stands, `motion_rounds1`). Every
   weapon translation is scaled by the fighter size +0x3c0 as in the game (`formats/animation.md` 2.3). With `--vm=off` the clips'
-  bytes stand in for the table and -1 / the bones the layer does not place use the most common placement of the pack [H].
+  bytes stand in for the table and -1 / the bones the layer does not place use the pack's most common placement (the export's own choice; the game leaves such a slot as it was).
 * Stages: the texture flip-books, sprite sheets and UV scrolls run (`engine/stage_tex.gd`; `viewer_0008_stage0102_fire_sheets_glints_0s_0_1s_0_2s.png`,
   `viewer_0008_stage0216_caustics_flipbook_0s_0_5s.png`), an op-8 block stepping only while its node is walked and its op-6 sphere
   is in the camera's view, as in the game (`StageTex.sphere_in_view`); the env-mapped passes (VU1 program 3: glints on blades, varnish, light spots) are drawn by

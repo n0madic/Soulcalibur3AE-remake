@@ -170,7 +170,7 @@ const BURST_RIBBON_WEIGHTS := 2              # its 0xd / 0xe ribbons: +0xa8 = 2
 ## each x (0.3 + 0.7 r).
 const DISC_POINTS := 16
 const DISC_RADIUS := [0.29999998, 0.7]
-const DISC_LAST_ANGLE := 1.0                 # the angle word after the list (a heap word) [H]
+const DISC_LAST_ANGLE := 0.0                 # the angle word after the list, in the next heap block: 0 in every state read [C capture]
 const DISC_SEED := 0x528a48
 ## FUN_00207ac0: the annulus' polar band (turns) and segments; its frame (0x43a4b0: angles 0, 0x43a4c0: the offset).
 const ANNULUS_BAND := [0.099999994, 0.024999999]
@@ -1449,7 +1449,7 @@ static func disc_rim(points: PackedVector3Array, p: Particle, head: Vector3) -> 
 
 
 ## The rim UV angle of disc point k: the list's NEXT entry's angle (FUN_0020bf70 copies +0x1c), (k + 1) / 16, the last one
-## the word after the list (DISC_LAST_ANGLE [H]).
+## the word after the list (DISC_LAST_ANGLE).
 static func disc_angle(k: int) -> float:
 	return float(k + 1) / DISC_POINTS if k + 1 < DISC_POINTS else DISC_LAST_ANGLE
 
