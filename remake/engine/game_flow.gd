@@ -94,7 +94,7 @@ const RANKING_SHOWN := 2
 const RANKING_STAGE_MAX := 0x19            # FUN_0019b9e8: a last stage word whose id is above this shows stage 1
 const FADE := 30                           # the scene changes' fade (sc3_scene_goto(id, 0x1e))
 const KEY_ON_FRAMES := VoiceMix.COPY_BUSY  # the frames a system sound's key-on task lives (`key_on`): FUN_00274660's sleeps 4 and ends
-                                           # with its sample's copy to the sound chip [C code; C capture music_scenes2.json: 5]
+                                           # with its sample's copy to the sound chip [C code; C capture music_scenes3.json: 5]
 const RESULTS_TASK_IN := 7                 # the frames of the results' dim before their ranking task's files are in (the game loads them: 7
                                            # in legend_player2_full.json, 8 in results_standard1.json) [L]
 const ADX_FADE := 0x3c                     # the ADX logo's goto (sc3_scene_goto(0x24, 0x3c))
@@ -661,8 +661,8 @@ func step_offer(s: int) -> bool:
 ## (FUN_00199dc0), the scene starts at the next step.  `dim` false: sc3_scene_start(id, 0).  The scene manager starts it only when
 ## its task list is empty (FUN_00192768: its +0x30 below 1), and a system sound the last scene's own update keyed on has a task in
 ## that list too (FUN_002752a8 makes it a sibling of the running task): while it lives (`key_on`) the display holds the picture,
-## still bright.  [C code B03; C capture music_scenes2.json: the title -> an attract bout and a training game -> its results take
-## 6 frames, each with the list at 1 task for 5; that this task is the dummy 0x35's: L]  A goto from the credit overlay or a
+## still bright.  [C code B03; C capture music_scenes3.json: the title -> an attract bout and a training game -> its results take
+## 6 frames, each with one task in the list for 5, the dummy 0x35's]  A goto from the credit overlay or a
 ## challenger's window waits for none (`step`) [C code; C capture music_continue1.json: starts 1, 3 and 5 frames after a number of
 ## the continue's count change the scene in their own frame].
 func goto(id: int, delay := FADE, dim := true) -> void:

@@ -50,7 +50,8 @@ const PREP_DECODE := 3                    # ... then decodes (status 2)
 const PREP_MEMORY := 1                    # ... the same of a file in memory: PREP_MEMORY frames in status 1, PREP_DECODE in 2
 const PREP_DECODE_OVER := 1               # ... and in 2 when it cuts off a playing stream (the select's track over a challenger's
                                           # window's) [C capture music_scenes1.json, music_scenes2.json; why: H]
-const LOAD_FRAMES := 5                    # the frames the task loadbgm reads track 0x62 (`play_memory`) [C capture, the board's L]
+const LOAD_FRAMES := 5                    # the frames the task loadbgm reads track 0x62 (`play_memory`): the drive's time, 5 in eight of
+                                          # fourteen captured reads, else 3 or 4 [C capture, docs/05 5.1 "The track's read"]
 const RESTART_FRAMES := 0xb4              # FUN_001a6a80: the restarted track rises from 0 in 180 frames
 
 var vm: MotionVM                          # the bout whose memory holds the gate's, the lock's and the level's words; null outside one

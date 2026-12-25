@@ -94,7 +94,7 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #   tools/sound_capture.py voices --seconds 330 --out work/captures/voices_attract1.json   (the key-ons asleep, the bank engine and
 #                                                     the 48 voices, 05 5.1 "The voices"; --play: a Standard run; replay:
 #                                                     SC3_VOICE_CAPTURE on tests/test_voice_mix.gd)
-#   tools/sound_capture.py music --out work/captures/music_scenes2.json   (the music's stream over the scene changes, 05 5.1 "When a
+#   tools/sound_capture.py music --out work/captures/music_scenes3.json   (the music's stream over the scene changes, 05 5.1 "When a
 #                                                     scene's music starts": the attract, a training game to the ranking screen, a
 #                                                     challenger's window; replay: SC3_MUSIC_CAPTURE on tests/test_music_scenes.gd)
 #   tools/sound_capture.py music --continues --out work/captures/music_continue1.json   (a Standard run lost again and again with
@@ -208,7 +208,9 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     run of its sets 0 / 5 / 9 with both sides driven by the ported
 #                                                     computer players: SC3_FREE=<set> SC3_FREE_AI=1 with
 #                                                     SC3_MOTION_CAPTURE on test_motion_vm.gd, the viewer assets of
-#                                                     `make import`; 08 section 5.1, phase 6)
+#                                                     `make import`; equal to the game to their ends, each tick from the
+#                                                     states the frame before's read found and the draws SC3_AI_DRAWS=1
+#                                                     makes test_ai_vm.gd print; 08 section 5.1, phase 6)
 #   ... --ai --world --exact --out work/captures/ai_exact4.sc3cap   (right after the emulator: a stub on the AI's call copies the random
 #                                                     generators' states and the vsync counter at each side's step, the last 32
 #                                                     ticks of them: `rng1` / `rng2` of a frame, `lost` for ticks no read settled in,

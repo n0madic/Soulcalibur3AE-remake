@@ -555,6 +555,13 @@ Open after phase 5's loop, by what takes it ("finishing N": the finishing stage 
 * AI free runs of `ai_attract4` (2026-12-23) [C capture]: the pads part at 163, 191 and 188 in sets 0, 5 and 9 (from 157), for the same
   reason; the body push's spheres part only with the positions (167, 192, 189), so the ~2 cm seen before from the second compared
   frame are gone. On the captured pads the same three bouts follow the game to their ends (`09` 9.3).
+  Since 2026-12-25 they do so with both sides driven by the port's computer players too: every pad, action, position (0.000 m), motion
+  and hit of 972, 1,541 and 1,416 frames (21, 26 and 21 hits) [C capture]. The capture has no `--exact` snapshots, but every frame of it holds
+  the generators as its read found them: each tick starts from the frame before's, and where the idle wait drew on behind that read and
+  the step needs it (81 ticks of the 3,929) from there moved on by a few draws, which the step checks find by the game's own words
+  (`SC3_AI_DRAWS=1` on `test_ai_vm.gd`, `AI_DRAWN` in `test_motion_vm.gd`; one set that gives the game's step, not the only one,
+  `07` 1.10). The VSync counter comes from the pads' stamps, and between them keeps its lead on the frame counter: read one too high it
+  turned the stage push's alternating probes (`StagePush.FRAME`) and moved both fighters 5.8 mm at a wall (set 0, frame 970).
 * The tactics 0x3e .. 0x40, 0x42 and 0x43 run on five scripted bouts (2026-12-23) and equal the game (`07` 1.14); three more captures
   (`ai_rare1`, `ai_rare2`, `ai_ability3`) run every other action the arcade can start, 62 of the 69 [C capture]; `ai_attract4` ran
   0x41, `ai_training3` the dummies' down + G [C capture]. The combo condition of the guard's draw equals `ai_exact3` (`07` 1.14)

@@ -67,6 +67,13 @@ class SoundCaptureTests(unittest.TestCase):
         p.put(S.STEPS, struct.pack('<i', 12))
         p.put(S.MANAGER, struct.pack('<I', 0x7c0000))
         p.put(0x7c0000 + S.CHILDREN, struct.pack('<h', 2))
+        for k, (task, parent) in enumerate(((0x7c1000, 0x7c0000), (0x7c2000, 0x7c1000))):   # one under the manager, one deeper
+            p.put(S.ASLEEP + 4 * k, struct.pack('<I', task))
+            p.put(task, bytes(S.TASK_READ))
+            p.put(task + S.T_PARENT, struct.pack('<I', parent))
+            p.put(task + S.T_UPDATE, struct.pack('<I', 0x2741a0))
+            p.put(task + S.T_SLEEP, struct.pack('<h', 3))
+            p.put(task + S.T_REQUEST, struct.pack('<3i', 0, 4, 0x35 + k))
         p.put(S.READS, struct.pack('<I', 0x3a0000))
         p.put(S.HOLD, b'\x01')
         p.put(S.BRIGHT, struct.pack('<f', 0.75))
@@ -74,8 +81,8 @@ class SoundCaptureTests(unittest.TestCase):
         p.put(L.FIGHTERS[0] + S.F_OFFER, struct.pack('<i', 1))
         p.put(L.FIGHTERS[0] + S.F_COUNT, struct.pack('<2i', 8, 0x5a))
         m = S.MusicPoll(p)
-        m.poll('training')                                  # the first poll finds the stream's handle
-        self.assertIsNone(m.frames[0]['status'])
+        m.poll('training')                                  # the first poll finds the stream's handle and the key-ons
+        self.assertEqual(m.frames, [])
         m.poll('training')
         p.put(L.FRAMES, struct.pack('<I', 8))
         p.put(S.MEMORY_AT + 8, struct.pack('<i', 1))
@@ -83,7 +90,8 @@ class SoundCaptureTests(unittest.TestCase):
         self.assertEqual([f['frame'] for f in m.frames], [7, 8])
         self.assertEqual(m.frames[0], {'frame': 7, 'part': 'training', 'scene': 8, 'next': 54, 'phase': 2, 'level': [0.5, 0.25, 1.0, -0.125],
                                        'stop': 1, 'track': 0x158, 'memory': [0x110c000, 0x62, 0], 'status': 3, 'steps': 12, 'reads': 1,
-                                       'hold': 1, 'bright': 0.75, 'children': 2, 'timer': 91, 'offer': 1, 'count': [8, 0x5a]})
+                                       'hold': 1, 'bright': 0.75, 'children': 2, 'timer': 91, 'offer': 1, 'count': [8, 0x5a],
+                                       'keyed': [[0x2741a0, 3, 0, 4, 0x35]]})
         self.assertEqual(m.frames[1]['memory'][2], 1)
 
     def test_continue_driver_starts_after_each_phase_frame(self):

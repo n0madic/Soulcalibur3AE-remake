@@ -3658,9 +3658,13 @@ const PUSH_STATE := Vector2i(0x425be0, 0x426a60)                # the stage push
 
 ## The computer players of a free run on a capture of tools/motion_capture.py --exact: each AI step starts from the generators'
 ## states and the VSync counter the game's own step of that tick started from (`rng1` / `rng2`), since sc3_frame's idle wait draws
-## the generators between two ticks as often as the frame's spare time lets it (docs/03 4.1 "Between frames").
+## the generators between two ticks as often as the frame's spare time lets it (docs/03 4.1 "Between frames").  In a capture without
+## those snapshots a tick's first AI step starts from the states of the frame before (`shared`), moved on by the draws the wait made
+## behind that read (`drawn`, AI_DRAWN), and the second goes on from the first's.
 class ExactAi extends Ai:
 	var snaps := {}                           # counter -> [EeMem or null, EeMem or null]
+	var shared := false                       # one snapshot a tick, for both sides
+	var drawn := {}                           # counter -> [P1's, P2's] {generator: draws} before that side's step
 	var tick := 0                             # the tick the bout runs
 	var used := 0
 	var missing := []                         # [tick, side] of the steps without a snapshot
@@ -3674,12 +3678,16 @@ class ExactAi extends Ai:
 		var side := m.s8(f + AiBrain.F_SIDE)
 		if side < 2 and not humans[side]:
 			var snap: EeMem = snaps.get(tick, [null, null])[side]
-			if snap == null:
-				missing.append([tick, side])
-			else:
+			if snap != null:
 				used += 1
 				vm.rng.read_state(snap)
 				m.w32(MotionVM.g(AiVm.VSYNC), snap.u32(MotionVM.g(AiVm.VSYNC)))
+			elif not (shared and snaps.has(tick)):
+				missing.append([tick, side])
+			var more: Dictionary = drawn.get(tick, [{}, {}])[side]
+			for g: String in more:
+				for n in int(more[g]):
+					vm.rng.call(g)
 		super(f)
 
 
@@ -3721,19 +3729,77 @@ static func _snapshots(frames: Array, ranges: Array) -> Dictionary:
 	return out
 
 
+## The same for a capture without the snapshots: tick c's first step of the port's sides (`humans`: not theirs) from the states the read
+## of frame c - 1 found, on the VSync counter that frame c's pad stamp tells.  Without a stamp the read tells it but for one, as it
+## came before or after the next VSync: then the counter keeps its lead on the frame counter from the last stamp (the stage push takes
+## its turns by the counter, StagePush.FRAME: one off moved both fighters 5.8 mm at a wall, ai_attract4 set 0, frame 970).  A lost
+## tick and the one behind it have none.
+func _frame_states(frames: Array, cap: Dictionary, humans: Array) -> Dictionary:
+	var out := {}
+	var stamp := AiBrain.SIDES - int(cap.data_shift)
+	var lead := -1
+	for i in range(1, frames.size()):
+		var tick := int(frames[i - 1].counter) + 1
+		if int(frames[i].counter) != tick:
+			continue
+		var words := _unz(frames[i - 1].g)
+		var sm := EeMem.new()
+		var at := 0
+		for r in cap.global_ranges:
+			var n := int(r[1]) - int(r[0])
+			sm.add(int(r[0]) + int(cap.data_shift), words.slice(at, at + n))
+			at += n
+		var read := _cap_global(frames[i], cap.global_ranges, AiVm.VSYNC)
+		var vsync := read if lead >= 0 and tick + lead == read else read - 1
+		for k in 2:
+			var a := stamp + k * (AiBrain.SIDE_SIZE + 4)
+			var now := _cap_global(frames[i], cap.global_ranges, a)
+			if now != _cap_global(frames[i - 1], cap.global_ranges, a):
+				vsync = now
+				lead = now - tick
+				break
+		sm.w32(MotionVM.g(AiVm.VSYNC), vsync)
+		out[tick] = [sm, null] if not humans[0] else [null, sm]
+	return out
+
+
 ## capture file -> set -> [AI pads, positions within 1 cm, motion ids, the hit log]: the frames an SC3_FREE_AI run follows from
 ## the frame after the fight's first tick.  On the captures of --exact (2026-12-23) both computer players' bouts follow the game
 ## to their ends: every pad, every action, every hit.  ai_exact6 holds all six CPU modes of the training, ai_exact3 four of them (its
 ## sets 0 and 4 lost ticks that its stub did not keep: a longer gap than its ring, a player's press).  Set 4 of ai_exact6, 1333 ticks of
-## RANDOM GUARD, follows to its end (the ties of _take_ties as the game settled them).  The captures without
-## the snapshots leave the game early (sets 5 and 10 of ai_attract3, ai_attract4's three): the port cannot know how often the
-## idle wait drew the generators between two ticks.  docs/08 5.1, phase 6.
-const FREE_AI_FLOORS := {"ai_attract3.json": {5: [29, 30, 30, 62], 10: [2, 4, 3, 33], 15: [25, 25, 25, 25]},
-		"ai_attract4.json": {0: [6, 10, 10, 21], 5: [34, 35, 35, 63], 9: [31, 32, 32, 83]},
+## RANDOM GUARD, follows to its end (the ties of _take_ties as the game settled them).  A capture without the snapshots, ai_attract4,
+## follows as well once each tick starts from the states read a frame before (ExactAi's `shared`) and the idle wait's few further
+## draws that a step needs are known (AI_DRAWN); from the port's own generators its bouts left the game after 6 .. 34 frames, as the
+## port cannot know how often the wait drew.  docs/08 5.1, phase 6.
+const FREE_AI_FLOORS := {"ai_attract4.json": {0: AI_WHOLE, 5: AI_WHOLE, 9: AI_WHOLE},      # AI_DRAWN
 		"ai_exact2.json": {3: AI_WHOLE},      # two rounds of a Standard run: SC3_FREE_ROUND=2 (or none) and 5
 		"ai_exact3.json": {1: AI_WHOLE, 2: AI_WHOLE, 3: AI_WHOLE, 5: AI_WHOLE},     # the training's CPU modes, both dummies among them
 		"ai_exact4.json": {4: AI_WHOLE, 9: AI_WHOLE, 13: AI_WHOLE},                 # the attract
 		"ai_exact6.json": {0: AI_WHOLE, 1: AI_WHOLE, 2: AI_WHOLE, 3: AI_WHOLE, 4: AI_WHOLE, 5: AI_WHOLE}}
+## The draws sc3_frame's idle wait made behind a frame's read in a capture without the generators' snapshots: capture file -> set ->
+## tick -> [before P1's step, before P2's] {generator: draws}, as test_ai_vm.gd finds them step by step (SC3_AI_DRAWS=1).
+const AI_DRAWN := {"ai_attract4.json": {
+		0: {166: [{tt_int = 1}, {}], 201: [{tt_int = 2}, {}], 205: [{}, {tt_int = 22}], 217: [{}, {tt_int = 1}], 219: [{}, {tt_int = 3}],
+				250: [{}, {pm_int = 1}], 252: [{}, {tt_int = 27}], 253: [{tt_int = 6}, {}], 316: [{}, {tt_int = 1}],
+				338: [{}, {mt_int = 230, pm_int = 2}], 339: [{}, {tt_int = 22}], 359: [{}, {mt_int = 6}], 385: [{taus_int = 1}, {}],
+				534: [{}, {tt_int = 27}], 582: [{tt_int = 22}, {}], 596: [{tt_int = 2}, {}], 598: [{tt_int = 17}, {}],
+				614: [{tt_int = 3}, {}], 801: [{tt_int = 22}, {}], 864: [{tt_int = 6}, {}], 943: [{tt_int = 22}, {}],
+				969: [{tt_int = 22}, {}], 972: [{tt_int = 17}, {}], 1052: [{pm_int = 2}, {}]},
+		5: {189: [{tt_int = 1}, {}], 273: [{}, {taus_int = 4}], 319: [{}, {tt_int = 2}], 333: [{taus_int = 1}, {}],
+				427: [{}, {tt_int = 5}], 516: [{tt_int = 2}, {}], 607: [{tt_int = 22}, {}], 613: [{tt_int = 22}, {}],
+				619: [{tt_int = 22}, {}], 680: [{tt_int = 17}, {}], 683: [{}, {tt_int = 27}], 776: [{}, {mt_int = 3}],
+				811: [{}, {tt_int = 1}], 908: [{}, {tt_int = 22}], 911: [{rand = 3}, {}], 1184: [{tt_int = 6}, {}],
+				1185: [{tt_int = 17}, {}], 1223: [{tt_int = 17}, {}], 1348: [{}, {tt_int = 3}], 1349: [{}, {taus_int = 1}],
+				1494: [{tt_int = 17}, {}], 1495: [{tt_int = 1}, {}]},
+		9: {187: [{tt_int = 12}, {}], 206: [{}, {tt_int = 4}], 226: [{}, {tt_int = 12}], 246: [{}, {tt_int = 17}],
+				289: [{tt_int = 5}, {}], 332: [{}, {tt_int = 32}], 343: [{}, {tt_int = 13}], 465: [{}, {tt_int = 12}],
+				485: [{pm_int = 2}, {}], 490: [{tt_int = 17}, {}], 508: [{tt_int = 3}, {}], 509: [{tt_int = 17}, {}],
+				510: [{tt_int = 2}, {}], 511: [{tt_int = 4}, {}], 512: [{tt_int = 4}, {}], 514: [{taus_int = 2}, {}],
+				642: [{}, {tt_int = 649, taus_int = 1}], 669: [{tt_int = 2}, {}], 687: [{}, {tt_int = 22}], 717: [{tt_int = 6}, {}],
+				757: [{tt_int = 6}, {}], 813: [{tt_int = 17}, {}], 872: [{}, {pm_int = 2}], 967: [{tt_int = 22}, {}],
+				987: [{pm_int = 2}, {}], 1039: [{}, {pm_int = 11}], 1043: [{}, {tt_int = 6}], 1128: [{tt_int = 1}, {}],
+				1277: [{}, {pm_int = 2}], 1309: [{}, {taus_int = 4}], 1341: [{}, {pm_int = 1484, tt_int = 16}], 1370: [{}, {tt_int = 22}],
+				1404: [{}, {tt_int = 22}], 1415: [{}, {tt_int = 17}], 1470: [{}, {tt_int = 3}]}}}
 const EXTENT_TIE := 5e-6                   # m: the pose's end this near the standing one is a tie (_take_ties): the pose's float error
 ## The frames a capture's sets follow the game from their fight phase (2026-11-01): capture file -> set -> [positions within
 ## 1 cm, motion ids, the hit log]; the hit log differs first after the positions in all four.  Stage D1: set 15's motion ids
@@ -3958,7 +4024,7 @@ func _free_run() -> void:
 	var marks := {"pos 1 cm": -1, "pos 10 cm": -1, "motion": -1, "life": -1, "hits": -1, "body 1 cm": -1, "damage bits": -1}
 	if ai_run:
 		marks.merge({"pad": -1, "action": -1})
-	var ai_equal := [0, 0]                         # the AI pads equal to the game's, of the frames compared
+	var ai_equal := [0, 0, 0]                      # P1's and P2's AI pads equal to the game's, of the frames compared; the ones read before the AI's step
 	var game_lives := [NAN, NAN]                   # the life before each frame (NAN: not known, as the port's log at its start)
 	var logged := 0                                # the port's hit log entries already compared
 	var hits_game := 0                             # the game's hit events of the run
@@ -3976,7 +4042,7 @@ func _free_run() -> void:
 		for k in 2:
 			if not fr.is_empty():
 				blobs.append(_unz(fr["p%d" % (k + 1)]))
-		if ai_run and bout.ai is ExactAi:
+		if ai_run:
 			(bout.ai as ExactAi).tick = c
 		_take_view(vm, by_counter.get(c - 1, {}))
 		vm.trace = c == trace_at                        # SC3_MOTION_TRACE=<counter>: that frame's native calls
@@ -4070,7 +4136,7 @@ func _free_run() -> void:
 			break
 		compared += 1
 		if ai_run:
-			_free_ai_compare(bout, fr, cap, marks, ai_equal, c)
+			_free_ai_compare(bout, fr, by_counter.get(c - 1, {}), cap, marks, ai_equal, c)
 		for k in 2:
 			var f: int = [MotionVM.P1, MotionVM.P2][k]
 			if _late_fighter(vm.m, f, blobs[k], by_counter.get(c + 1, {}), k, franges):
@@ -4182,12 +4248,12 @@ func _free_run() -> void:
 	var floors: Array = (FREE_FLOORS.get(capture, {}) as Dictionary).get(set_id, [])
 	var names := ["pos 1 cm", "motion", "hits"]
 	if ai_run:
-		print("  the AI's pads equal the game's on %d of the compared frames (P1) and %d (P2); AI gaps %s" % [ai_equal[0],
-				ai_equal[1], bout.ai.unknown])
+		print("  the AI's pads equal the game's on %d of the compared frames (P1) and %d (P2), %d read before the AI's step; AI gaps %s"
+				% [ai_equal[0], ai_equal[1], ai_equal[2], bout.ai.unknown])
 		check(bout.ai.unknown.is_empty(), "set %d: the AI runs without a gap (%s)" % [set_id, bout.ai.unknown])
-		if bout.ai is ExactAi:
-			var exact := bout.ai as ExactAi
-			print("  %d AI steps from the game's generators, %d without a snapshot %s" % [exact.used, exact.missing.size(), exact.missing])
+		var exact := bout.ai as ExactAi
+		print("  %d %s from the game's generators, %d without a snapshot %s" % [exact.used, "ticks" if exact.shared else "AI steps",
+				exact.missing.size(), exact.missing])
 		floors = (FREE_AI_FLOORS.get(capture, {}) as Dictionary).get(set_id, [])
 		names = ["pad", "pos 1 cm", "motion", "hits"]
 	if free_from.is_valid_int() and not ai_run:          # a late stretch: its floors where they start from this phase time
@@ -4339,11 +4405,15 @@ func _free_ai(bout: Bout, vm: MotionVM, cap: Dictionary, tables: Array, frames: 
 			m.add(int(c.addr), file)
 	if not m.has(MotionVM.g(OperatorSettings.BLOCK_AT)):
 		m.alloc(MotionVM.g(OperatorSettings.BLOCK_AT), OperatorSettings.BLOCK_SIZE)
-	var ai: Ai = ExactAi.new(vm) if cap.has("rng_ranges") else Ai.new(vm)
-	if ai is ExactAi:
-		(ai as ExactAi).snaps = _snapshots(frames, cap.rng_ranges)
+	var ai := ExactAi.new(vm)
 	ai.brains.set_fighters(MotionVM.P1, MotionVM.P2)
 	ai.humans = [m.s32(MotionVM.P1 + AiBrain.F_TYPE) == Ai.TYPE_HUMAN, m.s32(MotionVM.P2 + AiBrain.F_TYPE) == Ai.TYPE_HUMAN]
+	if cap.has("rng_ranges"):
+		ai.snaps = _snapshots(frames, cap.rng_ranges)
+	else:
+		ai.shared = true
+		ai.snaps = _frame_states(frames, cap, ai.humans)
+		ai.drawn = (AI_DRAWN.get(OS.get_environment("SC3_MOTION_CAPTURE").get_file(), {}) as Dictionary).get(int(frames[0].set), {})
 	ai.loaded = [true, true]
 	AiArea.build(m, AiArea.key_of(vm))
 	vm.rng.read_state(m)
@@ -4353,14 +4423,19 @@ func _free_ai(bout: Bout, vm: MotionVM, cap: Dictionary, tables: Array, frames: 
 	return true
 
 
-## The AI's pads (+0x22d8, written in frame `c`'s world step for the next frame) and actions (+0x151c) against the game's.
-func _free_ai_compare(bout: Bout, fr: Dictionary, cap: Dictionary, marks: Dictionary, equal: Array, c: int) -> void:
+## The AI's pads (+0x22d8, written in frame `c`'s world step for the next frame) and actions (+0x151c) against the game's.  A frame
+## read inside its tick, before the AI's step, still holds the pad of the frame before (`last`): it tells nothing of this one's.
+func _free_ai_compare(bout: Bout, fr: Dictionary, last: Dictionary, cap: Dictionary, marks: Dictionary, equal: Array, c: int) -> void:
+	var torn := not last.is_empty() and BoutHarness.inside_tick(cap, _unz(fr.g))
 	for k in 2:
 		if bout.ai.humans[k]:
 			continue
 		var f: int = [MotionVM.P1, MotionVM.P2][k]
 		var port := bout.m.u32(f + 0x22d8)
 		var game := _cap_u32(_unz(fr["p%d" % (k + 1)]), cap.fighter_ranges, 0x22d8)
+		if torn and port != game and game == _cap_u32(_unz(last["p%d" % (k + 1)]), cap.fighter_ranges, 0x22d8):
+			equal[2] += 1
+			continue
 		equal[k] += int(port == game)
 		if port != game and marks["pad"] < 0:
 			marks["pad"] = c

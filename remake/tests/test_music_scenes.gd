@@ -2,13 +2,14 @@ extends SceneTree
 ## The music over the scene changes (GameFlow._scene_sounds, `select_done`, `challenge`; Bgm.play_memory's read; docs/05 5.1 "The
 ## music outside the battle") frame by frame against the game.
 ##
-##   SC3_MUSIC_CAPTURE=<absolute path of work/captures/music_scenes2.json> godot --headless --path remake --script res://tests/test_music_scenes.gd
+##   SC3_MUSIC_CAPTURE=<absolute path of work/captures/music_scenes3.json> godot --headless --path remake --script res://tests/test_music_scenes.gd
 ##
 ## The capture (`tools/sound_capture.py music`) holds the first stream's words on every VBlank of the attract, a training game to its
 ## results and the ranking screen, and a Standard bout which a challenger stops.  Each scene change of it is played again on a flow
 ## of its own, set to the captured words of the frame before, and the words that follow are compared: the level, the ramp's step,
 ## the stop, the track, the stream's status and the read of the track in memory.  The frames from a change's request (the scene
-## manager's next word) to the scene's first are compared too (`_wait`).  Without the capture nothing is checked here: the
+## manager's next word) to the scene's first are compared too (`_wait`), with the tasks the manager waits for (music_scenes3.json on:
+## `_lists`).  Without the capture nothing is checked here: the
 ## same rules on made-up scenes are test_game_flow.gd's `_music` .. `_music_scenes` and test_bgm.gd's `_prepare`.
 ##
 ##   SC3_CONTINUE_CAPTURE=<absolute path of work/captures/music_continue1.json> ...
@@ -19,7 +20,10 @@ extends SceneTree
 const FRAMES := 40                         # compared after a scene's first frame
 const IDLE := [0, 0]
 const TORN := 2                            # a CONTINUE?'s rows read before the frame's sound step, at most
-const READ_EARLY := 2                      # the disc's read of the select's track ends up to this many frames before Bgm.LOAD_FRAMES'
+const READ_EARLY := 1                      # the emulated drive's read of the select's track ends up to this many frames before Bgm.LOAD_FRAMES'
+const COPIED := 0x2741a0                   # the update of FUN_00274660's task: a sound whose sample is copied to the sound chip first
+const BOOT := 1                            # the scene before the DVD's check
+const DUMMY := [0, 4, 0x35]                # the system sound of FUN_0027c860's stops: bank, sub-bank, entry
 
 var failures := 0
 var frames: Array = []
@@ -27,7 +31,7 @@ var frames: Array = []
 
 func _initialize() -> void:
 	var ran := false
-	for c in [["SC3_MUSIC_CAPTURE", "hold", [_attract, _menus, _results, _challenge]], ["SC3_CONTINUE_CAPTURE", "offer", [_continues]]]:
+	for c in [["SC3_MUSIC_CAPTURE", "hold", [_attract, _menus, _results, _challenge, _lists]], ["SC3_CONTINUE_CAPTURE", "offer", [_continues]]]:
 		var path := OS.get_environment(c[0])
 		if path == "":
 			continue
@@ -97,8 +101,38 @@ func _wait(f: GameFlow, i: int, what: String) -> void:
 		check(f.scene == was and f.fade_frame == 0 and f.screen.hold and f.screen.brightness == 1.0 and int(r.hold) == 1
 				and float(r.bright) == 1.0 and f.bgm.volume == EeMem.f(r.level[0]) and f.bgm.status == int(r.status),
 				"%s: frame %d of the wait holds the bright picture, the music goes on" % [what, n])
+		check(int(r.children) == int(f.key_on > 0), "%s: frame %d of the wait: %d tasks in the manager's list" % [what, n, r.children])
+		if r.has("keyed"):
+			check(_sounds(r) == ([[COPIED] + DUMMY] if f.key_on > 0 else []), "%s: frame %d waits for the sound 0x35 alone (%s)"
+					% [what, n, r.keyed])
 	check(n + 1 == i - asked, "%s: %d frames from the request to the scene (port %d)" % [what, i - asked, n + 1])
 	print("%s: the scene starts %d frames after its request" % [what, n + 1])
+
+
+## The key-ons' tasks of a captured frame: [update, bank, sub-bank, entry] each.
+static func _sounds(r: Dictionary) -> Array:
+	return (r.keyed as Array).map(func(t: Array) -> Array: return [int(t[0]), int(t[2]), int(t[3]), int(t[4])])
+
+
+## The scene manager's list on every frame of the capture: the scene's own task and the key-ons of the sounds asked for in it, nothing
+## else, so only a sound can hold a change back once the scene's task has ended: 0x35's copy at the two changes of `_wait`, and the
+## boot's (BOOT) one, whose scene the port does not have.
+func _lists() -> void:
+	if not frames[0].has("keyed"):
+		return
+	var held := {}                                         # the scene left -> the frames a sound alone stood in the list
+	for r: Dictionary in frames:
+		if r.children == null:                              # the first read, before the manager's address is known
+			continue
+		var others: int = int(r.children) - (r.keyed as Array).size()
+		if others == 0 and int(r.children) > 0:
+			held[int(r.scene)] = held.get(int(r.scene), 0) + 1
+		if others < 0 or others > 1 or others == 0 and int(r.next) == int(r.scene):
+			check(false, "frame %d: %d tasks in the manager's list, %d of them sounds'" % [r.frame, r.children, (r.keyed as Array).size()])
+			return
+	held.erase(BOOT)
+	check(held == {GameFlow.TITLE: GameFlow.KEY_ON_FRAMES, GameFlow.BATTLE: GameFlow.KEY_ON_FRAMES}, "a sound alone holds the list %s" % held)
+	print("the manager's list: the scene's task and its sounds' on %d frames, a sound's alone (by scene) on %s" % [frames.size(), held])
 
 
 ## Steps `f` along the captured frames from `i` on, `n` of them, and compares its music; the level's words of the first frame may
@@ -289,8 +323,8 @@ func _continues() -> void:
 
 
 ## The select's music from the frame after the request `i` on: the level, its step, the stop and the track of every frame, the stream's
-## statuses in the game's order.  How long the disc reads the track is the emulated drive's (3 .. 5 frames here, 5 in
-## music_scenes2.json), so the statuses may come up to READ_EARLY frames before the port's.
+## statuses in the game's order.  How long the disc reads the track is the emulated drive's (docs/05 5.1 "The track's read"): counted
+## in the scene manager's steps, the game's own frames, the stream plays in the port's frame or up to READ_EARLY before it.
 func _select_music(f: GameFlow, i: int, what: String) -> void:
 	var off := 0
 	var port := [f.bgm.status]
@@ -308,7 +342,7 @@ func _select_music(f: GameFlow, i: int, what: String) -> void:
 			port_at = k
 		if game[-1] != int(r.status):
 			game.append(int(r.status))
-			game_at = k
+			game_at = int(r.steps)
 	check(off == 0 and port == game and port_at >= game_at and port_at - game_at <= READ_EARLY,
 			"%s: %d of %d frames off, the statuses %s / %s, playing in frame %d / %d" % [what, off, FRAMES, port, game, port_at, game_at])
 	print("%s: %d frames equal but %d, playing in frame %d, the game's %d" % [what, FRAMES, off, port_at, game_at])

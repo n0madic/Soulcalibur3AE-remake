@@ -20,14 +20,14 @@ challenger stops, to the versus' select.  Every frame: the scene, the one asked 
 (level, target, the level before, step, stop at the end), the track 0x464858, the file loaded into memory 0x528eb0 (address, file, 1
 once it is in), the first bytes of the stream's ADXT handle 0x45f3c0 (+1 its status), and the change itself: the scene manager's steps in
 the scene 0x41a714, its tasks (+0x30 of the task 0x41a720), the list of file reads 0x39ba24 (the next scene waits for both to be empty,
-FUN_00192768), the held picture 0x398f5c and the brightness 0x41a75c; for CONTINUE? the phase's frame 0x41972c, player 1's offer +0x39b4
-and his count +0x39c0 / +0x39c4.  With `--continues` (SC3_CONTINUE_CAPTURE) it plays a Standard run instead, whose word CHARACTER CHANGE
+FUN_00192768) with the sounds' key-ons among them (`keyed`: their tasks' update, sleep and request), the held picture 0x398f5c and the
+brightness 0x41a75c; for CONTINUE? the phase's frame 0x41972c, player 1's offer +0x39b4 and his count +0x39c0 / +0x39c4.  With `--continues` (SC3_CONTINUE_CAPTURE) it plays a Standard run instead, whose word CHARACTER CHANGE
 AT CONTINUE 0x437908 is held at 1 in RAM: the human loses, starts on CONTINUE? at the phase frames CONTINUE_PRESSES and picks again.
 
     python3 -I tools/sound_capture.py capture --out work/captures/sound_state1.json
     python3 -I tools/sound_capture.py voices --seconds 330 --out work/captures/voices_attract1.json
     python3 -I tools/sound_capture.py voices --play --seconds 90 --out work/captures/voices_standard1.json
-    python3 -I tools/sound_capture.py music --out work/captures/music_scenes2.json
+    python3 -I tools/sound_capture.py music --out work/captures/music_scenes3.json
     python3 -I tools/sound_capture.py music --continues --out work/captures/music_continue1.json
     python3 -I tools/sound_capture.py summary work/captures/sound_state1.json
 """
@@ -54,6 +54,7 @@ BUSES_AT, BUS_STEP, BUSES = 0x55090c, 0x20, 32
 PHASE = 0x419728
 ASLEEP, SLEEPERS = 0x528e28, 16            # FUN_00275628's list of the key-ons that wait
 TASK_READ = 0xb0
+T_PARENT, T_UPDATE, T_SLEEP, T_REQUEST = 0x8, 0x14, 0x26, 0x50   # a task: the one it is under, its update, its sleep, a key-on's request
 ENGINE, ENGINE_READ = 0x45f078, 0x20
 REGISTER = 0x4e49b0
 VOICES_AT, VOICE, VOICES = 0x552578, 0x6c, 48
@@ -75,6 +76,11 @@ F_OFFER, F_COUNT = 0x39b4, 0x39c0          # a fighter's continue offer; its cou
 CONTINUE_PRESSES = ((2, 9, 10, 93), (11,), (91,), (95,), (96,), (40,))   # `--continues`: the phase frames of each CONTINUE?'s starts
 FIGHT, FIGHT_START = 2, 60
 SCENE_RANKING = 10
+
+
+def key_on(task: bytes) -> list[int]:
+    """[update, frames left to sleep, the request's bank, sub-bank, entry] of a key-on's task."""
+    return [L.u32(task, T_UPDATE), *struct.unpack_from('<h', task, T_SLEEP), *struct.unpack_from('<3i', task, T_REQUEST)]
 
 
 def decode(r: dict[Any, bytes]) -> dict[str, Any]:
@@ -218,6 +224,7 @@ class MusicPoll:
         self.p = p
         self.handle = 0
         self.manager = 0
+        self.tasks: list[int] = []
         self.frames: list[dict[str, Any]] = []
 
     def poll(self, part: str) -> None:
@@ -226,24 +233,30 @@ class MusicPoll:
         for key, at, size in (('fr', L.FRAMES, 4), ('scene', L.SCENE, 4), ('next', NEXT_SCENE, 4), ('phase', PHASE, 4),
                               ('level', LEVEL_AT, LEVEL_READ), ('memory', MEMORY_AT, 12), ('stream', STREAM, 4), ('steps', STEPS, 4),
                               ('manager', MANAGER, 4), ('reads', READS, 4), ('hold', HOLD, 1), ('bright', BRIGHT, 4), ('timer', TIMER, 4),
-                              ('offer', L.FIGHTERS[0] + F_OFFER, 4), ('count', L.FIGHTERS[0] + F_COUNT, 8)):
+                              ('asleep', ASLEEP, 4 * SLEEPERS), ('offer', L.FIGHTERS[0] + F_OFFER, 4), ('count', L.FIGHTERS[0] + F_COUNT, 8)):
             b.add(key, at, size)
         if self.handle:
             b.add('handle', self.handle, STREAM_READ)
         if self.manager:
             b.add('children', self.manager + CHILDREN, 2)
+        for a in self.tasks:
+            b.add(a, a, TASK_READ)
         b.add('fr2', L.FRAMES, 4)
         r1, r2 = b.run(self.p), b.run(self.p)
         read_handle = self.handle != 0
+        manager = self.manager
+        want = [a for a in struct.unpack('<%dI' % SLEEPERS, r1['asleep']) if 0x100000 <= a < RAM_TOP]
+        known, self.tasks = self.tasks, want
         self.handle, self.manager = (a if 0x100000 <= a < RAM_TOP else 0 for a in (L.u32(r1['stream']), L.u32(r1['manager'])))
-        if r1 != r2 or r1['fr'] != r1['fr2']:
+        if r1 != r2 or r1['fr'] != r1['fr2'] or any(a not in known for a in want):
             return
         row = {'frame': L.u32(r1['fr']), 'part': part, 'scene': L.s32(r1['scene']), 'next': L.s32(r1['next']), 'phase': L.s32(r1['phase']),
                'level': list(struct.unpack_from('<4f', r1['level'])), 'stop': L.s32(r1['level'], 0x10), 'track': L.s32(r1['level'], 0x18),
                'memory': list(struct.unpack('<3i', r1['memory'])), 'status': r1['handle'][1] if read_handle else None,
                'steps': L.s32(r1['steps']), 'reads': int(L.u32(r1['reads']) != 0), 'hold': r1['hold'][0], 'bright': L.f32(r1['bright']),
                'children': struct.unpack('<h', r1['children'])[0] if 'children' in r1 else None, 'timer': L.s32(r1['timer']),
-               'offer': L.s32(r1['offer']), 'count': list(struct.unpack('<2i', r1['count']))}
+               'offer': L.s32(r1['offer']), 'count': list(struct.unpack('<2i', r1['count'])),
+               'keyed': [key_on(r1[a]) for a in want if L.u32(r1[a], T_PARENT) == manager]}
         if self.frames and self.frames[-1]['frame'] == row['frame']:
             self.frames[-1] = row
         else:

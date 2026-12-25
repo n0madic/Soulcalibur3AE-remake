@@ -1956,7 +1956,10 @@ Diagram there is the same class at the scale 1 at (496 + the slide, 212).
   results start their scene 6 steps of the manager after the goto, every other change 1 (over 6 or 5 VBlanks, as one step may miss
   its own: `xfade_attract1.json` holds 6, 5 and 6); the display holds the picture at full brightness meanwhile and the music goes
   on [C capture `music_scenes2.json`: the manager's steps and list, the reads, the hold and the brightness on every frame].  The
-  list holds one task for 5 of these frames, no read is under way.  It is the key-on task of the dummy system sound 0x35 [L]:
+  list holds one task for 5 of these frames, no read is under way.  It is the key-on task of the dummy system sound 0x35 [C capture,
+  2026-12-25, `music_scenes3.json`: the sleeping key-ons' tasks (0x528e28) under the manager with their update, sleep and request;
+  on all 15,587 frames the list is the scene's own task and these, and on the 5 frames of both changes one alone, the update
+  0x2741a0 with the request (0, 4, 0x35), its sleep 3, 2, 1, 0, 0; corrected: [L], by inference]:
   FUN_0027c860 keys that on in both frames (the title's match reset; phase 3's end), and a system sound (bank 0's sub-bank 4), whose
   sample is first copied to the sound chip, gets a task (FUN_00274660, update FUN_002741a0) that sleeps 4 frames and ends once the
   copy is done, 5 frames in all, made a sibling of the running task, so of the scene's when its own update asks [C code]; and the
@@ -1986,9 +1989,14 @@ Diagram there is the same class at the scale 1 at (496 + the slide, 212).
     bout (FUN_0019d150, from the title's own update), stop the stream and the voices, set the level 1.0 and reset the sliders
     (FUN_0019a860).
   * The mode select's and the select's set-ups ask for the track 0x62: the level is 0.56 at once, a running fade is dropped, and
-    the old stream plays on until loadbgm has read the file, 5 frames later [L on the board's DVD].  After a challenger's window the
+    the old stream plays on until loadbgm has read the file, 5 frames later ("The track's read" below).  After a challenger's window the
     20-frame fade of sc3_start_battle so lasts one frame (1.0, 0.95, then 0.56) and the window's track 0x158 sounds on under the
     select's first frames.  The two tasks are children of the scene's: a scene that ends earlier takes the read with it [C code].
+  * *The track's read* [C capture, 2026-12-25]: fourteen reads of 0x62 in four captures (`music_scenes1.json` .. `music_scenes3.json`,
+    `music_continue1.json`) take the emulated drive 5 VBlanks into the mode select, all seven, and 3 to 5 into the select: 5, 4 and
+    4 after a challenger's window, 3, 3, 4 and 3 after CONTINUE?.  Nothing in the game fixes the time: loadbgm (update
+    0x276708) asks for the read's status on every frame until it is done, 1,200 frames at most [C code].  The port takes 5 (`Bgm.LOAD_FRAMES`), so into the select its new track starts up to 2 frames late; counted in
+    the manager's steps the four of CONTINUE? play in its frame or one before.  The board's own DVD drive cannot be measured here.
   * The results' ResuMana plays 0x65 at once.
   * Behind the dim, from the updates: Project Soul's jingle, scene 0x10's track, the staff roll's 0x67.
   * The select's exit FUN_00264ac8 stops the stream on its first frame (FUN_0027d4d0), 31 frames before scene 8.
@@ -1997,8 +2005,7 @@ Diagram there is the same class at the scale 1 at (496 + the slide, 212).
   on the port gives the same level, step, stop, track, status and read on every frame (`tests/test_music_scenes.gd`,
   `SC3_MUSIC_CAPTURE`), and the same frames from the request to the scene.  The level steps with the EE's add.s (`SoundBus.add`).
   `SC3_CONTINUE_CAPTURE` plays four CONTINUE?s again: the music from the jingle's end on (given back rising in 180 frames, at the
-  phase's frame 0 in 30), the count and the starts on every frame, and the select's music behind them, whose read took the
-  emulated drive 3 .. 5 frames.
+  phase's frame 0 in 30), the count and the starts on every frame, and the select's music behind them, but for the read's time.
 
 ### 5.2 BGM titles known to the code [C names]
 

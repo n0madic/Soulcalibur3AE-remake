@@ -82,7 +82,7 @@ const DRAWN_KNOWN := {"ai_attract3.json": {611: {"tt_int": 55}, 649: {"taus_int"
 		299: {"mt_int": 15, "taus_int": 1913}, 882: {"tt_int": 1, "taus_int": 2}, 883: {"mt_int": 6, "tt_int": 372},
 		972: {"pm_state": 1292753744, "pm_int": 1699}, 1170: {"tt_int": 15, "taus_int": 1}, 1171: {"tt_int": 229, "taus_int": 11},
 		1227: {"mt_int": 2, "tt_int": 5}}}
-# full-think frames read torn, per capture; those of the captures on disk are checked to be reads inside a tick (_inside_tick, docs/07
+# full-think frames read torn, per capture; those of the captures on disk are checked to be reads inside a tick (BoutHarness.inside_tick, docs/07
 # 1.7), what each holds follows from the words: ai_standard1 945 and 1126 were read inside the pick (the candidate list half
 # filtered, +0x80c 93 / 16 after FUN_00233f80 / FUN_00243140, 0 / 3 of its float draws made; frame 1127 holds the port's wait);
 # 1142 / 1143 the VM's words half written (frame 1142 read mid-tick, as in OFF_FLOORS); 5758 starts from frame 5757's taus88 words read torn (the third word one
@@ -136,8 +136,6 @@ const DRAW_FLOORS := {"ai_training1.json": 75, "ai_training2.json": 120, "ai_tra
 const OFF_FLOORS := {"ai_attract3.json": 1, "ai_standard1.json": 1, "ai_training1.json": 4, "ai_training2.json": 1,
 		"ai_attract4.json": 3, "ai_training3.json": 1, "ai_cervantes.json": 2, "ai_nightmare.json": 1, "ai_rare1.json": 6,
 		"ai_rare2.json": 7}
-const FRAME_STATE := 0x39954d              # A10 data, s8: 0xff / 0xfe once the tick is over, the VSync handler counts it to 0
-const IDLE_VSYNC := 0x3db688               # the VSync counter of the idle wait's last re-seeding (FUN_00155520)
 const LIBC_SEARCH := 4000                  # libc draws counted in a tick (other code draws ~600 .. 1300 a tick)
 # the brain words think writes before its key scan: the area values and distances, the event table, the tactic, the mood's
 # count, mood, limit, ratios, clock bounds, mean and deviation, the situation bits, the opponent's motion flags and words
@@ -604,16 +602,6 @@ func _unz(s: String) -> PackedByteArray:
 	return Marshalls.base64_to_raw(s).decompress_dynamic(-1, FileAccess.COMPRESSION_DEFLATE)
 
 
-## The position of a fighter offset / a global (A10) in a captured block (its ranges back to back), -1 when not captured.
-static func _pos(ranges: Array, a: int) -> int:
-	var pos := 0
-	for r in ranges:
-		if a >= int(r[0]) and a < int(r[1]):
-			return pos + a - int(r[0])
-		pos += int(r[1]) - int(r[0])
-	return -1
-
-
 func _chunk0(path: String) -> PackedByteArray:
 	var b := FileAccess.get_file_as_bytes(path)
 	return b.slice(b.decode_u32(4), b.decode_u32(8)) if b.size() >= 12 else PackedByteArray()
@@ -663,7 +651,7 @@ func _step_mem(cap: Dictionary, prev: Array, cur: Array, tables: Array, files: D
 			if file.is_empty():
 				return null
 			m.add(int(c.addr), file)
-	m.w32(MotionVM.g(AiVm.VSYNC), _tick_vsync(cap, gprev, gb) if prev.size() < 4 else gprev.decode_u32(_pos(cap.global_ranges, AiVm.VSYNC)))
+	m.w32(MotionVM.g(AiVm.VSYNC), _tick_vsync(cap, gprev, gb) if prev.size() < 4 else gprev.decode_u32(BoutHarness.range_at(cap.global_ranges, AiVm.VSYNC)))
 	if not m.has(AiBrain.FIGHTERS):
 		m.alloc(AiBrain.FIGHTERS, 8)
 	var ai := AiBrain.new(MotionVM.new(m))
@@ -693,19 +681,11 @@ func _at_step(cap: Dictionary, prev: Array, snap: String) -> Array:
 	var g: PackedByteArray = (prev[2] as PackedByteArray).duplicate()
 	var from := 0
 	for r in cap.rng_ranges:
-		var at := _pos(cap.global_ranges, int(r[0]) - int(cap.data_shift))
+		var at := BoutHarness.range_at(cap.global_ranges, int(r[0]) - int(cap.data_shift))
 		for o in range(0, int(r[1]) - int(r[0]), 4):
 			g.encode_u32(at + o, words.decode_u32(from + o))
 		from += int(r[1]) - int(r[0])
 	return [prev[0], prev[1], g, true]
-
-
-## Whether the globals `g` were read inside a tick: sc3_frame neither waited for its frame time (the idle wait FUN_00155520 stores
-## the VSync counter) nor for the VSync behind it (the frame state below 0).  tools/motion_capture.py keeps no such frame since
-## 2026-12-23 (`tick_done`).
-static func _inside_tick(cap: Dictionary, g: PackedByteArray) -> bool:
-	return (g.decode_s8(_pos(cap.global_ranges, FRAME_STATE)) >= 0
-			and g.decode_u32(_pos(cap.global_ranges, IDLE_VSYNC)) != g.decode_u32(_pos(cap.global_ranges, AiVm.VSYNC)))
 
 
 ## The generators whose states differ.
@@ -749,12 +729,12 @@ static func _think_kind(gp: PackedByteArray, gc: PackedByteArray, k: int, brain_
 ## step in the same tick), else the counter less one (no pad call to check against then).
 static func _tick_vsync(cap: Dictionary, gp: PackedByteArray, gc: PackedByteArray) -> int:
 	var stamp := _pad_stamp(cap, gp, gc)
-	return stamp if stamp >= 0 else gc.decode_u32(_pos(cap.global_ranges, AiVm.VSYNC)) - 1
+	return stamp if stamp >= 0 else gc.decode_u32(BoutHarness.range_at(cap.global_ranges, AiVm.VSYNC)) - 1
 
 
 ## The frame stamp a side's pad call wrote in tick k + 1, -1 when none did.
 static func _pad_stamp(cap: Dictionary, gp: PackedByteArray, gc: PackedByteArray) -> int:
-	var at := _pos(cap.global_ranges, AiBrain.SIDES - int(cap.data_shift))
+	var at := BoutHarness.range_at(cap.global_ranges, AiBrain.SIDES - int(cap.data_shift))
 	for k in 2:
 		var stamp := at + k * AiBrain.SIDE_SIZE + k * 4
 		if gc.decode_u32(stamp) != gp.decode_u32(stamp):
@@ -818,9 +798,9 @@ func _think_diff(cap: Dictionary, prev: Array, cur: Array, tables: Array, files:
 	var shift := int(cap.data_shift)
 	var gp: PackedByteArray = prev[2]
 	var gc: PackedByteArray = cur[2]
-	var bat := _pos(cap.global_ranges, b - shift)
+	var bat := BoutHarness.range_at(cap.global_ranges, b - shift)
 	var h := AiBrain.SIDE_FIGHTERS + k * AiBrain.SIDE_FIGHTER_SIZE
-	var hat := _pos(cap.global_ranges, h - shift)
+	var hat := BoutHarness.range_at(cap.global_ranges, h - shift)
 	for i in 4:
 		v.m.w32(h + 4 + 4 * i, gp.decode_u32(hat + 4 + 4 * i))
 	var t := Replay.new(v)
@@ -870,10 +850,10 @@ func _tick_diff(cap: Dictionary, prev: Array, cur: Array, tables: Array, files: 
 		return PackedStringArray(["missing"])
 	var gp: PackedByteArray = prev[2]
 	var gc: PackedByteArray = cur[2]
-	var at := _pos(cap.global_ranges, AiEvents.TIMERS - int(cap.data_shift))
+	var at := BoutHarness.range_at(cap.global_ranges, AiEvents.TIMERS - int(cap.data_shift))
 	var stamp := _pad_stamp(cap, gp, gc)
 	var lags := [0] if stamp >= 0 or first else [0, 1]
-	var vsync := stamp if stamp >= 0 else gc.decode_u32(_pos(cap.global_ranges, AiVm.VSYNC)) - 1
+	var vsync := stamp if stamp >= 0 else gc.decode_u32(BoutHarness.range_at(cap.global_ranges, AiVm.VSYNC)) - 1
 	for lag in lags:
 		for o in range(0, TICK_WORDS, 4):
 			v.m.w32(AiEvents.TIMERS + o, gp.decode_u32(at + o))
@@ -918,11 +898,11 @@ func _full_diff(cap: Dictionary, prev: Array, cur: Array, tables: Array, files: 
 		v.m.w32(f + 0x22e8, MotionVM.decode_buttons(ctrl, was.decode_u8(0x22c2), was.decode_u32(0x22d8)))
 		v.m.w32(f + 0x22ec, MotionVM.decode_buttons(ctrl, was.decode_u8(0x22c2), was.decode_u32(0x22dc)))
 		var h := AiBrain.SIDE_FIGHTERS + k * AiBrain.SIDE_FIGHTER_SIZE
-		var hat := _pos(cap.global_ranges, h - shift)
+		var hat := BoutHarness.range_at(cap.global_ranges, h - shift)
 		for i in 4:
 			v.m.w32(h + 4 + 4 * i, gp.decode_u32(hat + 4 + 4 * i))
 		var b := AiBrain.brain(k)
-		var bat := _pos(cap.global_ranges, b - shift)
+		var bat := BoutHarness.range_at(cap.global_ranges, b - shift)
 		for o in [AiVm.B_LEVEL_VAR, AiBrain.B_LEVEL, AiBrain.B_LEVEL2]:
 			v.m.w32(b + o, gc.decode_u32(bat + o))
 	var t := AiThink.new(v)
@@ -947,7 +927,7 @@ func _full_diff(cap: Dictionary, prev: Array, cur: Array, tables: Array, files: 
 		if skip != "":
 			out[k] = {"skip": skip}
 			continue
-		var bat := _pos(cap.global_ranges, b - shift)
+		var bat := BoutHarness.range_at(cap.global_ranges, b - shift)
 		var now := BoutHarness.capture_fighter(cur[k], cap.fighter_ranges)
 		for o in range(0, AiBrain.BRAIN_SIZE, 4):
 			if v.m.u32(b + o) != gc.decode_u32(bat + o):
@@ -968,7 +948,7 @@ func _dummy_diff(cap: Dictionary, prev: Array, cur: Array, tables: Array, files:
 	var first := _dummy_run(cap, prev, cur, tables, files, a5, k, reset, 0)
 	if first[1] < 0:
 		return first[0]
-	var at := _pos(cap.global_ranges, GameRng.AT_AI_TURNS + 4 - int(cap.data_shift))   # sc3_ai_rand's counter
+	var at := BoutHarness.range_at(cap.global_ranges, GameRng.AT_AI_TURNS + 4 - int(cap.data_shift))   # sc3_ai_rand's counter
 	var advanced: int = (cur[2] as PackedByteArray).decode_u32(at) - (prev[2] as PackedByteArray).decode_u32(at)
 	var before: int = (advanced - int(first[1])) & 3
 	if before > 1:
@@ -987,7 +967,7 @@ func _dummy_run(cap: Dictionary, prev: Array, cur: Array, tables: Array, files: 
 	var gp: PackedByteArray = prev[2]
 	var gc: PackedByteArray = cur[2]
 	var so := AiBrain.side_object(k)
-	var at := _pos(cap.global_ranges, so - int(cap.data_shift))
+	var at := BoutHarness.range_at(cap.global_ranges, so - int(cap.data_shift))
 	var stamp := at + DUMMY_AT + k * 4
 	var ran := gc.decode_u32(stamp) != gp.decode_u32(stamp)
 	if ran:
@@ -1027,7 +1007,7 @@ func _probe_diff(cap: Dictionary, prev: Array, cur: Array, tables: Array, files:
 	v.m.w32(b + AiTactics.B_PROBED, 0)
 	AiTactics.probe_edges(t, b)
 	var gc: PackedByteArray = cur[2]
-	var bat := _pos(cap.global_ranges, b - int(cap.data_shift))
+	var bat := BoutHarness.range_at(cap.global_ranges, b - int(cap.data_shift))
 	var words := range(AiTactics.B_PROBES, AiTactics.B_PROBES + 0x20, 4)
 	words.append(AiTactics.B_SAFE)
 	var out := PackedStringArray()
@@ -1040,7 +1020,7 @@ func _probe_diff(cap: Dictionary, prev: Array, cur: Array, tables: Array, files:
 ## Whether a full step differs only in the update's counted words (UPDATE_WORDS) as a frame read between think's words and the
 ## update does: the game's words are frame k's, or (`late`, the frame after such a one) past the port's.
 static func _update_only(cap: Dictionary, prev: Array, cur: Array, k: int, d: PackedStringArray, late: bool) -> bool:
-	var bat := _pos(cap.global_ranges, AiBrain.brain(k) - int(cap.data_shift))
+	var bat := BoutHarness.range_at(cap.global_ranges, AiBrain.brain(k) - int(cap.data_shift))
 	var gp: PackedByteArray = prev[2]
 	var gc: PackedByteArray = cur[2]
 	for line in d:
@@ -1143,14 +1123,15 @@ func _capture(path: String) -> void:
 		check(false, "%s: not a motion_capture.py --ai capture" % path)
 		return
 	var verbose := int(OS.get_environment("SC3_AI_VERBOSE")) if OS.get_environment("SC3_AI_VERBOSE") != "" else 0
+	var show_draws := OS.get_environment("SC3_AI_DRAWS") == "1"   # the draws found per step, for test_motion_vm.gd's AI_DRAWN
 	var frames: Array = cap.frames
 	var name := path.get_file()
-	var ready_at := _pos(cap.fighter_ranges, READY)
-	var input_at := _pos(cap.fighter_ranges, INPUT_FLAG)
-	var type_at := _pos(cap.fighter_ranges, AiBrain.F_TYPE)
-	var run_at := _pos(cap.global_ranges, AiBrain.AI_INDEX - int(cap.data_shift)) + AiBrain.BRAINS - AiBrain.AI_INDEX + AiVm.B_RUN
-	var phase_at := _pos(cap.global_ranges, RoundFlow.G_PHASE)
-	var mode_at := _pos(cap.global_ranges, HitReact.G_MODE_ID)
+	var ready_at := BoutHarness.range_at(cap.fighter_ranges, READY)
+	var input_at := BoutHarness.range_at(cap.fighter_ranges, INPUT_FLAG)
+	var type_at := BoutHarness.range_at(cap.fighter_ranges, AiBrain.F_TYPE)
+	var run_at := BoutHarness.range_at(cap.global_ranges, AiBrain.AI_INDEX - int(cap.data_shift)) + AiBrain.BRAINS - AiBrain.AI_INDEX + AiVm.B_RUN
+	var phase_at := BoutHarness.range_at(cap.global_ranges, RoundFlow.G_PHASE)
+	var mode_at := BoutHarness.range_at(cap.global_ranges, HitReact.G_MODE_ID)
 	var files := {}
 	var stats := {"steps": 0, "equal": 0, "libc": 0, "libc_max": 0, "think_start": 0, "think_same": 0, "think_pad": 0,
 			"missing": 0}
@@ -1165,11 +1146,11 @@ func _capture(path: String) -> void:
 	var full_shown := 0
 	var key_shown := 0
 	var ticks := {"frames": 0, "reset": 0, "both": 0, "before": 0, "vblank": 0, "after": 0, "idle": 0, "off": 0, "missing": 0}
-	var time_at := _pos(cap.global_ranges, BattleRules.G_PHASE_TIME)
+	var time_at := BoutHarness.range_at(cap.global_ranges, BattleRules.G_PHASE_TIME)
 	var tick_shown := 0
 	var early := [false, false]                # the side's last think frame read before think ran
-	var brain_at := _pos(cap.global_ranges, AiBrain.BRAINS - int(cap.data_shift))
-	var libc_at := _pos(cap.global_ranges, GameRng.AT_LIBC)
+	var brain_at := BoutHarness.range_at(cap.global_ranges, AiBrain.BRAINS - int(cap.data_shift))
+	var libc_at := BoutHarness.range_at(cap.global_ranges, GameRng.AT_LIBC)
 	var shown := 0
 	var exact: bool = cap.has("rng_ranges")    # each AI step's own generators: nothing may be explained by other draws or a torn read
 	var unseen := 0                            # a thinking side without its snapshot
@@ -1178,7 +1159,7 @@ func _capture(path: String) -> void:
 		var a: Dictionary = frames[i - 1]
 		var z: Dictionary = frames[i]
 		var cur := [_unz(z.p1), _unz(z.p2), _unz(z.g)]
-		var torn := not exact and (_inside_tick(cap, prev[2]) or _inside_tick(cap, cur[2]))
+		var torn := not exact and (BoutHarness.inside_tick(cap, prev[2]) or BoutHarness.inside_tick(cap, cur[2]))
 		var steps := [prev, prev]
 		for k in 2:
 			if exact and z.has("rng%d" % (k + 1)):
@@ -1236,7 +1217,7 @@ func _capture(path: String) -> void:
 				early[k] = false
 				continue
 			var tables: Array = cap.tables[int(z.set)]
-			var bat := _pos(cap.global_ranges, AiBrain.brain(k) - int(cap.data_shift))
+			var bat := BoutHarness.range_at(cap.global_ranges, AiBrain.brain(k) - int(cap.data_shift))
 			var gp: PackedByteArray = prev[2]
 			var gc: PackedByteArray = cur[2]
 			if gp.slice(bat + AiThink.B_MOOD_LOW, bat + AiThink.B_LIFE_AVG) != gc.slice(bat + AiThink.B_MOOD_LOW, bat + AiThink.B_LIFE_AVG):
@@ -1293,7 +1274,7 @@ func _capture(path: String) -> void:
 					print("%s frame %d P%d think: %s" % [name, i, k + 1, ", ".join(d.slice(0, 10))])
 		# the ring-edge probes FUN_00230768 of a frame whose think ran them (+0x1718), on frame k + 1's positions
 		for k in thinking:
-			var bat := _pos(cap.global_ranges, AiBrain.brain(k) - int(cap.data_shift))
+			var bat := BoutHarness.range_at(cap.global_ranges, AiBrain.brain(k) - int(cap.data_shift))
 			var gc: PackedByteArray = cur[2]
 			if gc.decode_u32(bat + AiTactics.B_PROBED) != 0:
 				var off := _probe_diff(cap, prev, cur, cap.tables[int(z.set)], files, a5, k)
@@ -1336,14 +1317,20 @@ func _capture(path: String) -> void:
 						and _full_equal(_full_diff(cap, prev, cur, tables, files, a5, thinking, {VBLANK: 1}), k)):
 					full.vblank += 1
 					whole[k] = true
+					if show_draws:
+						print("%s set %d counter %d P%d: the VSync counter as captured" % [name, z.set, z.counter, k + 1])
 					continue
 				var draws: Dictionary = DRAWN_KNOWN.get(name, {}).get(i, {})
 				var known: Dictionary = {} if draws.is_empty() else _full_diff(cap, prev, cur, tables, files, a5, thinking, draws).get(k, {})
-				if ((known.has("diff") and (known.diff as PackedStringArray).is_empty())
-						or not exact and _drawn_by(func(more: Dictionary) -> bool:
-							return _full_equal(_full_diff(cap, prev, cur, tables, files, a5, thinking, more), k)) != ""):
+				var by := str(draws) if known.has("diff") and (known.diff as PackedStringArray).is_empty() else ""
+				if by == "" and not exact:
+					by = _drawn_by(func(more: Dictionary) -> bool:
+						return _full_equal(_full_diff(cap, prev, cur, tables, files, a5, thinking, more), k))
+				if by != "":
 					full.drawn += 1
 					whole[k] = true
+					if show_draws:
+						print("%s set %d counter %d P%d: draws %s" % [name, z.set, z.counter, k + 1, by])
 					continue
 				if full_shown < verbose:
 					full_shown += 1

@@ -318,3 +318,25 @@ static func captured_table(m: EeMem, a4_dir: String) -> int:
 		return -1
 	m.add(m.u32(grid), _tables[off])
 	return off
+
+
+## The position of a fighter offset / a global (A10) in a captured block (its ranges back to back), -1 when not captured.
+static func range_at(ranges: Array, a: int) -> int:
+	var pos := 0
+	for r in ranges:
+		if a >= int(r[0]) and a < int(r[1]):
+			return pos + a - int(r[0])
+		pos += int(r[1]) - int(r[0])
+	return -1
+
+
+const FRAME_STATE := 0x39954d              # A10 data, s8: 0xff / 0xfe once the tick is over, the VSync handler counts it to 0
+const IDLE_VSYNC := 0x3db688               # the VSync counter of the idle wait's last re-seeding (FUN_00155520)
+
+
+## Whether the globals `g` were read inside a tick: sc3_frame neither waited for its frame time (the idle wait FUN_00155520 stores
+## the VSync counter) nor for the VSync behind it (the frame state below 0).  tools/motion_capture.py keeps no such frame since
+## 2026-12-23 (`tick_done`).
+static func inside_tick(cap: Dictionary, g: PackedByteArray) -> bool:
+	return (g.decode_s8(range_at(cap.global_ranges, FRAME_STATE)) >= 0
+			and g.decode_u32(range_at(cap.global_ranges, IDLE_VSYNC)) != g.decode_u32(range_at(cap.global_ranges, AiVm.VSYNC)))

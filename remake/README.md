@@ -651,8 +651,8 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   pads into a free-running bout) 42 rounds of eleven captures (scripted, attract, training, Standard) follow the game to their ends, positions,
   motions, lives and hits (`docs/09-hit-resolution-and-stun.md` 9.3). With `SC3_FREE_AI=1`
   the port's computer players drive their fighters instead of the captured pads; on the captures that hold the random generators at each
-  AI step (`ai_exact2` .. `4`, `ai_exact6`) they follow the game to the bouts' ends too. Without those states they part early: the game draws the
-  generators on while it waits for the next frame (`docs/08` 5.1, phase 6).
+  AI step (`ai_exact2` .. `4`, `ai_exact6`) they follow the game to the bouts' ends too, and on `ai_attract4`, which holds them once a frame, as
+  well, with the few draws known that the game makes while it waits for the next frame (`docs/08` 5.1, phase 6).
 * Legend (`--legend=STR,DEX,VIT,LUC[:STR,DEX,VIT,LUC]`, the first stats this fighter's as the human, the second the other's as the
   computer, default the same): the bout half of the mode runs (`engine/legend.gd`, `engine/battle_rules.gd`, `Bout.legend`; game mode 0x1b, one round,
   50 s, the maximum life of the Life skill, the skills as ability fields and as the battle rules Regeneration / Poison with their life
