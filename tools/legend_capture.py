@@ -23,10 +23,11 @@ delay and row) and its text tasks (0x4bc478, walked down the task list from the 
 bout on random pads, keeping the human's life full, before the computer's life is set to 1.0.  `--ends` names how the battles
 end, in turn (`ENDS`): `perfect` as above, `hurt` with the human's life held at HURT_LIFE (a K.O. without a perfect), `ring` with the
 computer's ring-out flag 0x33 set (a won ring out), `time` with nothing written but the human's full life and idle pads (a won
-time up): the soul-point rows 1, 2 and 13 of docs/04 2.2.2.
+time up): the soul-point rows 1, 2 and 13 of docs/04 2.2.2.  `--player 2` joins and plays on the second pad: the human is side 1.
 
     python3 -I tools/legend_capture.py capture --seconds 160 --out work/captures/legend_screens1.json
     python3 -I tools/legend_capture.py capture --karma --fight 30 --seconds 200 --out work/captures/legend_karma1.json
+    python3 -I tools/legend_capture.py capture --karma --fight 20 --player 2 --out work/captures/legend_player2.json
     python3 -I tools/legend_capture.py reduce <raw samples json> --out work/captures/legend_screens1.json
     python3 -I tools/legend_capture.py summary work/captures/legend_screens1.json
 """
@@ -47,7 +48,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 log = logging.getLogger('legend_capture')
 
 FREE_PLAY = 0x528d98
-PAD1 = 0x398490
+PAD1, PAD_STRIDE = 0x398490, 0xd0       # a side's words, a stride apart
 PAD_WORDS = (0x0, 0x4, 0xc)              # held, pressed, repeat
 PAD_START, PAD_A, PAD_LEFT, PAD_RIGHT = 0x8000, 0x0200, 0x0800, 0x0400
 PAD_B, PAD_K, PAD_G, PAD_DOWN, PAD_UP = 0x0100, 0x0020, 0x0040, 0x1000, 0x2000
@@ -242,38 +243,39 @@ def end_of(battle: int, ends: tuple[str, ...]) -> str:
     return ends[(battle - 1) % len(ends)]
 
 
-def fight_writes(end: str, phase: int, over: bool, killed: bool, keep: bool, flags: int) -> list[tuple[int, int]]:
-    """The words a poll of the fight writes: once `over` (the random pads' time is up) and not yet `killed`, what ends the battle
-    as `end` (the computer's life 1.0, or its ring-out flag in the captured word `flags`); in phase 2 the human's life, held at
-    full with `keep` and at HURT_LIFE for `hurt`."""
+def fight_writes(end: str, phase: int, over: bool, killed: bool, keep: bool, flags: int, human: int = 0) -> list[tuple[int, int]]:
+    """The words a poll of the fight writes for the human on side `human`: once `over` (the random pads' time is up) and not yet
+    `killed`, what ends the battle as `end` (the computer's life 1.0, or its ring-out flag in the captured word `flags`); in phase 2
+    the human's life, held at full with `keep` and at HURT_LIFE for `hurt`."""
     out = []
     if over and not killed:
         if end == 'ring':
-            out.append((FIGHTERS[1] + F_RING_OUT, flags & 0xffffff | 1 << 24))
+            out.append((FIGHTERS[1 - human] + F_RING_OUT, flags & 0xffffff | 1 << 24))
         elif end != 'time':
-            out.append((FIGHTERS[1] + F_LIFE, ONE))
+            out.append((FIGHTERS[1 - human] + F_LIFE, ONE))
     if phase == 2 and (keep or end == 'hurt'):
-        out.append((FIGHTERS[0] + F_LIFE, float_word(HURT_LIFE if end == 'hurt' else FULL_LIFE)))
+        out.append((FIGHTERS[human] + F_LIFE, float_word(HURT_LIFE if end == 'hurt' else FULL_LIFE)))
     return out
 
 
 class Driver:
     """The PINE side: pads, free play, the task scan and the polls."""
 
-    def __init__(self, pine, karma=False):
+    def __init__(self, pine, karma=False, player=0):
         from pine_dump import WRITE32
         self.p = pine
         self.write32 = WRITE32
         self.tracked: dict[int, str] = {}
         self.folder = Folder()
         self.karma = karma
+        self.player = player                             # the side whose pad joins and plays
         self.queued = 0
 
     def _write(self, pairs):
         self.p.call(b''.join(bytes([self.write32]) + struct.pack('<II', a, v) for a, v in pairs))
 
     def pad(self, bits):
-        self._write([(PAD1 + o, bits) for o in PAD_WORDS])
+        self._write([(PAD1 + PAD_STRIDE * self.player + o, bits) for o in PAD_WORDS])
 
     def free(self):
         self._write([(FREE_PLAY, 1)])
@@ -352,7 +354,7 @@ class Driver:
             b.add('run', RUN, RUN_SIZE)
             b.add('table', TABLE, TABLE_SIZE)
         if self.karma:
-            b.add('stats', FIGHTERS[0] + STATS, STATS_SIZE)
+            b.add('stats', FIGHTERS[self.player] + STATS, STATS_SIZE)
         b.add('fr2', FRAMES, 4)
         r = b.run(self.p)
         tasks = {}
@@ -443,8 +445,8 @@ class Driver:
                 begun = started.setdefault(g[3], time.time())
                 end = end_of(g[3], ends)
                 over = time.time() - begun >= fight
-                flags = u32(self.read(FIGHTERS[1] + F_RING_OUT, 4)) if end == 'ring' and over and g[3] not in killed else 0
-                writes = fight_writes(end, g[4], over, g[3] in killed, fight > 0, flags)
+                flags = u32(self.read(FIGHTERS[1 - self.player] + F_RING_OUT, 4)) if end == 'ring' and over and g[3] not in killed else 0
+                writes = fight_writes(end, g[4], over, g[3] in killed, fight > 0, flags, self.player)
                 if writes:
                     self._write(writes)
                 if over:
@@ -456,7 +458,7 @@ class Driver:
                         mash = rng.choice(MASH)
                     self.pad(mash)
                 else:
-                    self.pad(PAD_A | PAD_RIGHT if polls % 6 < 3 else 0)
+                    self.pad(PAD_A | (PAD_LEFT if self.player else PAD_RIGHT) if polls % 6 < 3 else 0)
             else:
                 self.pad(0)
             self.free()
@@ -490,6 +492,7 @@ def main(argv):
     c.add_argument('--karma', action='store_true', help='also KARMANBO\'s statistics, queue and texts')
     c.add_argument('--fight', type=float, default=0.0, help='seconds of random pads a bout before the computer\'s life is 1.0')
     c.add_argument('--ends', default='perfect', help='how the battles end, in turn, comma-separated: %s' % ', '.join(ENDS))
+    c.add_argument('--player', type=int, choices=(1, 2), default=1, help='the player that joins')
     r = sub.add_parser('reduce')
     r.add_argument('raw')
     r.add_argument('--out', required=True)
@@ -503,7 +506,7 @@ def main(argv):
             ap.error('--ends: unknown name in %s' % a.ends)
         p = connect()
         try:
-            frames = Driver(p, a.karma).run_legend(a.seconds, a.fight, ends)
+            frames = Driver(p, a.karma, a.player - 1).run_legend(a.seconds, a.fight, ends)
         finally:
             p.close()
     elif a.cmd == 'reduce':

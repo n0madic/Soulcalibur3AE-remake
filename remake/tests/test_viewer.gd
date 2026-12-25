@@ -87,6 +87,14 @@ func _legend_arg_checks() -> void:
 	check(two.size() == 2 and two[1] == PackedByteArray([5, 10, 10, 1]), "two groups, a stat clamped to 1: %s" % [two])
 	for bad in ["STR20,1,1,200", "20,1,1", "20,1,1,2x0", "20,1,1,200:5,10,10"]:
 		check(ViewerArgs.legend_stats(bad).is_empty(), "--legend=%s refused" % bad)
+	var v := BoutViewer.new()                              # the Legend's human: a run's one side with keys, else the command line's side
+	var sides := []
+	for c: Array in [[[true, true], 0], [[true, true], 1], [[true, false], 1], [[false, true], 0]]:
+		v.humans = c[0]
+		v.side = c[1]
+		sides.append(v.human_side())
+	check(sides == [0, 1, 0, 1], "the human's side: --side= alone, a flow's human before it (%s)" % [sides])
+	v.free()
 
 
 func check(cond: bool, what: String) -> void:

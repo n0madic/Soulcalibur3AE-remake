@@ -148,13 +148,9 @@ func tasks() -> void:
 	if bout.round.load != null and bout.vm.gs32(BattleLoad.G_COUNTER) == 0:
 		if mode == GameFlow.MODE_LEGEND:
 			var st := [PackedByteArray(), PackedByteArray()]
-			var lv: Array = legend_hud.get("levels", [1, 1]).duplicate()
 			for k in mini(host.legend_stats.size(), 2):
 				st[k] = PackedByteArray(host.legend_stats[k])
-			if host.human_side() == 1:                       # FUN_001a6b20: each side's own, the run's on the human's
-				st.reverse()
-				lv.reverse()
-			legend_load = LegendLoad.new(lv, st)
+			legend_load = LegendLoad.of_human(host.human_side(), legend_hud.get("levels", [1, 1]), st)
 			load_help = LoadHelp.legend(int(host.run_in.get("battle", 0)), host.legend_need)
 		elif mode == GameFlow.MODE_TRAINING:
 			load_help = LoadHelp.training(bout.vm.gs32(Training.G_TIME))

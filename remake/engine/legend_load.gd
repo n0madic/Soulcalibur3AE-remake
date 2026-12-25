@@ -35,6 +35,11 @@ func _init(lv: Array, st: Array) -> void:
 		stats[s] = PackedByteArray(st[s]) if s < st.size() else PackedByteArray([0, 0, 0, 0])
 
 
+## FUN_001a6b20's: the levels and stats [the run's, the opponent's] of a bout whose human is side `human`.
+static func of_human(human: int, lv: Array, st: Array) -> LegendLoad:
+	return LegendLoad.new([lv[1], lv[0]], [st[1], st[0]]) if human == 1 else LegendLoad.new(lv, st)
+
+
 ## FUN_002bc998 with the memory profile `profile`.
 func step(profile: int) -> void:
 	if dead:

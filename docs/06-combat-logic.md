@@ -1460,7 +1460,9 @@ event words (`test_legend_karma.gd` `_unseen_update`; exact when the later poll'
 damage).  A second run (the file of 2026-12-23: all eight battles won, 31524 frames, 28 texts, the largest counter 3600) equals the
 port on every frame too [C capture].  Its polls missed whole ticks: the replay steps by the phase time, 37 ticks more than frames,
 and leaves out 5 frames in which only the VSync counter moved; five unseen updates are rebuilt, one of them a hit's bits that came
-and went between two polls (0x80, then 0x280 with 0x110 newly cleared: the later poll's own edges lead back to 0x390).  The widths of the Japanese names come from the capture (the game measures them proportionally with its second text
+and went between two polls (0x80, then 0x280 with 0x110 newly cleared: the later poll's own edges lead back to 0x390).  A run of player 2's
+(`legend_player2.json`, `--player 2`, 2026-12-25: battles 1 .. 4, the watched fighter the one of side 1) gives the same on all 15572
+frames (14 texts, the largest counter 4900) [C capture].  The widths of the Japanese names come from the capture (the game measures them proportionally with its second text
 engine, `05` 4.3).  The kinds seen are 0, 1, 2, 4, 7, 8 and 11; 3, 5, 6, 9 and 10 are checked from the code only [C code].  The drawing has not been compared with a window shot of the
 game.
 

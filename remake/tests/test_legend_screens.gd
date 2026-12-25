@@ -5,7 +5,7 @@ extends SceneTree
 ##     godot --headless --path remake --script res://tests/test_legend_screens.gd
 ##
 ## (legend_screens1.json: battles 1 .. 3, no change screen; legend_screens2.json: battles 1 .. 8, battle 5's record beaten
-## (strengthen), battle 8 lost to its record (power-up).)
+## (strengthen), battle 8 lost to its record (power-up); legend_player2.json: battles 1 .. 4 of player 2, the human on side 1.)
 ##
 ## The capture (tools/legend_capture.py) holds per frame the battle globals and, for the load's intro (LegendLoad), the help
 ## window (LoadHelp), BATTLE RESULT (LegendResult) and its change screen (LegendChange), every state the frame's polls saw
@@ -19,7 +19,9 @@ extends SceneTree
 ## dies where the game's does (one frame either way).  The load counter can move by 2 in a logic frame (the main loop's frame
 ## skip); the counts that step by one an update are not affected.  In profile 1 the logic can run twice in a vsync: the steps
 ## follow the counter there.  A frame whose polls all came before its update (each the previous frame's last record) is not
-## compared.  BATTLE RESULT stops at its end state: the game's task lives on under the dim (FUN_001a60c8 skips its update).  The BGM's stream (FUN_00277998(0), phase 5's victory jingle) is the capture's: idle from the first frame
+## compared; the battle's first frame can hold two updates (its counter at 0 already).  BATTLE RESULT stops at its end state: the
+## game's task lives on under the dim (FUN_001a60c8 skips its update).  The BGM's stream (FUN_00277998(0), phase 5's victory
+## jingle) is the capture's: idle from the first frame
 ## RankKaBa's +0x78 reads 1 (the jingle 0x14a: 7 frames of preparation and 267.5 of sound).  The pads are idle on these screens.
 ## Without the variable the test passes untouched.
 
@@ -103,6 +105,8 @@ func _steps(i: int) -> int:
 		return 0
 	if a[G_PROFILE] == PROFILE_BATTLE and b[G_PROFILE] == PROFILE_BATTLE and a[G_COUNTER] >= 0 and b[G_COUNTER] > a[G_COUNTER]:
 		return int(b[G_COUNTER] - a[G_COUNTER])
+	if a[G_PROFILE] != PROFILE_BATTLE and b[G_PROFILE] == PROFILE_BATTLE and b[G_COUNTER] >= 0:
+		return int(b[G_COUNTER]) + 2                   # the battle's counter starts at -1
 	if int(frames[i].frame) - int(frames[i - 1].frame) == 1:
 		return 1
 	if a[G_PROFILE] == b[G_PROFILE] and a[G_COUNTER] >= 0 and b[G_COUNTER] > a[G_COUNTER]:
@@ -168,7 +172,8 @@ func _run_at(i: int) -> LegendRun:
 func _load(i0: int) -> void:
 	var run := _run_at(i0)
 	var o := run.opponent_record()
-	var ld := LegendLoad.new([run.level(), int(o.get("lv", 1))], [run.record.stats, o.get("stats", PackedByteArray())])
+	var ld := LegendLoad.of_human(int(frames[i0].g[G_HUMAN]), [run.level(), int(o.get("lv", 1))],
+			[run.record.stats, o.get("stats", PackedByteArray())])
 	var bad := 0
 	var n := 0
 	for i in range(i0, frames.size()):
@@ -305,6 +310,9 @@ func _over_victory(i0: int, battle: int) -> void:
 		i += 1
 	check(int(frames[i0].g[G_PHASE]) == PHASE_VICTORY and n > ROWS_TIME / 2 and off == 0,
 			"battle %d: the result's timer goes with phase 5's (%d frames, %d off)" % [battle, n, off])
+	if i >= frames.size():
+		print("  battle %d: the capture ends inside its result" % battle)
+		return
 	var after := mini(i + 1, frames.size() - 1)
 	check(int(frames[after].g[G_PROFILE]) != PROFILE_BATTLE or int(frames[after].g[G_PHASE]) != PHASE_VICTORY
 			or int(frames[after].scene) != GameFlow.BATTLE,      # battle 8: scene 0x36, the battle's words stand

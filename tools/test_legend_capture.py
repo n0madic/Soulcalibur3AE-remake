@@ -260,6 +260,12 @@ class EndsTest(unittest.TestCase):
         self.assertEqual(L.fight_writes('time', 2, True, False, True, 0), [(life[0], full)])
         self.assertEqual(L.fight_writes('ring', 3, True, False, True, 0x00030201), [(L.FIGHTERS[1] + 0x23a0, 0x01030201)])
 
+    def test_the_writes_follow_the_human_side(self):
+        life = [f + L.F_LIFE for f in L.FIGHTERS]
+        full = L.float_word(L.FULL_LIFE)
+        self.assertEqual(L.fight_writes('perfect', 2, True, False, True, 0, 1), [(life[0], L.ONE), (life[1], full)])
+        self.assertEqual(L.fight_writes('ring', 3, True, False, True, 0, 1), [(L.FIGHTERS[0] + 0x23a0, 0x01000000)])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -105,7 +105,8 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     polls of one frame are dropped, `compact FILE` drops them from older files;
 #                                                     replay: SC3_GLARE_CAPTURE tests/test_weapon_glare.gd)
 #   tools/select_capture.py capture --entry standard --walk 60 --end shared --out work/captures/select_versus1.json
-#   tools/select_capture.py capture --entry legend --player 2 --out work/captures/select_legend2.json   (player 2 joins and picks)
+#   tools/select_capture.py capture --entry legend --player 2 --out work/captures/select_legend2.json   (player 2 joins and picks;
+#                                                     `--entry training`: select_training2.json)
 #                                                     (the character select's rules, docs/04 2.2.2: the main task, the 30 cells,
 #                                                     cursors, rolls, timer and both fighters' select words every frame, the pads
 #                                                     it writes; joins from the attract on free play, one entry a run: standard
@@ -149,7 +150,9 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     test_legend_karma.gd, docs/06 12.2); `--ends perfect,hurt,ring,time`: how
 #                                                     each battle is won in turn (the human's life left at 150, the loser put
 #                                                     over the void, the clock run out), `legend_ends1.json`: --karma --fight 6
-#                                                     --ends ring,hurt,time,ring --seconds 1000
+#                                                     --ends ring,hurt,time,ring --seconds 1000; `--player 2`: joined and
+#                                                     played on the second pad, `legend_player2.json`: --karma --fight 20
+#                                                     --player 2 --seconds 260 --ends perfect,ring,hurt
 #   tools/motion_capture.py capture --a5 work/dvd/ex/a5 --a1 work/dvd/ex/a1 --ai --world --frames 5000 --timeout 1500 \
 #       --out work/captures/ai_attract4.sc3cap       (the attract's bouts with the computer players' state: both brains, the AI
 #                                                     generators' indices, the pad histories and move memory, the libc rand

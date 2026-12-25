@@ -414,8 +414,7 @@ class Scenes:
 
     def pads(self, one: int, two: int) -> None:
         import legend_capture as L
-        from select_capture import PAD_STRIDE
-        self.d._write([(L.PAD1 + PAD_STRIDE * k + o, bits) for k, bits in enumerate((one, two)) for o in L.PAD_WORDS])
+        self.d._write([(L.PAD1 + L.PAD_STRIDE * k + o, bits) for k, bits in enumerate((one, two)) for o in L.PAD_WORDS])
         self.d.free()
 
     def __call__(self, rec: dict[str, Any]) -> bool:

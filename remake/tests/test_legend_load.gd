@@ -139,6 +139,10 @@ func _intro() -> void:
 	l.step(BattleLoad.PROFILE_RUN)
 	check(l.dead and not l.diagrams_shown() and l.draws(f).is_empty(), "the profile 1 ends it (the load's end)")
 	var short := LegendLoad.new([3], [])
+	var st := [PackedByteArray([1, 2, 3, 4]), PackedByteArray([5, 6, 7, 8])]
+	var two := [LegendLoad.of_human(0, [18, 13], st), LegendLoad.of_human(1, [18, 13], st)]
+	check(two[0].levels == [18, 13] and two[0].stats == st and two[1].levels == [13, 18] and two[1].stats == [st[1], st[0]],
+			"the run's level and stats on the human's side (legend_player2.json)")
 	check(short.levels == [3, 1] and short.stats[1] == PackedByteArray([0, 0, 0, 0]), "missing sides: level 1, stats 0")
 
 

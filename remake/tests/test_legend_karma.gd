@@ -27,7 +27,7 @@ const RUN_ENTRIES := 0x90                 # ... the battles' entries (0x540a28 +
 const RUN_ROWS := 0xbc                    # ... battle n's 18 soul-point rows at RUN_ROWS + 0x48 (n - 1) (0x540a54)
 const ROW_BYTES := 0x48
 const UNCAPTURED_ROWS := [0, 1, 2, 13]    # from the time, the life and the round's end: not in a capture without `score`
-const TEXTS_LEAST := {"legend_karma2.json": 11, "legend_ends1.json": 6}   # bonus texts a capture shows at least
+const TEXTS_LEAST := {"legend_karma2.json": 11, "legend_ends1.json": 6, "legend_player2.json": 14}   # bonus texts a capture shows at least
 const FIGHTERS := [0x3dd380, 0x3fb500]    # tools/legend_capture.py FIGHTERS: the score's human fighter is one of them
 const POSITION_SLACK := 0.001             # px: the Japanese width read back from a start's single-precision place
 const FIGHT_PHASES := [2, 3]
@@ -61,16 +61,16 @@ func _combo() -> void:
 		check(p == c[2], "combo %d damage, %d hits: %d (got %d)" % [c[0], c[1], c[2], p])
 
 
-## A bare bout's memory with the task watching P1.
-func _setup() -> Array:
+## A bare bout's memory with the task watching side `human`'s fighter.
+func _setup(human := 0) -> Array:
 	var b := BoutHarness.new_bout()
-	var k := LegendKarma.new(P1)
+	var k := LegendKarma.new(MotionVM.P2 if human == 1 else P1)
 	k.eye = func() -> Vector3: return Vector3(0, 0, 1.0 if want_ordered else -1.0)
 	b.m.wf(P1 + BoutCamera.F_BODY, 1.0)        # P1 at (1, 0), P2 at (0, 0): ordered when the eye's z is above 0
 	b.m.wf(P1 + BoutCamera.F_BODY + 8, 0.0)
 	b.m.wf(MotionVM.P2 + BoutCamera.F_BODY, 0.0)
 	b.m.wf(MotionVM.P2 + BoutCamera.F_BODY + 8, 0.0)
-	b.m.w8(MotionVM.g(RoundFlow.G_HUMAN_SIDE), 0)
+	b.m.w8(MotionVM.g(RoundFlow.G_HUMAN_SIDE), human)
 	return [b, k]
 
 
@@ -253,7 +253,12 @@ static func _game_texts(s: Array) -> Array:
 
 
 func _replay(frames: Array) -> void:
-	var s := _setup()
+	var humans := {}
+	for f in frames:
+		if f.has("msgman"):                     # a Legend fight, not an attract bout
+			humans[int(f.g[G_HUMAN])] = true
+	check(humans.size() == 1, "one human side in the whole run (%s)" % [humans.keys()])
+	var s := _setup(1 if humans.has(1) else 0)
 	var b: Bout = s[0]
 	var k: LegendKarma = s[1]
 	k.measure = func(t: String, sc: Vector2) -> float:
@@ -329,7 +334,7 @@ func _replay(frames: Array) -> void:
 				elif n < runs - 1 and older.is_empty():
 					words = _without_edges(read)
 				_phase(b, int(g[G_PHASE]), int(g[G_TIME]) - n)
-				_write_stats(b, words, int(g[G_BATTLE]))
+				_write_stats(b, k.fighter, words, int(g[G_BATTLE]))
 				k.step(b.vm)
 			last_g = g
 			compared += 1
@@ -520,9 +525,9 @@ static func _same(a: Variant, b: Variant) -> bool:
 	return a == b
 
 
-## The captured statistics words (the frame words and the battle's record) into P1.
-func _write_stats(b: Bout, stats: PackedByteArray, battle: int) -> void:
+## The captured statistics words (the frame words and the battle's record) into the human fighter `f`.
+func _write_stats(b: Bout, f: int, stats: PackedByteArray, battle: int) -> void:
 	var head := BattleStats.RECORDS - BattleStats.BASE
 	for i in range(0, stats.size(), 4):
 		var at := BattleStats.BASE + i if i < head else BattleStats.RECORDS + BattleStats.RECORD_SIZE * battle + i - head
-		b.m.w32(P1 + at, stats.decode_u32(i))
+		b.m.w32(f + at, stats.decode_u32(i))

@@ -43,7 +43,6 @@ import results_capture as R  # noqa: E402
 log = logging.getLogger('select_capture')
 
 VT_SELECT = 0x4b48d8
-PAD_STRIDE = 0xd0
 PAD_VARIANT, PAD_BACK = 0x40, 0x4
 DIRS = (L.PAD_LEFT, L.PAD_UP, L.PAD_RIGHT, L.PAD_DOWN)      # the neighbour table's order (B03 0x4d2bc8: Roster.GRID_NEIGHBOURS)
 NEIGHBOURS = 0x4d2bc8                  # 30 rows of 4 cells; FUN_0026a5f0 / 5f8.. read it through DAT_00455490
@@ -121,7 +120,6 @@ class Driver(R.Driver):
         self.main = 0
         self.last = -1
         self.keep_time = False
-        self.player = 0                                  # the side whose pad joins and plays (`one`)
         self.shot = ''
         self.table = b''                                 # read once the game is loaded (`join`)
 
@@ -260,7 +258,7 @@ class Driver(R.Driver):
     # ---- the pads
 
     def pads_of(self, one: int, two: int) -> None:
-        self._write([(L.PAD1 + PAD_STRIDE * i + o, bits) for i, bits in enumerate((one, two)) for o in L.PAD_WORDS])
+        self._write([(L.PAD1 + L.PAD_STRIDE * i + o, bits) for i, bits in enumerate((one, two)) for o in L.PAD_WORDS])
         if one or two:
             self.pads.append([L.u32(self.read(L.FRAMES, 4)), one, two])
 

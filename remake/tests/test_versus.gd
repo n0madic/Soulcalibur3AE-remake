@@ -211,6 +211,19 @@ func _select_model_join() -> void:
 	m.versus_join()
 	check(m.cursor == [Roster.cell_of(1), Roster.cell_of(0x23)] and m.k == [2, 1],
 			"the computer's side, its pick begun, back on Tira (%s, %s)" % [m.cursor, m.k])
+	m = SelectModel.new()                              # player 1 joins player 2's Legend select: the same with side 0
+	m.legend_mode(LegendTable.new(), 1)
+	m.cursor[1] = Roster.cell_of(2)
+	m.k[1] = 3
+	m.confirm(1, rand, rand_int)
+	for _i in 2:
+		m.step(rand, rand_int)
+	check(m.cursor[0] == Roster.cell_of(2), "the second pick on player 2's cell")
+	m.versus_join()
+	check(m.legend.is_empty() and m.second == -1 and not m.waiting(0) and m.driven(1) == 1 and m.confirmed == [false, false],
+			"player 2's Legend select: a versus pick")
+	check(m.cursor == [Roster.cell_of(Roster.SIDE_START[0]), Roster.cell_of(2)] and m.k == [0, 3],
+			"side 0 back on its start in its own variant (%s, %s)" % [m.cursor, m.k])
 
 
 ## select.gd takes the flow's join (no assets): the stage select ends, the training's second pick goes, state 4's wait starts over.
