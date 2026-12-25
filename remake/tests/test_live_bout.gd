@@ -330,6 +330,8 @@ func _window() -> void:
 	var f: GameFlow = arc.flow
 	var bout := v.bout
 	check(f.live_bout == bout, "the flow has the bout on the screen")
+	var last := bout.vm.gs32(RoundFlow.G_PHASE_TIME) - 1   # the fight's last frame before the window (the phase machine ran at its end)
+	var time := last + 1                                    # the phase time of the tick just run
 	f.challenge(1)
 	await _tick()
 	check(viewer() == v, "a challenger's start leaves the viewer")
@@ -338,14 +340,17 @@ func _window() -> void:
 	var frame := bout.vm.gs32(ThrowCamera.FRAME_COUNT)
 	var eye := v.cameras.still_eye
 	var ticks := 1
-	var behind := {}                                   # the window's frames less its camera's updates -> ticks
+	var behind := {}                                   # [the window's frames, the bout's since the fight] less its camera's updates -> ticks
 	while f.challenger >= 0 and ticks < 2 * GameFlow.CHALLENGE_FRAMES:
-		var late := f.challenge_frame - bout.m.s32(v.cameras.stop_slot)
+		var updates := bout.m.s32(v.cameras.stop_slot)
+		var late := [f.challenge_frame - updates, time - last - updates]
 		behind[late] = int(behind.get(late, 0)) + 1
+		time = bout.vm.gs32(RoundFlow.G_PHASE_TIME)
 		await _tick()
 		ticks += 1
-	# regression: its camera stood a frame, as those the phase machine starts; the game's are equal on every frame
-	check(behind == {0: ticks - 1}, "the window's camera on the window's frame [C capture camera_scenes2.json] (%s)" % behind)
+	# regression: its camera stood a frame, as those the phase machine starts; the game's counts are equal on every frame read, and its
+	# fighters' step is the fight's last one plus the count (test_camera_director.gd `_entrance_clock`)
+	check(behind == {[0, 0]: ticks - 1}, "the window's camera on the window's and the bout's frame [C capture camera_scenes2.json] (%s)" % behind)
 	check(ticks == GameFlow.CHALLENGE_FRAMES + 1, "the window's length: its frames 0 .. 0x14a, the last the versus' start (%d ticks)" % ticks)
 	var stood := bout.vm.gs32(ThrowCamera.FRAME_COUNT)
 	check(viewer() == v and stood == frame + ticks - 2, "the bout ran under all of it, to the scene's end (%d of %d)" % [stood - frame, ticks])

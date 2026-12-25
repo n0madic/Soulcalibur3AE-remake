@@ -10,6 +10,8 @@ extends SceneTree
 ## The console's martial-arts demo as `--exhibition` runs it (`BoutSetup.exhibition`): the scene from phase 0x19's frame 0 on the game's
 ## camera, both fighters on their clips, to its end; needs fighter_0068 / fighter_0074, motions_0627 / motions_0629 and
 ## exhibition_0161.glb.  Lizardman's demo 0xa0 needs fighter_0080 / fighter_0081, motions_0631, stage_0216 and exhibition_0160.glb.
+## With SC3_TAIL_CAPTURE=<absolute path of work/captures/console_tail_swing1.json> (and the console's files, make console-assets) the
+## severed tail's joint and ten springs against the console on every captured frame.
 
 const ASSETS := "res://assets/"
 const STAGE := ASSETS + "stage_0102.glb"
@@ -27,6 +29,11 @@ const LIZARD_CLIPS := [[1, 0x3001], [501, 0x3002], [1111, 0x3003]]   # [phase fr
 const LIZARD_END := 1232                  # its end flag at phase frame 1231 (script time 1230)
 const TAIL_ROOT := "buki_3"                # the severed tail's joint and last spring bone in the console's weapon file
 const TAIL_TIP := "LIZ1p_SHIPPO10__SWING"
+const TAIL_SLOT := 23                      # the joint's engine bone; the springs LIZ1p_SHIPPO01 .. 10 from TAIL_SPRINGS on
+const TAIL_SPRINGS := 141
+const TAIL_FRAMES := 400                   # at least so many captured frames from the swap on compare (SC3_TAIL_CAPTURE)
+const TAIL_EPS := 1e-3
+const TAIL_TORN := 1                       # frames of a capture that may be off: 861 of console_tail_swing1.json, read as the pass turned its arrays
 ## The console's places of the joint and the tip at phase frames, on the hip's bone koshi the first [C capture, tools/console_capture.py's
 ## scene 0xa0 of 2026-12-25]: whole in the swing, in the air, on the floor, and as it lies while he looks round.
 const TAIL_PLACES := {545: [Vector3(-0.053, 1.321, 0.865), Vector3(-0.115, 1.294, -0.586)], 600: [Vector3(-0.089, 0.489, 1.926), Vector3(0.103, 1.930, 0.836)],
@@ -268,6 +275,8 @@ func _lizard_demo() -> void:
 			own.call(f, id, args)
 	var clip := func(f: int) -> int: return m.s16(f + MotionVM.F_PLAYERS + 2) & 0xffff
 	var pt := func() -> int: return w.bout.vm.gs32(RoundFlow.G_PHASE_TIME)
+	var tail := _tail_capture(OS.get_environment("SC3_TAIL_CAPTURE")) if console else {}
+	var off := []                                         # per captured frame the bones' largest distance
 	var clips_ok := true
 	var guard := 0
 	while not r.ending_over and guard < LIZARD_END + 10:
@@ -275,6 +284,9 @@ func _lizard_demo() -> void:
 		guard += 1
 		if console and TAIL_PLACES.has(pt.call()):
 			_tail_places(w.rigs[0], pt.call())
+		if pt.call() >= LIZARD_SWAP and tail.has(pt.call()):
+			for places: Dictionary in tail[pt.call()]:
+				off.append(_tail_off(w.rigs[0], places))
 		for c in LIZARD_CLIPS:
 			if pt.call() == c[0] + 1 and (clip.call(P1) != c[1] or clip.call(P2) != c[1]):
 				clips_ok = false
@@ -294,6 +306,11 @@ func _lizard_demo() -> void:
 		elif pt.call() == LIZARD_SWAP + 180:
 			check(_joints_one(w.rigs) if console else _weapons_one(w.rigs[0].node, w.rigs[1].node),
 					"the two weapons drawn after the swap are one: the same meshes on one spot")
+	if not tail.is_empty():
+		var far := off.filter(func(d: float) -> bool: return d > TAIL_EPS)
+		print("the tail against the console: %d frames, %d over %.1f mm (%s), the others at most %.2f mm off" % [off.size(), far.size(), 1e3 * TAIL_EPS,
+				far, 1e3 * off.filter(func(d: float) -> bool: return d <= TAIL_EPS).max()])
+		check(off.size() > TAIL_FRAMES and far.size() <= TAIL_TORN, "the tail on every captured frame within %.1f mm of the console's" % [1e3 * TAIL_EPS])
 	check(clips_ok, "both sides play 0x3001 / 0x3002 / 0x3003 from the phase frames 1 / 501 / 1111")
 	check(r.ending_over and pt.call() == LIZARD_END, "the demo ends at phase frame %d (%d)" % [LIZARD_END, pt.call()])
 	check(made[0].is_empty() and made[1].has(2000) and made[1].has(1010) and made[1].has(6016),
@@ -310,6 +327,55 @@ func _joints_one(rigs: Array) -> bool:
 
 func _bone_at(rig: FighterRig, bone: String) -> Vector3:
 	return (rig.skeleton.global_transform * rig.skeleton.get_bone_global_pose(rig.skeleton.find_bone(bone))).origin
+
+
+## The matrix arrays of a capture of the scene on the console (tools/swing_capture.py scene, console_tail_swing1.json): {phase
+## frame: [{engine bone: its place}, ..]} of the tail's joint and its ten springs, the frames read during a pass left out (a spring's
+## particle off its bone's axis).  The phase's time ticks at the frame's head and the pass comes later, so a read between the two
+## holds the frame before's array; the ring tells: each pass turns it by one, so its index less the time is one lower then.
+func _tail_capture(path: String) -> Dictionary:
+	var out := {}
+	if path == "":
+		print("the tail's capture check skipped (set SC3_TAIL_CAPTURE)")
+		return out
+	var cap: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var ring: Array = cap.layout.matrix_buffers
+	var phase := func(fr: Dictionary) -> int:
+		return posmod(ring.find(float(Marshalls.base64_to_raw(fr.blocks.matptr).decode_u32(0))) - int(fr.counter), ring.size())
+	var phases: Array = cap.frames.map(phase)
+	var passed: int = range(ring.size()).reduce(func(a: int, b: int) -> int: return b if phases.count(b) > phases.count(a) else a)
+	for k in cap.frames.size():
+		var fr: Dictionary = cap.frames[k]
+		var b: Dictionary = fr.blocks
+		var raw := Marshalls.base64_to_raw(b["matrices_%x" % Marshalls.base64_to_raw(b.matptr).decode_u32(0)])
+		var at := func(bone: int, row: int) -> Vector3:
+			var o := 64 * bone + 16 * row
+			return Vector3(raw.decode_float(o), raw.decode_float(o + 4), raw.decode_float(o + 8))
+		var places := {TAIL_SLOT: at.call(TAIL_SLOT, 3)}
+		var whole := true
+		for key: String in b:
+			if key.begins_with("spring_"):
+				var s := Marshalls.base64_to_raw(b[key])
+				var bone := s.decode_s16(0x10)
+				var tip: Vector3 = at.call(bone, 3) + (at.call(bone, 0) as Vector3).normalized() * s.decode_float(0x90)
+				whole = whole and tip.distance_to(Vector3(s.decode_float(0x60), s.decode_float(0x64), s.decode_float(0x68))) < 1e-5
+				if bone >= TAIL_SPRINGS:
+					places[bone] = at.call(bone, 3)
+		if whole:
+			var at_frame := int(fr.counter) - posmod(passed - int(phases[k]), ring.size())
+			if not out.has(at_frame):
+				out[at_frame] = []
+			out[at_frame].append(places)
+	return out
+
+
+## The largest distance of the tail's bones of `rig` from their captured `places`.
+func _tail_off(rig: FighterRig, places: Dictionary) -> float:
+	var out := 0.0
+	for bone: int in places:
+		var i: int = rig.skeleton.find_bone(TAIL_ROOT) if bone == TAIL_SLOT else rig.swing_bones[bone]
+		out = maxf(out, (rig.skeleton.global_transform * rig.skeleton.get_bone_global_pose(i)).origin.distance_to(places[bone]))
+	return out
 
 
 ## The severed tail of `rig` at phase frame `n`: within 5 mm of the console's.

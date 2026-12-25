@@ -227,8 +227,11 @@ in the whole run, so all four stay on, and the blue one with green patches is wh
 
 `tools/console_assets.py` (`make console-assets CONSOLE=<image>`, then `make import`) takes the two files from an image of the console's
 disc; `EndingScene.CONSOLE_SIDE` uses them when they are there.  The port's run against the console's [C capture,
-`console_tail_swing1.json` and a probe of both sides' matrices]: `buki_3` and the tail's ten bones within 1 mm on every whole frame read
-from 537 to 1232.  Three rules it took: the root's scale in the scenes' phases (`animation.md` 2.2, the evaluator's flag 0x20), a
+`console_tail_swing1.json` and `console_tail_swing2.json`: two runs of one motion, 750 of the 761 frames read after the same pass equal to the
+byte; `test_ending_viewer.gd` with `SC3_TAIL_CAPTURE`]:
+`buki_3` and the tail's ten bones within 0.81 mm on the 695 frames read from 537 on, but for one of the first run (861, 22 mm), read as
+the pass turned its arrays.  The phase's time ticks at the frame's head and the pass comes later: a quarter of the reads fell between the two and hold the
+frame before's array, which the ring's index tells.  Three rules it took: the root's scale in the scenes' phases (`animation.md` 2.2, the evaluator's flag 0x20), a
 spring reset that leaves the weapon's chains alone and the weapon's scale on the nested springs' stale axes (both `model.md` 5.6).
 
 **Checked on the console** [C capture, 2026-12-08, taken again with the same result 2026-12-25: `tools/console_capture.py`, `work/captures/console_a1_1.json` /

@@ -1144,7 +1144,8 @@ turns).
   **after** the pass, so the next tick's pose takes them): 1.05 on Voldo's arms, 0.931 on group 11, 1 elsewhere [C code + C capture, 2026-12-25;
   corrected: the port stretched the nested offsets and axes by the scale and took it one frame early].  The scaled axes stay in the matrix
   array, and the pass three frames later reads them there as the stale matrices of the follow and rest springs (modes 2, 4, 5) [C capture,
-  2026-12-25: `console_tail_swing1.json`, 4,900 one-step samples of the tail's springs, median 0.7 um, 13 over 0.1 mm; with unit axes in the
+  2026-12-25: `console_tail_swing1.json`, 4,900 one-step samples of the tail's springs, median 0.7 um, 13 over 0.1 mm (`console_tail_swing2.json`:
+  5 of 524 steps over, one at a camera cut and four on arrays read before the weapon slots got the scale back); with unit axes in the
   port's ring, as before, a free run left the console from its fourth frame on].  Port: `FighterRig._scale_weapon`,
   `Spring.late` / `WeaponMech` `late`, `recorded`; `test_weapon_mech.gd` `_scaled`, `test_swing.gd` `_nested_scale`.
   The weapon chain loop is the CHAR loop without the `+0x4b` (flags `& 3`) branch (no weapon spring of the archive has flags);
