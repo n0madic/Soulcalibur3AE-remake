@@ -1602,7 +1602,8 @@ The intro's state (0 before its first update, 1 from the init, 2 from the first 
 the profile's change equal the game frame by frame on three battles [C capture `work/captures/legend_screens1.json`,
 `tools/legend_capture.py`, `remake/tests/test_legend_screens.gd`] and on eight (`legend_screens2.json`, 2026-11-24; the help
 windows of battles 1, 5 and 8 too).  A run that player 2 started has the human's level and stats on side 1, the computer's on side 0:
-four battles of one equal the port too, the help windows and BATTLE RESULT with them (`legend_player2.json`, 2026-12-25) [C capture].
+four battles of one equal the port too, their help windows, and BATTLE RESULT of the first three and the start of the fourth's
+(`legend_player2.json`, 2026-12-25, which ends in it; no change screen) [C capture].
 
 **The load's help windows** [C code]: the same branch starts a `helpwnd` (class 0x4c1c08): in mode 0x1b with the vtable 0x4bc4d8
 (init `FUN_002fc588`, update `FUN_002fc780`), in mode 0x1a with 0x4bc3e8 (init `FUN_002f99c0`, update `FUN_002f9ab8`).  Both are a
