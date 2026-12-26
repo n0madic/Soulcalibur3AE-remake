@@ -540,7 +540,8 @@ static func attack_slot(mask: int) -> int:
 
 ## sc3_motion_start (0x1b4710): attack class (fighter + 0x3b68) of a motion's attack record: 3 without weapon zones in the
 ## mask, else 2 when the level word (+0x4e & 0xbfff) is >= 0x10, else 1; 4 for kind 0x10 with group-0 yaw 0 and |pitch| < 20.
-## Not modelled: the motion script's SET_ATTACK_CLASS, resource 0x1c with weapon 0xb (class 1), flags 0x22 / 0x39 at the start.
+## For the raw clips of --vm=off alone: a bout's class is MotionVM.attack_class's, which also knows resource 0x1c with weapon 0xb
+## (class 1) and the flags 0x22 / 0x39 at the start.
 static func attack_class(rec: Dictionary) -> int:
 	var mask := int(rec["mask"])
 	if (mask >> 16) & 0xf0 == 0:

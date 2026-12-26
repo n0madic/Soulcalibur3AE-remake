@@ -2603,7 +2603,7 @@ static func mat_blend(t: float, a: Transform3D, b: Transform3D) -> Transform3D:
 
 # ------------------------------------------------------------------------------------------------ gimmick type 16
 ## FUN_0028add8 / FUN_0028ae20 (motion-script commands 0x1395 / 0x1396 in context 2): switch the type 16 players of id `id`
-## (record byte 5) on or off.  Nothing calls this yet: the motion-script VM is not ported, so they keep their file pose.
+## (record byte 5) on or off.  No fighter's script issues either command, so in a bout they keep their file pose [C data].
 func switch_players(id: int, on: bool) -> void:
 	for pl in players:
 		if pl.switched and int(pl.variant) == id:

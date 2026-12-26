@@ -45,6 +45,7 @@ const ENDED := 0x25                     # the task's end flag
 const TYPE := 0xc
 const TYPE_MASK := 0x1f
 const SPRITES := [3, 5]                 # FUN_00112028, FUN_00110d30: 5 with the near fade
+const TURNED := 5                       # and the turn, which 3 does not read: the lava's records keep a stale one
 const STRIPS := [9, 20]                 # FUN_00113388, FUN_00113f40
 const H_COUNT := 0x58
 const H_PRIM := 0x5b
@@ -82,6 +83,8 @@ var discs_drawn := 0                    # of the state's tears
 var split := false                       # the frame's pair of reads caught the smokes' pass half done
 var insides := {}                       # kind -> pairs a record read inside its update takes out
 var first_impacts := {}                  # the serials of the bursts seen
+var lava_made := {}                      # the serials of the lava's flames and smokes seen,
+var lava_done := 0                       # and the slots under
 var leftovers := {6: {}, 7: {}}           # the texture coordinates the states' shells hold in the records nothing writes them in
 var image := PackedByteArray()          # SC3_B03_IMAGE: the sprites' UV tables; without it their UVs are not compared
 var ground := NO_FLOOR                    # the floor of the step: a bounce of the game gives it (the stage is not in the capture)
@@ -200,6 +203,7 @@ func _capture(cap: Dictionary) -> void:
 		reads.append(by)
 	var first := {}
 	for i in reads.size():
+		_lava_seen(reads[i])
 		_whirl_step(frames, reads, i, first)
 		split = i + 1 < reads.size() and _smokes_split(reads[i], reads[i + 1])
 		for key: String in reads[i]:
@@ -209,6 +213,7 @@ func _capture(cap: Dictionary) -> void:
 				if i > 0 and int(frames[i]["counter"]) == int(frames[i - 1]["counter"]) + 1:
 					_place(r, frames[i], frames[i + 1] if i + 1 < frames.size() else frames[i])
 				_wave_place(r, frames, i)
+				_lava_place(r, frames[i], reads[i])
 			var next: Read = (reads[i + 1] as Dictionary).get(key) if i + 1 < reads.size() else null
 			if next and next.kind == r.kind and next.frame - r.frame in range(0, MAX_STEPS + 1):
 				_pair(r, next, reads[i + 1])
@@ -225,6 +230,10 @@ func _capture(cap: Dictionary) -> void:
 		check(insides[kind] <= INSIDE_MAX, "%s: few reads inside an update" % kind, str(insides[kind]))
 	insides.clear()
 	first_impacts.clear()
+	if lava_done > 0:
+		check(lava_made.size() == 3 * lava_done, "lava: three tasks a slot", "%d for %d slots" % [lava_made.size(), lava_done])
+	lava_made.clear()
+	lava_done = 0
 
 
 func _new_impact(r: Read) -> bool:
@@ -323,6 +332,10 @@ func _pair(a: Read, b: Read, all_b: Dictionary) -> void:
 			_stain(a, b, at)
 		"impact":
 			_impact(a, b, at)
+		"lava":
+			_lava(a, b, all_b, at)
+		"lava_flame", "lava_smoke":
+			_lava_sprites(a, b, at)
 		_:
 			if a.kind.begins_with("smoke_"):
 				if split:
@@ -352,7 +365,7 @@ func _game_items(b: Read, picks: Array) -> Array[FxDraw.Item]:
 func _game_sprite(b: Read, rs: PackedByteArray, o: int, type: int, it: FxDraw.Item) -> void:
 	var place := vec(rs, o) + vec(rs, o + S_OFFSET)
 	var half := Vector2(rs.decode_float(o + R_HALF) * rs.decode_float(o + S_SCALE), rs.decode_float(o + R_HALF + 4) * rs.decode_float(o + S_SCALE + 4))
-	var sc := Vector2.from_angle(rs.decode_float(o + R_TURN) * TAU)
+	var sc := Vector2.from_angle(rs.decode_float(o + R_TURN) * TAU) if type == TURNED else Vector2.RIGHT
 	var entry := b.u(H_TABLE) - IMAGE_BASE + rs.decode_u16(o + S_CELL) * UV_ENTRY
 	var bytes := rs.decode_u16(o + S_FORMAT) == BYTE_COLOUR
 	check(bytes or rs.decode_u16(o + S_FORMAT) == 4, "%s colour format" % b.kind)
@@ -1324,6 +1337,112 @@ func _smoke(a: Read, b: Read, at: String) -> void:
 	near3("smoke place", sm.p, b.v(RECORD), at)
 	near("smoke size", sm.half, b.f(RECORD + R_HALF), at)
 	near("smoke turn", sm.turn, b.f(RECORD + R_TURN), at)
+
+
+const LAVA_LEVEL := 0x54                # the lava task's start height is its place's y
+const LAVA_DONE := 0x74                 # a byte a slot
+const LAVA_BEGUN := 0x4f                # a sprite's
+const FLAME_AGES := 0xe8
+const SMOKE_AGES := 0xf4
+const SMOKE_LIFE := 0x108
+
+
+## The lava's splash (stage 0x11): a slot gives its two flames and its smoke in the update its done byte turns on.
+func _lava(a: Read, b: Read, all_b: Dictionary, at: String) -> void:
+	near("lava height", a.f(LAVA_LEVEL), b.f(LAVA_LEVEL), at)
+	for i in FxLava.SLOTS.size():
+		check(a.b[LAVA_DONE + i] <= b.b[LAVA_DONE + i], "lava: a slot stays done", at)
+	_lava_seen(all_b)
+	check(lava_made.size() <= 3 * lava_done, "lava: no task before its slot", "%s: %d for %d slots" % [at, lava_made.size(), lava_done])
+
+
+## A flame first read stands on a slot of its splash in the fallen fighter's matrices of the frame that made it (its own, or the array
+## before when the pose has moved on), and the splash's height is that of slot 2 in the frame of its first flames.
+func _lava_place(r: Read, frame: Dictionary, reads: Dictionary) -> void:
+	if r.kind == "lava":
+		var flames := reads.values().filter(func(x: Read) -> bool: return x.kind == "lava_flame")
+		if flames.is_empty():
+			_count("lava: first seen without its flames")
+		else:
+			check(flames.any(func(x: Read) -> bool: return x.f(0xc4) == r.f(LAVA_LEVEL)), "lava: a flame at the splash's own height", "frame %d" % r.frame)
+	if r.kind != "lava_flame":
+		return
+	if r.f(CLOCK) > 2.0:
+		_count("lava_flame: first read updates later")
+		return
+	var at := r.v(0xc0)
+	var on := false
+	for array: String in ["now", "before"]:
+		for side in 2:
+			var m := Marshalls.base64_to_raw(frame["mats"][array][side])
+			on = on or FxLava.SLOTS.any(func(slot: int) -> bool: return (vec(m, slot * SLOT_SIZE + 0x30) - at).length() < PLACE_EPS)
+	check(on, "lava_flame on a slot of its splash", "frame %d: %s" % [r.frame, at])
+
+
+func _lava_seen(reads: Dictionary) -> void:
+	for r: Read in reads.values():
+		if r.kind == "lava":
+			lava_done = maxi(lava_done, range(FxLava.SLOTS.size()).filter(func(i: int) -> bool: return r.b[LAVA_DONE + i] != 0).size())
+		elif r.kind.begins_with("lava_"):
+			lava_made[r.u(SERIAL)] = true
+
+
+func _lava_sprites(a: Read, b: Read, at: String) -> void:
+	var n := _steps(a.kind, a.f(CLOCK), b.f(CLOCK))
+	if n <= 0:
+		return
+	var flame := a.kind == "lava_flame"
+	var ages := FLAME_AGES if flame else SMOKE_AGES
+	var t: FxLava.Sprites
+	if flame:
+		t = FxLava.Flame.new(a.v(0xc0), a.colour(0xd0), a.u(0xe0))
+	else:
+		t = FxLava.Smoke.new(a.v(0xc0), a.f(SMOKE_LIFE))
+		check(a.colour(0xd0).is_equal_approx(FxLava.SMOKE_FROM) and a.colour(0xe0).is_equal_approx(FxLava.SMOKE_TO), "lava smoke colours", at)
+		check(a.u(0xf0) == t.blend, "lava smoke ALPHA", at)
+		check(a.f(SMOKE_LIFE) >= FxLava.SMOKE_LIFE and a.f(SMOKE_LIFE) < FxLava.SMOKE_LIFE + FxLava.SMOKE_SPREAD, "lava smoke life", at)
+	t.serial = a.u(SERIAL)
+	t.clock = a.f(CLOCK)
+	for i in FxLava.COUNT:
+		var r := i * RECORD_SIZE
+		var bit := FxLava.Bit.new()
+		bit.pos = vec(a.data[0], r)
+		bit.half = Vector2(a.data[0].decode_float(r + R_HALF), a.data[0].decode_float(r + R_HALF + 4))
+		bit.colour = colour_of(a.data[0], r + R_COLOUR)
+		bit.cell = a.data[0].decode_u16(r + S_CELL)
+		bit.flips = a.data[0][r + S_FLIP]
+		bit.depth = a.data[0].decode_float(r + S_Z)
+		bit.age = a.f(ages + 4 * i)
+		bit.begun = a.data[0][r + LAVA_BEGUN] != 0
+		bit.shown = a.data[0][r + R_SHOWN] != 0
+		if not flame:
+			near("lava smoke Z scale", t.serial % 10 * FxLava.Smoke.DEPTH_TASK + 1.0 + i * FxLava.Smoke.DEPTH_STEP, bit.depth, at)
+		t.bits.append(bit)
+	var old := t.bits.map(func(x: FxLava.Bit) -> bool: return x.begun)
+	_run(t, n)
+	near("%s clock" % a.kind, t.clock, b.f(CLOCK), at)
+	var picks := []
+	var kept: Array[FxLava.Bit] = []
+	for i in FxLava.COUNT:
+		var r := i * RECORD_SIZE
+		var bit := t.bits[i]
+		check(bit.begun == (b.data[0][r + LAVA_BEGUN] != 0), "%s: a sprite's start" % a.kind, "%s sprite %d" % [at, i])
+		check(bit.shown == (b.data[0][r + R_SHOWN] != 0), "%s: a sprite shown" % a.kind, "%s sprite %d" % [at, i])
+		if not bit.shown or b.data[0][r + R_SHOWN] == 0:
+			continue
+		var place := vec(b.data[0], r)
+		near("%s age" % a.kind, bit.age, b.f(ages + 4 * i), at)
+		near("%s height" % a.kind, bit.pos.y, place.y, at)
+		if flame or old[i]:                                      # a smoke's start is drawn by libc `rand`
+			near3("%s place" % a.kind, bit.pos, place, at)
+			picks.append(i)
+			kept.append(bit)
+		else:
+			check(maxf(absf(place.x - t.at.x), absf(place.z - t.at.z)) <= 0.5 * (1.0 + n * FxLava.Smoke.DRIFT) + EPS, "lava_smoke start", at)
+			_count("lava_smoke: a sprite's start")
+	t.bits = kept
+	if not picks.is_empty():
+		_drawn(t, b, at, picks)
 
 
 ## Did only some of the smokes run between the reads?  Then one of the frames was read inside the tasks' pass.

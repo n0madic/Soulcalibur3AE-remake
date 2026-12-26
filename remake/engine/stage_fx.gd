@@ -22,7 +22,7 @@ extends RefCounted
 ##   low-discrepancy random numbers, with the velocity `(0, -b/60, 0) + (+-b/60, +-b/120, +-b/60)` per frame; every 4th frame a
 ##   particle with r < 0.5 also takes `wind x 0.2 r` (FUN_001efee0).  Alpha = min(1, floor fade (y - 0.1 - floor) x 2.5 below
 ##   y = 0.5, (15 - z) / 3 beyond z = 12, z below 1); stage 23 multiplies a shimmer, stage 3 turns the sprites 0.01 a frame.
-##   The engine's random generator is replaced by the port's own [L].
+##   The random numbers come from the game's generators in its order (docs/03 4.1 "Who draws what").
 ## * 27, rain `Rain` (FUN_002ec440, init FUN_002ec4a0 / FUN_002ec638, update FUN_002ec960): `a` drops, each a ribbon of
 ##   4 vertices (draw type 9, texture 0, additive): `p`, `p + D len`, and both moved sideways by `(camera forward x D) w`; D =
 ##   row 3 of the record matrix normalised, len / w = the lengths of rows 1 / 0, speed b / 60 along D a frame.  Culled and

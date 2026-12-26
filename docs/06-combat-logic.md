@@ -694,7 +694,7 @@ and 4 queries 0x7d2 in `motion_world4.json`, 2 in `motion_pads1.json`); no captu
 runs' floors and the three not clean anchor steps of `motion_world4.json` are as before. The events go to `on_effect`: the breakable walls (the stage-event queue FUN_0016c060, kind 1 crack
 FUN_0016f3f0 / kind 2 break FUN_0016f460) are consumed by the wall manager of the gimmick types 1..4 (`formats/stage-geometry.md` 3.1
 "Breakable walls", `remake/engine/stage_walls.gd`; the viewer hands them over, `docs/samples/remake/viewer_0008_stage0130_wall_crack_0_0.1_0.25_0.6s.png`);
-the water splash goes to the splash effect (FUN_002ed958, `formats/stage-geometry.md` 3.3 "Water splash", `remake/engine/stage_splash.gd`); the
+the water splash goes to the splash effect (FUN_002ed958, `formats/stage-geometry.md` 3.3 "Water splash", `remake/engine/stage_splash.gd`; on the lava of stage 0x11 "Lava splash", `remake/engine/fx_lava.gd`); the
 wall-hit effect is the body's impact below.
 
 **The push's arithmetic** [C code, B03; C capture, 2026-12-24]. A probe's point is its local vector through the slot's rows on VU0 (FUN_00102f28:

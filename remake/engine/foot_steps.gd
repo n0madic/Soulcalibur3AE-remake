@@ -9,7 +9,7 @@ extends RefCounted
 ## body point 0x25 is over 0.3 m above both ankles' floors: a landing plays the stage step FUN_0027b040(foot, surface, 0x5e) (stage bank entry
 ## 19 surface + (frames since the side's last step < 8), 19 surface + foot + 1 with value 10 = 1) and kicks the floor dust
 ## FUN_0029e558 at the ankle (on grass, surface 5, also a blade of the particle pool "Grass" FUN_002813a8, engine/grass_pool.gd, every other
-## frame: not ported, its texture source unresolved).  The
+## frame).  The
 ## events go to the caller (sound requests of the stage bank, the dust's smokes for FighterFx.spawn).  On stage 15 from layout
 ## 8 the hands, elbows, knees and head kick dust on surface 10 too.  FUN_002811b8 (the grass) is empty in the arcade build.
 ## FUN_00281d30 [B03 0x281778] (the feet task, after the steps) runs the tip of the weapon in an active attack (`weapon`): over

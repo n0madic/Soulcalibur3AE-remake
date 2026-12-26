@@ -7,9 +7,8 @@ extends RefCounted
 ## update FUN_002eef60: 9 + 9 at once, 18 after 17 frames, each turned at random about y), two `drop` groups (FUN_002ee270 /
 ## FUN_002ee2a8, update FUN_002ee500: 70 and 100 droplets) and with each group a `Ripple` pool (FUN_002ed3e0, spawn
 ## FUN_002ed638, update FUN_002ed728) of half its size.  Everything counts in frames (DAT_00399570 = 1 at 59.94 Hz).  The
-## record's textures: 0 the sheets, 1 the droplets, 2 the ripples, all drawn additively (ALPHA 0x48).  Not ported: the
-## splash sound by weight (0xc6 .. 0xc9), the lava splash of stage 0x11 without a manager (FUN_002f3eb8) and the scaled
-## splash of the event-script command (FUN_002eda88 -> FUN_002ede28).
+## record's textures: 0 the sheets, 1 the droplets, 2 the ripples, all drawn additively (ALPHA 0x48).  The lava of stage 0x11,
+## which has no such object, is FxLava's.  Not ported: the scaled splash of the event-script command (FUN_002eda88 -> FUN_002ede28).
 
 const WAVE_VERTS := 10                  # FUN_002eec20: a strip of 10 vertices (inner / outer pairs)
 const WAVE_FALL := -0.0108888866        # 0xbc32674d: +0xe4, the sheets' fall a frame
@@ -29,6 +28,9 @@ const DROP_KEEP := 70.0                 # a landing droplet holds the group's ti
 const SPLASH_RIPPLE := [0.034999996, 90.0, 0.5]  # FUN_002ee500: size spread / 2, speed 0.035, 90 frames, alpha 0.5
 const DROP_RIPPLE_LIFE := 20.0          # a landing droplet: size 2w, speed w, 20 frames, alpha 1
 const SPRITE_CAP := 340                 # billboards: two splashes' droplets at once
+const SOUNDS := [[0x32, 0xc6], [0x4b, 0xc7], [0x64, 0xc8]]   # FUN_002ed958: the stage bank's entry below a weight in kg
+const SOUND_HEAVY := 0xc9
+const WEIGHT := 65                      # of a fighter without its info record
 
 var tex: Array = []                     # [sheet, droplet, ripple]
 var splashes: Array = []                # [{waves: [...], drops: [...]}]
@@ -41,6 +43,14 @@ var drop_mm: MultiMeshInstance3D
 func _init(textures: Array, generator: GameRng) -> void:
 	tex = textures
 	rng = generator
+
+
+## FUN_002ed958: the stage bank's entry (SoundSE.stage_request) of a fighter of `kg` going under.
+static func sound_of(kg: int) -> int:
+	for s: Array in SOUNDS:
+		if kg < s[0]:
+			return s[1]
+	return SOUND_HEAVY
 
 
 ## FUN_002edaf0: a splash at `at` (the fighter's slot 2).

@@ -7,7 +7,7 @@ extends RefCounted
 ## +0x32, height +0x34) and writes a code per contact (+0x3bc4 + i: 1 hit, 3 guard (2 when the guard-damage draw fails), 5 a
 ## body contact past layer 19, 6 just impact, 9 special impact), the pass result +0x3ac8 = the hit type of
 ## docs/09-hit-resolution-and-stun.md 5 (1 guard, 4 hit, 6 combo hit, 7 down hit, 8 clash, 9 trade, 10 guard-impact clash, 0xb /
-## 0xc / 0x12 impacts; 0xf / 0 without one) and the throw contact +0x3b78.  The 2ND task reads them (not ported).
+## 0xc / 0x12 impacts; 0xf / 0 without one) and the throw contact +0x3b78.  The 2ND task reads them (HitReact).
 
 var vm: MotionVM
 var m: EeMem

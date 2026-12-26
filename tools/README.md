@@ -105,6 +105,12 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     himself on that stage id, the extracts alone, p_* with the fighters placed)
 #   tools/sprite_capture.py commands --force work/dvd/ex/a5 --kinds impact --out work/captures/commands_impact1.json
 #                                                     (the body impacts' bursts of 2018 / 2019 with the MT19937 state: 06 8.0.2)
+#   tools/sprite_capture.py commands --pads tools/pad_scenarios.json:lava_fall --kinds lava,lava_flame,lava_smoke \
+#       --out work/captures/lava_fall1.json           (a fighter falls into stage 0x11's lava: stage-geometry.md 3.3 "Lava splash"; started
+#                                                     right after the emulator, as every scripted bout; the script's kick leaves P1 in
+#                                                     the ring, the fall is the AI's play after it, in four of six takes; the same replay)
+#   tools/motion_capture.py capture --world --a5 work/dvd/ex/a5 --pads tools/pad_scenarios.json:lava_fall --out work/captures/lava_kick1.sc3cap
+#                                                     (that kick at the lava's edge, a free run of test_motion_vm.gd: SC3_FREE=0)
 #   tools/sprite_capture.py capture --charge --frames 900 --out work/captures/aura_training1.json   (joins a training bout and holds
 #                                                     P1's A + B + K: the frames also keep the stun aura's words; replay:
 #                                                     SC3_AURA_CAPTURE on tests/test_fighter_fx.gd)

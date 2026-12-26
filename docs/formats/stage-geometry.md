@@ -767,7 +767,7 @@ manager's and the faucet's counts drop (FUN_00291408). Ported: `remake/engine/st
 **Water splash** (effect type 29 `SplashM`, 21 stages; constructor FUN_002ed8d8, vtable 0x4bc3b8) [C code, 2026-10-18; the
 vertex colour scale C 2026-10-19]: sc3_stage_ground_query calls FUN_002ed958(fighter) when the root sinks below a water floor (once a side until
 it leaves, `06` 8.0.2): a sound by the fighter's weight +0x234c +4 (< 50: 0xc6, < 75: 0xc7, < 100: 0xc8, else 0xc9), then
-FUN_002edaf0 at the fighter's slot 2 (without a manager on stage 0x11 the lava splash FUN_002f3eb8 instead). The splash: 36 `wave`
+FUN_002edaf0 at the fighter's slot 2 (without a manager on stage 0x11 "Lava splash" below instead, on any other stage neither sound nor splash). The splash: 36 `wave`
 tasks (FUN_002eebe8 (a, b, delay), init FUN_002eec20, update FUN_002eef60, vtable 0x4bc358) with (a, b) = (2 + 3i/9, 17 - 10i/9) for
 i < 9, (0.25 + 5r, 7 + 5r) x 9, and (0.25 + 2i/18 (+0.25 when i % 4 = 3), 21 - 14i/18) for i < 18 after 17 frames; each a strip of
 10 vertices (texture 0; outer odd vertices t = 0, alpha 1, inner even ones t = 1, alpha 0.25, s 0 / 1 and 0.3 / 0.7) under a random
@@ -788,6 +788,37 @@ read live through PINE: (617.68, 128.0, 1.1, 1.0267)) and clamp to 0 .. 255 (DAT
 (texture x 1, alpha 1): the port's white vertices with the tasks' alphas are the game's. The event-script command that splashes at a bone set with a strength (sc3_cmd_exec -> FUN_002eda88 -> FUN_002ede28,
 the same splash scaled) is not ported. Ported: `remake/engine/stage_splash.gd` (`StageSplash`, from StageFx; the viewer hands it the
 stage push's "splash" event, `--splash`; `docs/samples/remake/viewer_0008_stage0074_water_splash_on_off_0.4s.png`).
+
+**Lava splash** (stage 0x11 = 0310 alone) [C code, 2026-12-26; A10, B03 in brackets]: FUN_002ed958 [0x2ed3a0] without a water manager plays the
+sound of the weight and makes the task FUN_002f3eb8 [0x2f3900] (vtable 0x4bc628 [0x4bc028], update FUN_002f3f18 [0x2f3960]) in the shared
+effect group on that stage and does nothing on the others (0674, 0778 and 0792 have a water floor and no manager either). The task keeps the
+height the fighter's slot 2 has then (+0x54) and gives each of the slots 2, 5, 8, 11, 14, 17, 20, in the update that finds it at or below that
+height (done bytes +0x74 ..), two flames, (1, 0.5, 0.1, 1) ALPHA 0x48 and (0.5, 1, 1, 0.5) ALPHA 0x42 (subtracting: a dark copy), and one
+smoke up to 0.75 m over the slot with a life of 100 .. 120 frames; it ends in the update after the last. Both are tasks of 5 sprites, one
+more every 4 frames of their clock, in the effects' ordering table without a turn or a near fade (draw type 3).
+* Flame FUN_002f3a00 [0x2f3448] (vtable 0x4bc658 [0x4bc058], init FUN_002f3a38, update FUN_002f3cc8): sheet 0x1a, 8 x 8 cells (UV table 0x43a520
+  [B03]), a random row and its 8 cells of 2 frames each; half size 1 less 1/16 a frame, up 0.2 m a frame.
+* Smoke FUN_002f3220 [0x2f2c68] (vtable 0x4bc688 [0x4bc088], init FUN_002f3268, update FUN_002f35c8): sheet 0x28, 4 x 2 cells (0x43b620 [B03]),
+  ALPHA 0x44, a random cell and mirroring, the clock from -5 .. 0. A sprite starts within 0.5 m in x and z, sprite i 0.3 i lower, rises
+  0.08 (1 - age / life)^3 + 0.01 and drifts 0.005 of its way out a frame, grows from 0.2 x 0.5 to 0.7 x 0.65 (half sizes), and goes from (1, 0.9, 0.8,
+  0.5) to (0.3, 0.2, 0.1, 0.5) by k = 1.2 (1 - 0.05 i) age / life, its alpha x 1 - 5 (k - 1) once k is over 1; k is x 0.8 where (serial + i) % 3
+  = 0, and its Z scale is 1 + 0.002 (serial % 10) + 0.01 i. The serial is the task manager's (+0x34); the port numbers the tasks of `CommandFx` alone,
+  from 0 [port].
+Ported: `remake/engine/fx_lava.gd` (`FxLava`; the viewer's `_splash`, `--splash`; `tests/test_fx_lava.gd`).  Against the game [C capture,
+2026-12-26]: P2 fell into the lava in both attract bouts taken with the scenario `lava_fall` (`work/captures/lava_fall1.json`, `lava_fall2.json`;
+`tools/sprite_capture.py commands --pads tools/pad_scenarios.json:lava_fall --kinds lava,lava_flame,lava_smoke`), not by its script, whose kick
+leaves P1 in the ring (below), but in the play the AI goes on with after it: another take needs such a fall too. One splash, 14 flames and 7 smokes each. The height is slot 2's in the
+frame that sinks, so its flames come in that same frame, the first; in the first capture 5 and 11 followed three frames later. Every step of every sprite (place, age,
+start, end, colour, Z scale, cell, corners as drawn) equals the port's from the read before it, the smokes' starts, which libc `rand` draws, apart
+(`tests/test_command_capture.gd`, `SC3_COMMAND_CAPTURE`). The records keep a stale turn (+0x3c), which draw type 3 does not read. The sound is
+[C code] alone.
+The kick of `lava_fall` [C capture, 2026-12-26; `lava_kick1.sc3cap` .. `lava_kick4.sc3cap`, `tools/motion_capture.py --world`]: P1, put on x 6.3, stands at 6.08 in the first
+frame read (the floor ends at x 6.77; the port moves it from the same words to 6.07 in one step). P2's 6, 6K is motion 0xe7, takes 26.4 off P1 by fight frame 22 and gives it the
+reaction 0x20e7, which moves it no further than x 6.13 .. 6.30 in three takes; in the fourth P1 was stepping (0x77) as the script began, and the kick gave 0x20e2 and 24.0, to x 6.38.
+Free runs of the port on the captured pads (`SC3_FREE=0`, `FREE_FLOORS`) equal the game through the script in all four, `lava_kick1` to the round's end, P2's fall in the AI's play
+included. The machine was busy and the takes lost many frames: 189 of `lava_kick1`'s 575 were compared, the hits' own among the lost, so there the motions, places and lives
+carry the hits. Behind the script the other three part from the game at frames 491, 545 and 833 [open: at 491 and 545 behind 19 lost frames, at 833 the game drew another of the
+falls 0x2464 .. 0x2469]. P2 fell into the lava in four of the scenario's six takes.
 
 **Fireflies** (effect type 7, 0284 / 0291 / 0298) [C code]: 16 spawn points on a ring 14.4 m out (elevation 0..1/10 turn), classed
 every frame by the eye's horizontal view direction (cos > 0.866: 0, > 0.766: 1, else 2 = no spawn), 4 attractors (radius 5.4..11.7 m,
@@ -959,7 +990,7 @@ frame. Tuples are `{u8 type, u8 a, u16 b; u32 value}` (8 bytes) unless noted; va
 | `(8, p)`, `(9, p)`, `(0xa, p)` / `(0x12, p)` | lighting matrix, vec4, 3x4 matrices to VU memory |
 | `(0xb, list)` | walk the draw list (section 4 op-4 block chain, FUN_001088e0) |
 | `(2, a, a)` (12 bytes) | pointers into the texture pack (251, mostly before the first node): GS state / uploads [L] |
-| `(0x10, n, slots[0x20], pp)` (0x28 bytes) | 361 tuples: the skinning state of FUN_00104960, like the fighters' `(7)` but over the matrix array `*pp` of a gimmick object (3.1): `n` matrices picked by the slot palette from the array's `current` buffer for the skinned packets (2.1) of the next `(0xb, list)` [C]; exported when a ported system places the array (193 nodes) |
+| `(0x10, n, slots[0x20], pp)` (0x28 bytes) | 361 tuples: the skinning state of FUN_00104960, like the fighters' `(7)` but over the matrix array `*pp` of a gimmick object (3.1): `n` matrices picked by the slot palette from the array's `current` buffer for the skinned packets (2.1) of the next `(0xb, list)` [C]; exported when a ported system places the array (all 361 nodes) |
 | `(0x14, a, table, pf)` (12 bytes) | 56 tuples: **texture flip-book upload**: sends the DMA call program `table[(int) *pf]` (FUN_0010f6d8; FUN_0010d868 when `a` != 0, never in the data); `table` is the frame list of a flip-book track of the texture pack (5) and `pf` the frame word +0xc of a `(0x14)` counter of the transform stream, so every frame uploads the current frame (texture + CLUT) into the track's VRAM hole [C code, C data: all 56 tables are the 56 tracks]; exported (`a4_parse.texture_flipbooks`, 7.1) |
 | `(0xd, a, b)` | starts **section** `a` (the variable FUN_00104960 tests for negative weights): every stage has `(0xd, 0, 0)` first (5,622 draw nodes), `(0xd, 1, 1)` (4,261 nodes: the blended layers) and `(0xd, 2, 0)` at the end (6 nodes); `a` < 2 with `b` = 0 selects GS buffer set `a` (FUN_0010e908 / FUN_0010ea18) [C code, C counts] |
 | `(5, mode << 8)` | FUN_00108800(mode): the **draw mode** of the lists that follow ("The draw modes" below) [C code; corrected 2026-12-22: "GS state pass"] |

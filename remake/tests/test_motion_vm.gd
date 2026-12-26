@@ -3850,7 +3850,11 @@ const FREE_FLOORS := {"motion_world2.json": {15: [735, 910, 159], 5: [205, 202, 
 		"stats_slams1.json": {0: WHOLE, 1: WHOLE, 3: WHOLE}, "stats_just1.json": {0: WHOLE},
 		"stats_restart1.json": {0: WHOLE},
 		# the weapon tips in a wall and in the grass, and the guard impacts 0xc / 0x12 of the stances (Raphael, Nightmare)
-		"tip_wall.json": {0: WHOLE}, "tip_staff.json": {0: WHOLE}, "tip_grass.json": {0: WHOLE}, "guard_impact.json": {0: WHOLE}}
+		"tip_wall.json": {0: WHOLE}, "tip_staff.json": {0: WHOLE}, "tip_grass.json": {0: WHOLE}, "guard_impact.json": {0: WHOLE},
+		# lava_fall: a kick at the edge of 0310's lava that leaves P1 in the ring, then P2's fall in the AI's play; the other three
+		# takes to the script's end (fight frame 320), behind which they lost long runs of frames (stage-geometry.md 3.3)
+		"lava_kick1.json": {0: WHOLE}, "lava_kick2.json": {0: [308, 308, 308]}, "lava_kick3.json": {0: [320, 320, 320]},
+		"lava_kick4.json": {0: [319, 319, 319]}}
 ## capture file -> set -> [SC3_FREE_FROM, positions within 1 cm, motion ids, the hit log]: a late stretch run from that phase time
 ## (2026-12-11).  timeup_taps1.json (tools/pad_scenarios.json `timeup_dash_repeat`): P1 taps a dash into the time up; the motion
 ## ids follow the game through the whole round-end hold to phase 5's start (261 frames, where the run ends), the positions part

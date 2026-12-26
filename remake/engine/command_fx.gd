@@ -89,6 +89,7 @@ var eye := Vector3.INF                    # the eye the domes and the tears sum 
 var half_tan := 0.5                       # the tangent of half the camera's vertical angle
 var warp := FrameWarp.new()
 var groups: Array = [[], [], []]          # FxTask
+var made := 0                             # tasks made (FxTask.serial)
 var twister := {}                         # 'TwisterM' DAT_00540970 (FxTwister) {center, active, radius, changed}, empty while there is none
 var twister_turn := Vector2.ZERO          # DAT_004803b4, DAT_004803b8: its spirals' turns, never reset
 var drawer := FxDraw.new()
@@ -100,6 +101,8 @@ static func place_of(slot_world: Callable, slot: int) -> Vector3:
 
 
 func add(task: FxTask, group := SHARED) -> void:
+	task.serial = made
+	made += 1
 	groups[group].append(task)
 
 

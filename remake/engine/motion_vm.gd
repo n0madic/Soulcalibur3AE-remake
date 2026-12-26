@@ -1877,7 +1877,7 @@ func _select_step(f: int) -> void:
 ## the side / bearing flags and the hit counters' reset (hit_counters), the input (pad_frame: the raw pad words decoded and pushed into the history while `active`, flag 0x1e), the floor cache cleared (FUN_001b6828), the landing (land), the fighters' relation (FUN_001d92c0,
 ## P1's task does it for both), the flag deltas, both channels' steps, the stun clock (FUN_001e9400), the blend channels, the
 ## speed scale +0x4348 (FUN_001e4b38), the guard state (FUN_001e6490), the movement (FUN_001e4090), then the pose step
-## (FUN_001df448).  The pad read, AI, stage collision, hit tests and the pose evaluation itself are the viewer's / not ported.
+## (FUN_001df448).  The pad read is the viewer's; the AI (Ai), the stage collision (StagePush), the hit tests (HitTest) and the pose evaluation (FighterPose) run outside it.
 ## The task's early returns: a held fighter (+0x22c4, the pause controller's) after its input flag 0x1e, the select's scene after
 ## the pad (`_select_step`), then one that is not ready (sc3_fighter_ready(f, 1), `ready`; unset: always) and the memory profile 3.
 func fighter_step(f: int, active := true) -> void:

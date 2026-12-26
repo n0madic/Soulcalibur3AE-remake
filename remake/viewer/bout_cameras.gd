@@ -444,7 +444,8 @@ func _stop_camera() -> bool:
 ## from phase 2 the bout's cameras again (mode 4, ThrowCamera.setup_bout; after the round intro the GameCamera keeps its
 ## weight).  The frame phase 7 (or 6) hands over to phase 1 (its time -1) keeps the start's camera: the director's mode stays
 ## until phase 1's frame 0 sets mode 3 (regression: the bout's cameras showed for that one frame).  True while it drives the
-## view.  Not ported [L]: a command 47 during an entrance (the throw camera would take over in the game).  The attract's bouts
+## view.  A command 47 during an entrance would hand it to the throw camera in the game, but none comes: the KH11 packs call it
+## in motions of bank 0 alone, never in the entrances' bank 1 [C data].  The attract's bouts
 ## (DAT_00419d1c 1 .. 2) run the director's mode 7 instead, at phase 1's and again at phase 2's frame 0 (ThrowCamera.showcase_start:
 ## the showcase on sub-camera 3 alone, its sub-modes asked by AttractDirector.REQUESTS); it keeps the view through the fight and
 ## the round's end (phase 3; the attract has no K.O. replay) until phase 5's victory camera, as in camera_director2.json.  (Game

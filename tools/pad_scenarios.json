@@ -708,6 +708,37 @@
     1
    ]
   },
+  "lava_fall": {
+   "note": "the lava's splash: P1 stands still by the edge of Sacred Mt. Fuji's Lava Bed (the floor ends at x = 6.77; from the placement it stands at 6.08), P2 steps in and kicks it (motion 0xe7).  The kick does not send it over, in the port as in the arcade (`lava_kick1.sc3cap` .. `lava_kick4.sc3cap`); the fall comes from the AI's play after the script, P2's, in four of six takes",
+   "stage": 17,
+   "place": {
+    "p1": [
+     6.3,
+     0.0
+    ],
+    "p2": [
+     4.4,
+     0.0
+    ]
+   },
+   "p1": [
+    "320 5"
+   ],
+   "p2": [
+    "4 6",
+    "2 5",
+    "1 6K",
+    "313 5"
+   ],
+   "fighters": [
+    1,
+    1
+   ],
+   "costumes": [
+    0,
+    1
+   ]
+  },
   "nt_forced": {
    "note": "Night Terror on stage 0, his ring-out flag 0x33 (+0x23a3) written at fight frame 120: phases 0x1c / 0x1d (docs/06 2)",
    "stage": 0,

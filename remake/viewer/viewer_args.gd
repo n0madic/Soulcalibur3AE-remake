@@ -34,7 +34,7 @@ class_name ViewerArgs
 ## --camera=showcase[=N] (the director's showcase, request N)  --camera=intro=<a4 track file> / --camera=panorama=<file> (the
 ## director's track slot)  --break=G (break group G of the stage's breakables in front of the fighter)  --wall=G / --wall-break=G
 ## (crack / break the stage's breakable walls of group G)  --breath=T (the fighter breathes T seconds on a stage with breath vapour)
-## --splash (a water splash at the fighter)  --cascade=off (no falling-water streaks)  --grass=off (no drifting grass blades)
+## --splash (the stage's water or lava splash at the fighter)  --cascade=off (no falling-water streaks)  --grass=off (no drifting grass blades)
 ## --twister (command 5007 at the fighter)  --wall-hit (the wall-hit dust at the fighter)  --env=off (no gloss pass
 ## on the fighters)  --arcade-shadows (the fighters' shadows cut by the camera as in the arcade, whole without it)
 ## --light=off (the fighters under a plain white light and the stage on its vertex colours, not the stage's lights)

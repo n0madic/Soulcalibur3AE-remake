@@ -38,6 +38,8 @@ after each shot (`shots`): the game's look of the hit effects beside the port's 
     python3 -I tools/sprite_capture.py commands --force work/dvd/ex/a5 --stage 30 --every 200 \
         --calls "5007,0,0x3c00,0;5009,0,0;5009,0,1" --out work/captures/commands_twister1.json
         (calls no motion pack holds, on the stage with the grass they pull)
+    python3 -I tools/sprite_capture.py commands --pads tools/pad_scenarios.json:lava_fall --kinds lava,lava_flame,lava_smoke \
+        --out work/captures/lava_fall1.json    (the splash of a fighter falling into stage 0x11's lava)
     python3 -I tools/sprite_capture.py summary work/captures/sprite_attract1.json
 """
 import argparse
@@ -48,7 +50,7 @@ import struct
 import subprocess
 import sys
 import time
-from typing import Any
+from typing import Any, Callable
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pine_dump import WRITE16, Pine  # noqa: E402
@@ -72,7 +74,8 @@ COMMAND_EFFECTS = {0x4bbde8: 'star', 0x4bbff8: 'dome', 0x4bbe48: 'dome_rings', 0
                    0x4b5fb8: 'smoke_stone', 0x4b5f48: 'smoke_pebble', 0x4b5ed8: 'smoke_wood', 0x4b5e68: 'smoke_wood_wet',
                    0x4b5df8: 'smoke_soil', 0x4b5d88: 'smoke_water', 0x4b5d18: 'smoke_grass', 0x4b5ca8: 'smoke_wire',
                    0x4b5c38: 'smoke_metal', 0x4b5bc8: 'smoke_metal_wet', 0x4b5b58: 'smoke_carpet', 0x4b5ae8: 'smoke_ice',
-                   0x4b5a78: 'smoke_lava', 0x4b5a08: 'smoke_sand', 0x4b65b8: 'tear', 0x4b6a38: 'stain'}
+                   0x4b5a78: 'smoke_lava', 0x4b5a08: 'smoke_sand', 0x4b65b8: 'tear', 0x4b6a38: 'stain',
+                   0x4bc628: 'lava', 0x4bc658: 'lava_flame', 0x4bc688: 'lava_smoke'}   # no command: a fighter sinks into stage 0x11's lava
 # A10 update functions (task +0x14) of the effect tasks whose vtable is the tasks' shared base (A10 0x4b1790, B03 0x4b1190):
 # the effect light FUN_00205130 (B03 FUN_00204c48)
 EFFECT_UPDATES = {0x205130: 'light'}
@@ -128,6 +131,7 @@ DATA_KINDS = {k: [(PIECE_DATA, VERTS)] for k in ('cone_up', 'cone_down', 'flame_
     'blast_burst': [(PIECE_DATA, 12 * 0x50), (0x11c, 12 * 0x20)], 'mist_puff': [(PIECE_DATA, 12 * 0x50), (0x114, 12 * 0x20)],
     'inhale_specks': [(PIECE_DATA, 20 * 0x50), (0x148, 20 * 0x20)],
     'impact': [(PIECE_DATA, 8 * 0x50), (0xf0, 8 * 0x10)],
+    'lava_flame': [(PIECE_DATA, 5 * 0x50)], 'lava_smoke': [(PIECE_DATA, 5 * 0x50)],
     'whirl_arc': [(PIECE_DATA, 14 * 0x40)], 'grass': [(PIECE_DATA, 400 * 0x40)], 'stain': [(PIECE_DATA, 4 * 0x40)]}
 IDS = (0, 4, 8, 12)                      # [P1 id, P1 resource, P2 id, P2 resource] in the 16 bytes read from +0x2320 of each
 
@@ -559,8 +563,8 @@ def charge_pine(pine) -> HeldPad:
     return HeldPad(pine, d, L.PAD_A | L.PAD_B | L.PAD_K)
 
 
-def capture_scripted(pine, a) -> dict[str, Any]:
-    """`capture` on a scenario's scripted bout, its poke written at its fight frame."""
+def capture_scripted(pine, a, take: Callable[[Any], dict[str, Any]]) -> dict[str, Any]:
+    """What `take` captures through the connection it is given, on a scenario's scripted bout, its poke written at its fight frame."""
     import motion_capture as M
     import pad_script as P
     scenario, = P.load_scenarios(a.pads)
@@ -570,8 +574,8 @@ def capture_scripted(pine, a) -> dict[str, Any]:
             P.poke(pine, scenario, *struct.unpack('<ii', read(pine, P.B03['phase'], 8)))
             return pine.call(payload)
     try:                                             # a load cut short by PINE must not leave its script armed
-        M.start_scripted(pine, a.build, scenario, a.timeout)
-        return capture(Poked(), a.build, a.frames, a.timeout, a.shots, a.max_shots, tuple(a.shot_kinds.split(',')))
+        M.start_scripted(pine, 'B03', scenario, a.timeout)
+        return take(Poked())
     finally:
         P.clear(pine)
 
@@ -608,6 +612,7 @@ def main(argv):
     k.add_argument('--every', type=int, default=0, help='with --force: rewrite one run of calls in so many (force_commands.EVERY)')
     k.add_argument('--stage', type=int, help='put the next attract bout on this stage first (stage_capture.force_stage)')
     k.add_argument('--layout', type=int, default=0)
+    k.add_argument('--pads', metavar='FILE:NAME', help="capture that scenario's scripted bout, as `capture`")
     s = sub.add_parser('summary')
     s.add_argument('path')
     a = ap.parse_args(argv[1:])
@@ -619,8 +624,8 @@ def main(argv):
     if a.force:
         if a.cmd == 'capture' and not a.calls:
             ap.error('capture --force needs --calls')
-        if a.cmd == 'capture' and a.pads:
-            ap.error('capture --force goes without --pads')
+        if a.pads:
+            ap.error('--force goes without --pads')
         from force_commands import EVERY, Forcer  # numpy: only here
         ids = [int(x) for x in a.ids.split(',') if x] if a.cmd == 'commands' else []
         forcer = Forcer(a.force, ids, parse_calls(a.calls), a.every or EVERY)
@@ -630,11 +635,14 @@ def main(argv):
             if a.stage is not None:
                 from stage_capture import force_stage
                 force_stage(pine, 'B03', a.stage, a.timeout, a.layout)
-            cap = capture_commands(pine, a.frames, a.timeout, forcer, a.kinds)
+            if a.pads:
+                cap = capture_scripted(pine, a, lambda p: capture_commands(p, a.frames, a.timeout, None, a.kinds))
+            else:
+                cap = capture_commands(pine, a.frames, a.timeout, forcer, a.kinds)
             if forcer:
                 cap['calls'] = forcer.calls
         elif a.pads:
-            cap = capture_scripted(pine, a)
+            cap = capture_scripted(pine, a, lambda p: capture(p, a.build, a.frames, a.timeout, a.shots, a.max_shots, tuple(a.shot_kinds.split(','))))
         else:
             held = charge_pine(pine) if a.charge else pine
             if a.aura:

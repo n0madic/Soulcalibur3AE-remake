@@ -20,11 +20,12 @@ const KEY_SCALE := 0.12
 const BUCKETS := 8168.0
 const KEY_MAX := 12.5                     # FUN_0010d868 drops a draw above it
 const NEAR_W := 0.08
-## The UV tables' cells (columns x rows): 0x439f60 a whole sheet, 0x43a020 2 x 2, 0x43b620 4 x 2.
+## The UV tables' cells (columns x rows): 0x439f60 a whole sheet, 0x43a020 2 x 2, 0x43b620 4 x 2, 0x43a520 8 x 8.
 const WHOLE := Vector2i(1, 1)
 const CELLS_2X2 := Vector2i(2, 2)
 const CELLS_4X2 := Vector2i(4, 2)
 const CELLS_8X4 := Vector2i(8, 4)         # 0x43b820
+const CELLS_8X8 := Vector2i(8, 8)
 ## A sheet: the sprite id, + PALETTE x (p + 1) on its CLUT p (FUN_00119240); BLANK: no texture.
 const PALETTE := 0x100
 const BLANK := -1

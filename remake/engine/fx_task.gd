@@ -6,6 +6,7 @@ extends RefCounted
 
 var dead := false
 var started := false
+var serial := 0                           # +0x34, the manager's count of tasks made (sc3_task_create): the port's counts CommandFx's alone
 
 
 func start(_host: CommandFx) -> void:

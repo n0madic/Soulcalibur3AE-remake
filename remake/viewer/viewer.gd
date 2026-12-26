@@ -135,7 +135,7 @@ var wall_crack := -1                # --wall=G: crack the breakable walls of gro
 var wall_break := -1                # --wall-break=G: break wall group G in front of the fighter
 var grass_off := false              # --grass=off: no drifting grass blades (StageGrass)
 var cascade_off := false            # --cascade=off: no falling-water streaks (StageCascade)
-var splash_at := false             # --splash: a water splash at the fighter's slot 2 on the stage's first frame (StageSplash)
+var splash_at := false             # --splash: the stage's splash at the fighter on the stage's first frame (_splash)
 var breath_time := 0.0              # --breath=T: the fighter breathes for T seconds from the stage's first frame (StageBreath)
 var ik_off := false                 # --ik=off: forward kinematics only
 var attacks_on := true
@@ -1356,18 +1356,31 @@ func _side_of(f: int) -> int:
 	return 1 if rigs.size() > 1 and f == rigs[1].fm.f else 0
 
 
+## FUN_002ed958 [B03 0x2ed3a0]: side `s` sinks into the water: the sound by its weight (FUN_0027c3f0) and the splash at its slot 2,
+## StageSplash's (FUN_002edaf0) or, on the lava stage, which has no water manager, FxLava's; the other stages without one do nothing.
+## Without a bout (--vm=off) `--splash` shows the viewer's fighter's, silent.
+func _splash(s: int) -> void:
+	var water: StageSplash = stage_fx.water if stage_fx else null
+	if water == null and FightStart.stage_of_path(stage_path).x != FxLava.STAGE:
+		return
+	var body: FighterRig = rigs[s] if bout else rig
+	if audio.sound and bout:
+		var m := bout.m
+		var info := m.u32(body.fm.f + 0x234c)
+		audio.play_sound(audio.sound.stage_request(StageSplash.sound_of(m.s16(info + 4) if m.has(info + 4, 2) else StageSplash.WEIGHT)))
+	if water:
+		water.start(body.slot_world(2).origin)
+	elif command_fx and not fx_off:
+		FxLava.create(command_fx, body.slot_world)
+
+
 ## The stage push's events (StagePush.on_effect) of fighter `f`: breakable walls to StageWalls (the stage-event kinds 1 / 2 of
-## FUN_0016f3f0 / 0016f460), the water splash to StageSplash, the wall hit to its burst and blast, and the sounds of the hit
+## FUN_0016f3f0 / 0016f460), the splash to `_splash`, the wall hit to its burst and blast, and the sounds of the hit
 ## (0x12) and the crack (0x11) by the wall's surface class (`_surface_sound`).
 func _stage_event(kind: String, f: int, args: Array) -> void:
 	var s := _side_of(f)
-	if kind == "splash" and stage_fx and stage_fx.water:          # FUN_002ed958 -> FUN_002edaf0 at the fighter's slot 2
-		var at: Vector3 = rigs[s].slot_world(2).origin
-		stage_fx.water.start(at)
-		if audio.sound and bout:                                   # FUN_0027c3f0: 0xc6 .. 0xc9 by the fighter's weight
-			var m := bout.m
-			var kg := m.s16(m.u32(f + 0x234c) + 4) if m.has(m.u32(f + 0x234c) + 4, 2) else 65
-			audio.play_sound(audio.sound.stage_request(0xc6 if kg < 0x32 else (199 if kg <= 0x4a else (200 if kg <= 99 else 0xc9))))
+	if kind == "splash":
+		_splash(s)
 		return
 	if kind == "wall_hit" and args.size() >= 5:     # FUN_00280108: the bursts along the wall and the WindLBom blast
 		if not fx_off:
@@ -2322,10 +2335,10 @@ func _stage_frame(dt: float, present := true) -> void:
 			cs.step(cameras.weighted_eye(camera))
 		if present:
 			cs.draw(camera.global_transform)
+	if splash_at:
+		_splash(side)
+		splash_at = false
 	if stage_fx.water:                                    # type 29: the water splashes (frame steps)
-		if splash_at:
-			stage_fx.water.start(rig.slot_world(2).origin)
-			splash_at = false
 		var fwd: Vector3 = -(stage_fx.view as Transform3D).basis.z
 		if dt > 0.0:
 			stage_fx.water.step(atan2(fwd.y, Vector2(fwd.x, fwd.z).length()) / TAU)
