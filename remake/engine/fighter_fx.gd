@@ -46,7 +46,7 @@ extends RefCounted
 ##   >= 8 of 1000 / 1024 (FUN_00217de0): kind mode - 8, scale 1, the set 0x442ed8[slot] (resource 0x1b: 0x442f48, 0x23:
 ##   0x442fb8; resources 0xb / 0x4b: 23 -> 31), time a2 & 0x7fff (0x7fff = to the motion's end), colour a5.
 ## * 1005 (case 0x3ed, 4 / 5 arguments; FUN_002136e0): the ribbons of class 0x19 (mode a3 = 0, 5 a bone) or 9 (2, 8 a bone) or the
-##   quads of class 0x18 (1, 24 a bone) on the bone set a1 for a2 frames, colour a4 (`RIBBON_MODES`).
+##   quads of class 0x18 (1, 24 a bone) on the bone set a1 (0x5a = the 1010 point) for a2 frames, colour a4 (`RIBBON_MODES`).
 ## * 1006 (case 0x3ee, 4 .. 7 arguments; FUN_00213868): the sprite system's streaks (emitter FUN_00207da0): the bone set a1,
 ##   time a2 frames, style a3 (0 / 1 / 2), colour a4 (4 arguments: 0xc1 = the style's), the emitter's flags a5 and width
 ##   scale a6 (half; 6 arguments: 1, fewer: flags 0 and 1).
@@ -525,7 +525,9 @@ func _sprites(args: PackedInt32Array, times: Vector3, on_floor: bool) -> bool:
 
 
 ## Case 1005 (0x3ed): FUN_002136e0 (set a1, time a2 in frames, < 0 to the motion's end, mode a3, colour a4 or 0xc1): the group of
-## RIBBON_MODES[a3], 0xc1 the mode's own colour.  Nothing with another count of arguments or mode.
+## RIBBON_MODES[a3], 0xc1 the mode's own colour.  Nothing with another count of arguments or mode.  Set 0x5a runs on the
+## 1010 point, without one nothing: the bolt that strikes the lying fighter in Nightmare's 2A+B throw (its motions 0x2328 / 0x2329;
+## regression: `set_slots` has no such set, so no bolt came).
 func _ribbon_set(args: PackedInt32Array, times: Vector3) -> bool:
 	var argc := args.size()
 	if argc != 4 and argc != 5 or not RIBBON_MODES.has(args[3]) or args[1] & SET_MIDPOINT:
@@ -535,7 +537,11 @@ func _ribbon_set(args: PackedInt32Array, times: Vector3) -> bool:
 	if colour == FighterSprites.COLOUR_KIND:
 		colour = md[2]
 	var t := times.y - times.x if args[2] < 0 else float(args[2])
-	return sprites.start_class(md[0], t if t > 0.0 else 1.0, 1.0, md[1], set_slots(args[1], resource_id), colour, 0, fighter_id) != null
+	t = t if t > 0.0 else 1.0
+	if args[1] == FighterSprites.FOLLOW_SET:
+		sprites.start_following(md[0], t, 1.0, md[1], colour, 0, fighter_id)
+		return true
+	return sprites.start_class(md[0], t, 1.0, md[1], set_slots(args[1], resource_id), colour, 0, fighter_id) != null
 
 
 ## Case 1006 (0x3ee): FUN_00213868 with 4 .. 7 arguments (the executor's 6 / 7 pass {a5, 1 or half a6} as the emitter's

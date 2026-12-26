@@ -1242,6 +1242,38 @@ func _script_ribbons() -> void:
 	check(not fx.command(PackedInt32Array([1005, 96, 40, 3, 0xc1])) and not fx.command(PackedInt32Array([1005, 96, 40])),
 			"another mode or count: nothing")
 	check(fx.sprites.groups.is_empty(), "no group of those")
+	_follow_ribbons()
+
+
+## 1005 on set 0x5a, as the motions 0x2328 / 0x2329 call it, a lying fighter's under Nightmare's 2A+B throw (regression: `set_slots`
+## has no such set, so the bolt never came): one empty bone on the 1010 point, which the group keeps when the script's next 1010
+## makes another.
+func _follow_ribbons() -> void:
+	var fx := _fx()
+	fx.resource_id = 1
+	fx.fighter_id = 1
+	check(fx.command(PackedInt32Array([1005, 90, 35, 2, 193])) and fx.sprites.groups.is_empty(), "set 0x5a without a 1010 point: nothing")
+	foot = Transform3D(Basis.IDENTITY, Vector3(0, 1, 0))
+	fx.command(PackedInt32Array([1010, 89]))
+	fx.command(PackedInt32Array([1010, 3, 1]))
+	var point := fx.sprites.follow
+	check(fx.command(PackedInt32Array([1005, 90, 35, 2, 193])), "set 0x5a is ported")
+	fx.command(PackedInt32Array([1010, 89]))
+	check(fx.sprites.follow != point and fx.sprites.groups.size() == 1, "the script's next 1010: another point (%d groups)" % fx.sprites.groups.size())
+	if fx.sprites.groups.size() != 1:
+		return
+	var g: FighterSprites.Group = fx.sprites.groups[0]
+	check(g.cls == 9 and g.ribbon and g.limit == 8 and g.slots == [-1] and g.time == 35.0, "class 9, 8 on one empty bone, 35 frames")
+	check(g.target == point and point.slot == 3 and point.live, "on the point of bone 3, not on the next one")
+	check(g.colour.is_equal_approx(FighterSprites.colour_of(0x7c, 1)), "0xc1: the mode's colour")
+	fx.step(_slot, _ground)
+	foot = Transform3D(Basis.IDENTITY, Vector3(2, 1, 0))
+	fx.step(_slot, _ground)
+	check(not g.particles.is_empty() and point.point == Vector3(2, 1, 0), "its ribbons follow the bone (%d, %s)" % [g.particles.size(), point.point])
+	foot = Transform3D.IDENTITY
+	for mode in 2:                                       # no script's, the same rule in FUN_0020c588
+		fx.command(PackedInt32Array([1005, 90, 10, mode]))
+		check((fx.sprites.groups[-1] as FighterSprites.Group).target == fx.sprites.follow, "mode %d on set 0x5a: the point too" % mode)
 
 
 ## FUN_0020f648 / FUN_0020fbc0: classes 0x18 / 0x1d keep the ring like the ribbons and draw one quad from 3 frames back to the

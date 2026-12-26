@@ -716,18 +716,23 @@ static func release(g: Group) -> void:
 		g.flags &= ~(F_ETERNAL | F_ENDLESS)
 
 
-## 1018 (case 0x3fa): FUN_0020c588 of class 9 on the bone slots `slots`, or with `slots` empty on set 0x5a: one empty bone
-## (count 1) whose array follows the last 1010 point (FUN_0020fe70; without one the game reads past its vector table: no
-## group here).  Returns the group or null.
-func start_ribbons(slots: Array, fighter_id: int) -> Group:
-	var tgt := follow if slots.is_empty() else null
-	if slots.is_empty() and tgt == null:
+## FUN_0020c588 on set 0x5a (1005, 1018): one empty bone (count 1) whose array follows the last 1010 point (FUN_0020fe70), this
+## one also after the next 1010 (without a point the game reads past its vector table: no group here).  Returns the group or null.
+func start_following(cls: int, time: float, alpha: float, count: int, colour: int, flags: int, fighter_id: int) -> Group:
+	if follow == null:
 		return null
-	var g := start_class(RIBBON_CMD[0], RIBBON_CMD[1], RIBBON_CMD[2], RIBBON_CMD[3], [-1] if tgt else slots, RIBBON_CMD[4],
-			0, fighter_id)
+	var g := start_class(cls, time, alpha, count, [-1], colour, flags, fighter_id)
 	if g:
-		g.target = tgt
+		g.target = follow
 	return g
+
+
+## 1018 (case 0x3fa): FUN_0020c588 of class 9 on the bone slots `slots`, or with `slots` empty on set 0x5a (`start_following`).
+## Returns the group or null.
+func start_ribbons(slots: Array, fighter_id: int) -> Group:
+	if slots.is_empty():
+		return start_following(RIBBON_CMD[0], RIBBON_CMD[1], RIBBON_CMD[2], RIBBON_CMD[3], RIBBON_CMD[4], 0, fighter_id)
+	return start_class(RIBBON_CMD[0], RIBBON_CMD[1], RIBBON_CMD[2], RIBBON_CMD[3], slots, RIBBON_CMD[4], 0, fighter_id)
 
 
 ## FUN_00212088 (1016's and 1018's flash): FUN_0020c140 of FLASH_CLASSES[kind] (one particle, time 1, the class's fixed white) at

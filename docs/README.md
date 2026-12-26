@@ -885,6 +885,7 @@ Inputs used (not included in the docs): MAME CHD of the DVD (`sc31001-na-dvd0-b.
 | `formats/stage-geometry.md` 3.1 type 8 (the debris' life "`+0x50 p`") | the life and the delay of the levels 0 and 1 also take a factor of the stage id, 0.6 .. 1 (2026-12-26) | `formats/stage-geometry.md` 3.1 [C code] |
 | `formats/stage-geometry.md` 3.3 "Lava splash" (three of the four kicks part from the port after the script, "open") | the frames the takes lost: a pad press and two falls' draws lie in the gaps; two takes on an idle machine equal the port to their ends (2026-12-26) | `lava_kick5.sc3cap`, `lava_kick6.sc3cap` [C capture] |
 | `03-engine-and-game-flow.md` 2.4.1 "The training game" (the damage pool's hook only counts) | it also starts the damage numbers over the computer (2026-12-26) | `03-engine-and-game-flow.md` "The training's damage numbers" [C code; C save states] |
+| `remake/engine/fighter_fx.gd` (port: command 1005 on set 0x5a started no group) | set 0x5a is the 1010 point there too, as in 1018 (FUN_0020c588 for every class): the motions 0x2328 / 0x2329, a lying fighter's under Nightmare's 2A+B throw, call a bolt of 8 ribbons down on its bone 3 for 35 frames (2026-12-26) | `formats/motion-commands.md` 5 "The commands 1001, 1005, 1016 and 1017" [C code] |
 
 ## Key results at a glance
 
