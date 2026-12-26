@@ -628,13 +628,13 @@ were left, all small and all ported the same day, each with a regression test:
 
 | Gap | Where | Evidence |
 |---|---|---|
-| the life of flying debris takes a factor of the stage | `formats/stage-geometry.md` 3.1 type 8 | C code |
+| the life of flying debris takes a factor of the stage | `formats/stage-geometry.md` 3.1 type 8 | C code, C capture on stage id 9 alone |
 | the ground's light zones | `formats/stage-geometry.md` 6 "Light zones" | C code, C capture (every step) |
 | a fighter falling below the arena darkens | the same | C code, C save states |
 | command 1017: the sparks, light and wave of a throw's blows | `formats/motion-commands.md` 5 "The commands 1001, 1005, 1016 and 1017" | C code, C capture |
-| commands 1005, 1016, 1001: ribbons and quads, a flash, the sparks of a dragged fighter | the same | C code; mode 0 of 1005 L capture |
-| command 1003, the scripts' expressions (listed as ported, never run), and 1026, an expression laid over it | `formats/animation.md` 7 | C code, C capture (1003) |
-| the voice ids 0x4001 / 0x4002 and the tests before the face ids | `05-rendering-audio-ui.md` 5.4 | C code |
+| commands 1005, 1016, 1001: ribbons and quads, a flash, sparks at the ankles (1001: never called in a bout) | the same | C code, C capture (forced calls, the throw) |
+| command 1003, the scripts' expressions (listed as ported, never run), and 1026, an expression laid over it | `formats/animation.md` 7 | C code, C capture |
+| the voice ids 0x4001 / 0x4002 and the tests before the face ids | `05-rendering-audio-ui.md` 5.4 | C code, C capture |
 | the training's damage numbers | `03-engine-and-game-flow.md` 2.4.1 | C code, C save states |
 
 They went unseen because an effect command that no class took was dropped without a word; `tests/test_content.gd` (`SC3_CONTENT_ONLY=coverage`) now fails on one.

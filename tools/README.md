@@ -118,6 +118,21 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #                                                     tests/test_light_zones.gd)
 #   tools/sprite_capture.py capture --pads tools/pad_scenarios.json:throw_camera --out work/captures/sprite_throw1.json
 #                                                     (the sparks of a throw's blows, command 1017: SC3_SPRITE_CAPTURE, SC3_EFFECT_CAPTURE)
+#   tools/sprite_capture.py capture --script --pads tools/pad_scenarios.json:throw_camera --frames 1250 --out work/captures/sprite_throw2.json
+#                                                     (--script: each frame's motions, faces, whole matrix arrays and hit shapes too, so
+#                                                     what a script's call starts is compared: SC3_SCRIPT_FX_CAPTURE on
+#                                                     tests/test_fighter_fx.gd; SC3_SPRITE_CAPTURE and SC3_EFFECT_CAPTURE too; :nm_bolt to sprite_bolt1.json, the bolt of Nightmare's
+#                                                     throw on a lying opponent)
+#   tools/sprite_capture.py capture --script --force work/dvd/ex/a5 --calls '1010,23;1016,0,23;1016,1,90;1005,23,30,1,136;...'
+#                                                     --frames 1200 --out work/captures/sprite_calls1.json   (1001, 1005, 1016 and 1026
+#                                                     where no bout makes them; the same replay)
+#   tools/sprite_capture.py capture --script --sound --every 3 --force work/dvd/ex/a5 --calls '2001,16385,4;2001,16386,300;2001,16386,0;1026,3,13516'
+#                                                     --frames 700 --out work/captures/sprite_calls3.json   (the face ids of 2001: --sound
+#                                                     keeps the attract's sound on, without it the game drops its voice commands)
+#   tools/sprite_capture.py commands --force work/dvd/ex/a5 --calls 6022,5,20,100,98,50 --kinds debris_air,debris_floor,debris_mark \
+#       --stage 9 --frames 240 --out work/captures/debris_s09.json   (the flying pieces of a breakable: SC3_DEBRIS_CAPTURE on
+#                                                     tests/test_stage_anim.gd)
+#                                                     PCSX2x6 crawls at about 1 frame a second while other windows cover its own.
 #   tools/sprite_capture.py capture --charge --frames 900 --out work/captures/aura_training1.json   (joins a training bout and holds
 #                                                     P1's A + B + K: the frames also keep the stun aura's words; replay:
 #                                                     SC3_AURA_CAPTURE on tests/test_fighter_fx.gd)

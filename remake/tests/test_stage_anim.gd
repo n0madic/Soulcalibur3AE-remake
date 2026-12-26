@@ -23,6 +23,8 @@ extends SceneTree
 ## With SC3_SPRING_STATES=<tools/state_capture.py extract --a4-dir JSON files, comma-separated> of stages with springs (0102's
 ## sails ..): one pass of the stage's springs from the state's arrays of the two frames before must give its newest one
 ## (`_spring_state`).
+## With SC3_DEBRIS_CAPTURE=<tools/sprite_capture.py commands JSON files, comma-separated> the breakables' flying pieces
+## (`_debris_capture`).
 
 const TOL := 1e-4
 const DT := 1.0 / 60.0
@@ -83,6 +85,11 @@ func _init() -> void:
 		_capture_tests(cap, OS.get_environment("SC3_STAGE_GLB"))
 	else:
 		print("capture test skipped (set SC3_STAGE_CAPTURE and SC3_STAGE_GLB)")
+	if OS.get_environment("SC3_DEBRIS_CAPTURE") != "":
+		for path in OS.get_environment("SC3_DEBRIS_CAPTURE").split(","):
+			_debris_capture(path)
+	else:
+		print("debris capture skipped (set SC3_DEBRIS_CAPTURE)")
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
 
@@ -563,6 +570,16 @@ func _debris() -> void:
 				low = minf(low, (b.start as Vector3).y)
 	check(st.consts[0x10][0] == 0.0, "level 0 faded out after its time")
 	check(low >= -1e-4, "level 1 never sinks below its floor (%f)" % low)
+	# regression: a bounce left the piece turning on at 0.8 of its spin.  The game multiplies the old turn's own xyz, not its unit axis, by
+	# the sines, so the piece all but stops (debris_s09.json, the first piece: 0.0292 -> 0.00002) and its quaternion shrinks
+	var before := Quaternion(Vector3(0.0, 0.95063, 0.31033).normalized(), 0.00933112762868 * TAU)
+	var after := StageAnim.bounce_spin(before, 0.00933112762868, 0.00933112762868 * 0.79999995)
+	check(after.y > 1.8e-5 and after.y < 2.0e-5 and absf(after.z - after.y * 0.31033 / 0.95063) < 1e-9 and absf(after.w - 0.999725) < 1e-6,
+			"a bounce all but stops the piece's turn (%s)" % after)
+	var skew := StageAnim._quat_rows(Quaternion(0.0, 0.3, 0.0, 0.9))
+	check(skew.is_equal_approx(Basis(Vector3(0.82, 0.0, -0.54), Vector3.UP, Vector3(0.54, 0.0, 0.82))), "a shrunk quaternion's rows as they are (%s)" % skew)
+	var unit := Quaternion(Vector3(1, 2, 3).normalized(), 0.7)
+	check(StageAnim._quat_rows(unit).is_equal_approx(Basis(unit)), "a unit one's are the rotation")
 	st.reset_breakables()
 	check(st.breakables.debris.is_empty() and st.consts[0x20][0] == 0.25 and st.consts[0x1c][0] == 0.0, "round reset")
 	# regression: the stages of FUN_0016f5c0 shorten their pieces' life and delay (stage_0428.json: 1 / 0.75 of the record's rate)
@@ -576,6 +593,140 @@ func _debris() -> void:
 		var t: Dictionary = short.breakables.debris[0]
 		check(is_equal_approx(t.rate, 1.0 / 59.94 / (0.5 * c[2] * 2.0)) and is_equal_approx(t.delay, 0.4 * c[2] * 2.0),
 				"stage %d layout %d: the pieces live %s of their time (rate %s, delay %s)" % [c[0], c[1], c[2], t.rate, t.delay])
+
+
+## SC3_DEBRIS_CAPTURE = tools/sprite_capture.py `commands --kinds debris_air,debris_floor,debris_mark` captures, comma-separated: the
+## flying pieces of levels 0 and 1 (the tasks FUN_0016f648 makes, B03 steps 0x16fb48 / 0x16fda0).  Each task's rate and, while it
+## still counts down, its first delay against the piece's record in the stage's glb by `debris_life`; and between two frames the port's
+## step (`_run_debris`) from the game's state: every bone's speed, spin, turn, start, bounces and clock, the alpha, delay and clock.
+const DEBRIS_LEVELS := {"debris_air": 0, "debris_floor": 1}
+const DEBRIS_T := {flip = 0x28, time = 0x2c, rate = 0x5c, alpha = 0x60, delay = 0x64, power = 0x68, gravity = 0x6c, spin = 0x70, n = 0x74, floor = 0x80}
+const DEBRIS_B := {v = 0x0, spin = 0x10, q = 0x20, start = 0x30, spin_a = 0x50, bounces = 0x58, tb = 0x5c}
+const DEBRIS_BONE := 0x60
+const DEBRIS_R := {n = 0x2, time = 0x50, speed = 0x54}
+const DEBRIS_TOL := 2e-5                      # relative to 1 or the value: the port steps in Godot's floats
+
+
+func _debris_capture(path: String) -> void:
+	var cap: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var name := path.get_file()
+	var pieces := {}                             # [id, layout] -> the stage's records
+	var last := {}                               # task -> [counter, its bytes, its bones]
+	var n := {tasks = {}, stages = {}, steps = 0, bounced = 0, delays = 0}
+	var bad: Array = []
+	for fr: Dictionary in cap.frames:
+		var now := {}
+		var key := Vector2i(int(fr.stage[0]), int(fr.stage[1]))
+		for e: Dictionary in fr.effects:
+			if e.torn or not DEBRIS_LEVELS.has(e.kind):
+				continue
+			var t := Marshalls.base64_to_raw(e.bytes)
+			var rec := Marshalls.base64_to_raw(e.data[0])
+			var bones := Marshalls.base64_to_raw(e.data[1])
+			var id := "%x:%x" % [int(e.addr), t.decode_u32(0x34)]
+			now[id] = [int(fr.counter), t, bones]
+			var rate := StageAnim.debris_life(key.x, key.y) * rec.decode_float(DEBRIS_R.time) * t.decode_float(DEBRIS_T.power)
+			if absf(t.decode_float(DEBRIS_T.rate) * rate * 59.94 - 1.0) > DEBRIS_TOL:
+				bad.append("%d %s stage %s: rate %f, the record's %f" % [fr.counter, e.kind, key, t.decode_float(DEBRIS_T.rate), 1.0 / 59.94 / rate])
+			if not n.tasks.has(id):
+				n.stages[key] = int(n.stages.get(key, 0)) + 1
+				if not pieces.has(key):
+					pieces[key] = _debris_records(key)
+				n.delays += _debris_delay(t, bones, rec, DEBRIS_LEVELS[e.kind], key, pieces[key], bad)
+			n.tasks[id] = true
+			if last.has(id) and int(last[id][0]) == int(fr.counter) - 1:
+				_debris_pair(last[id], now[id], DEBRIS_LEVELS[e.kind], "%d %s" % [fr.counter, e.kind], n, bad)
+		last = now
+	print("debris %s: %d tasks, by stage %s, %d first delays, %d steps, %d bounces" % [name, n.tasks.size(), n.stages, n.delays, n.steps, n.bounced])
+	for line in bad.slice(0, 20):
+		print("  ", line)
+	check(n.steps > 0 and n.delays > 0, "%s: pieces fly" % name)
+	check(bad.is_empty(), "%s: the pieces fly as in the game (%d differences)" % [name, bad.size()])
+
+
+## The breakable records of the viewer's glb of a stage, [] without one.
+func _debris_records(key: Vector2i) -> Array:
+	for f in DirAccess.get_files_at("res://assets"):
+		if f.begins_with("stage_") and f.ends_with(".glb.import") and FightStart.stage_of_path(f.trim_suffix(".import")) == key:
+			var scene := (load("res://assets/" + f.trim_suffix(".import")) as PackedScene).instantiate()
+			var root: Node = scene if scene.has_meta("extras") else scene.find_child("stage", true, false)
+			var out: Array = (root.get_meta("extras", {}) as Dictionary).get("sc3_stage_anim", {}).get("breakables", []) if root else []
+			scene.free()
+			return out
+	return []
+
+
+## 1 when the first delay of the task `t` (what is left of it and the clock: a floor piece's is each bone's, from its last bounce) was
+## compared with its record's.
+func _debris_delay(t: PackedByteArray, bones: PackedByteArray, rec: PackedByteArray, level: int, key: Vector2i, records: Array,
+		bad: Array) -> int:
+	var first := _debris_bone(bones, 0)
+	var since: float = t.decode_float(DEBRIS_T.time) if level == 0 else first.tb
+	if t.decode_float(DEBRIS_T.delay) <= 0.0 or level == 1 and first.bounces > 0:
+		return 0
+	var delay := t.decode_float(DEBRIS_T.delay) + since
+	var factor := StageAnim.debris_life(key.x, key.y) * t.decode_float(DEBRIS_T.power)
+	var is_same := func(r: Dictionary) -> bool:
+		return int(r.level) == level and int(r.nbones) == rec[DEBRIS_R.n] and is_equal_approx(r.time, rec.decode_float(DEBRIS_R.time)) \
+				and is_equal_approx(r.speed, rec.decode_float(DEBRIS_R.speed))
+	var same := records.filter(is_same)
+	if same.is_empty() or not same.any(func(r: Dictionary) -> bool: return r.points.size() > 1 and absf(float(r.points[1][0]) * factor - delay) < 1e-3):
+		bad.append("stage %s level %d: a first delay of %f, the records' x %f %s" % [key, level, delay, factor,
+				same.map(func(r: Dictionary) -> float: return r.points[1][0] if r.points.size() > 1 else 0.0)])
+	return 1
+
+
+func _debris_pair(a: Array, b: Array, level: int, at: String, n: Dictionary, bad: Array) -> void:
+	var ta: PackedByteArray = a[1]
+	var tb: PackedByteArray = b[1]
+	# the updates between them, by the delay, then the alpha: none while the bout stands still, several where P1's counter waits
+	var updates := roundi((ta.decode_float(DEBRIS_T.delay) - tb.decode_float(DEBRIS_T.delay)) * 59.94) + \
+			roundi((ta.decode_float(DEBRIS_T.alpha) - tb.decode_float(DEBRIS_T.alpha)) / ta.decode_float(DEBRIS_T.rate))
+	if updates == 0:
+		return
+	var st := StageAnim.new({})
+	var count := ta.decode_s32(DEBRIS_T.n)
+	var piece := {array = 0x100, base = 0x1000, end = 0x2000, word = 0x20, level = level, task = null}
+	var t := {piece = piece, level = level, alpha = ta.decode_float(DEBRIS_T.alpha), delay = ta.decode_float(DEBRIS_T.delay),
+			rate = ta.decode_float(DEBRIS_T.rate), gravity = ta.decode_float(DEBRIS_T.gravity), power = ta.decode_float(DEBRIS_T.power),
+			floor = ta.decode_float(DEBRIS_T.floor), flip = 0, time = ta.decode_float(DEBRIS_T.time), done = false, bones = []}
+	for j in count:
+		t.bones.append(_debris_bone(a[2], j))
+	st.breakables = {groups = {}, solid = [], debris = [t]}
+	for k in updates:
+		st._run_debris(1.0 / 59.94, Transform3D.IDENTITY)
+	n.steps += updates
+	var same := func(x: float, y: float) -> bool: return absf(x - y) <= DEBRIS_TOL * maxf(1.0, absf(y))
+	if not same.call(t.alpha, tb.decode_float(DEBRIS_T.alpha)) or not same.call(t.delay, tb.decode_float(DEBRIS_T.delay)):
+		bad.append("%s: alpha %f delay %f, the game's %f %f" % [at, t.alpha, t.delay, tb.decode_float(DEBRIS_T.alpha), tb.decode_float(DEBRIS_T.delay)])
+	for j in count:
+		var want := _debris_bone(b[2], j)
+		var got: Dictionary = t.bones[j]
+		var off: Array = []
+		for k: String in ["v", "start"]:
+			if (got[k] as Vector3).distance_to(want[k]) > DEBRIS_TOL * maxf(1.0, (want[k] as Vector3).length()):
+				off.append([k, got[k], want[k]])
+		for k: String in ["q", "spin"]:
+			var x: Quaternion = got[k]
+			var y: Quaternion = want[k]
+			if (x - y).length() > DEBRIS_TOL:
+				off.append([k, x, y])
+		if got.bounces != want.bounces or not same.call(got.tb, want.tb) and level == 1 or not same.call(got.spin_a, want.spin_a):
+			off.append(["bounces", got.bounces, want.bounces, got.tb, want.tb, got.spin_a, want.spin_a])
+		if want.bounces != (_debris_bone(a[2], j).bounces):
+			n.bounced += 1
+		if not off.is_empty():
+			bad.append("%s bone %d after %d bounces: %s" % [at, j, _debris_bone(a[2], j).bounces, off])
+
+
+func _debris_bone(b: PackedByteArray, j: int) -> Dictionary:
+	var o := DEBRIS_BONE * j
+	var f := func(at: int) -> float: return b.decode_float(o + at)
+	var v := func(at: int) -> Vector3: return Vector3(f.call(at), f.call(at + 4), f.call(at + 8))
+	var q := func(at: int) -> Quaternion: return Quaternion(f.call(at), f.call(at + 4), f.call(at + 8), f.call(at + 12))
+	return {v = v.call(DEBRIS_B.v), spin = q.call(DEBRIS_B.spin), q = q.call(DEBRIS_B.q), start = v.call(DEBRIS_B.start),
+			spin_a = f.call(DEBRIS_B.spin_a),
+			bounces = b.decode_s32(o + DEBRIS_B.bounces), tb = f.call(DEBRIS_B.tb)}
 
 
 ## Gimmick types 1..4 (StageWalls, the manager DAT_003dd40c): a crack hides the intact wall (weight B) and sends the pieces

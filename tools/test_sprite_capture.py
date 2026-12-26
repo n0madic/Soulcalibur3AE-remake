@@ -250,6 +250,41 @@ class PoolTests(unittest.TestCase):
         write = [bytes([5]) + (0x1000 + 0x259a).to_bytes(4, 'little') + v.to_bytes(2, 'little') for v in (5, 6)]   # PINE's 16-bit write
         self.assertEqual(log, [write[0], b'a', write[1], b'b'])
 
+    def test_the_attract_sound_is_written_before_every_batch(self):
+        # regression: written once, the game's next unpacking of its settings put it back and no voice command ran
+        log = []
+
+        class Fake:
+            def call(self, payload):
+                log.append(payload)
+                return b'reply'
+
+        loud = C.Loud(Fake())
+        self.assertEqual([loud.call(b'a'), loud.call(b'b')], [b'reply', b'reply'])
+        write = bytes([4]) + (0x55b763).to_bytes(4, 'little') + b'\x01'                                            # PINE's 8-bit write
+        self.assertEqual(log, [write, b'a', write, b'b'])
+
+    def test_a_motion_channels_head(self):
+        b = bytearray(C.CHANNEL_HEAD)
+        struct.pack_into('<HHf', b, 0, 7, 0x2328, 1.0)
+        struct.pack_into('<2f', b, 8, 61.0, 0.5)
+        struct.pack_into('<f', b, 0x10, 90.0)
+        self.assertEqual(C.channel_head(bytes(b)), [0x2328, 61.0, 90.0])
+
+    def test_the_chain_of_hit_shapes(self):
+        after = {0x100: 0x400, 0x400: 0x250, 0x250: 0}
+        with mock.patch.object(C, 'read', lambda _pine, at, size: struct.pack('<I', after[at - C.SHAPE_NEXT])):
+            self.assertEqual(C.shape_chain(None, 0x100), [0x100, 0x400, 0x250])
+            self.assertEqual(C.shape_chain(None, 0), [])
+            after[0x250] = 0x100                                                                     # a list being built
+            self.assertEqual(len(C.shape_chain(None, 0x100)), C.SHAPE_CAP)
+
+    def test_the_debris_kinds_hold_their_piece(self):
+        # regression: looked for by their update functions, which the method tables hold and the tasks do not: none was found
+        self.assertEqual(C.command_kinds('debris_air,debris_floor,debris_mark'),
+                         ({0x4b2100: 'debris_air', 0x4b20d0: 'debris_floor', 0x4b20a0: 'debris_mark'}, {}))
+        self.assertEqual([C.DATA_KINDS[k][0][0] for k in ('debris_air', 'debris_floor', 'debris_mark')], [0x58, 0x58, 0x70])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -227,6 +227,7 @@ static func _dim_ops(e: PackedFloat32Array, want: PackedFloat32Array, most: int)
 ## Channel 0's factor each of a light's `n` updates between two reads took: a frame updates the lights, then steps the dimming
 ## (FUN_0020fff8, a draw callback), so update j takes the entries as they stand n - j steps and one more before frame b's.  The
 ## tasks are read before the entries: a read between the two halves of a frame shows the entries a step short of the light.
+## [] when the entries moved further than MAX_STEPS operations tell (a read lost for many frames).
 static func _factors_between(a: Dictionary, b: Dictionary, n: int) -> Array:
 	var out: Array = []
 	out.resize(n)
@@ -240,6 +241,9 @@ static func _factors_between(a: Dictionary, b: Dictionary, n: int) -> Array:
 		es.append(_dim_of(da, s * DIM_ENTRY))
 		wants.append(_dim_of(db, s * DIM_ENTRY))
 		ops.append("" if _dim_equal(es[s], wants[s]) else _dim_ops(es[s], wants[s], MAX_STEPS))
+	for s in 2:
+		if ops[s] == "" and not _dim_equal(es[s], wants[s]):
+			return []
 	if ops[0] == "" and ops[1] == "":
 		return out
 	for j in n:
@@ -349,7 +353,13 @@ func _light(ta: PackedByteArray, tb: PackedByteArray, fa: Dictionary, fb: Dictio
 		return
 	_count("light: %d update(s)" % n)
 	var steps := _factors_between(fa, fb, n)
-	if steps.any(func(v: float) -> bool: return v != float(fa["factors"][0])):
+	if steps.is_empty():                        # the last update's factor counts: frame a's, or the one it has come to by frame b
+		_count("light: the factor's way between the reads unknown")
+		if (port[1] as PackedByteArray).decode_float(0x3c) != tb.decode_float(OBJECT + 0x3c):
+			steps.resize(n)
+			steps.fill(float(fb["factors"][0]))
+			port = _light_run(ta, n, fa, fb, steps)
+	elif steps.any(func(v: float) -> bool: return v != float(fa["factors"][0])):
 		_count("light: the factor moved between its updates")
 		port = _light_run(ta, n, fa, fb, steps)
 	var t: EffectLights.Light = port[0]

@@ -1265,6 +1265,9 @@ func _face_ids(w: BoutViewer, line: int) -> void:
 	w.audio.voice_line(0x4002, 0, 0)
 	check(fm.m.s32(f + 0x4654) == 5 and fm.m.f32(f + 0x465c) == 0.0, "0x4002: the brow factor alone (%d, %f)" % [
 			fm.m.s32(f + 0x4654), fm.m.f32(f + 0x465c)])
+	w.audio.voice_line(0x4002, 300, 0)
+	check(absf(fm.m.f32(f + 0x465c) - 300.0 / 65535.0) < 1e-9, "0x4002: the variant over 65535, as sprite_calls3.json (%f)" % fm.m.f32(f + 0x465c))
+	w.audio.voice_line(0x4002, 0, 0)
 	w.audio.voice_line(0x4002, 12902, 0)
 	check(fm.m.f32(f + 0x465c) == 0.0, "a variant from 400 on: nothing (regression: it set the factor, %f)" % fm.m.f32(f + 0x465c))
 	fm.m.w32(lock, 1)

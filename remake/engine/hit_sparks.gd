@@ -245,8 +245,8 @@ func script(f: int, args: PackedInt32Array) -> bool:
 	return true
 
 
-## FUN_00209198 (1001, a fighter dragged over the floor): 16 bursts of class 8 at random points between the ankles of the current
-## array, their direction against the ankles' mean move since the previous one.
+## FUN_00209198 (1001; its one script 0x3091 waits for event flag 0x24, which the arcade never raises): 16 bursts of class 8 at random
+## points between the ankles of the current array, their direction against the ankles' mean move since the previous one.
 func _drag(f: int) -> void:
 	var now: Array[Vector3] = []
 	var back := Vector3.ZERO

@@ -2647,6 +2647,41 @@
     "2 5B",
     "86 5"
    ]
+  },
+  "nm_bolt": {
+   "note": "the bolt of Nightmare's throw on a lying opponent (commands 1005 on the follow point, 0x5a, mode 2): Nightmare P1 fells Mitsurugi P2 with 4A (motion 0xe9: 1005 on bone set 23, 1016 on the follow point), walks up and throws it lying with 2A+B (0x175 -> 0x178, the victim's 0x2328 calls 1005 90,35,2,193; formats/motion-commands.md 5 \"The commands 1001, 1005, 1016 and 1017\")",
+   "stage": 23,
+   "place": {
+    "p1": [
+     0.45,
+     0.0
+    ],
+    "p2": [
+     -0.45,
+     0.0
+    ]
+   },
+   "fighters": [
+    17,
+    1
+   ],
+   "costumes": [
+    0,
+    1
+   ],
+   "p1": [
+    "10 5",
+    "3 4A",
+    "106 5",
+    "16 6",
+    "2 5",
+    "6 2",
+    "3 2A+B",
+    "260 5"
+   ],
+   "p2": [
+    "406 5"
+   ]
   }
  }
 }

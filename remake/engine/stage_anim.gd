@@ -2655,6 +2655,7 @@ const DEBRIS_STAY := 120                # FUN_001700e8: a level-2 mark counts 12
 const DEBRIS_FAR := 225.0
 const DEBRIS_VIEW := 0.79999995
 const DEBRIS_BOUNCES := 2
+const DEBRIS_BOUNCE_SPIN := 0.79999995   # FUN_0016fda0: the spin angle after a bounce over the one before
 
 
 ## FUN_00170570 / FUN_00170480 / FUN_00170528: pieces of levels 0..2 join their group (weight 0), level >= 3 weight a.
@@ -2767,12 +2768,26 @@ func _debris_start(pc: Dictionary, at: Vector3, power: float, camera: Transform3
 		var axis := Vector3(rng.mt_float() - 0.5, rng.mt_float() - 0.5, rng.mt_float() - 0.5).normalized()
 		var a: float = spin * (rng.mt_float() * 0.19999999 + 0.9) * (1.0 if rng.mt_float() > 0.5 else -1.0)
 		var dir := (off - (pc.pos as Vector3) + up).normalized()
-		t.bones.append({q = bind.get_rotation_quaternion(), spin = Quaternion(axis, a * TAU), spin_axis = axis, spin_a = absf(a),
+		t.bones.append({q = bind.get_rotation_quaternion(), spin = Quaternion(axis, a * TAU), spin_a = absf(a),
 				start = off + at, v = dir * (pc.speed * power * (rng.mt_float() * 0.39999998 + 0.79999995)), bounces = 0, tb = 0.0})
 	return t
 
 
-## FUN_0016fb48 (level 0), FUN_0016fda0 (level 1: bounces on the floor, at most twice, the spin x 0.8 each time) and
+## A piece's quaternion as the game's rows (FUN_00101dd0), which do not normalise it.
+static func _quat_rows(q: Quaternion) -> Basis:
+	return HelperBones.quat_basis(Vector4(q.x, q.y, q.z, q.w), false)
+
+
+## The turn a bounce leaves a piece with (FUN_0016fda0 on FUN_001009b8, FUN_00102ed0 and FUN_00100438), `angle` in turns the one before
+## and `next` the one after it.  The game takes the old turn's own xyz x the sine of its half angle for the axis, where the unit axis
+## would be xyz / sine: xyz comes out tiny and w stays below 1, so a piece all but stops turning at its first bounce, and its
+## quaternion shrinks from then on [C capture].
+static func bounce_spin(spin: Quaternion, angle: float, next: float) -> Quaternion:
+	var k := sin(angle * PI) * sin(next * PI)
+	return Quaternion(spin.x * k, spin.y * k, spin.z * k, cos(next * PI))
+
+
+## FUN_0016fb48 (level 0), FUN_0016fda0 (level 1: bounces on the floor, at most twice, the spin by `bounce_spin`) and
 ## FUN_00170208 (level 2: stays while near and in view, then fades over a second), every debris task, one frame.
 func _run_debris(dt: float, camera: Transform3D) -> void:
 	for t in breakables.debris.duplicate():
@@ -2810,12 +2825,13 @@ func _run_debris(dt: float, camera: Transform3D) -> void:
 						p.y = t.floor
 						b.start = p
 						b.tb = 0.0
-						b.spin_a *= 0.79999995
-						b.spin = Quaternion(b.spin_axis, b.spin_a * TAU)
-					mem[cur + 0x40 * j] = Transform3D(Basis(b.q).scaled(Vector3.ONE * t.power), p)
+						var angle: float = b.spin_a
+						b.spin_a *= DEBRIS_BOUNCE_SPIN
+						b.spin = bounce_spin(b.spin, angle, b.spin_a)
+					mem[cur + 0x40 * j] = Transform3D(_quat_rows(b.q).scaled(Vector3.ONE * t.power), p)
 					b.tb += dt
 				else:
-					mem[cur + 0x40 * j] = Transform3D(Basis(b.q), p)
+					mem[cur + 0x40 * j] = Transform3D(_quat_rows(b.q), p)
 			if t.delay > 0.0:
 				t.delay -= dt
 			else:

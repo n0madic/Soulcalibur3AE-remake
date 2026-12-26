@@ -189,7 +189,7 @@ Typical patterns (fighter Mitsurugi):
 | id | name | arguments | effect | tag | uses (packages) |
 |---:|---|---|---|---|---:|
 | 1000 | `WEAPON_TRAIL` | slot, [time=0x7fff (to the motion end; \|0x8000 frozen), points=10 (max 14), mode=1, hue=0xff, scale(half)=1, palette=0x400, alpha entry=0] | weapon trail of slot (fighter +0x3c28 + 12 slot; FUN_00217de0 -> FUN_00218100): a band between the blade tip and base paths recorded every frame (sampler FUN_00218c50, vectors 0x440100 through the weapon matrix), B-spline smoothed, wrapped in the circular sprites 14..24 of the effect set a2/0000 with the fighter's palette and hue (HSV); modes 1 / 6 / 7 = kinds 0 / 3 / 2, 2 / 3 a second draw, >= 8 the sprite system (FUN_002139e8: 1020 kind mode - 8 on the trail slot's bone set 0x442ed8, time a2 & 0x7fff, colour a5; ported for the default-emitter kinds) [corrected: not an effect-table spawn] | C | 9478 (49) |
-| 1001 | `DRAG_SPARKS` | - | a fighter dragged over the floor: 16 bursts of the sprite system's class 8 (FUN_0020c140, two particles each) in the shared group, at random points between both ankles of the current matrix array, thrown against the ankles' mean move since the previous one (FUN_00209198 [B03 0x208cb0]) [corrected 2026-12-26: not a camera point]; ported (`HitSparks.script`) | C | 27 (27) |
+| 1001 | `DRAG_SPARKS` | - | sparks at the ankles, called by the script 0x3091 alone under event flag 0x24, the hit result 2 that no code of the arcade writes: 16 bursts of the sprite system's class 8 (FUN_0020c140, two particles each) in the shared group, at random points between both ankles of the current matrix array, thrown against the ankles' mean move since the previous one (FUN_00209198 [B03 0x208cb0]) [corrected 2026-12-26: not a camera point]; ported (`HitSparks.script`) | C | 27 (27) |
 | 1004 | `STOP_TRAIL` | [slot] | end the weapon trail of slot (all 27 without it): the slot (fighter +0x3c28) is freed, time 0, fade -1/14; the trail retracts 2 points a frame (FUN_002164f0 / FUN_00216498) | C | 10551 (50) |
 | 1005 | `SPAWN_RIBBONS` | bone-set, time(frames, < 0 = to the motion end), mode(0..2), [colour=0xc1] | FUN_002136e0: a group of the sprite system on the bones of the set (0x5a: on the 1010 point): mode 0 class 0x19 (ribbons, 5 a bone), 1 class 0x18 (quads, 0x18 a bone), 2 class 9 (1018's ribbons, 8 a bone); 0xc1 = the colour 0x7c for the modes 0 and 2, the class's own for 1 [corrected 2026-12-26: a time, not a length]; ported (`FighterFx._ribbon_set`) | C | 1500 (27) |
 | 1006 | `SPAWN_BODY_SPRITES` | bone-set, time(frames), style(0..2), [colour=0xc1], [flags], [width scale(half)] | one streak a bone of the set from the sprite system FUN_0020c588 (FUN_00213868): style 0 / 1 / 2 -> class 0x12 / 0x13 / 0x32 (emitter FUN_00207da0: a camera-facing quad over the bone's vector pair, half width = the pair's w x 0x439720[fighter], ends moved out by 0.4 w; electric arcs of sprite 33 / smoke of 34 / 35, 16 cells in 28 frames, additive), colour alpha x 1 / 0.8 / 1 [corrected: not a size], colour 0x80 / 0x40 / 0xa0 for 0xc1, one bone a frame, each lives `time` frames (styles 0 / 1: alpha 4 -> 0 clamped to 1, style 2: 1 -> 0); a4 = the colour code, a5 = flags of the emitter (bit 0: width x 1.4), a6 = width scale (half; 1 without it); scripts use it in hit reactions (bank 2: (2, 30, 0, 0) on 11.5k calls) and throws, Mitsurugi's specials (92, 60, 0, 0xc1) = blue arcs on both forearms; ported (engine/fighter_sprites.gd) | C | 55962 (35) |
@@ -1214,19 +1214,21 @@ kills the side's effect group 2 side + 4 (FUN_00210280: its tasks, so the effect
 the sprite system's groups without flags 0x100000; the 1010 point lives in the shared group 2) and restores its dimming
 over 100 frames.  [C code; ported: `remake/engine/effect_lights.gd`, `FighterFx.set_point`, `FighterSprites.clear_group`]
 
-**The commands 1001, 1005, 1016 and 1017** [C code, B03, 2026-12-26; the port ran none of them before]:
+**The commands 1001, 1005, 1016 and 1017** [C code, B03; C capture, below; 2026-12-26; the port ran none of them before]:
 * **1017** (FUN_00212078, 788 uses: the blows of throws and grabs, which make no contact record) is the code-1 effects without the
   dispatcher.  FUN_00211f50 finds their place as the script runs: the point is the mean of the shapes of layer b of the command's
   opponent, the thrown fighter, the direction the mean of the fighter's own shapes of layer a less the frame before's (shorter than the
   least length: a random one), and the layers 0x14 / 0x16 / 0x11 / 0x12 stop that fighter's trail 0 / 1 / 0x14 / 0x17.  Then weak
   (`+0x3a68 < 2` of the thrown one) kind 0 and light 0x5284a0, strong the wave, kind 1 / 9 and 0x5284b0 / c0, and a class-0xd burst of 2
   (colour 0xd / 0xc).  No sound and no combo test; the K.O. replay repeats the command itself, not a hit record.
-* **1001** (FUN_00208cb0, 27 uses, a fighter dragged over the floor): 16 bursts of class 8, two particles each, at random points between
-  the ankles (slots 17 / 21 of the current array), thrown against the ankles' mean move since the previous array.  Both go to the
+* **1001** (FUN_00208cb0, 27 uses, one in each fighter's script 0x3091 under event flag 0x24, with sound 42).  One call raises
+  the flag (B03 0x1dba3c, on the hit result `+0x3acc` = 2), and that result never comes: the contact pass and the hit reaction store
+  only 0, 1, 4 .. 0xf and 0x12 there, so no bout shows it [C code: every flag setter's call and every store to `+0x3ac8` / `+0x3acc` in
+  the machine code, 2026-12-26]: 16 bursts of class 8, two particles each, at random points between the ankles (slots 17 / 21 of the current array), thrown against the ankles' mean move since the previous array.  Both go to the
   shared group, `HitSparks.script`.
 * **1005** (FUN_002131f8, 1500 uses; 4 or 5 arguments, else nothing): a group on the bones of set a1 (0x5a: one empty bone on the 1010
   point, as 1018's: the bolt on bone 3 of a lying fighter in the motions 0x2328 / 0x2329, which command 26 of the 2A+B throw of pack
-  0635 (Nightmare's and Night Terror's), 0x176 .. 0x17d, gives it [C code, C data; seen in the port, no capture]) for a2 frames (below
+  0635 (Nightmare's and Night Terror's), 0x176 .. 0x17d by the angle the victim lies at, gives it [C code, C data, C capture]) for a2 frames (below
   0: to the motion's end); mode a3 = 0 the ribbons of class 0x19, 5 a bone, 1 the quads of class 0x18, 0x18 a bone, 2 the ribbons of
   class 9, 8 a bone; the colour a4, for 0xc1 (or without it) 0x7c in the modes 0 and 2 and the class's own in 1.
   `FighterFx._ribbon_set`.
@@ -1237,9 +1239,18 @@ game [C capture, 2026-12-26; `work/captures/sprite_throw1.json`, `tools/sprite_c
 tools/pad_scenarios.json:throw_camera`, Mitsurugi's A+G]: counted from the throw's first streaks (motion 0xcf) a light comes at frame
 4 and the blows at 6, 30 and 54, each with four particle arrays and two lights; a bout of the port with the same throw makes as many
 in the same frames.  Every step of the arrays of the classes 2, 0xd and 0x12 (753, `SC3_SPRITE_CAPTURE`) and of the lights (204,
-`SC3_EFFECT_CAPTURE`) equals the port's.  Not compared: the point, direction and colour a blow's burst starts with [C code].  Of
-1005 the forced capture `sprite_forced1.json` holds three groups of five class-0x19 ribbons, the count of its mode 0 [L: 1005's],
-whose steps equal the port's; its modes 1 and 2, 1001 and 1016 are from the code alone.
+`SC3_EFFECT_CAPTURE`) equals the port's.
+
+What the calls start is compared too [C capture, 2026-12-26; `test_fighter_fx.gd` with `SC3_SCRIPT_FX_CAPTURE`, captures of
+`tools/sprite_capture.py capture --script`, which holds each frame's motions, whole matrix arrays, hit shapes and faces]:
+* 1017 (`sprite_throw2.json`, the scenario `throw_camera`): on six blows of both sides the light stands on the port's point within 3 mm
+  (the shapes the frame before left), and every ribbon lies in the spawn rule about it and the port's direction, in colour 0xd.  All six
+  are weak: a strong blow's wave, kind and colour 0xc stay [C code].
+* 1005: the bolt (`sprite_bolt1.json`, the scenario `nm_bolt`: 1005 on frame 61 of the victim's 0x2328, mode 2) and the throw's own two
+  mode-0 groups; modes 1 and 2 on a point and on bones by forced calls (`sprite_calls1.json`): class, bones or point, count, time, flags and
+  colour of 121 groups, and 62,452 steps of the arrays of both captures, equal the port's.
+* 1016: both classes, on the point and on slot 23, their particles within the spawn rule.
+* 1001, forced: every particle of 51 frames lies between the ankles along their move, by the port's rule.
 
 **Checked against the game** (2026-11-26, phase 6.13's close).  `tools/sprite_capture.py capture` reads, besides the sprite
 system, every live hit-effect task of the pool each frame (the wave's pieces and the spark mesh's by their class, the effect

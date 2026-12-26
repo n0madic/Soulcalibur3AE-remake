@@ -2242,7 +2242,8 @@ a channel of their own, outside the SE pool, so a busy pool or an SE stop never 
   0x4000 drive the face: 0x4000 FUN_001d40b8(variant) as a command's expression, 0x4001 the eyelid mode alone, 0x4002 the brow factor
   +0x465c = variant / 65535 alone [corrected 2026-12-26: the port set the expression `variant` after the last two as well].  All of them come
   after the function's first tests, a variant above 399 and the sound gate (FUN_002780f0): of the packs' 0x4002 calls 524 pass a
-  half such as 12902 and do nothing.  While the result lock `DAT_0041974c` [B03; A10 0x419d4c] is set, any 0x4000 id sets expression 1 and no line plays [C code]; ids below 0x100d resolve through FUN_0027e138 over the voice package's **voice table** (CHAR chunk 8
+  half such as 12902 and do nothing.  Forced in attract bouts with the sound on, `0x4001` 4 and `0x4002` 300 / 0 leave the eyelid mode 4 and
+  the factors 300 / 65535 and 0 [C capture, `sprite_calls3.json`, `tools/sprite_capture.py capture --script --sound`].  While the result lock `DAT_0041974c` [B03; A10 0x419d4c] is set, any 0x4000 id sets expression 1 and no line plays [C code]; ids below 0x100d resolve through FUN_0027e138 over the voice package's **voice table** (CHAR chunk 8
   part 2: 64 s16, `sub << 12 | first entry`, -1 = line 13's entry with variant 0) to the side's bank, sub 1 (`sub` 0) or 4 (`sub`
   1), entry `first + variant`, which must exist; the key-on's pitch is `min(1 + fighter +0x2614 / 8, 1.05)`, its volume 1.0, its
   pan 0 (centred) and its bus the entry's own (0xffff) [C code, B03 0x27b6d8, 2026-12-12].  Before the table: a variant above 399

@@ -4,7 +4,8 @@ extends SceneTree
 ## (engine/weapon_trail.gd: FUN_00217de0 .. FUN_00218558), the sprite system of 1020 / 1025 and the trails' modes >= 8
 ## (engine/fighter_sprites.gd: FUN_002139e8 / FUN_0020c588 .. FUN_0020f1e8) and its streaks of 1006 (FUN_00213868,
 ## FUN_00207da0 .. FUN_00208428) (docs/formats/motion-commands.md 5); with SC3_SPRITE_CAPTURE the sprite system, and with
-## SC3_AURA_CAPTURE the stun aura, against captures of the game; with SC3_DRAW_STATES 1029's bursts against the draw records of
+## SC3_AURA_CAPTURE the stun aura and with SC3_SCRIPT_FX_CAPTURE what the scripts' calls 1001, 1005, 1016, 1017, 1026 and 2001 start,
+## against captures of the game; with SC3_DRAW_STATES 1029's bursts against the draw records of
 ## save states (work/captures/states_flash: tools/state_capture.py extract).
 
 var failures := 0
@@ -64,6 +65,7 @@ func _init() -> void:
 	_class_data()
 	_sprite_capture()
 	_aura_capture()
+	_script_captures()
 	BoutHarness.dispose_all()
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
@@ -1714,6 +1716,10 @@ func _class_data() -> void:
 ## SC3_SPRITE_VERBOSE lists the failures.
 const CAP_DATA := 0x50
 const CAP_PARTICLE := 0x1a0
+const CAP_POINT_SLOT := 0x10                  # a 1010 point's data: its matrix slot, its callback, live (B03 FUN_0020f7f8)
+const CAP_POINT_CALLBACK := 0x30
+const CAP_POINT_LIVE := 0x64
+const CAP_POINT_ORIGIN := 0x209f08            # B03: the callback that takes the slot's origin
 const CAP_TASK := 0x190
 var blocks := {}                              # captured channel / force blocks by B03 address
 var follow_fx := {}                           # fighter address -> [FighterFx with its ids (sprite_vectors), its matrices' key]
@@ -1724,6 +1730,7 @@ var follow_fx := {}                           # fighter address -> [FighterFx wi
 ## one particle: an array on the 1010 point with the flash's blocks is 1018's class 0x17 (or 1016's 0x33, the same but for the sprite).
 const CAP_G_COPIES := [[0x60, 0x10], [0x70, 0x20], [0x90, 0x30], [0x94, 0x34]]   # [group data, class row]: the size's x, the life
 const CAP_SPAWN_TOL := 1e-4
+const CAP_TORN := 2                           # reads inside one particle's channels a capture may hold; more is a wrong rate
 const RAMP_STEPS := 240                       # past the wait and the ramp
 const RAMP_TOL := 1e-5                        # 0.0133 a frame
 
@@ -1808,6 +1815,7 @@ func _cap_vec(b: PackedByteArray, o: int) -> Vector3:
 func _cap_frame(table: PackedByteArray, fr: Dictionary) -> Dictionary:
 	var groups := {}
 	var points := {}
+	var live := {}                                   # a live point's data address -> [its fighter, its matrix slot]
 	var arrays := {}
 	for t: Dictionary in fr.tasks:
 		var b := Marshalls.base64_to_raw(t.bytes)
@@ -1815,13 +1823,15 @@ func _cap_frame(table: PackedByteArray, fr: Dictionary) -> Dictionary:
 			groups[int(t.addr) + CAP_DATA] = b.slice(CAP_DATA)
 		elif t.kind == "point":
 			points[int(t.addr) + CAP_DATA] = _cap_vec(b, CAP_DATA + 0x50)
+			if b.decode_u32(CAP_DATA + CAP_POINT_LIVE) != 0 and b.decode_u32(CAP_DATA + CAP_POINT_CALLBACK) == CAP_POINT_ORIGIN:
+				live[int(t.addr) + CAP_DATA] = [_cap_u32(b, CAP_DATA), b.decode_u32(CAP_DATA + CAP_POINT_SLOT)]
 	for t: Dictionary in fr.tasks:
 		if t.kind != "array":
 			continue
 		var b := Marshalls.base64_to_raw(t.bytes)
 		var d := b.slice(CAP_DATA)
 		var a := [d.decode_s32(0x4), _cap_u32(d, 0xc), _cap_u32(d, 0x10), _cap_u32(d, 0x14), _cap_u32(d, 0x18),
-				_cap_u32(d, 0x1c), _cap_u32(d, 0x20), _cap_u32(d, 0x24), _cap_u32(d, 0x28), _cap_u32(b, 0x34), _cap_u32(d, 0x38)]
+				_cap_u32(d, 0x1c), _cap_u32(d, 0x20), _cap_u32(d, 0x24), _cap_u32(d, 0x28), _cap_u32(b, 0x34), _cap_u32(d, 0x38), _cap_u32(d, 0x2c)]
 		var g: PackedByteArray = groups.get(int(a[8]), PackedByteArray())
 		var cls := -1
 		for i in 62:
@@ -1849,7 +1859,24 @@ func _cap_frame(table: PackedByteArray, fr: Dictionary) -> Dictionary:
 			var r := func(j: int) -> Vector3: return _cap_vec(m, 0x40 * i + 16 * j)
 			slots.append(Transform3D(Basis(r.call(0), r.call(1), r.call(2)), r.call(3)))
 		mats[k] = slots
-	return {arrays = arrays, points = points, mats = mats}
+	return {arrays = arrays, points = points, live = live, mats = mats}
+
+
+## Whether PINE read a particle's earlier record inside its channel steps: from some channel on they take exactly two steps to
+## the later record, the ones before it one.
+func _cap_torn(blk: Dictionary, p0: PackedByteArray, p1: PackedByteArray, dt: float) -> bool:
+	var two := false
+	for k in 8:
+		var b: Array = blk.ch[k]
+		var wrap := (int(blk.wrap) >> k) & 1 != 0
+		var bounce := (int(blk.bounce) >> k) & 1 != 0
+		var want := Vector2(p1.decode_float(0x14 + 8 * k), p1.decode_float(0x18 + 8 * k))
+		var one := FighterSprites.channel_step(p0.decode_float(0x14 + 8 * k), p0.decode_float(0x18 + 8 * k), b[0], b[2], wrap, bounce, dt)
+		var next := FighterSprites.channel_step(one.x, one.y, b[0], b[2], wrap, bounce, dt)
+		two = two or absf(one.x - want.x) > 1e-4 or absf(one.y - want.y) > 1e-4
+		if two and (k == 0 or absf(next.x - want.x) > 1e-4 or absf(next.y - want.y) > 1e-4):
+			return false
+	return two
 
 
 func _sprite_capture() -> void:
@@ -1866,11 +1893,11 @@ func _sprite_capture() -> void:
 	var frames: Array = cap.frames
 	var fails: Array = []
 	var stats := {}                                  # class -> [particles checked, failures]
-	var order := {now = 0, before = 0, mats_now = 0, mats_before = 0, bounces = 0}   # the 1010 point / matrices of frame N + 1 or N matched
+	var order := {now = 0, before = 0, mats_now = 0, mats_before = 0, bounces = 0, point_late = 0}   # the 1010 point / matrices of frame N + 1 or N matched
 	follow_fx.clear()
 	for i in 2:
 		follow_fx[int(cap.fighters[i])] = [FighterFx.new({}, -1, 0), "mats%d" % (i + 1), i]
-	var skipped := {no_blocks = 0, bone_follow = 0, not_one_step = 0, held = 0, respawned = 0, mid_update = 0}
+	var skipped := {no_blocks = 0, bone_follow = 0, not_one_step = 0, held = 0, respawned = 0, mid_update = 0, mid_channels = 0}
 	var last := {}
 	var last_n := -10
 	var born := {seen = {}, classes = {}, table = table}
@@ -1890,8 +1917,8 @@ func _sprite_capture() -> void:
 	var total := 0
 	for c in stats:
 		total += int(stats[c][0])
-	print("sprite capture: %d particle steps checked %s, skipped %s, follow targets of frame N+1 / N: point %d / %d, matrices %d / %d, floor bounces %d, %d failures" % [
-			total, stats, skipped, order.now, order.before, order.mats_now, order.mats_before, order.bounces, fails.size()])
+	print("sprite capture: %d particle steps checked %s, skipped %s, follow targets of frame N+1 / N: point %d / %d (%d read before its step), matrices %d / %d, floor bounces %d, %d failures" % [
+			total, stats, skipped, order.now, order.before, order.point_late, order.mats_now, order.mats_before, order.bounces, fails.size()])
 	print("sprite capture: particles held to their class's life, size and speed %s" % born.classes)
 	if verbose:
 		for s in fails.slice(0, 40):
@@ -2225,6 +2252,9 @@ func _cap_pair(f0: Dictionary, f1: Dictionary, stats: Dictionary, fails: Array, 
 			if still or p0.decode_s16(0x12) != p1.decode_s16(0x12) or p0.decode_u16(0x10) != 0:   # new at N: the group may still be writing it
 				skipped.respawned += 1
 				continue
+			if skipped.mid_channels < CAP_TORN and _cap_torn(blk, p0, p1, dt):
+				skipped.mid_channels += 1                 # frame N read between two channels of this particle
+				continue
 			st[0] += 1
 			var id := [addr, A1.a[9], off, p1.decode_float(0x18)]
 			if rules >= 0 and not born.seen.has(id):
@@ -2281,6 +2311,11 @@ func _cap_pair(f0: Dictionary, f1: Dictionary, stats: Dictionary, fails: Array, 
 						order[pair[1]] += 1
 						hit = true
 						break
+				var on: Array = f1.live.get(tgt, [0, 0])     # the pool read between the point's step and the array's: the point it had
+				var bones: Array = f1.mats.get((follow_fx.get(on[0], [null, ""]) as Array)[1], []) if not hit else []   # next, its slot's origin
+				if on[1] < bones.size() and head.distance_to(old.lerp((bones[on[1]] as Transform3D).origin, t2)) < 1e-3:
+					order.point_late += 1
+					hit = true
 				if not hit:
 					bad.call("@%x follow: head %s, old %s, ch2 %f, point %s" % [off, head, old, t2, f1.points.get(tgt)])
 				continue
@@ -2314,3 +2349,308 @@ func _cap_pair(f0: Dictionary, f1: Dictionary, stats: Dictionary, fails: Array, 
 				bad.call("one force factor per array: %s" % [ks])
 				break
 		stats[key] = st
+
+
+## SC3_SCRIPT_FX_CAPTURE = tools/sprite_capture.py `capture --script` captures, comma-separated: what the calls 1001, 1005, 1016,
+## 1026 and 2001's face ids make in the game against what the port makes of the same arguments (B03).  The calls are the capture's
+## forced ones (`--force --calls`), else SCRIPT_BOUT's, the scenarios `nm_bolt` and `throw_camera`, each on its frame of the motion that makes it.
+## 1017: the burst's point, direction and colour by the hit shapes the command found.
+## 1005: a new group's class, bone set or 1010 point, count, time, flags and colour.  1016 and 1001: a new flash's or burst's
+## particles, their place and direction within the port's spawn rule on the arrays the command found (the frame's step leaves them as
+## the previous ones).  The face: every overlay, eyelid mode 4 and brow factor the capture shows is a call's.
+const SCRIPT_BOUT := [[0, 0xe9, 3, [1005, 23, 30, 0, 193]], [0, 0xe9, 19, [1016, 1, 90]], [0, 0x178, 31, [1005, 13, 30, 0, 193]],
+		[1, 0x2328, 61, [1005, 90, 35, 2, 193]],     # [side, motion, its frame, the call]; from here `throw_camera`'s
+		[0, 0xcf, 16, [1017, 20, 2]], [0, 0xcf, 40, [1017, 20, 2]], [0, 0xcf, 64, [1017, 20, 2]], [0, 0xd3, 83, [1017, 20, 2]],
+		[0, 0xd3, 83, [1016, 0, 23]], [1, 0xcf, 16, [1017, 20, 2]], [1, 0xcf, 40, [1017, 20, 2]], [1, 0xcf, 64, [1017, 20, 2]],
+		[1, 0xd3, 83, [1017, 20, 2]], [1, 0xd3, 83, [1016, 0, 23]]]
+const SCRIPT_LATE := 4.0                      # frames after its call a new group may first be read, with every frame read clean
+const SCRIPT_TOL := 3e-3                      # m
+const SCRIPT_AGE := 100.0                     # channel 0 of a particle not stepped yet
+const SCRIPT_P_AGE := 0x14                    # a particle: channel 0, its ring's or point's first place, its speed
+const SCRIPT_E_COLOUR := 0x90                 # a ribbon's, quad's or streak's emitter: its colour; a sprite's: its descriptor
+const SCRIPT_E_DESC := 0x74
+const SCRIPT_E_FIXED := 0x88                   # a burst ribbon's: its entry of the colours FighterSprites.FIXED, SCRIPT_FIXED their table
+const SCRIPT_FIXED := 0x439030
+const SCRIPT_DATA_SHIFT := 0x600              # A10 - B03, the class table's descriptors
+const SCRIPT_FACE := [0x8, 0x2c, 0x30, 0x34]  # the face controller (fighter +0x4630): eyelid mode, brow factor, layer 4's slot and weight
+const SCRIPT_BLOW := 0xd                       # 1017's burst: its class, its two colours; a light's place in its task; a hit shape
+const SCRIPT_WEAK := 0xd
+const SCRIPT_STRONG := 0xc
+const SCRIPT_LIGHT_AT := 0x50 + 0x90
+const SCRIPT_SHAPE := 0x90
+const SCRIPT_SHAPES_AT := 0x10000
+const SCRIPT_BROW := 0.1                      # what an expression sets them to
+const SCRIPT_NO_SLOT := 0x24
+
+
+func _script_captures() -> void:
+	if OS.get_environment("SC3_SCRIPT_FX_CAPTURE") == "":
+		print("script effects check skipped (SC3_SCRIPT_FX_CAPTURE not set)")
+		return
+	for path in OS.get_environment("SC3_SCRIPT_FX_CAPTURE").split(","):
+		_script_capture(path)
+
+
+func _script_capture(path: String) -> void:
+	var cap: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var table := Marshalls.base64_to_raw(cap.classes)
+	var calls: Array = SCRIPT_BOUT.filter(func(c: Array) -> bool:
+			return (cap.frames as Array).any(func(fr: Dictionary) -> bool: return fr.clean and _script_due(fr, c)))
+	if cap.has("calls"):
+		calls = (cap.calls as Array).map(func(c: Array) -> Array: return [-1, 0, 0, c.map(func(v: float) -> int: return int(v))])
+	var out := {found = {}, bad = [], several = 0, gap = 0}   # the call -> how often seen; the differences; frames with more bursts
+	                                                 # than a call's; frames not read before this one
+	var seen := {}
+	var last: Array = []                             # the clean frame before: [counter, matrix arrays]
+	var flashes: Array = FighterSprites.FLASH_CLASSES.map(func(k: int) -> int: return int(FighterSprites.CLASSES[k].desc))
+	for fr: Dictionary in cap.frames:
+		if not fr.clean:
+			continue
+		out.gap = maxi(int(fr.counter) - int(last[0]) - 1, 0) if not last.is_empty() else 0
+		var tasks := {}
+		for t: Dictionary in fr.tasks:
+			tasks[int(t.addr)] = Marshalls.base64_to_raw(t.bytes)
+		var parsed := _cap_frame(table, fr)
+		var mats: Array = (fr.arrays as Array).map(func(s: Array) -> Array: return s.map(Marshalls.base64_to_raw))
+		var drag: Array = []
+		for at: int in parsed.arrays:
+			var a: Dictionary = parsed.arrays[at]
+			var key := [at, a.a[9]]
+			var group: PackedByteArray = tasks.get(int(a.a[8]) - CAP_DATA, PackedByteArray())
+			var em: PackedByteArray = tasks.get(int(a.a[11]), PackedByteArray())
+			if seen.has(key) or em.is_empty() or not group.is_empty() and group.decode_u32(CAP_DATA + AURA_G_FLAGS) == 0:
+				continue                             # seen, or its group made and not written yet
+			var desc := em.decode_u32(CAP_DATA + SCRIPT_E_DESC) + SCRIPT_DATA_SHIFT
+			if desc in flashes and (a.parts as Dictionary).is_empty():
+				continue                             # its group's first step makes the particle
+			seen[key] = true
+			if desc in flashes:
+				_script_flash_at(fr, a, desc, parsed, mats, calls, out)
+			elif a.cls == SCRIPT_BLOW and calls.any(func(c: Array) -> bool: return int(c[3][0]) == HitSparks.SCRIPT_HIT):
+				_script_blow_at(fr, a, em.slice(CAP_DATA), last, calls, out)
+			elif not group.is_empty():
+				_script_group(cap, table, fr, a, group.slice(CAP_DATA), em.slice(CAP_DATA), calls, out)
+			elif desc == int(FighterSprites.CLASSES[FighterSprites.DRAG_CLASS].desc):
+				drag.append(a)
+		if not drag.is_empty() and not last.is_empty() and int(last[0]) == int(fr.counter) - 1:
+			_script_drag_at(int(fr.counter), drag, mats, last[1], calls, out)
+		_script_face(fr, calls, out)
+		last = [fr.counter, mats, fr]
+	print("script effects %s: %s, %d frames with several calls' sparks" % [path.get_file(), out.found, out.several])
+	for line in (out.bad as Array).slice(0, 20):
+		print("  ", line)
+	check((out.bad as Array).is_empty(), "%s: every effect is what the port makes of its call (%d not)" % [path.get_file(), out.bad.size()])
+	for c: Array in calls:
+		# an attract bout without `--sound` runs no voice command
+		check(out.found.has(str(c[3])) or int(c[3][0]) == 1010 or int(c[3][0]) == 2001 and not (cap.get("sound", false) and _script_shows(c[3])),
+				"%s: the call %s is seen" % [path.get_file(), c[3]])
+
+
+## Whether the frame `fr` stands where the call `c` of a scripted bout is made (a forced one anywhere).
+func _script_due(fr: Dictionary, c: Array) -> bool:
+	if c[0] < 0:
+		return true
+	return (fr.motions[c[0]] as Array).any(func(ch: Array) -> bool:
+			return int(ch[0]) == c[1] and float(ch[1]) >= c[2] - 1.0 and float(ch[1]) <= c[2] + SCRIPT_LATE)
+
+
+func _script_group(cap: Dictionary, table: PackedByteArray, fr: Dictionary, a: Dictionary, data: PackedByteArray, em: PackedByteArray,
+		calls: Array, out: Dictionary) -> void:
+	var side: int = (cap.fighters as Array).map(func(v: float) -> int: return int(v)).find(int(a.a[10]))
+	var set_id := data.decode_u16(AURA_G_SET)
+	for c: Array in calls:
+		if int(c[3][0]) != 1005 or int(c[3][1]) != set_id or not _script_due(fr, c) or c[0] >= 0 and c[0] != side:
+			continue
+		var fx := _fx()
+		fx.fighter_id = int(fr.ids[2 * maxi(side, 0)])
+		fx.resource_id = int(fr.ids[2 * maxi(side, 0) + 1])
+		fx.command(PackedInt32Array([1010, 3, 1]))
+		fx.command(PackedInt32Array(c[3]), Vector3.ZERO)
+		var g: FighterSprites.Group = fx.sprites.groups[0]
+		if g.cls != a.cls and _aura_array(table, a, g) != "":
+			continue                                 # another call's on the same bones
+		var late := g.time - data.decode_float(AURA_G_TIME)
+		var colour := Color(em.decode_float(SCRIPT_E_COLOUR), em.decode_float(SCRIPT_E_COLOUR + 4), em.decode_float(SCRIPT_E_COLOUR + 8),
+				em.decode_float(SCRIPT_E_COLOUR + 12))
+		var slots := [-1] if set_id == FighterSprites.FOLLOW_SET else FighterFx.set_slots(set_id, fx.resource_id)
+		var differs := _aura_array(table, a, g)
+		if late < 0.0 or late > SCRIPT_LATE + out.gap or data.decode_s32(AURA_G_LIMIT) != g.limit or slots != g.slots:
+			differs += " time %f limit %d, the game's %f %d" % [g.time, g.limit, data.decode_float(AURA_G_TIME), data.decode_s32(AURA_G_LIMIT)]
+		if (g.target != null) != (int(a.a[7]) != 0):
+			differs += " a point %s" % (g.target != null)
+		if not colour.is_equal_approx(g.colour):
+			differs += " colour %s, the game's %s" % [g.colour, colour]
+		if differs != "":
+			out.bad.append("%d %s:%s" % [fr.counter, c[3], differs])
+		out.found[str(c[3])] = int(out.found.get(str(c[3]), 0)) + 1
+		return
+
+
+## [place, speed] of the particles of `a` that no step has moved yet.
+func _script_born(a: Dictionary) -> Array:
+	var born: Array = []
+	for p: PackedByteArray in (a.parts as Dictionary).values():
+		if p.decode_float(SCRIPT_P_AGE) == SCRIPT_AGE:
+			born.append([_cap_vec(p, 0x60 + 0x10 * int(a.a[3])), _cap_vec(p, 0x160)])
+	return born
+
+
+func _script_flash_at(fr: Dictionary, a: Dictionary, desc: int, parsed: Dictionary, mats: Array, calls: Array, out: Dictionary) -> void:
+	for c: Array in calls:
+		if int(c[3][0]) != 1016 or desc != int(FighterSprites.CLASSES[FighterSprites.FLASH_CLASSES[c[3][1]]].desc) or not _script_due(fr, c):
+			continue
+		if (int(c[3][2]) == FighterSprites.FOLLOW_SET) != (int(a.a[7]) != 0):
+			continue                                 # 1018's flash
+		var fx := _fx()
+		fx.command(PackedInt32Array([1010, 3, 1]))
+		fx.command(PackedInt32Array(c[3]))
+		var g: FighterSprites.Group = fx.sprites.groups[0]
+		if int(a.a[6]) != g.flags or int(a.a[2]) != g.limit:
+			out.bad.append("%d %s: flags %x x %d, the game's %x x %d" % [fr.counter, c[3], g.flags, g.limit, a.a[6], a.a[2]])
+		var places: Array = []
+		if int(a.a[7]) != 0:
+			places.append(parsed.points.get(int(a.a[7]), Vector3.INF))
+		else:
+			for s in 4:
+				places.append(_cap_vec(mats[s >> 1][s & 1], WorldStep.SLOT * int(c[3][2]) + 0x30))
+		var sp: Array = FighterSprites.SPAWNS[int(FighterSprites.CLASSES[g.cls].spawn)]
+		for b: Array in _script_born(a):
+			if not places.any(func(at: Vector3) -> bool: return at.distance_to(b[0]) < float(sp[0]) + float(sp[1]) + SCRIPT_TOL):
+				out.bad.append("%d %s: a particle at %s, off %s" % [fr.counter, c[3], b[0], places])
+		out.found[str(c[3])] = int(out.found.get(str(c[3]), 0)) + 1
+		return
+
+
+## A frame's new bursts of 1001: HitSparks._drag's points and direction on one side's arrays hold every particle.
+func _script_drag_at(n: int, drag: Array, mats: Array, before: Array, calls: Array, out: Dictionary) -> void:
+	var born: Array = []
+	for a: Dictionary in drag:
+		born.append_array(_script_born(a))
+	var call := calls.filter(func(c: Array) -> bool: return int(c[3][0]) == HitSparks.SCRIPT_DRAG)
+	if born.is_empty() or call.is_empty():
+		return
+	if born.size() > HitSparks.DRAG_BURSTS * FighterSprites.DRAG_COUNT:
+		out.several += 1
+		return
+	var most := 0
+	for s in 2:
+		for pair: Array in [[mats[s][1], before[s][1]], [mats[s][0], mats[s][1]], [before[s][0], before[s][1]]]:
+			most = maxi(most, _script_drag_fit(born, pair[0], pair[1]))
+	if most != born.size():
+		out.bad.append("%d 1001: %d of %d sparks between the ankles along their move" % [n, most, born.size()])
+	out.found[str(call[0][3])] = int(out.found.get(str(call[0][3]), 0)) + 1
+
+
+func _script_drag_fit(born: Array, now: PackedByteArray, last: PackedByteArray) -> int:
+	var ends: Array[Vector3] = []
+	var back := Vector3.ZERO
+	for slot: int in HitSparks.DRAG_SLOTS:
+		ends.append(_cap_vec(now, WorldStep.SLOT * slot + 0x30))
+		back += (_cap_vec(last, WorldStep.SLOT * slot + 0x30) - ends[-1]) * 0.5
+	return _script_spawned(born, FighterSprites.DRAG_CLASS, ends[0], ends[1], back)
+
+
+## How many of the particles `born` ([place, speed]) a burst of class `cls` along `dir` from a point between `p` and `q` can spawn: the
+## speed's direction in the class's cube about `dir`, the place that way from the point by its offset.
+func _script_spawned(born: Array, cls: int, p: Vector3, q: Vector3, dir: Vector3) -> int:
+	var sp: Array = FighterSprites.SPAWNS[int(FighterSprites.CLASSES[cls].spawn)]
+	var fit := 0
+	for b: Array in born:
+		var d: Vector3 = (b[1] as Vector3).normalized()
+		var near_line := false
+		for i in 41:
+			var at: Vector3 = b[0] - d * (float(sp[0]) + float(sp[1]) * i / 40.0)
+			near_line = near_line or at.distance_to(Geometry3D.get_closest_point_to_segment(at, p, q)) < SCRIPT_TOL
+		var lo := 0.0                                # d x k lies in the cube for a k
+		var hi := INF
+		for i in 3:
+			var x0: float = dir[i] - (sp[3] as Vector3)[i] - SCRIPT_TOL * 0.1
+			var x1: float = x0 + (sp[2] as Vector3)[i] + SCRIPT_TOL * 0.2
+			if absf(d[i]) < 1e-9:
+				continue
+			lo = maxf(lo, minf(x0 / d[i], x1 / d[i]))
+			hi = minf(hi, maxf(x0 / d[i], x1 / d[i]))
+		if near_line and lo <= hi:
+			fit += 1
+	return fit
+
+
+## A new burst of 1017 (HitSparks._script_hit): the hit shapes of the frame before are the ones the command finds.  Its light stands on
+## the point, a strong hit's moved by its shock wave (EffectObjects.SHIFT); its colour tells which.
+func _script_blow_at(fr: Dictionary, a: Dictionary, em: PackedByteArray, last: Array, calls: Array, out: Dictionary) -> void:
+	for c: Array in calls:
+		if int(c[3][0]) != HitSparks.SCRIPT_HIT or not _script_due(fr, c) or last.is_empty() or int(last[0]) != int(fr.counter) - 1:
+			continue
+		var born := _script_born(a)
+		if born.is_empty() or not (last[2] as Dictionary).has("shapes"):
+			return
+		var by := HitSparks.shape_means(_script_shapes(last[2], c[0]), 0, c[3][1])
+		var on: Vector3 = HitSparks.shape_means(_script_shapes(last[2], 1 - c[0]), 0, c[3][2])[0]
+		var dir: Vector3 = ((by[0] as Vector3) - by[1]).normalized()
+		var colour := (em.decode_s32(SCRIPT_E_FIXED) - SCRIPT_FIXED) >> 4
+		var weak := colour == SCRIPT_WEAK
+		if not weak and colour != SCRIPT_STRONG:
+			out.bad.append("%d %s: colour %x" % [fr.counter, c[3], colour])
+		var lights: Array = (fr.effects as Array).filter(func(e: Dictionary) -> bool: return e.kind == "light").map(
+				func(e: Dictionary) -> Vector3: return _cap_vec(Marshalls.base64_to_raw(e.bytes), SCRIPT_LIGHT_AT))
+		var moved := 0.0 if weak else EffectObjects.SHIFT
+		var point: Variant = null
+		for at: Vector3 in lights:
+			if absf(at.distance_to(on) - moved) < SCRIPT_TOL:
+				point = at
+		if point == null:
+			out.bad.append("%d %s: no light %.2f m from the blow's point %s: %s" % [fr.counter, c[3], moved, on, lights])
+		elif _script_spawned(born, SCRIPT_BLOW, point, point, dir) != born.size():
+			out.bad.append("%d %s: %d of %d sparks from %s along %s: %s" % [fr.counter, c[3], _script_spawned(born, SCRIPT_BLOW, point, point, dir),
+					born.size(), point, dir, born])
+		out.found[str(c[3])] = int(out.found.get(str(c[3]), 0)) + 1
+		return
+
+
+## A side's captured hit shapes as an owner at address 0.
+func _script_shapes(fr: Dictionary, side: int) -> EeMem:
+	var raw := Marshalls.base64_to_raw(fr.shapes[side])
+	for i in raw.size() / SCRIPT_SHAPE:
+		raw.encode_u32(SCRIPT_SHAPE * i + 0x10, SCRIPT_SHAPES_AT + SCRIPT_SHAPE * (i + 1) if SCRIPT_SHAPE * (i + 1) < raw.size() else 0)
+	var mem := EeMem.new()
+	mem.add(SCRIPT_SHAPES_AT, raw)
+	mem.alloc(HitShapes.HIT, 4)
+	mem.w32(HitShapes.HIT, SCRIPT_SHAPES_AT if not raw.is_empty() else 0)
+	mem.alloc(MotionVM.g(HitTest.TOGGLE), 4)
+	mem.w32(MotionVM.g(HitTest.TOGGLE), int(fr.toggle))
+	return mem
+
+
+## What a face call writes: {the word's index in SCRIPT_FACE: its value}, {} nothing (a variant the game refuses).
+func _script_words(c: Array) -> Dictionary:
+	if int(c[0]) == 1026:
+		return {2: float(FaceCtl.EXPRESSION[c[1]]), 3: EeMem.half(c[2])}
+	if int(c[2]) >= BoutSound.VARIANTS:
+		return {}
+	return {0: float(c[2])} if int(c[1]) == 0x4001 else {1: clampf(c[2] / 65535.0, 0.0, 1.0)} if int(c[1]) == 0x4002 else {}
+
+
+## Whether a voice call leaves a face no expression does: the eyelid mode 4 or a brow factor.
+func _script_shows(c: Array) -> bool:
+	var w := _script_words(c)
+	return w.get(0, 0.0) == 4.0 or w.has(1)
+
+
+func _script_face(fr: Dictionary, calls: Array, out: Dictionary) -> void:
+	for s in 2:
+		var b := Marshalls.base64_to_raw(fr.face[s])
+		var w := [float(b.decode_s32(SCRIPT_FACE[0])), b.decode_float(SCRIPT_FACE[1]), float(b.decode_s32(SCRIPT_FACE[2])), b.decode_float(SCRIPT_FACE[3])]
+		var odd := {0: w[0] == 4.0, 1: absf(w[1] - SCRIPT_BROW) > 1e-6, 2: w[2] != SCRIPT_NO_SLOT, 3: w[2] != SCRIPT_NO_SLOT}
+		var told := {}
+		for c: Array in calls:
+			if int(c[3][0]) != 1026 and int(c[3][0]) != 2001:
+				continue
+			var want := _script_words(c[3])
+			var keys: Array = want.keys().filter(func(k: int) -> bool: return odd[k])
+			if not keys.is_empty() and keys.all(func(k: int) -> bool: return absf(want[k] - w[k]) < 1e-6):
+				out.found[str(c[3])] = int(out.found.get(str(c[3]), 0)) + 1
+				for k: int in keys:
+					told[k] = true
+		for k: int in odd:
+			if odd[k] and not told.has(k) and calls.any(func(c: Array) -> bool: return _script_words(c[3]).has(k) if int(c[3][0]) in [1026, 2001] else false):
+				out.bad.append("%d side %d: face word +0x%x = %f, no call's" % [fr.counter, s + 1, SCRIPT_FACE[k], w[k]])

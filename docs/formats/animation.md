@@ -672,7 +672,8 @@ command 64, FUN_001e5068: 0.5 lying, 0.7 the opponent lying); layer 1 selector[0
 selector[shape + 0x16] by the voice's lip sync (FUN_002844c8 over the side's lip-sync channel, weight = the level;
 `05-rendering-audio-ui.md` 5.4, ported: `remake/engine/lip_sync.gd`) [corrected 2026-10-19]; layer 4
 selector[+0x4660] by `+0x4664`, which command 1026 sets (FUN_001d4148: the id's selector slot and a weight) and the next expression clears
-[C code, 2026-12-26; corrected: "by `+0x463c`"]. Layer 0 takes the rest weight of each group. Ported: `remake/engine/face_ctl.gd`.
+[C code, C capture, 2026-12-26: `1026,3,13516` and `1026,3,0` forced in attract bouts give slot 38 at 0.2998 and 0, as the port;
+`sprite_calls1.json`, `sprite_calls3.json`; corrected: "by `+0x463c`"]. Layer 0 takes the rest weight of each group. Ported: `remake/engine/face_ctl.gd`.
 
 22 single-frame clips per CHAR file (264 bytes each; 309 files -> 7,539 clips): mask = `0xffffffff` + `0x3ffff` (50 slots), `hlen = 228` (114 shorts), `T = 2` (one raw group, no deltas).
 An earlier analysis, superseded by the decoding above: the 114 shorts do **not** follow the body type table (`S` mismatch). They look like 38 triplets: ~26 axis-angle rotations (angles of 0.25/0.33 turn

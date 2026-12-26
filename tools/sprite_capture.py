@@ -53,7 +53,7 @@ import time
 from typing import Any, Callable
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pine_dump import WRITE16, Pine  # noqa: E402
+from pine_dump import WRITE8, WRITE16, Pine  # noqa: E402
 from swing_capture import BUILDS as FIGHTERS, F_COUNTER, F_MATRICES, Batch, read  # noqa: E402
 
 A10 = dict(manager=0x398a0c, ctx_ptr=0x398a08, follow=0x43f7f4, classes=0x43e270, dims=0x4380c0, light_list=0x39bb70,
@@ -75,7 +75,9 @@ COMMAND_EFFECTS = {0x4bbde8: 'star', 0x4bbff8: 'dome', 0x4bbe48: 'dome_rings', 0
                    0x4b5df8: 'smoke_soil', 0x4b5d88: 'smoke_water', 0x4b5d18: 'smoke_grass', 0x4b5ca8: 'smoke_wire',
                    0x4b5c38: 'smoke_metal', 0x4b5bc8: 'smoke_metal_wet', 0x4b5b58: 'smoke_carpet', 0x4b5ae8: 'smoke_ice',
                    0x4b5a78: 'smoke_lava', 0x4b5a08: 'smoke_sand', 0x4b65b8: 'tear', 0x4b6a38: 'stain',
-                   0x4bc628: 'lava', 0x4bc658: 'lava_flame', 0x4bc688: 'lava_smoke'}   # no command: a fighter sinks into stage 0x11's lava
+                   0x4bc628: 'lava', 0x4bc658: 'lava_flame', 0x4bc688: 'lava_smoke',   # no command: a fighter sinks into stage 0x11's lava
+                   0x4b2700: 'debris_air', 0x4b26d0: 'debris_floor', 0x4b26a0: 'debris_mark'}   # the pieces of a broken stage object by
+                                         # their level 0 / 1 / 2 (docs/formats/stage-geometry.md 3.1 type 8); command 6022 breaks them
 # A10 update functions (task +0x14) of the effect tasks whose vtable is the tasks' shared base (A10 0x4b1790, B03 0x4b1190):
 # the effect light FUN_00205130 (B03 FUN_00204c48)
 EFFECT_UPDATES = {0x205130: 'light'}
@@ -115,8 +117,16 @@ CHANNEL_BLOCK, FORCE_BLOCK = 0x88, 0x20
 MAX_PARTICLES = 0x200
 F_ID, F_RESOURCE = 0x2320, 0x2324        # fighter id and resource id (s16)
 F_MOTION = 0xa                           # channel 0's motion id
+F_CHANNELS = (0x8, 0x410)                # `--script`: both motion channels' heads (CHANNEL_HEAD: +2 the id, +8 the frame, +0x10 the length)
+CHANNEL_HEAD = 0x14
+F_FACE, FACE_SIZE = 0x4630, 0x50         # the face controller (docs/formats/animation.md 7)
+F_SHAPES = 0x3df0 + 0x210                # the head of the fighter's hit shapes (next +0x10; docs/06-combat-logic.md 8.0.5)
+SHAPE_SIZE, SHAPE_NEXT, SHAPE_CAP = 0x90, 0x10, 0x100
+SHAPE_TOGGLE = 0x424484                  # B03: which end-point pair of a capsule or triangle is this frame's
+ATTRACT_SOUND = 0x55b763                 # B03: the operator's SOUND IN ATTRACT MODE byte: off, an attract bout's voice commands do nothing
 SERIAL_NONE = 0x7fffffff                 # a task that ends
 LIBC_SEED = 0x4b0590                     # B03: newlib's rand state (tools/glow_capture.py)
+STAGE_VARS = 0x41968c                    # B03: the bout's stage id and layout
 FRAME_CLOCK, WHIRL_TURN = 0x398f90, 0x4803b4   # B03: the frame counter; the turns of the Twister's two spirals (FUN_002f1a10)
 BOOT_POLL = 0.5                          # seconds between the looks at a booting game's task manager
 F_STUN = 0x259a                          # value 19, the stun aura's level
@@ -132,6 +142,8 @@ DATA_KINDS = {k: [(PIECE_DATA, VERTS)] for k in ('cone_up', 'cone_down', 'flame_
     'inhale_specks': [(PIECE_DATA, 20 * 0x50), (0x148, 20 * 0x20)],
     'impact': [(PIECE_DATA, 8 * 0x50), (0xf0, 8 * 0x10)],
     'lava_flame': [(PIECE_DATA, 5 * 0x50)], 'lava_smoke': [(PIECE_DATA, 5 * 0x50)],
+    'debris_air': [(0x58, 0x70), (0x78, 28 * 0x60)], 'debris_floor': [(0x58, 0x70), (0x78, 28 * 0x60)],   # the piece's record, its bones
+    'debris_mark': [(0x70, 0x70)],
     'whirl_arc': [(PIECE_DATA, 14 * 0x40)], 'grass': [(PIECE_DATA, 400 * 0x40)], 'stain': [(PIECE_DATA, 4 * 0x40)]}
 IDS = (0, 4, 8, 12)                      # [P1 id, P1 resource, P2 id, P2 resource] in the 16 bytes read from +0x2320 of each
 
@@ -268,8 +280,12 @@ def window_id():
     return int(out or 0)
 
 
-def capture(pine, build, frames, timeout, shots_dir=None, max_shots=0, shot_kinds=SHOT_KINDS, forcer=None) -> dict[str, Any]:
-    """The capture above; with `forcer` (force_commands.Forcer, B03) the fighters' scripts call its commands all the time."""
+def capture(pine, build, frames, timeout, shots_dir=None, max_shots=0, shot_kinds=SHOT_KINDS, forcer=None,
+            script=False) -> dict[str, Any]:
+    """The capture above; with `forcer` (force_commands.Forcer, B03) the fighters' scripts call its commands all the time.
+    With `script` (B03) each frame also holds what a script's call is told by: `motions` (a side: [id, frame, length] of both motion
+    channels), `face` (a side: the face controller's FACE_SIZE bytes), `arrays` (a side: the current and the previous matrix
+    array, BONES slots each), `shapes` (a side: its hit shapes, SHAPE_SIZE bytes each) and `toggle` (their end-point pair)."""
     A = addrs(build)
     kind_of = kinds(build)
     effect_of = effect_kinds(build)
@@ -285,6 +301,7 @@ def capture(pine, build, frames, timeout, shots_dir=None, max_shots=0, shot_kind
     if shots_dir:
         os.makedirs(shots_dir, exist_ok=True)
     forced = 0.0
+    chains: list[tuple[int, list[int]]] = [(0, []), (0, [])]    # a side's hit shapes: (the list's head, their addresses)
     while len(out) < frames and time.time() - t0 < timeout:
         if forcer and time.time() - forced > FORCE_EVERY:
             forcer.step(pine)
@@ -294,8 +311,14 @@ def capture(pine, build, frames, timeout, shots_dir=None, max_shots=0, shot_kind
         b.add('pool', base, TASKS * TASK_SIZE)
         b.add('view_ptr', ctx + CTX_VIEW, 4)
         b.add('follow', A['follow'], 4)
-        b.add('m1', p1 + F_MATRICES, 4)
-        b.add('m2', p2 + F_MATRICES, 4)
+        b.add('m1', p1 + F_MATRICES, 8)
+        b.add('m2', p2 + F_MATRICES, 8)
+        if script:
+            for s, f in enumerate((p1, p2)):
+                for c, o in enumerate(F_CHANNELS):
+                    b.add(('channel', s, c), f + o, CHANNEL_HEAD)
+                b.add(('face', s), f + F_FACE, FACE_SIZE)
+                b.add(('shapes', s), f + F_SHAPES, 4)
         b.add('ids1', p1 + F_ID, 8)
         b.add('ids2', p2 + F_ID, 8)
         b.add('list_ptr', A['light_list'], 4)
@@ -318,6 +341,16 @@ def capture(pine, build, frames, timeout, shots_dir=None, max_shots=0, shot_kind
         e.add('view', u32(blk['view_ptr'], 0), 0x40)
         e.add('mats1', u32(blk['m1'], 0), SLOTS * SLOT_SIZE)
         e.add('mats2', u32(blk['m2'], 0), SLOTS * SLOT_SIZE)
+        if script:
+            for s, k in enumerate(('m1', 'm2')):
+                for i in (0, 1):
+                    e.add(('array', s, i), u32(blk[k], 4 * i), BONES * SLOT_SIZE)
+                head = u32(blk[('shapes', s)], 0)
+                if head != chains[s][0]:                       # a bout loads its own
+                    chains[s] = (head, shape_chain(pine, head))
+                for a in chains[s][1]:
+                    e.add(('shape', s, a), a, SHAPE_SIZE)
+            e.add('toggle', SHAPE_TOGGLE, 4)
         e.add('dt', FIGHTERS[build]['c1'], 4)
         if u32(blk['follow'], 0):
             e.add('point', u32(blk['follow'], 0) + POINT, 12)       # with the effects: the pool's copy can be a frame older
@@ -381,9 +414,29 @@ def capture(pine, build, frames, timeout, shots_dir=None, max_shots=0, shot_kind
                         brightness=struct.unpack('<f', end['bright'])[0], aura=base64.b64encode(end['aura']).decode(),
                         hitstop=[blk['f1'][1], blk['f2'][1]], point=end.get('point', b'').hex(),
                         drawn=[end[('model', s)][0] if ('model', s) in end else -1 for s in (0, 1)]))
+        if script:
+            out[-1].update(motions=[[channel_head(blk[('channel', s, c)]) for c in (0, 1)] for s in (0, 1)],
+                           face=[base64.b64encode(blk[('face', s)]).decode() for s in (0, 1)],
+                           arrays=[[base64.b64encode(end[('array', s, i)]).decode() for i in (0, 1)] for s in (0, 1)],
+                           shapes=[base64.b64encode(b''.join(end[('shape', s, a)] for a in chains[s][1])).decode() for s in (0, 1)],
+                           toggle=u32(end['toggle'], 0) & 1)
     return dict(build=build, addrs=A, manager=manager, pool=base, ctx=ctx, fighters=[p1, p2],
                 ids=[struct.unpack_from('<h', ids, o)[0] for o in IDS], classes=base64.b64encode(table).decode(),
                 blocks=blocks, torn=torn, torn_arrays=torn_arrays, frames=out, shots=shots)
+
+
+def shape_chain(pine: Any, head: int) -> list[int]:
+    """The addresses of the hit shapes from `head` on."""
+    out: list[int] = []
+    while head and len(out) < SHAPE_CAP:
+        out.append(head)
+        head = u32(read(pine, head + SHAPE_NEXT, 4), 0)
+    return out
+
+
+def channel_head(b: bytes) -> list[float]:
+    """[motion id (0xffff none), frame, length] of a motion channel's CHANNEL_HEAD bytes."""
+    return [struct.unpack_from('<H', b, 2)[0], *(struct.unpack_from('<f', b, o)[0] for o in (8, 0x10))]
 
 
 def one_state(first, record, again, data) -> bool:
@@ -411,7 +464,7 @@ def command_kinds(names: str) -> tuple[dict[int, str], dict[int, str]]:
 def capture_commands(pine, frames, timeout, forcer=None, kind_names='') -> dict[str, Any]:
     """B03: every live task of COMMAND_EFFECTS, frame by frame while there is one (and the frame before the first): its record
     around its data (DATA_KINDS), the libc rand state before and after, both fighters' ids, motions and their current and previous
-    matrix arrays (+0xb94, +0xb98), MT19937's state (`mt`: its words, the next one's index; read before the tasks) when the kinds hold one
+    matrix arrays (+0xb94, +0xb98), the stage's id and layout, MT19937's state (`mt`: its words, the next one's index; read before the tasks) when the kinds hold one
     that draws it; `kind_names`: those kinds alone (`command_kinds`; every step of a bout makes dust and smokes).
     With `forcer` (force_commands.Forcer) the fighters' scripts call the commands all the time."""
     A = addrs('B03')
@@ -425,6 +478,7 @@ def capture_commands(pine, frames, timeout, forcer=None, kind_names='') -> dict[
         b.add('seed0', LIBC_SEED, 8)
         b.add('clock', FRAME_CLOCK, 4)
         b.add('turn', WHIRL_TURN, 8)
+        b.add('stage', STAGE_VARS, 8)
         b.add('pool', base, TASKS * TASK_SIZE)
         if kinds[1]:
             b.add('mt', *MT_STATE)
@@ -458,6 +512,7 @@ def capture_commands(pine, frames, timeout, forcer=None, kind_names='') -> dict[
         end = e.run(pine)
         fr = dict(counter=n, clean=n == u32(end['c1'], 0), seeds=[blk['seed0'].hex(), end['seed1'].hex()],
                   clocks=[u32(blk['clock'], 0), u32(end['clock1'], 0)], whirl_turn=list(struct.unpack('<2f', blk['turn'])),
+                  stage=list(struct.unpack('<2i', blk['stage'])),
                   ids=[list(struct.unpack('<2h', blk[('id', s)][0:2] + blk[('id', s)][4:6])) for s in (0, 1)],
                   motions=[u32(blk[('motion', s)] + bytes(2), 0) for s in (0, 1)],
                   mats={key: [base64.b64encode(end[(key, s)]).decode() for s in (0, 1)] for key in ('now', 'before')},
@@ -552,6 +607,18 @@ class HeldAura:
         return self.pine.call(payload)
 
 
+class Loud:
+    """A PINE connection that keeps the attract's sound on (ATTRACT_SOUND) before every batch: the game unpacks the operator's
+    settings anew between its scenes (sc3_settings_unpack), over a byte written once."""
+
+    def __init__(self, pine: Any):
+        self.pine = pine
+
+    def call(self, payload: bytes) -> bytes:
+        self.pine.call(struct.pack('<BIB', WRITE8, ATTRACT_SOUND, 1))
+        return self.pine.call(payload)
+
+
 def charge_pine(pine) -> HeldPad:
     """A training bout whose player 1 holds A + B + K, the Soul Charge (the stun aura's levels, SC3_AURA_CAPTURE)."""
     import legend_capture as L
@@ -598,6 +665,8 @@ def main(argv):
     c.add_argument('--force', metavar='A5_DIR', help="rewrite the fighters' motion scripts in RAM to make the calls of --calls all the "
                    'time (B03, tools/force_commands.py, as `commands`)')
     c.add_argument('--calls', default='', help="with --force: the calls, as in `commands` ('1010,23;1018;1029,64')")
+    c.add_argument('--script', action='store_true', help="hold each frame's motions, faces and whole matrix arrays too (the calls of the motion scripts)")
+    c.add_argument('--sound', action='store_true', help='keep the attract\'s sound on (RAM only): the voice commands run in its bouts too')
     c.add_argument('--every', type=int, default=0, help='with --force: rewrite one run of calls in so many (force_commands.EVERY)')
     k = sub.add_parser('commands', help="the motion commands' effect tasks (B03), the frames with one alone")
     k.add_argument('--frames', type=int, default=1200)
@@ -642,12 +711,13 @@ def main(argv):
             if forcer:
                 cap['calls'] = forcer.calls
         elif a.pads:
-            cap = capture_scripted(pine, a, lambda p: capture(p, a.build, a.frames, a.timeout, a.shots, a.max_shots, tuple(a.shot_kinds.split(','))))
+            cap = capture_scripted(pine, a, lambda p: capture(p, a.build, a.frames, a.timeout, a.shots, a.max_shots, tuple(a.shot_kinds.split(',')), None, a.script))
         else:
-            held = charge_pine(pine) if a.charge else pine
+            held = charge_pine(pine) if a.charge else Loud(pine) if a.sound else pine
             if a.aura:
                 held = HeldAura(pine, FIGHTERS[a.build]['fighters'][0], [int(x) for x in a.aura.split(',')])
-            cap = capture(held, a.build, a.frames, a.timeout, a.shots, a.max_shots, tuple(a.shot_kinds.split(',')), forcer)
+            cap = capture(held, a.build, a.frames, a.timeout, a.shots, a.max_shots, tuple(a.shot_kinds.split(',')), forcer, a.script)
+            cap['sound'] = a.sound
             if forcer:
                 cap['calls'] = forcer.calls
     finally:
