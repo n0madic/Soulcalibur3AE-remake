@@ -93,8 +93,9 @@ static func engine_ids(bones: Array, base: int) -> Dictionary:
 
 
 ## The fighter root's extras with the weapon's merged in: the springs / colliders / joints with engine numbers, the hand IK
-## mode, mechanisms, hit shapes, the glare records (`sc3_glare`, WeaponGlare), the weight words, the weapon's sound bank and its env passes and light
-## constants.  `body`: extras of the fighter glb root (untouched), `wx`: extras.sc3_weapon.
+## mode, the helper bones' rules, mechanisms, hit shapes, the glare records (`sc3_glare`, WeaponGlare), the weight words, the
+## weapon's sound bank and its env passes and light constants.  `body`: extras of the fighter glb root (untouched), `wx`:
+## extras.sc3_weapon.
 static func merged_extras(body: Dictionary, wx: Dictionary) -> Dictionary:
 	var ex := body.duplicate(true)
 	var ids := engine_ids(wx.bones, int(ex.sc3_mount.base))
@@ -110,12 +111,17 @@ static func merged_extras(body: Dictionary, wx: Dictionary) -> Dictionary:
 	if sw.springs.is_empty() and sw.colliders.is_empty():     # nothing to simulate: no SwingSystem
 		ex.erase("sc3_swing")
 	ex.sc3_ik["mode"] = int(wx.ik_mode)
+	var at := {}
+	for b in wx.bones:
+		at[String(b.name)] = int(b.i)
+	var late := func(r: Dictionary) -> bool: return int(at.get(String(r.bone), 0)) >= SCALED_BONES
+	if wx.has("helpers"):                                   # after the fighter's own, as sc3_collision_pass runs its two lists
+		var hp: Dictionary = ex.get_or_add("sc3_helpers", {rules = [], rest = {}})
+		for r: Dictionary in wx.helpers.rules:
+			hp.rules.append(r.merged({weapon = true, late = late.call(r)}))
+		hp.rest.merge(wx.helpers.rest)
 	if wx.has("mech"):
-		var at := {}
-		for b in wx.bones:
-			at[String(b.name)] = int(b.i)
-		ex["sc3_mech"] = wx.mech.map(func(r: Dictionary) -> Dictionary:
-			return r.merged({late = int(at.get(String(r.bone), 0)) >= SCALED_BONES}))
+		ex["sc3_mech"] = wx.mech.map(func(r: Dictionary) -> Dictionary: return r.merged({late = late.call(r)}))
 	if wx.has("hit_shapes"):
 		ex["sc3_hit_shapes"] = wx.hit_shapes
 	if wx.has("glare"):

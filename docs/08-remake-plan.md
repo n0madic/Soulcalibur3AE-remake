@@ -638,7 +638,25 @@ were left, all small and all ported the same day, each with a regression test:
 | the training's damage numbers | `03-engine-and-game-flow.md` 2.4.1 | C code, C save states |
 
 They went unseen because an effect command that no class took was dropped without a word; `tests/test_content.gd` (`SC3_CONTENT_ONLY=coverage`) now fails on one.
-The census follows direct calls: what is reached only through a pointer table (a vtable's method) counts where its task is made, not on its own [open].
+The census followed direct calls: what is reached only through a pointer table (a class' method) counted where its task is made, not on its own.
+
+**The code behind the pointer tables (2026-12-26).** Ghidra had made no function of 1,889 pieces of the B03 code, 940 of which a table points to, so no
+decompile held them: the init, update, end and draw methods of the task classes (tables 0x4b1190 .. 0x4bc800, `+0xc` / `+0x14` / `+0x1c` / `+0x24`), the
+cases of 37 switches it could not follow, and the state entries of the windows and screens. They were decompiled (`tools/ghidra/SC3JumpDecomp.java`
+for the switches) and sorted by what makes their class: 175 classes with a method no document named, the 37 switches, and the function tables in the data
+outside the class area [C code]. One real gap was left:
+
+| Gap | Where | Evidence |
+|---|---|---|
+| the ribs of Setsuka's parasol, helper bones of her weapon files: the parasol never opened | `formats/model.md` 5.3 "A weapon's helper bones" | C code, C save states (the ribs' matrices) |
+
+The rest runs in the port under the name of its class, is part of the libraries, the test menu or the boot, or is never reached: no call and no pointer
+leads to the maker, no file holds a record of the kind (the bone kinds 6 and 10, the hit shape kind 2, the gimmick type 11, the stage effect
+types 16 and 64), or only the console's modes and the a3 scenes the arcade never plays use it. For the 31 makers without a
+caller every kind of reference was looked for at the function's true start: calls, jumps, branches, words of the image, addresses built in two halves; none
+[C code]. The limits: not every method was read. Of the 320 longer than 72 bytes that no document names, a part was settled by its class alone (its maker, the
+record type that makes it, the captures its class equals); the library, test menu and console code was sorted by its callers; and "never reached" rests on
+the static references of the image [L].
 
 ### 5.2 Open items after phase 1, by the phase that takes them (2026-10)
 

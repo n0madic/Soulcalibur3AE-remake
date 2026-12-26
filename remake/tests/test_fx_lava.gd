@@ -217,8 +217,10 @@ func _open(stage: String) -> BoutViewer:
 	return v
 
 
+## Regression: the quit right after the last view's stop left its AudioStreamPlaybackWAV / AudioStreamWAV alive at the exit now
+## and then.
 func _close(v: BoutViewer) -> void:
-	BoutHarness.stop_sounds(v)
+	check(await BoutHarness.drain_sounds(self, v), "the view's sounds let go")
 	root.remove_child(v)
 	v.free()
 	BoutViewer.next_bout = null
@@ -272,11 +274,11 @@ func _viewer() -> void:
 	check(others == 1, "one splash a fall (%d)" % others)
 	check(smokes == 7, "every slot goes under (%d smokes)" % smokes)
 	print("0310: under after %d frames, %d kg, entry 0x%x, %d smokes at once" % [under, kg, entry, smokes])
-	_close(v)
+	await _close(v)
 	v = await _open(POND)
 	v._stage_event("splash", MotionVM.P1, [])
 	check(v.stage_fx.water == null and _splashes(v) == 0 and (v.audio.sound == null or not _sounds(v, entry)), "0674: water without a manager, nothing")
-	_close(v)
+	await _close(v)
 	v = await _open(WATER)
 	v._stage_event("splash", MotionVM.P1, [])
 	check(v.stage_fx.water.splashes.size() == 1 and _splashes(v) == 0 and (v.audio.sound == null or _sounds(v, entry)), "0074: the water's splash and its sound")
@@ -285,4 +287,4 @@ func _viewer() -> void:
 	v._splash(0)
 	v.bout = bout
 	check(v.stage_fx.water.splashes.size() == 2, "0074: --splash without a bout")
-	_close(v)
+	await _close(v)

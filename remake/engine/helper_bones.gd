@@ -10,6 +10,10 @@ extends RefCounted
 ## rel(x, f) = E_x^T W[f]^T W[x], dec / Eul the engine's Euler angles in turns (FUN_00101e48 / FUN_00101638), xangle
 ## FUN_001d0aa8.  The port derives every helper from the fighter's own pose: the motion packs' baked helper keys follow the
 ## skeleton they were exported on (the common packs a5/0000 and a5/0003 on Mitsurugi's, whose rules are not the fighter's).
+##
+## A weapon's own helper bones (the ribs of Setsuka's parasol, kind 4 on its hinge buki_3) follow the fighter's in `rules`
+## (WeaponAttach.merged_extras: `weapon`, `late`).  sc3_collision_pass runs them on weapon slots whose scale it took out, so they
+## stand at unscaled offsets, and gives their axes buki_1's scale afterwards (model.md 5.6 "Weapon scale").
 
 const EPS := 1e-6
 const KIND_ROT := 4
@@ -24,6 +28,8 @@ var skeleton: Skeleton3D
 var _index := {}                          # bone name -> Skeleton3D bone
 var _rule_of := {}                        # helper bone name -> rule
 var _done := {}                           # this pass: helper bone name -> its world (skeleton space)
+var _first_weapon := -1                   # buki_1, whose scale the weapon's helper bones take
+var _recorded := false                    # this pass: apply's `recorded`
 
 
 func _init(desc: Dictionary, skel: Skeleton3D = null) -> void:
@@ -37,6 +43,7 @@ func _init(desc: Dictionary, skel: Skeleton3D = null) -> void:
 		_rule_of[String(rule.bone)] = rule
 	skeleton = skel
 	if skel:
+		_first_weapon = skel.find_bone("buki_1")
 		for rule in rules:
 			for key in ["bone", "parent", "driver", "ref_a", "ref_b"]:
 				var v: Variant = rule.get(key)
@@ -56,9 +63,10 @@ static func of(extras: Dictionary, skel: Skeleton3D) -> HelperBones:
 
 
 ## Set every helper bone of the skeleton from the pose it holds now (its body bones final: after the look, the IK, the blend
-## and the world step's legs).
-func apply() -> void:
+## and the world step's legs).  `recorded`: the pose of a K.O. replay, whose pass leaves a weapon's nested bones at scale 1.
+func apply(recorded := false) -> void:
 	_done.clear()
+	_recorded = recorded
 	for rule in rules:
 		_world(String(rule.bone))
 
@@ -74,8 +82,15 @@ func _world(nm: String) -> Transform3D:
 		var b: int = _index.get(nm, -1)
 		if b >= 0:
 			var p := skeleton.get_bone_parent(b)
-			var local := (_pose_global(p).affine_inverse() if p >= 0 else Transform3D.IDENTITY) * m
-			skeleton.set_bone_pose_position(b, local.origin)
+			var parent := _pose_global(p) if p >= 0 else Transform3D.IDENTITY
+			var scale := Vector3.ONE
+			if rule.get("weapon", false):
+				scale = _lengths(parent.basis)
+				parent = unit_axes(parent)
+				var keep := _recorded or bool(rule.late) or _first_weapon < 0
+				skeleton.set_bone_pose_scale(b, (Vector3.ONE if keep else skeleton.get_bone_pose_scale(_first_weapon)) / scale)
+			var local := parent.affine_inverse() * m
+			skeleton.set_bone_pose_position(b, local.origin / scale)
 			skeleton.set_bone_pose_rotation(b, local.basis.get_rotation_quaternion())
 		return m
 	return _pose_global(_index.get(nm, -1))
@@ -92,8 +107,11 @@ func _pose_global(b: int) -> Transform3D:
 
 
 ## The world matrix of a helper by its rule; `world` (bone name -> Transform3D) gives the other bones' (their frame is the
-## result's).
+## result's).  A weapon's rule reads them without their scale and gives the matrix on unit axes.
 func evaluate(rule: Dictionary, world: Callable) -> Transform3D:
+	if rule.get("weapon", false):
+		var scaled := world
+		world = func(b: String) -> Transform3D: return unit_axes(scaled.call(b))
 	var nm := String(rule.bone)
 	var e: Basis = rest[nm].e if rest.has(nm) else Basis.IDENTITY
 	var pn: Variant = rule.get("parent")
@@ -140,6 +158,15 @@ func evaluate(rule: Dictionary, world: Callable) -> Transform3D:
 			var x := wt.x * x_angle(rel(a, _parent_of(a), world).transposed())
 			return Transform3D(A * eul(Vector3(x, turns(-dl.z, h), z)), p0)
 	return P * Transform3D(e, t)
+
+
+static func _lengths(b: Basis) -> Vector3:
+	return Vector3(b.x.length(), b.y.length(), b.z.length())
+
+
+## `m` with its axes at length 1, its origin kept (0x102488 / 0x102440).
+static func unit_axes(m: Transform3D) -> Transform3D:
+	return Transform3D(Basis(m.basis.x.normalized(), m.basis.y.normalized(), m.basis.z.normalized()), m.origin)
 
 
 func _parent_of(nm: String) -> String:

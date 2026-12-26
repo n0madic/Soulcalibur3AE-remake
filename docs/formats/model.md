@@ -787,6 +787,20 @@ fighter's own rules. On the 21 save states (`SC3_HELPER_STATES`, `tests/test_hel
 have slots, evaluated on the state's matrix array, against the state's own helper matrices) 3,624 helpers of kinds 4, 5, 7, 8, 9
 equal the game's within 5.7e-6 (kind 4 1,260, 5 1,014, 9 819, 7 504, 8 27) [corrected: the baked keys were Mitsurugi's for the
 common packs and Ivy's for bank 4, L].
+**A weapon's helper bones** [C data, C code; C state, 2026-12-26]: eight weapon files hold rules of their own, all of kind 4: Setsuka's
+parasols 0552 .. 0559, whose six ribs `JOINT0 .. 5__ROT_buki_3__Z100` hang below the shaft `buki_2` and take the whole z turn of the hinge
+`buki_3`.  The record names its driver by the **fighter slot** 21 .. 29, the kind-1 record `slot - 21` of the weapon's own table
+(FUN_001d10a0 [B03 0x1d1078], update FUN_001d11a0 [0x1d1178]).  39 clips of her pack a5/0652 turn `buki_3`, 22 of them clearly (67 .. 102 degrees): the
+parasol opens.  sc3_collision_pass runs these rules from the weapon's list (context + 0x10) between "scale taken out" and "scale put back"
+(5.6 "Weapon scale"): a rib stands at its unscaled offset from the shaft, and only its axes get the scale afterwards (1.0476 on her; none in
+the K.O. replay's pass).  Exported as `extras.sc3_weapon.helpers`, appended to the fighter's rules by `WeaponAttach.merged_extras`
+(`weapon`, `late`) and run by the same `HelperBones` [corrected: the export wrote the ribs at rest and nothing turned them, so the parasol
+never opened].  On the save states (`SC3_HELPER_STATES`, the bodies' and the weapons' helpers together: 18,489 matrices of `states_impact`,
+`states_flash`, `states_strong`, `states_stages`, `states_commands` and `states_petals`, 26 fighters of them Setsuka) the worst difference is
+1.94e-5; the parasol stands open in two of them, the hinge 73 and 80 degrees from closed (`states_impact/i_01`,
+`states_flash/g_2`), and shut in the rest.  The clips her second channel plays there give the same turn: 1209 at frame 26 73.6 degrees, 1167 at frame 27
+80.0.  `tests/test_helper_bones.gd` turns the hinge
+without a capture.
 The spring physics of the `__SWING` bones runs after these rules (5.6); the exported files keep the springs at their engine rest `E`.
 Not reproduced: the hand/face pose packs (`animation.md` 7). The hand IK of slots 23/24 runs in the viewer (`animation.md` 4).
 (Corrected 2026-10: spring bones without skinned vertices were hung down the body by a heuristic [H]; the engine starts them at `E` and the
@@ -842,7 +856,7 @@ the runtime places them by the table and each clip's locals instead (`FighterPos
 the motion VM (the viewer's `--vm=off`). Render: `docs/samples/remake/viewer_0008_clip000_weapons.png` (katana in the right hand,
 scabbard on the left hip).
 
-**The other weapon bones** (springs kind 11, helper kind 4, mechanics 17/19/20; 372 bones in the 322 nested weapons, every one below a kind-1
+**The other weapon bones** (springs kind 11, helper kind 4 (5.3 "A weapon's helper bones"), mechanics 17/19/20; 372 bones in the 322 nested weapons, every one below a kind-1
 bone, no name shared with its fighter) [C]: the engine builds their objects from the weapon model (FUN_001ca468 with a weapon id >= 0, list
 context + 0x10, spring chains context + 0x14) and numbers them `ctx+0x18 - 2 + WEAP index` with `ctx+0x18` = the highest CHAR bone
 index + 3 [C: Raphael 0119, highest index 156: `KEN1__SWING` (WEAP 1) = bone 158 in the emulator capture; Setsuka 0147, highest
@@ -1178,7 +1192,7 @@ turns).
   are divided by their scale (0x102488 reads it into 0x55bc50 + 0x10 k, 0x102440 applies `1 / s`) and copied to the matrix block of the
   weapon (index `ctx+0x18 - 2 + k`, 5.5); after the pass the scale is applied again and the copy refreshed (mode 0) or written back
   (mode 1); the port (`SwingSystem.step`) divides the axis lengths of slots 21..29 out of the matrices it is given and puts them back.
-  So **within the pass everything on the weapon stands at unscaled offsets on unit axes**: the mechanisms (5.8) and the nested springs' bones
+  So **within the pass everything on the weapon stands at unscaled offsets on unit axes**: the mechanisms (5.8), the helper bones (5.3) and the nested springs' bones
   (a bone below `buki_N`).  After it, in mode 0, FUN_001cb178's list of nine applies the scale to the axes of the **first nine matrices of the weapon's
   block** besides the kind-1 slots: a nested bone with a WEAP index of 9 or more stays at 1 (weapon 0402's ten mechanisms, Yoshimitsu's 0472..0479).
   In mode 1, the K.O. replay's pass, only the kind-1 slots get it back and every nested bone stays at 1.  The scales (+0x1660, FUN_001e8d70 sets them
@@ -1363,7 +1377,7 @@ different kind-1 roots (12,423 vertices in the 233 files), so a weapon's skin do
   a kind-1 bone), `rigid` ({node: bone}), `skinned`, `weights` (a file with two weight words or more, the console's 1267 .. alone: `values`,
   the words of the table +0x44 by entry, null for a null pointer, and `nodes`, {skinned node: the entry whose word weighs its draws};
   `FighterMotion.words_off` / `FighterRig.show_drawn` leave a part out while its word is 0, `a3-scene-package.md` 3.3 "The tail comes off"), `swing` (springs, colliders and kind-1 `joints` as in `extras.sc3_swing`, `bone` /
-  `parent_bone` = WEAP indices, `weapon: true` on the records), `mech`, `hit_shapes` (base64), `sound` (the SE bank), `ik_mode` (the kind-1 count,
+  `parent_bone` = WEAP indices, `weapon: true` on the records), `helpers` (the helper bones' rules, as `extras.sc3_helpers`, 5.3), `mech`, `hit_shapes` (base64), `sound` (the SE bank), `ik_mode` (the kind-1 count,
   the hand IK runs for 1), `env`, `light` (the materials' env passes and light constants, as `sc3_env` / `sc3_light` of the body), `glare`
   (chunk 2's records, 5.10).
 * `remake/engine/weapon_attach.gd` (`WeaponAttach.attach(scene, weapon glb)`, `attach_default(scene, fighter glb)` = the costume's weapon) runs before
@@ -1371,7 +1385,7 @@ different kind-1 roots (12,423 vertices in the 233 files), so a weapon's skin do
   the scale, `buki_1` in `te_r` and the others in `te_l`; a kind-1 bone below another kind-1 bone at the parent's rest times its local `(t, q)`; the other
   bones below their WEAP parent at `(t, q)`), moves the rigid parts to `BoneAttachment3D` nodes and the skinned part onto the skeleton (its skin binds
   by bone name) and writes the merged extras onto the fighter root (`merged_extras`: the weapon's springs, colliders and joints with the engine numbers
-  `slot` for a kind-1 bone, `base + WEAP index` for the others, `sc3_ik.mode`, `sc3_mech`, `sc3_hit_shapes`, `sc3_sound.weapon`, the env passes after the body's, the light
+  `slot` for a kind-1 bone, `base + WEAP index` for the others, `sc3_ik.mode`, `sc3_helpers`' rules, `sc3_mech`, `sc3_hit_shapes`, `sc3_sound.weapon`, the env passes after the body's, the light
   constants, `sc3_glare`), so every consumer (FighterRig, SwingSystem, WeaponMech, HitShapes, the viewer) sees one fighter with its weapon.  A weapon whose bone names the
   fighter already has is refused (`first_taken`).
 * Checked against the single-file export it replaces (58 fighters, the first two costumes of each roster entry, with their default weapon): the merged

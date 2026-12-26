@@ -512,7 +512,7 @@ func replay(a: PackedFloat32Array, b: PackedFloat32Array, t: float) -> void:
 	if _live.is_empty():
 		_live = live_bones(skeleton, extras.get("sc3_bone_index", []))
 	replay_pose(node, skeleton, a, b, t, _live)
-	helper_frame()
+	helper_frame(true)
 	_turn_spins()
 
 
@@ -631,11 +631,11 @@ func state() -> Array:
 
 ## FUN_001d0980 on the final body pose (after the look, the IK, the blend and the world step's legs): every helper bone by its
 ## rule from the fighter's own skeleton (HelperBones; the motion packs' baked helper keys are another skeleton's for the common
-## packs).
-func helper_frame() -> void:
+## packs), then the weapon's.  `recorded`: under a K.O. replay.
+func helper_frame(recorded := false) -> void:
 	helpers_due = false
 	if helpers:
-		helpers.apply()
+		helpers.apply(recorded)
 
 
 ## The helper bones pose() left for apply_world_slots, when that did not run (the K.O. replay's freeze, no world step).

@@ -1,12 +1,15 @@
 extends SceneTree
 ## Tests of remake/engine/helper_bones.gd (FUN_001d0980, docs/formats/model.md 5.3): the Euler and quaternion helpers, each
 ## rule kind on a made-up skeleton, apply() overriding a baked helper pose, the converted fighters' rules (res://assets, when
-## converted with extras.sc3_helpers), and with SC3_HELPER_STATES (tools/state_capture.py extract json files, comma-separated)
-## every helper of the states' fighters rebuilt from the state's own matrix arrays equals the game's matrix.
+## converted with extras.sc3_helpers), a weapon's own rules on the fighter that takes it (the ribs of Setsuka's parasol), and
+## with SC3_HELPER_STATES (tools/state_capture.py extract json files, comma-separated) every helper of the states' fighters and
+## their weapons rebuilt from the state's own matrix arrays equals the game's matrix.
 ##
 ##   godot --headless --path remake --script res://tests/test_helper_bones.gd
 
 const TOL := 1e-4                       # the states: rotation axes / position (m); the game's float32 lands within 6e-6
+const SETSUKA := 0x22
+const RIBS := 6                         # JOINT0 .. 5__ROT_buki_3__Z100 of her weapons 0552 .. 0559
 
 var failures := 0
 
@@ -16,6 +19,7 @@ func _init() -> void:
 	_kinds()
 	_apply_overrides()
 	_assets()
+	_parasol()
 	_states()
 	print("FAILED (%d)" % failures if failures else "OK")
 	quit(1 if failures else 0)
@@ -150,13 +154,81 @@ func _assets() -> void:
 	node.free()
 
 
+## A fighter's scene with weapon index w on it, null without its files: [scene, extras of its root, skeleton].
+func _armed(id: int, k: int, w: int) -> Array:
+	var path := "res://assets/fighter_%04d.glb" % Roster.char_slot(id, k)
+	var weapon := WeaponAttach.path_of(id, w)
+	if not ResourceLoader.exists(path) or weapon == "":
+		return []
+	var node := (load(path) as PackedScene).instantiate()
+	if not WeaponAttach.attach(node, weapon):
+		node.free()
+		return []
+	var froot: Node = node if node.has_meta("extras") else node.find_child("fighter", true, false)
+	return [node, froot.get_meta("extras", {}), node.find_child("Skeleton3D", true, false)]
+
+
+## Regression (2026-12-26): the kind-4 bones of a weapon file (the six ribs of Setsuka's parasol, which follow the hinge
+## buki_3 in the clips that open it) stayed at their rest: only the fighter file's rules were exported and run.
+func _parasol() -> void:
+	var a := _armed(SETSUKA, 0, 0)
+	if a.is_empty():
+		print("SKIP: no files of Setsuka")
+		return
+	var sk: Skeleton3D = a[2]
+	var hb := HelperBones.of(a[1], sk)
+	var ribs := hb.rules.filter(func(r: Dictionary) -> bool: return String(r.driver) == "buki_3")
+	check(ribs.size() == RIBS, "the parasol's %d ribs follow buki_3 (%d rules)" % [RIBS, ribs.size()])
+	var hinge := sk.find_bone("buki_3")
+	var stick := sk.find_bone("buki_2")
+	var rest := sk.get_bone_global_pose(stick).basis.orthonormalized().inverse() * sk.get_bone_global_pose(hinge).basis.orthonormalized()
+	const OPEN := 80.0                                     # degrees, as in the arcade's state g_2
+	for turn: float in [0.0, OPEN]:
+		var world := sk.get_bone_global_pose(stick).basis.orthonormalized() * rest * Basis(Vector3.BACK, deg_to_rad(turn))
+		sk.set_bone_pose_rotation(hinge, world.get_rotation_quaternion())   # a kind-1 bone is top level
+		hb.apply()
+		for r: Dictionary in ribs:
+			var b := sk.find_bone(String(r.bone))
+			var got := sk.get_bone_pose_rotation(b)
+			var want := (sk.get_bone_rest(b).basis * Basis(Vector3.BACK, deg_to_rad(turn))).get_rotation_quaternion()
+			check(got.angle_to(want) < 1e-3, "%s at %.0f degrees: %.2f off" % [r.bone, turn, rad_to_deg(got.angle_to(want))])
+	# her weapons' scale is on the axes alone: the ribs stand at the file's distance from buki_2 (4.3 cm nearer than the scaled one)
+	var scale := sk.get_bone_pose_scale(stick).x
+	check(scale > 1.04, "her weapon scale %.4f" % scale)
+	for recorded: bool in [false, true]:
+		hb.apply(recorded)
+		var m := hb._pose_global(sk.find_bone(String(ribs[0].bone)))    # out of the tree the skeleton keeps old globals
+		var far := (m.origin - hb._pose_global(stick).origin).length()
+		check(absf(far - HelperBones._v3(ribs[0].t).length()) < 1e-4, "a rib %.4f m from buki_2" % far)
+		check(absf(m.basis.x.length() - (1.0 if recorded else scale)) < 1e-4, "its axes %.4f long (recorded %s)" % [m.basis.x.length(), recorded])
+	a[0].free()
+
+
 static func _mat(raw: PackedByteArray, o: int) -> Transform3D:
 	var r := func(i: int) -> Vector3: return Vector3(raw.decode_float(o + 16 * i), raw.decode_float(o + 16 * i + 4), raw.decode_float(o + 16 * i + 8))
 	return Transform3D(Basis(r.call(0), r.call(1), r.call(2)), r.call(3))
 
 
+## The matrix slot of every bone by name: the fighter's (extras.sc3_bone_index) and the weapon's (model.md 5.5: a kind-1 bone in
+## its slot, the others after the fighter's highest bone).
+static func _slots(ex: Dictionary, weapon: String) -> Dictionary:
+	var at := {}
+	var names: Array = ex.get("sc3_bone_index", [])
+	for k in names.size():
+		if names[k] != null:
+			at[String(names[k])] = k + 2
+	var ws := (load(weapon) as PackedScene).instantiate()
+	var bones: Array = WeaponAttach._with_extras(ws).get_meta("extras").sc3_weapon.bones
+	ws.free()
+	var ids := WeaponAttach.engine_ids(bones, int(ex.sc3_mount.base))
+	for b in bones:
+		at[String(b.name)] = int(ids[int(b.i)]) + 2
+	return at
+
+
 ## Every helper of the states' fighters on each of their three matrix arrays, rebuilt from the array's other bones [C state:
-## 3,624 helpers of the 33 states, kinds 4 / 5 / 7 / 8 / 9 within 6e-6, 2026-11-28].
+## 3,624 helpers of the 33 states, kinds 4 / 5 / 7 / 8 / 9 within 6e-6, 2026-11-28; Setsuka's open parasol: states_impact/i_01,
+## states_flash/g_2, 2026-12-26].
 func _states() -> void:
 	var env := OS.get_environment("SC3_HELPER_STATES")
 	if env == "":
@@ -170,23 +242,18 @@ func _states() -> void:
 			check(false, "%s: not an extract" % path)
 			continue
 		for f: Dictionary in st.fighters:
-			var fpath := "res://assets/fighter_%04d.glb" % Roster.char_slot(int(f.id), int(f.k))
-			if not ResourceLoader.exists(fpath):
-				check(false, "%s: no %s" % [path.get_file(), fpath])
+			var arm := _armed(int(f.id), int(f.k), int(f.w))
+			if arm.is_empty():
+				check(false, "%s: no files of fighter %d k%d w%d" % [path.get_file(), int(f.id), int(f.k), int(f.w)])
 				continue
-			var node := (load(fpath) as PackedScene).instantiate()
-			var froot: Node = node if node.has_meta("extras") else node.find_child("fighter", true, false)
-			var ex: Dictionary = froot.get_meta("extras", {})
-			node.free()
+			var ex: Dictionary = arm[1]
 			if not ex.has("sc3_helpers"):
-				check(false, "%s has no extras.sc3_helpers" % fpath)
+				check(false, "%s: fighter %d has no extras.sc3_helpers" % [path.get_file(), int(f.id)])
+				arm[0].free()
 				continue
 			var hb := HelperBones.new(ex.sc3_helpers)
-			var at := {}
-			var names: Array = ex.get("sc3_bone_index", [])
-			for k in names.size():
-				if names[k] != null:
-					at[String(names[k])] = k + 2
+			var at := _slots(ex, WeaponAttach.path_of(int(f.id), int(f.w)))
+			arm[0].free()
 			for i in (f.matrices as Array).size():
 				var raw := Marshalls.base64_to_raw(f.matrices[i])
 				var world := func(nm: String) -> Transform3D: return _mat(raw, 0x40 * int(at[nm])) if at.has(nm) else Transform3D.IDENTITY
@@ -195,6 +262,8 @@ func _states() -> void:
 					if not at.has(String(r.bone)) or is_zero_approx(game.basis.determinant()):
 						continue
 					var mine := hb.evaluate(r, world)
+					if r.get("weapon", false):                   # its axes took buki_1's scale after the pass
+						mine = mine.scaled_local(Vector3.ONE * (world.call("buki_1") as Transform3D).basis.x.length())
 					var dr := maxf((mine.basis.x - game.basis.x).length(), maxf((mine.basis.y - game.basis.y).length(), (mine.basis.z - game.basis.z).length()))
 					var dp := (mine.origin - game.origin).length()
 					worst = maxf(worst, maxf(dr, dp))

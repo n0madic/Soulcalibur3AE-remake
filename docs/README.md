@@ -886,6 +886,7 @@ Inputs used (not included in the docs): MAME CHD of the DVD (`sc31001-na-dvd0-b.
 | `formats/stage-geometry.md` 3.3 "Lava splash" (three of the four kicks part from the port after the script, "open") | the frames the takes lost: a pad press and two falls' draws lie in the gaps; two takes on an idle machine equal the port to their ends (2026-12-26) | `lava_kick5.sc3cap`, `lava_kick6.sc3cap` [C capture] |
 | `03-engine-and-game-flow.md` 2.4.1 "The training game" (the damage pool's hook only counts) | it also starts the damage numbers over the computer (2026-12-26) | `03-engine-and-game-flow.md` "The training's damage numbers" [C code; C save states] |
 | `remake/engine/fighter_fx.gd` (port: command 1005 on set 0x5a started no group) | set 0x5a is the 1010 point there too, as in 1018 (FUN_0020c588 for every class): the motions 0x2328 / 0x2329, a lying fighter's under Nightmare's 2A+B throw, call a bolt of 8 ribbons down on its bone 3 for 35 frames (2026-12-26) | `formats/motion-commands.md` 5 "The commands 1001, 1005, 1016 and 1017" [C code] |
+| `formats/model.md` 5.3 / 5.5, `tools/sc3_gltf.py`, `remake/engine/helper_bones.gd` (port: the helper bones of a weapon file stood at rest) | Setsuka's parasols 0552 .. 0559 have six ribs of helper kind 4 on the hinge `buki_3`; they turn with it, so the parasol opens in 22 clips of her pack (2026-12-26) | `formats/model.md` 5.3 "A weapon's helper bones" [C code; C state] |
 
 ## Key results at a glance
 

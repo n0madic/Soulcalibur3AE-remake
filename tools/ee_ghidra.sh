@@ -7,7 +7,7 @@
 #   tools/ee_ghidra.sh addfn <workdir> <addr>...                  # add missed function entry points, re-export <workdir>/out/functions.csv
 #   tools/ee_ghidra.sh run <workdir> <Script.java> [args...]      # run a script read-only, no analysis
 # Scripts (tools/ghidra/*.java): SC3Setup (blocks, gp=0x4ecef0, entry points), SC3Export (function list), SC3Symbols (apply names from a CSV), SC3Xrefs (string xrefs + call graph),
-#   SC3AllRefs (all code/data references), SC3CallArgs (constant arguments of call sites to given functions), Decomp (decompile addresses/ranges), Disasm (instruction listing of the functions containing given addresses, or of a start-end range).
+#   SC3AllRefs (all code/data references), SC3CallArgs (constant arguments of call sites to given functions), Decomp (decompile addresses/ranges), SC3JumpDecomp (functions with a switch Ghidra lost, their jump tables given), Disasm (instruction listing of the functions containing given addresses, or of a start-end range).
 GHIDRA=${GHIDRA:-/opt/homebrew/opt/ghidra/libexec}
 export JAVA_HOME=${JAVA_HOME:-/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home}
 HERE=${0:A:h}/ghidra

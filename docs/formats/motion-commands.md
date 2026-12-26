@@ -1927,7 +1927,7 @@ effect (`fx_star.gd`, `fx_dome.gd`, `fx_swarm.gd`, `fx_blast.gd`, `fx_beam.gd`, 
 `fx_sweat.gd`, `fx_tear.gd` on `fx_task.gd`), drawn in the table's order by `fx_draw.gd`; `tests/test_command_fx.gd`.  The K.O. replay runs the mirrored commands
 again (06 2 "The replay's event stream") after it wrote the frame's matrices (FUN_001b2540), so there a case reads its own frame's
 (`Source.seen`).  5007 and 5009, the scenes' Twister, run in the same host (`fx_twister.gd`, `CommandFx.twister`, which `StageGrass` reads).  **Left out**, each because no
-motion pack of the arcade reaches it: 5002, 5011, 5016, 5020 .. 5022, 6003 .. 6011 and 6013 have no call in the KH11 packs or the a3
+motion pack of the arcade reaches it: 5002, 5011, 5016, 5020 .. 5022, 6003 .. 6011, 6013, 6020, 6023, 6024 and 6028 .. 6030 have no call in the KH11 packs or the a3
 scenes; 5003 .. 5006, 5013, 5014 and 5018 are called by a3 scenes only, none of which the arcade or the port plays but 5003
 in the two exhibitions, with a count its case ignores; 5023 is called by the packs but is no effect: FUN_001c4d38 puts the
 bone sizes of the computer side's skeleton (`+0x3c0`, `+0x3c4`) and its rest translations back to 1, which FUN_0025b820 set for the

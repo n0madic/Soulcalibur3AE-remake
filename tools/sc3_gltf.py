@@ -706,14 +706,15 @@ def bone_index(model) -> list[str | None]:
     return out
 
 
-def helper_rules(model) -> dict[str, Any]:
+def helper_rules(model, weapon: bool = False) -> dict[str, Any]:
     """`extras.sc3_helpers` (remake/engine/helper_bones.gd, model.md 5.3): the helper bones' rules (`a5.HELPER_KINDS`) in
     bone-table order, the order FUN_001d0980 runs them, as `rules` [{bone, parent, kind, driver, ref_a, ref_b (kind 4: the Euler
     axis 0 .. 2, else a bone), wt, q (the kind-7 target point), t (the bone-table translation)}] with bone names for bone
     references (None for none), and `rest` {bone: {e: the rest rotation E (+0x20, `a5.rest_matrix`) as a quaternion (x, y, z,
     w), parent}} of every bone a rule measures against its rest (the helper itself, a driver, ref_a / ref_b, a kind 5's
     parent).  The runtime derives the helpers from the fighter's own pose every frame: the motion packs' baked helper keys
-    follow the skeleton they were exported on (the common packs: GENERIC_BLOCK's)."""
+    follow the skeleton they were exported on (the common packs: GENERIC_BLOCK's).  The rules of a `weapon`
+    (Setsuka's parasol ribs) name their driver by its fighter slot 21 .. 29, record slot - 21 of the weapon's table (FUN_001d10a0)."""
     bones = model.bones
 
     def name(i):
@@ -732,17 +733,19 @@ def helper_rules(model) -> dict[str, Any]:
     for b in bones:
         if not b['valid'] or b.get('kind') not in a5.HELPER_KINDS:
             continue
-        k, i = b['kind'], b['i']
+        k, i, driver = b['kind'], b['i'], b['driver']
+        if weapon and a5.EXTRA_FIRST <= driver < a5.EXTRA_FIRST + a5.EXTRA_BONES:
+            driver -= a5.EXTRA_FIRST
         keep(i)
         if k == 5:
             keep(parent(i))
         if k in (4, 8, 9):
-            keep(b['driver'])
+            keep(driver)
         if k == 9:
             keep(b['ref_a'])
         if k == 7:
             keep(b['ref_b'])
-        rules.append(dict(bone=b['name'], parent=name(parent(i)), kind=k, driver=name(b['driver']), ref_a=name(b['ref_a']),
+        rules.append(dict(bone=b['name'], parent=name(parent(i)), kind=k, driver=name(driver), ref_a=name(b['ref_a']),
                           ref_b=int(b['ref_b']) if k == 4 else name(b['ref_b']), wt=[float(x) for x in b['wt']],
                           q=[float(x) for x in b['q'][:3]], t=[float(x) for x in b['t'][:3]]))
     return dict(rules=rules, rest=rest)
@@ -927,9 +930,10 @@ def weapon_gltf(weap_bytes, name='weapon'):
     attaches (remake/engine/weapon_attach.gd): `bones` (parents first: name, WEAP index `i`, `parent`, rest translation `t` and
     quaternion `q`, `slot` = the fighter slot 21..29 of a kind-1 bone), `rigid` ({node: bone}), `skinned` (the node), `weights` (a
     file whose table +0x44 holds several weight words, `a5.weight_words`: their `values` by entry, null for none, and `nodes`, {node:
-    entry} of the skinned parts under one, which draw while it is not 0), `swing`
-    (`weapon_swing`), `mech` (model.md 5.8), `glare` (chunk 2's records, `a5.glare`, model.md 5.10), `hit_shapes` (base64, `weapon_hit_shapes`), `sound` (the SE bank name), `ik_mode`
-    (`a5.ik_mode`), `env` / `light` (the extras `sc3_env` / `sc3_light` entries of the weapon's materials)."""
+    entry} of the skinned parts under one, which draw while it is not 0), `swing` (`weapon_swing`), `helpers` (`helper_rules`,
+    model.md 5.3), `mech` (model.md 5.8), `glare` (chunk 2's records, `a5.glare`, model.md 5.10), `hit_shapes` (base64,
+    `weapon_hit_shapes`), `sound` (the SE bank name), `ik_mode` (`a5.ik_mode`), `env` / `light` (the extras `sc3_env` /
+    `sc3_light` entries of the weapon's materials)."""
     ch = split(weap_bytes)
     w = a5.Model(ch[0])
     g = Gltf()
@@ -998,6 +1002,9 @@ def weapon_gltf(weap_bytes, name='weapon'):
                 by_word[nm] = word
     if by_word:
         ex['weights'] = dict(values=[v for _, v in words], nodes=by_word)
+    helpers = helper_rules(w, weapon=True)
+    if helpers['rules']:
+        ex['helpers'] = helpers
     mech = [dict(bone=e['name'], kind=e['kind'], parent=w.bones[e['parent']]['name'] if e['parent'] is not None else None,
                  rot=list(a5.mat_to_quat(e['rot'])), t=e['t'], a=e['a'], b=e['b'], side=e['side'], direct=e['direct'])
             for e in a5.mechanisms(w)]

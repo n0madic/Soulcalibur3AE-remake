@@ -321,6 +321,24 @@ class WeaponBoneTests(unittest.TestCase):
         np.testing.assert_allclose(rest[23][1][:3, 3], [1.4, 0, 0], atol=1e-12)
         self.assertEqual(S._weapon_rest(bones, None, {22: 'buki_2'})[22][1][0, 3], 1.1)   # no WEAP model: te_l
 
+    def test_helper_rules_name_a_weapons_driver_by_its_record(self):
+        # regression: the ribs of Setsuka's parasol stayed at rest, their rules left out.  A weapon's record names its driver by the
+        # fighter slot 21 .. 29 (slot - 21 = the record of the weapon's own table); a fighter's names its bone directly
+        def bone(i, name, parent, **kw):
+            return dict(i=i, name=name, parent=parent, valid=True, kind=kw.pop('kind', 1), ref_a=0xff, wt=[1.0, 0, 0, 0],
+                        q=[0.0] * 4, t=[0.0] * 4, ext=(0.0, 0.0, 0.0), **kw)
+        bones = [bone(0, 'buki_1', 0xff), bone(1, 'buki_2', 0), bone(2, 'buki_3', 1),
+                 bone(3, 'JOINT0__ROT_buki_3__Z100', 1, kind=4, driver=23, ref_b=2)]
+        bones[3]['t'] = [0.0, 0.5, 0.0, 1.0]
+        h = S.helper_rules(types.SimpleNamespace(bones=bones), weapon=True)
+        self.assertEqual(h['rules'], [dict(bone='JOINT0__ROT_buki_3__Z100', parent='buki_2', kind=4, driver='buki_3', ref_a=None,
+                                           ref_b=2, wt=[1.0, 0.0, 0.0, 0.0], q=[0.0, 0.0, 0.0], t=[0.0, 0.5, 0.0])])
+        self.assertEqual({k: v['parent'] for k, v in h['rest'].items()}, {'JOINT0__ROT_buki_3__Z100': 'buki_2', 'buki_3': 'buki_2'})
+        fighter = types.SimpleNamespace(bones=bones)
+        self.assertIsNone(S.helper_rules(fighter)['rules'][0]['driver'])                  # 23 is the bone 23, not in this table
+        bones[3]['driver'] = 2
+        self.assertEqual(S.helper_rules(fighter)['rules'][0]['driver'], 'buki_3')
+
 
 class StageMaterialTests(unittest.TestCase):
     def test_gs_blend_to_material(self):

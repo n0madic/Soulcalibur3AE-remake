@@ -548,8 +548,8 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   start script reach FighterFx too.
 * `collision-colonly` in a stage file becomes a static collision shape (Godot import hint).
 * Spring physics: the fighter's root node carries the decoded spring / collider records (`extras.sc3_swing`, Godot node metadata
-  `extras`). Every 1/59.94 s, after the clip pose (body and weapons from the motion tracks; the helper bones from the fighter's own rules,
-  `engine/helper_bones.gd` on `extras.sc3_helpers`, `docs/formats/model.md` 5.3), the viewer reads the
+  `extras`). Every 1/59.94 s, after the clip pose (body and weapons from the motion tracks; the helper bones from the fighter's own rules
+  and its weapon's, `engine/helper_bones.gd` on `extras.sc3_helpers`, `docs/formats/model.md` 5.3), the viewer reads the
   world matrices of the bones the physics needs from the Skeleton3D, runs one engine pass (`SwingSystem.frame`: the arcade game's
   triple-buffered matrix arrays included) and writes the spring bones back as local poses. Start / F = the engine's reset (10 passes).
   The weapon's springs (54 of 322 fighters) are bones of the same Skeleton3D below `buki_N`, their records follow the fighter's
