@@ -9,11 +9,12 @@ extends RefCounted
 
 ## Ids the port hands to on_effect: presentation (the effect families >= 1000, camera 15..17 / 44 / 47 / 49 / 53, voices 0 /
 ## 62 / 65 / 70) and hit logic (36..39 damage, life, hit boxes; 52 the start placement).  40 sets a hand shape
-## (FUN_001e7e78, MotionVM.hands_of), 46 begins the stun (begin_stun).
+## (FUN_001e7e78, MotionVM.hands_of), 46 begins the stun (begin_stun), 1003 / 1026 drive the face (MotionVM.faces_of).
 const HOOKED := [0, 15, 16, 17, 44, 47, 49, 52, 53, 62, 65, 70]
-## The ids >= 1000 the port runs itself (the rest of them go to on_effect): the motion length, the control lock, the bone
-## parameter, 4022's value write, 4023's event word, 4050's weapon weight word and 5024's statistics bit.
-const RUN_ABOVE_999 := [3000, 3001, 3002, 4022, 4023, 4050, 5024]
+## The ids >= 1000 the port runs itself (the rest of them go to on_effect): the face's expression and its overlay, the motion
+## length, the control lock, the bone parameter, 4022's value write, 4023's event word, 4050's weapon weight word and 5024's
+## statistics bit.
+const RUN_ABOVE_999 := [1003, 1026, 3000, 3001, 3002, 4022, 4023, 4050, 5024]
 ## Command 4023's words in the event block (MotionQuery.EVENT): one s16 per side at +0x28 + 2 x side.
 const EVENT_WORDS := 0x28
 ## The model version (byte 0 x 1000 + byte 1, a u16) above which a model file has its table of weight words at +0x44.
@@ -275,6 +276,12 @@ static func exec(vm: MotionVM, f: int, argc: int, a: PackedInt32Array) -> int:
 			if vm.gs32(0x5239d8) != 0:
 				return 0
 			_face(vm, f, StageAnim.fpu_add(m.f32(f + 0x3b38), m.f32(f + 0x43a0)))
+		1003:                                       # FUN_001d40b8 by command, of a ready fighter (sc3_fighter_ready(f, 1))
+			if vm.faces_of.has(f) and (not vm.ready.is_valid() or vm.ready.call(f)):
+				vm.faces_of[f].expression(f, _s(a, 1), true)
+		1026:                                       # FUN_001d4148: expression a1 over the face's, by a2 (half)
+			if vm.faces_of.has(f):
+				vm.faces_of[f].overlay(f, _s(a, 1), EeMem.half(_s(a, 2)))
 		3000:
 			motion_length(vm, f, a)
 		3001:

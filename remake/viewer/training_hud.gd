@@ -13,6 +13,9 @@ extends Node2D
 ## label's alpha (blend 1); newer ones under older ones (the later draws of a frame lie behind) [C code; L: the older label tasks
 ## draw first].
 
+## The damage numbers (Training.step_numbers): the large proportional font, a hit's at 0.65 with the colour code 0, a running combo's
+## with 8, no shadow; behind the texts [L: they never meet].
+
 const POS := [Vector2(380, 63), Vector2(60, 63)]
 const SHADOW := Vector2(-1, 2)
 const FLASH_COLOUR := Color8(0xff, 0x99, 0x19)
@@ -31,6 +34,7 @@ var at := Vector2.ZERO
 var colour := Color.WHITE
 var arrows := false
 var swing := 0.0
+var numbers: Array = []                    # this frame's damage numbers (Training.step_numbers)
 var labels: Array = []                     # this frame's labels: {text, x, alpha, scale}
 
 
@@ -51,6 +55,9 @@ func step(t: Training, start: bool, frames: int) -> void:
 		sf = SysFont.shared()
 	if not t.measure.is_valid():
 		t.measure = label_width
+	if not t.measure_total.is_valid():
+		t.measure_total = number_size
+	numbers = t.step_numbers()
 	labels = []
 	for l in t.labels:
 		if not l.draw.is_empty():
@@ -63,6 +70,11 @@ func label_width(s: String, scale: float) -> float:
 	return sf.measure(s, SysFont.SMALL, false, Vector2(scale, scale)).x if sf and sf.ok else 0.0
 
 
+## The size of a damage number at scale 1 (Training.measure_total).
+func number_size(s: String) -> Vector2:
+	return sf.measure(s, SysFont.LARGE, true, Vector2.ONE) if sf and sf.ok else Vector2.ZERO
+
+
 ## Where a label of `s` at `scale` and `x` is drawn.
 func label_at(s: String, x: float, scale: float) -> Vector2:
 	var line := sf.measure(LABEL_LINE, SysFont.SMALL, false, Vector2.ONE).y
@@ -73,6 +85,10 @@ func label_at(s: String, x: float, scale: float) -> Vector2:
 func _draw() -> void:
 	if sf == null or sf.page(0) == null or text == "":
 		return
+	for n: Dictionary in numbers:
+		var c: int = n.colour
+		sf.draw(self, str(n.value), Vector2(n.x, n.y), SysFont.LARGE, true, n.palette, Color8(c & 0xff, c >> 8 & 0xff, c >> 16 & 0xff, c >> 24 & 0xff),
+				Vector2(n.scale, n.scale), true)
 	for k in range(labels.size() - 1, -1, -1):
 		var l: Dictionary = labels[k]
 		var size := Vector2(l.scale, l.scale)

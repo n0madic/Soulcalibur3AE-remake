@@ -244,8 +244,9 @@ factors at 1). The clamp (vf16.x) is 255: FUN_0010a710 stores 255.0 at scratchpa
 0x39bb80 is (0, 0, 0, 1) in the captures. The viewer runs all of it (`remake/engine/fighter_light.gd` with `StageLights`; the
 channel point there is the mean of the body node (the hips' slot 1) and the weapon bone `buki_1` (slot 0x17), as in the game [C PCSX2x6 probe, 2026-11-27, below; corrected: earlier L]; `docs/samples/remake/viewer_0008_stage0040_light_on_off.png`).
 **The channels' factors** [C code, B03, 2026-12-24]: the evaluator (0x399c50, by the pointers 0x39b570 and 0x39b574) holds three factors a
-channel. `+0x8c` is the effects' dimming (FUN_00144570, `motion-commands.md` 5), `+0x10c` the level the sines take (FUN_00144630, the meteor's
-flash above 1), and **`+0xcc` a fade**,
+channel. `+0x8c` is the effects' dimming (FUN_00144570, `motion-commands.md` 5), `+0x10c` the level the sines take (FUN_00144630: the meteor's
+flash above 1, and on a fighter's channel 1 / 2 the light zones of the ground and a fall below the arena, written each frame at the end of the wind
+root's update FUN_001f0648 [B03 0x1f0160], `stage-geometry.md` 6 "Light zones" [corrected 2026-12-26: the meteor alone]), and **`+0xcc` a fade**,
 set by FUN_001445d0(value, evaluator, mask: the low 16 bits a channel each with bit 31 set, else one channel's number). It multiplies the
 colour of every light of the channel (FUN_001447e8 / FUN_00145378), the stage's brightness (FUN_00115b08), the fighters' (FUN_00115d70)
 and, channel 0's, the fog colour (FUN_00147df0). Only the character select moves it: channel 1 / 2 for a preview coming in

@@ -22,6 +22,7 @@ func _process(_delta: float) -> bool:       # the root is in the tree here (skel
 	_synthetic()
 	_layers()
 	_controller()
+	_commands()
 	_real()
 	_capture()
 	print("FAILED (%d)" % failures if failures else "OK")
@@ -191,6 +192,42 @@ func _controller() -> void:
 	check(m.s32(f + FaceCtl.LAYERS + 4) == 11, "expression 0x30: eyelid mode 1 and slot 83")
 	fc.expression(f, 0x32, true)
 	check(m.s32(f + FaceCtl.LAYERS + 4) == 3, "expression 0x32: slot 0 (the table's zero tail)")
+
+
+## Commands 1003 and 1026 through sc3_cmd_exec (regression: no code ran them, though the notes called 1003 ported: no script ever
+## changed a face).
+func _commands() -> void:
+	var b := BoutHarness.new_bout()
+	var m := b.m
+	var vm := b.vm
+	var f := MotionVM.P1
+	var sel := []
+	for k in 128:
+		sel.append(k % 22)
+	var fc := FaceCtl.new(vm, sel)
+	vm.faces_of[f] = fc
+	m.w32(f + MotionVM.F_CUR, MotionVM.ch(f, 0))
+	m.w32(f + 0x3d90, 1)
+	m.w32(f + 0x4388, 5)
+	fc.setup(f)
+	vm.ready = func(_who: int) -> bool: return true
+	MotionCmd.exec(vm, f, 2, PackedInt32Array([1003, 6]))
+	check(m.s32(f + 0x4634) == FaceCtl.EXPRESSION[6] and m.s32(f + 0x4654) == 6, "1003: expression 6 by command (slot %d)" % m.s32(f + 0x4634))
+	fc.update(f)
+	check(m.s32(f + 0x4634) == FaceCtl.EXPRESSION[6], "... the state's expression leaves it")
+	vm.ready = func(_who: int) -> bool: return false
+	MotionCmd.exec(vm, f, 2, PackedInt32Array([1003, 5]))
+	check(m.s32(f + 0x4654) == 6, "a fighter that is not ready: nothing")
+	MotionCmd.exec(vm, f, 3, PackedInt32Array([1026, 3, 14745]))
+	check(m.s32(f + 0x4660) == FaceCtl.EXPRESSION[3] and is_equal_approx(m.f32(f + 0x4664), EeMem.half(14745)),
+			"1026: expression 3 over the face by %f (slot %d, %f)" % [EeMem.half(14745), m.s32(f + 0x4660), m.f32(f + 0x4664)])
+	fc.update(f)
+	var over: Dictionary = fc.layers(f)[4]
+	check(over.mask != 0, "... layer 4 has slots")
+	MotionCmd.exec(vm, f, 3, PackedInt32Array([1026, 3, 0]))
+	fc.update(f)
+	check(fc.layers(f)[4].mask == 0, "1026 with 0: the overlay is off")
+	b.dispose()
 
 
 func _real() -> void:

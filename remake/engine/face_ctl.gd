@@ -9,7 +9,7 @@ extends RefCounted
 ## layer 0 the expression (selector[DAT_00426ae8[id]], id from the fighter's state or command 1003), layer 1 selector[0] on the
 ## brows by the voice's mouth weight x 0.1, layer 2 the closed eyelids (selector[DAT_00426aa8[mode]]) by the blink value, never
 ## less than 1 - the eye openness +0x466c (command 64, FUN_001e5068), layer 3 the voice's mouth shape (selector[16 + 0x16]),
-## layer 4 selector[+0x4660] by +0x463c.  The blink: a value climbing 0.2 a frame (mode 1; 0.1 for the one-shot modes 2 / 3) from a
+## layer 4 selector[+0x4660] by +0x4664 (command 1026, `overlay`).  The blink: a value climbing 0.2 a frame (mode 1; 0.1 for the one-shot modes 2 / 3) from a
 ## random wait -(8 .. 40) to 1.5 and back, once more below 0.2 when the double-blink bit is drawn (taus88, FUN_00154ad8 / 1551c0).
 ## The lip sync FUN_002844c8 reads the side's channel (LipSync, started by the voices).
 
@@ -125,6 +125,13 @@ func expression(f: int, id: int, by_command: bool) -> void:
 		_expression(f, EXPRESSION[id])
 	elif id >= EXPRESSION.size() and id <= EXPRESSION_TAIL:
 		_expression(f, 0)
+
+
+## FUN_001d4148 [B03 0x1d4120] (command 1026): layer 4 on expression `id`'s selector slot (DAT_00426ae8) by the weight `w`, on the
+## brows and the mouth (`update`), until the next expression puts it back to 0 (`_expression`).
+func overlay(f: int, id: int, w: float) -> void:
+	_wf(f, 13, w)
+	_wi(f, 12, EXPRESSION[id] if id >= 0 and id < EXPRESSION.size() else 0)
 
 
 ## FUN_001d3e60: layer 0 on selector slot `k`, the brow factor 0.1, layer 4 back to slot 0x24 at weight 0; the slots 0x28 /

@@ -117,7 +117,8 @@ Typical patterns (fighter Mitsurugi):
 | 29 | `SET_CLIP_YAW` | turns/360 or -1, channel mask, [layer mask=3] | pose layers 2ch + k of the channels / layers in the masks: yaw offset +0x94 (FUN_001b69c0); -1 = pose layer 2ch +0x9c of the running channel (the sampled root yaw) | C | 3708 (27) |
 | 40 | `SET_HAND_SHAPE` | hand (0 left, 1 right), entry (0 / 1), shape (-1 off), [weight(half/100)=1] | the hand entry plays clip PTR_DAT_00429be8[resource id][shape x 2 + hand] of the hand pack a5/0002 from 0 (FUN_001e7e78; `animation.md` 2.5, `remake/engine/hand_pose.gd`) [corrected: not a limb hit effect] | C | 12487 (53) |
 | 51 | `CLEAR_NEXT_MOTION` | [mask] | channel+0x52..0x58 = 0xffff: drop the queued next-motion data of the channel(s) | C | 27 (9) |
-| 1003 | `SET_EXPRESSION` | id | facial expression (FUN_001d40b8 by command: +0x4654 keeps it, 0 hands back to the state's FUN_001e4ca8; ids > 0x30 are eyelid modes id - 0x2f): face layer 0 on selector[DAT_00426ae8[id]] of CHAR chunk 4 (`animation.md` 7, `remake/engine/face_ctl.gd`) [corrected: not a HUD icon] | C | 12355 (53) |
+| 1003 | `SET_EXPRESSION` | id | facial expression (FUN_001d40b8 by command: +0x4654 keeps it, 0 hands back to the state's FUN_001e4ca8; ids > 0x30 are eyelid modes id - 0x2f): face layer 0 on selector[DAT_00426ae8[id]] of CHAR chunk 4 (`animation.md` 7, `remake/engine/face_ctl.gd`); ported [corrected 2026-12-26: the port did not run it] [corrected: not a HUD icon] | C | 12355 (53) |
+| 1026 | `OVERLAY_EXPRESSION` | id, weight(half) | face layer 4 (brows and mouth) on selector[DAT_00426ae8[id]] by the weight, `+0x4660` / `+0x4664`, until the next expression (FUN_001d4148 [B03 0x1d4120]) [corrected 2026-12-26: not a HUD icon]; ported (`FaceCtl.overlay`) | C | 108 (27) |
 | 3000 | `SET_MOTION_LENGTH` | channel(1\|2), frames \| -1 (player 0) \| -2 (player 1) \| -3 (min of both) | channel+0x18 = length; -1/-2/-3 take it from the clip players' remaining length | C | 8 (2) |
 | 3002 | `RAMP_WEAPON_SCALE` | slot(1 buki_1 / 2 buki_2), axis(1 y, 2 z, else x), target(half float), frames | the weapon slot's scale vector (+0x52f0 + 0x10 (slot - 1)): target +0x40, step +0x20 = (target - value) / frames (at once when frames < 1); FUN_001e9258 eases it into the weapon slot's axes | C | 186 (27) |
 
@@ -156,13 +157,6 @@ Typical patterns (fighter Mitsurugi):
 | 17 | `CAMERA_SHAKE_ALONG` | amp(/1000, -1 = the decay alone), [decay(half/100)=0.5] | as 15, level along the view (positive = toward the target) | C | 328 (28) |
 | 47 | `THROW_CAMERA` | [a], [a, b], [a, b, frames] | the director's throw camera: `sc3_camera_director(fighter, 5, frames (15 by default, at most 15), flags)` with flags = a (one argument) or `a << 16 \| b`; FUN_0021aad8 arms slot 3 (type 12): low half 0x8001 (0x8003: 3 in 4) plays track choice `a` of the fighter's camera sets (KH11 chunk 2), else the orbit with the flag groups (bit 0: a preset 0x4439d0); scripts use (2, -32767), (4, -32767), (97) [corrected: not a HUD popup]; ported (`engine/throw_camera.gd`, `05` 3.2), both paths equal to the game step by step (`SC3_THROW_CAPTURE`) | C | 250 (26) |
 | 48 | `SET_TRACK_LIMITS` | a/1000, [b(half/100)] | fighter+0x400c = a/1000 (default 0.3), +0x4010 = b/100 (default 1.0) | H | 1087 (27) |
-| 1001 | `CAMERA_FRAME_BOTH` | - | compute a framing point between both fighters' bones (0x209198) | H | 27 (27) |
-
-### ui
-
-| id | name | arguments | effect | tag | uses (packages) |
-|---:|---|---|---|---|---:|
-| 1026 | `FIGHTER_ICON` | a, b(half) | HUD/avatar effect (0x1d4148) | H | 108 (27) |
 
 ### sound
 
@@ -188,15 +182,16 @@ Typical patterns (fighter Mitsurugi):
 | 1019 | `SCREEN_FLASH` | - | kill the side's effect group 2 side + 4 (its sprite groups without flags 0x100000 and its effect lights) and restore its light dimming over 100 frames (FUN_00211ff0 [B03 0x211b08]) [corrected: not a screen flash]; ported (remake/engine/effect_lights.gd, FighterFx) | C | 10795 (47) |
 | 1021 | `SCREEN_PARAM_RAMP` | [time=12], [level(half)=0.98], [c] | ramp of the side's second value (table 0x437fd0 [B03 0x4379d0]) to `level`; the largest of the five goes to DAT_003941b0 + 0x114 each frame: the picture output's motion blur (section 5 "The motion blur"); no bout of the arcade reaches it (FUN_00204580 [B03 0x204098]) | C | 108 (27) |
 | 1022 | `SCREEN_PARAM_RAMP2` | [time=12] | ramp that value back to 0 (FUN_002045c0 [B03 0x2040d8]) | C | 109 (27) |
-| 1030 | `OVERLAY_SPAWN` | a, b, c | create a full-screen overlay object (0x129718) | H | 27 (27) |
+| 1030 | `SET_SCENE_TASK_WORD` | a, b, c | writes `c << 16 \| b` into word +0x28 of the task of kind 15 in the side's group, which only command 5002 makes; no pack calls 5002, so it does nothing in the arcade [corrected 2026-12-26: no overlay] | C | 27 (27) |
 
 ### vfx
 
 | id | name | arguments | effect | tag | uses (packages) |
 |---:|---|---|---|---|---:|
 | 1000 | `WEAPON_TRAIL` | slot, [time=0x7fff (to the motion end; \|0x8000 frozen), points=10 (max 14), mode=1, hue=0xff, scale(half)=1, palette=0x400, alpha entry=0] | weapon trail of slot (fighter +0x3c28 + 12 slot; FUN_00217de0 -> FUN_00218100): a band between the blade tip and base paths recorded every frame (sampler FUN_00218c50, vectors 0x440100 through the weapon matrix), B-spline smoothed, wrapped in the circular sprites 14..24 of the effect set a2/0000 with the fighter's palette and hue (HSV); modes 1 / 6 / 7 = kinds 0 / 3 / 2, 2 / 3 a second draw, >= 8 the sprite system (FUN_002139e8: 1020 kind mode - 8 on the trail slot's bone set 0x442ed8, time a2 & 0x7fff, colour a5; ported for the default-emitter kinds) [corrected: not an effect-table spawn] | C | 9478 (49) |
+| 1001 | `DRAG_SPARKS` | - | a fighter dragged over the floor: 16 bursts of the sprite system's class 8 (FUN_0020c140, two particles each) in the shared group, at random points between both ankles of the current matrix array, thrown against the ankles' mean move since the previous one (FUN_00209198 [B03 0x208cb0]) [corrected 2026-12-26: not a camera point]; ported (`HitSparks.script`) | C | 27 (27) |
 | 1004 | `STOP_TRAIL` | [slot] | end the weapon trail of slot (all 27 without it): the slot (fighter +0x3c28) is freed, time 0, fade -1/14; the trail retracts 2 points a frame (FUN_002164f0 / FUN_00216498) | C | 10551 (50) |
-| 1005 | `SPAWN_LINE_FX` | bone, ?, len, [colour=0xc1] | spawn a line/streak effect with a length in frames (0x2136e0) | H | 1500 (27) |
+| 1005 | `SPAWN_RIBBONS` | bone-set, time(frames, < 0 = to the motion end), mode(0..2), [colour=0xc1] | FUN_002136e0: a group of the sprite system on the bones of the set: mode 0 class 0x19 (ribbons, 5 a bone), 1 class 0x18 (quads, 0x18 a bone), 2 class 9 (1018's ribbons, 8 a bone); 0xc1 = the colour 0x7c for the modes 0 and 2, the class's own for 1 [corrected 2026-12-26: a time, not a length]; ported (`FighterFx._ribbon_set`) | C | 1500 (27) |
 | 1006 | `SPAWN_BODY_SPRITES` | bone-set, time(frames), style(0..2), [colour=0xc1], [flags], [width scale(half)] | one streak a bone of the set from the sprite system FUN_0020c588 (FUN_00213868): style 0 / 1 / 2 -> class 0x12 / 0x13 / 0x32 (emitter FUN_00207da0: a camera-facing quad over the bone's vector pair, half width = the pair's w x 0x439720[fighter], ends moved out by 0.4 w; electric arcs of sprite 33 / smoke of 34 / 35, 16 cells in 28 frames, additive), colour alpha x 1 / 0.8 / 1 [corrected: not a size], colour 0x80 / 0x40 / 0xa0 for 0xc1, one bone a frame, each lives `time` frames (styles 0 / 1: alpha 4 -> 0 clamped to 1, style 2: 1 -> 0); a4 = the colour code, a5 = flags of the emitter (bit 0: width x 1.4), a6 = width scale (half; 1 without it); scripts use it in hit reactions (bank 2: (2, 30, 0, 0) on 11.5k calls) and throws, Mitsurugi's specials (92, 60, 0, 0xc1) = blue arcs on both forearms; ported (engine/fighter_sprites.gd) | C | 55962 (35) |
 | 1010 | `BONE_TRACKER` | bone (\|0xf000 = point FUN_0020d368), [follow=0] | the sprite system's follow point DAT_0043f7f4 (FUN_0020fce0: a task, flags 0x380, generic vtable 0x4b1790, under the effect root 0x43f830 +0xc, no drawing [L]): the bone slot's origin (FUN_0020d340; \|0xf000: M v0 of FUN_0020d368), every frame when a2 != 0 (FUN_0020ff10), else the command frame's; set 0x5a of 1018 / FUN_0020c140 makes a particle array follow it (FUN_0020fe70) [corrected: 0x380 are task flags, not a size; its purpose was open]; ported (engine/fighter_sprites.gd) | C | 34894 (39) |
 | 1011 | `SPAWN_COLOR_FX` | set, kind, colour, life | an effect light at the point of set `set` with kind `kind` (1 = flicker), one a side (FUN_00204be8 [B03 0x204700]; section 5 "Hit effects"); ported (remake/engine/effect_lights.gd) | C | 1180 (33) |
@@ -204,8 +199,8 @@ Typical patterns (fighter Mitsurugi):
 | 1013 | `SPAWN_COLOR_FX_B` | colour, life | as 1012 with kind 1 (flicker); ported | C | 4 (3) |
 | 1014 | `SPAWN_COLOR_FX_C` | colour, life | an effect light at set 0x59 (the midpoint of the bodies), kind 0; colour FUN_00207560(colour), a new one fades the side's old (as 1011) [corrected: not a VU1 object]; ported | C | 33825 (27) |
 | 1015 | `SPAWN_COLOR_FX_D` | colour, life | as 1014 with kind 1 (flicker); ported | C | 247 (27) |
-| 1016 | `SPAWN_BODY_FX` | a, set | one sprite burst of class 0x43f870[a] at the point of set `set` (FUN_00212088 [B03 0x211ba0]) | C | 140 (27) |
-| 1017 | `SPAWN_IMPACT_FX` | a, b | the weak (opponent's hit class +0x3a68 < 2) or strong hit effects: sparks, light, the shock wave and a class-0xd burst (FUN_00212560 [B03 0x212078]; section 5 "Hit effects"); under battle rule 72 (the console modes' coin mission, never on in the arcade) also the opponent's coins (FUN_002a3ee8, `stage-geometry.md` 6 "Battle-rule pickups") | C | 788 (27) |
+| 1016 | `SPAWN_FLASH` | kind(0, 1), bone-set | one mirrored flash of class 0x43f870[kind] (23 as 1018's, 0x33 = sprite 11) at the point of the set (FUN_00212088 [B03 0x211ba0]); ported (`FighterSprites.start_flash`) | C | 140 (27) |
+| 1017 | `SPAWN_IMPACT_FX` | a, b | the weak (opponent's hit class +0x3a68 < 2) or strong hit effects: sparks, light, the shock wave and a class-0xd burst (FUN_00212560 [B03 0x212078]; section 5 "Hit effects"); run on the script's own frame: the point is the mean of the thrown fighter's shapes of layer b, the direction the move of the opponent's shapes of layer a, whose trail stops (FUN_00212438); ported (`HitSparks.script`); under battle rule 72 (the console modes' coin mission, never on in the arcade) also the opponent's coins (FUN_002a3ee8, `stage-geometry.md` 6 "Battle-rule pickups") | C | 788 (27) |
 | 1018 | `SPAWN_FX_PAIR` | [bone-set=0x5a] | FUN_00212088 (a sprite-system flash FUN_0020c140 of class 0x43f870[0] = 23 at the 1010 point: one default-emitter particle of sprite 31, the fixed white, half size 2.56 + 0.32 r growing from 0, alpha 1 -> 0.3 over 8 .. 10 frames, drawn by draw type 22 (descriptor flags 0x4000: the quarter-sheet lens flare mirrored into 4 quadrants)) plus 8 frames of class-9 ribbons of the sprite system FUN_0020c588 (8 a bone, colour 0x80 blue, emitter FUN_00208c50: B-spline strips of sprite 30 through each particle's last 16 positions; set 0x5a = one empty bone whose array follows the 1010 point FUN_0020fe70: bolts that start 2.56 .. 5.12 m above it and close in by channel 2, jittered 0.16 m a frame); all 1792 calls have no argument [corrected: not a screen flash]; ported (engine/fighter_sprites.gd) | C | 1792 (34) |
 | 1020 | `SPAWN_BONE_SPRITES` | kind(0..18), count scale(half), time(frames, < 0 = to the motion end), -, bone-set, [colour=0xc1] | sprite-system particles (FUN_002139e8 -> FUN_0020c588) on a bone set: class 0x43f930[kind], max(4, (int) (0x43f980[kind] x scale)) particles a bone, colour 0x43f9d0[kind] for 0xc1 with its alpha x 0x43fa20[kind] [corrected: not a size]; spawned along the bones' movement, rising (motion-commands.md 5); Mitsurugi's bank-0 specials with value 19 = 4 / 5: kind 0 on the weapon slot 23 = 48 flames of class 39 (sprite 26, 8 x 8 cells) until the motion's end; kinds 14..16 are the ribbons of classes 0x1b / 0x1c / 0x3b (emitter FUN_00208c50: arcs that follow the bone, falling sparks); kinds 0..17 ported (engine/fighter_sprites.gd) | C | 4638 (35) |
 | 1024 | `WEAPON_TRAIL_NATURAL` | same as 1000 | 1000 with flags bit 0: natural cubic splines through the recorded points (FUN_00215e68 / FUN_002160f0, 6 points between) instead of the B-spline | C | 69 (27) |
@@ -1217,9 +1212,31 @@ table 0x438030, neither seen in the scripts); one a side (0x528438[side]: the pr
 FUN_002046c8 (the standing effects' restart) clears the four slots without touching their lights.  1019 (FUN_00211b08)
 kills the side's effect group 2 side + 4 (FUN_00210280: its tasks, so the effect lights of kinds 0..2 with that owner and
 the sprite system's groups without flags 0x100000; the 1010 point lives in the shared group 2) and restores its dimming
-over 100 frames.  [C code; ported: `remake/engine/effect_lights.gd`, `FighterFx.set_point`, `FighterSprites.clear_group`]  1016 = FUN_00211ba0: one sprite burst of class `0x43f270[a]` at set b.  1017 = FUN_00212078: the
-code-1 effects without the dispatcher: weak (`+0x3a68 < 2`) kind 0 and light 0x5284a0, strong the wave, kind 1 / 9 and
-0x5284b0 / c0; a class-0xd burst of 2 (colour 0xd / 0xc).
+over 100 frames.  [C code; ported: `remake/engine/effect_lights.gd`, `FighterFx.set_point`, `FighterSprites.clear_group`]
+
+**The commands 1001, 1005, 1016 and 1017** [C code, B03, 2026-12-26; the port ran none of them before]:
+* **1017** (FUN_00212078, 788 uses: the blows of throws and grabs, which make no contact record) is the code-1 effects without the
+  dispatcher.  FUN_00211f50 finds their place as the script runs: the point is the mean of the shapes of layer b of the command's
+  opponent, the thrown fighter, the direction the mean of the fighter's own shapes of layer a less the frame before's (shorter than the
+  least length: a random one), and the layers 0x14 / 0x16 / 0x11 / 0x12 stop that fighter's trail 0 / 1 / 0x14 / 0x17.  Then weak
+  (`+0x3a68 < 2` of the thrown one) kind 0 and light 0x5284a0, strong the wave, kind 1 / 9 and 0x5284b0 / c0, and a class-0xd burst of 2
+  (colour 0xd / 0xc).  No sound and no combo test; the K.O. replay repeats the command itself, not a hit record.
+* **1001** (FUN_00208cb0, 27 uses, a fighter dragged over the floor): 16 bursts of class 8, two particles each, at random points between
+  the ankles (slots 17 / 21 of the current array), thrown against the ankles' mean move since the previous array.  Both go to the
+  shared group, `HitSparks.script`.
+* **1005** (FUN_002131f8, 1500 uses; 4 or 5 arguments, else nothing): a group on the bones of set a1 for a2 frames (below 0: to the
+  motion's end); mode a3 = 0 the ribbons of class 0x19, 5 a bone, 1 the quads of class 0x18, 0x18 a bone, 2 the ribbons of class 9, 8 a
+  bone; the colour a4, for 0xc1 (or without it) 0x7c in the modes 0 and 2 and the class's own in 1.  `FighterFx._ribbon_set`.
+* **1016** (FUN_00211ba0, 140 uses): the mirrored flash of 1018 without its ribbons, class `0x43f270[a1]` at the point of set a2: 23
+  or, for a1 = 1, 0x33 (sprite 11).  `FighterSprites.start_flash`.
+The port's numbers equal the image's tables (`test_fighter_fx.gd`, `test_hit_sparks.gd` with `SC3_B03_IMAGE`).  Against the
+game [C capture, 2026-12-26; `work/captures/sprite_throw1.json`, `tools/sprite_capture.py capture --pads
+tools/pad_scenarios.json:throw_camera`, Mitsurugi's A+G]: counted from the throw's first streaks (motion 0xcf) a light comes at frame
+4 and the blows at 6, 30 and 54, each with four particle arrays and two lights; a bout of the port with the same throw makes as many
+in the same frames.  Every step of the arrays of the classes 2, 0xd and 0x12 (753, `SC3_SPRITE_CAPTURE`) and of the lights (204,
+`SC3_EFFECT_CAPTURE`) equals the port's.  Not compared: the point, direction and colour a blow's burst starts with [C code].  Of
+1005 the forced capture `sprite_forced1.json` holds three groups of five class-0x19 ribbons, the count of its mode 0 [L: 1005's],
+whose steps equal the port's; its modes 1 and 2, 1001 and 1016 are from the code alone.
 
 **Checked against the game** (2026-11-26, phase 6.13's close).  `tools/sprite_capture.py capture` reads, besides the sprite
 system, every live hit-effect task of the pool each frame (the wave's pieces and the spark mesh's by their class, the effect

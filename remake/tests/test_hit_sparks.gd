@@ -32,6 +32,8 @@ func _initialize() -> void:
 	_simple_codes()
 	_guard_codes()
 	_flash()
+	_script_hits()
+	_script_drag()
 	_legend_point()
 	_bursts()
 	_disc()
@@ -178,6 +180,61 @@ func _contact() -> void:
 	_spheres(s.m, [[P2, C, Vector3(0, 1, 2), Vector3(0, 1, 0)]])
 	pd = s.contact(P2, C, false, false)
 	check((pd[1] as Vector3).is_equal_approx(Vector3(0, 0, 1)), "no layer bits: the defender's own shapes (%s)" % [pd[1]])
+
+
+## Command 1017 (the blows of a throw; regression: no code ran it, the throws hit without a spark).
+func _script_hits() -> void:
+	for case in [[1, 0, HitSparks.LIGHT_WEAK, 0xd, 0], [2, 0, HitSparks.LIGHT_STRONG, 0xc, 1], [2, 1, HitSparks.LIGHT_MILD, 0xc, 9]]:
+		var s := _setup()
+		_standard(s)
+		s.m.w32(P2 + HitSparks.F_HIT_CLASS, case[0])
+		s.m.w8(MotionVM.g(OperatorSettings.G_HIT_COLOUR), case[1])
+		var trails: Array = []
+		s.on_trail_hit = func(o: int, slot: int) -> void: trails.append([o, slot])
+		var replayed: Array = []
+		s.on_replay = func(rec: Array) -> void: replayed.append(rec)
+		var want := _setup()
+		want.kind_sparks(case[4], Vector3.ZERO, Vector3.RIGHT)
+		check(s.script(P1, PackedInt32Array([1017, 0x15, C])), "1017 is HitSparks' own")
+		var reqs := s.take_requests()
+		var cl := _classes(s)
+		check(cl.slice(0, -1) == _classes(want) and cl[-1] == [0xd, 2], "class %d, HIT COLOR %d: kind %d, then the burst 0xd x 2 (%s)" % [
+				case[0], case[1], case[4], cl])
+		check(_kinds(reqs) == (["light"] if case[0] < 2 else ["wave", "light"]) and reqs[-1].colour == case[2],
+				"... the light of the strength, a strong one's wave, no sound (%s)" % [_kinds(reqs)])
+		var g: FighterSprites.Group = s.sprites.groups[-1]
+		check(g.colour == FighterSprites.FIXED[case[3]] and g.dir.is_equal_approx(Vector3.RIGHT),
+				"... the burst's colour %d along the attacker's layer (%s)" % [case[3], g.dir])
+		if case[0] < 2:
+			check(g.source.point.is_equal_approx(Vector3(0, 1, 0)), "... at the thrown fighter's layer (%s)" % g.source.point)
+		check(trails.is_empty() and replayed.is_empty(), "layer 0x15 stops no trail; the replay has the command")
+	for by: int in HitSparks.SCRIPT_TRAILS:
+		var s := _setup()
+		var trails: Array = []
+		s.on_trail_hit = func(o: int, slot: int) -> void: trails.append([o, slot])
+		s.script(P1, PackedInt32Array([1017, by, C]))
+		check(trails == [[P1, HitSparks.SCRIPT_TRAILS[by]]], "layer 0x%x: the attacker's trail stops (%s)" % [by, trails])
+
+
+## Command 1001 (regression: no code ran it): 16 bursts of class 8 between the ankles, against their move.
+func _script_drag() -> void:
+	var s := _setup()
+	var m := s.m
+	var ends := {17: [Vector3(1, 0, 0), Vector3(0, 0, 0)], 21: [Vector3(1, 0, 2), Vector3(0, 0, 2)]}   # slot -> now, last
+	for k in 2:
+		m.w32(P1 + 0xb94 + 4 * k, P1 + 0x54d0 + 0x4000 * k)
+		for slot: int in ends:
+			for c in 3:
+				m.wf(P1 + 0x54d0 + 0x4000 * k + 0x40 * slot + 0x30 + 4 * c, (ends[slot][k] as Vector3)[c])
+	check(s.script(P1, PackedInt32Array([1001])), "1001 is HitSparks' own")
+	check(s.sprites.groups.size() == 16 and s.take_requests().is_empty(), "16 bursts and nothing else (%d)" % s.sprites.groups.size())
+	var places := {}
+	for g: FighterSprites.Group in s.sprites.groups:
+		check(g.cls == 8 and g.limit == 2 and g.dir.is_equal_approx(Vector3(-1, 0, 0)), "class 8 x 2 against the move (%s)" % g.dir)
+		check(is_equal_approx(g.source.point.x, 1.0) and g.source.point.z >= 0.0 and g.source.point.z <= 2.0, "between this frame's ankles (%s)" % g.source.point)
+		places[g.source.point.z] = true
+	check(places.size() > 8, "each at a point of its own")
+	check(not s.script(P1, PackedInt32Array([1002])), "no other command")
 
 
 func _classes(s: HitSparks) -> Array:

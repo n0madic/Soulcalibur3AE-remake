@@ -27,6 +27,7 @@ const STAMPS := 0x18d4                  # + 4 ch: the frame a channel was evalua
 const LEVELS := 0x1894                  # + 4 ch
 const FACTOR_DIM := 0x8c                # + 4 ch: the channel's factor of an effect's dimming (FUN_00144570)
 const FACTOR_FADE := 0xcc               # + 4 ch: the select's previews and stage coming out of the dark (FUN_001445d0)
+const FACTOR_LEVEL := 0x10c             # + 4 ch: the level the sines take (FUN_00144630): the meteor's flash, LightZones' for the fighters
 const SLOT_STATE := 0x174               # + 0x30 ch: 4 x {main node, weight, step}
 const HUE_LUMA := [0.509804, 0.972549, 0.862745, 0.894118, 0.27451, 0.568627, 0.509804]   # 0x3926f0
 const ATTENUATION := [Vector3(0.25, 0.5, 1.0), Vector3(0.175, 0.375, 1.0), Vector3(0.125, 0.25, 1.0)]   # 0x39bbb0
@@ -312,7 +313,7 @@ func reset() -> void:
 	sf(ev, 0x64, 10000.0)
 	sv(ev, 0x540, rgb2hsv(Vector4.ZERO))
 	for c in CHANNELS:
-		for o in [0x8c, 0xcc, 0x10c]:                           # the per-channel factors
+		for o in [FACTOR_DIM, FACTOR_FADE, FACTOR_LEVEL]:                           # the per-channel factors
 			sf(ev, o + 4 * c, 1.0)
 		sv(ev, SHADOW_DIR + 0x10 * c, Vector4(0, 1, 0, 0))
 		sf(ev, 0x1650 + 4 * c, 1.0)
@@ -362,8 +363,9 @@ func remove_light(li: int, mask: int) -> void:
 
 
 ## A channel factor of the channels of `mask` (bit 31 set: a mask of the low 16 bits; else one channel): FACTOR_DIM
-## (FUN_00144570: an effect's dimming) or FACTOR_FADE (FUN_001445d0: the select's previews and stage, which come out of the
-## dark by it).  Both scale the channel's lights, its brightness and channel 0's the fog.
+## (FUN_00144570: an effect's dimming), FACTOR_FADE (FUN_001445d0: the select's previews and stage, which come out of the
+## dark by it) or FACTOR_LEVEL (FUN_00144630).  The first two scale the channel's lights, its brightness and channel 0's the
+## fog; the level bends the evaluated lights (`_curves`) and the brightness.
 func set_factor(v: float, mask: int, word := FACTOR_DIM) -> void:
 	if mask & 0x80000000:
 		for c in CHANNELS:
@@ -855,7 +857,7 @@ func meteo_step(m: Dictionary, hidden := false) -> void:
 	if meteo.factor:                                              # FUN_00144630: the background's level factor
 		for c in CHANNELS:
 			if BG_MASK & (1 << c):
-				sf(ev, 0x10c + 4 * c, float(meteo.blocks[0][0xe]) + 1.0)
+				sf(ev, FACTOR_LEVEL + 4 * c, float(meteo.blocks[0][0xe]) + 1.0)
 	if hidden:
 		return
 	for cp: Copy in meteo.copies:                                 # FUN_0016a978: back on its channels whenever it is off them
@@ -1275,7 +1277,7 @@ func evaluate(ch: int) -> void:
 	var blk := BLOCK + BLOCK_SIZE * ch
 	var f30 := gf(ev, 0xcc + 4 * ch)
 	var f26 := gf(ev, 0x8c + 4 * ch)
-	var f35 := gf(ev, 0x10c + 4 * ch)
+	var f35 := gf(ev, FACTOR_LEVEL + 4 * ch)
 	var p := channel_point(ch)
 	var list: Array = chans[ch]
 	for n in list:

@@ -24,6 +24,7 @@ const LIGHT_UPDATE := 0x204c48         # FUN_00204c48 (B03): its vtable is the t
 const TASK_DATA := 0x50                  # a function task's data; a 1010 point's place in it
 const POINT := 0x50
 const TASK_FREE := 0x7fffffff            # the serial of a task given back
+const DEAD := 0x25                       # the task ended in its last update; the pool takes it back in the next pass
 const MESSAGE := 0x28
 const LEFT := 0x2c
 const DATA_PTR := 0x5c
@@ -223,6 +224,40 @@ static func _dim_ops(e: PackedFloat32Array, want: PackedFloat32Array, most: int)
 	return ""
 
 
+## Channel 0's factor each of a light's `n` updates between two reads took: a frame updates the lights, then steps the dimming
+## (FUN_0020fff8, a draw callback), so update j takes the entries as they stand n - j steps and one more before frame b's.  The
+## tasks are read before the entries: a read between the two halves of a frame shows the entries a step short of the light.
+static func _factors_between(a: Dictionary, b: Dictionary, n: int) -> Array:
+	var out: Array = []
+	out.resize(n)
+	out.fill(float(a["factors"][0]))
+	var da := Marshalls.base64_to_raw(a["dims"])
+	var db := Marshalls.base64_to_raw(b["dims"])
+	var es: Array = []
+	var wants: Array = []
+	var ops: Array = []
+	for s in 2:
+		es.append(_dim_of(da, s * DIM_ENTRY))
+		wants.append(_dim_of(db, s * DIM_ENTRY))
+		ops.append("" if _dim_equal(es[s], wants[s]) else _dim_ops(es[s], wants[s], MAX_STEPS))
+	if ops[0] == "" and ops[1] == "":
+		return out
+	for j in n:
+		var v := 1.0
+		for s in 2:
+			var e: PackedFloat32Array = es[s].duplicate()
+			var left: int = ops[s].count("S") - n + j
+			for op: String in ops[s]:
+				if op == "R":
+					EffectLights.restore(e, wants[s][EffectLights.D_BACK], wants[s][EffectLights.D_HIGH])
+				elif left > 0:
+					EffectLights.dim_step(e)
+					left -= 1
+			v = minf(v, e[EffectLights.D_VALUE])
+		out[j] = v
+	return out
+
+
 static func _dim_equal(e: PackedFloat32Array, want: PackedFloat32Array) -> bool:
 	var same := int(e[0]) == int(want[0]) and int(e[1]) == int(want[1])
 	for k in range(2, 10):
@@ -273,13 +308,16 @@ func _light(ta: PackedByteArray, tb: PackedByteArray, fa: Dictionary, fb: Dictio
 					and (r[1] as PackedByteArray).decode_float(0x44) == tb.decode_float(OBJECT + 0x44):
 				_count("light faded by the fighter's next one ok")
 				return
+	if ta[DEAD] != 0:
+		return
 	var n := 0
 	var port: Array = []
 	var most := _most(fa, fb)
+	var gone := tb.is_empty() or tb[DEAD] != 0
 	for k in range(1, most + 1):
 		var r := _light_run(ta, k, fa, fb)
 		var t: EffectLights.Light = r[0]
-		if tb.is_empty():
+		if gone:
 			if t.ended:
 				n = k
 				port = r
@@ -294,7 +332,7 @@ func _light(ta: PackedByteArray, tb: PackedByteArray, fa: Dictionary, fb: Dictio
 			break
 	var kind := ta.decode_s32(L_KIND)
 	var at := "light %x kind %d life %d frame %d" % [ta.decode_u32(SERIAL), kind, ta.decode_s32(L_LIFE), fa["counter"]]
-	if tb.is_empty():
+	if gone:
 		if n == 0:                              # a kill (1019, FUN_00210280 at a move's change) or the message word
 			_count("light: killed between the reads")
 			if OS.get_environment("SC3_EFFECT_VERBOSE") != "":
@@ -310,6 +348,10 @@ func _light(ta: PackedByteArray, tb: PackedByteArray, fa: Dictionary, fb: Dictio
 	if n == 0:
 		return
 	_count("light: %d update(s)" % n)
+	var steps := _factors_between(fa, fb, n)
+	if steps.any(func(v: float) -> bool: return v != float(fa["factors"][0])):
+		_count("light: the factor moved between its updates")
+		port = _light_run(ta, n, fa, fb, steps)
 	var t: EffectLights.Light = port[0]
 	var l: PackedByteArray = port[1]
 	check(t.count == tb.decode_s32(L_COUNT), "light count: %s %d, the game %d" % [at, t.count, tb.decode_s32(L_COUNT)])
@@ -344,9 +386,9 @@ static func _point_of(fr: Dictionary, at: int) -> PackedByteArray:
 	return PackedByteArray()
 
 
-## [the port's Light, its light object] after `steps` updates from the task bytes `ta`; the update reads channel 0's
-## factor and the brightness of frame a and the owner's draw byte of frame b.
-func _light_run(ta: PackedByteArray, steps: int, fa: Dictionary, fb: Dictionary) -> Array:
+## [the port's Light, its light object] after `steps` updates from the task bytes `ta`; the updates read channel 0's
+## factor of `factors` (one each; none: frame a's), the brightness of frame a and the owner's draw byte of frame b.
+func _light_run(ta: PackedByteArray, steps: int, fa: Dictionary, fb: Dictionary, factors: Array = []) -> Array:
 	var sl := StageLights.new()
 	sl.reset()
 	StageLights.sf(sl.ev, 0x8c, float(fa["factors"][0]))
@@ -378,6 +420,8 @@ func _light_run(ta: PackedByteArray, steps: int, fa: Dictionary, fb: Dictionary)
 	for k in steps:
 		if t.ended:
 			break
+		if factors:
+			StageLights.sf(sl.ev, 0x8c, float(factors[k]))
 		el._update(t, EffectLights.TICK)
 	return [t, sl.lights[t.li]]
 

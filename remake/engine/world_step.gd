@@ -508,8 +508,7 @@ func attack_records(f: int, o: int) -> void:
 ## rule's test), the follow of its root slot's move with the feet's slide (FUN_001e60b0), the root speed (FUN_001e6158),
 ## +0x23fa = +0x23a4, the feet's measure (FUN_001bcce0), the ground pass (FUN_001de698; not for the id 0x18 in mode 10), the body
 ## and followed points; the midpoint DAT_0041a640 is its body point, the distance DAT_0041a660 0 and the bearing DAT_00419dd8 its
-## facing +0x43d4.  No body push, leash, hit detection or contact pass.  Not ported: FUN_001bddf0 (the ring levels' music, as
-## FUN_001be3d0 of the two-sided step).  [C code]
+## facing +0x43d4.  No body push, leash, hit detection or contact pass.  [C code]
 func push_and_follow_one(f: int) -> void:
 	if m.u8(f + 0x22c4) != 0 or not (resolve if resolve != null else HitResolve.new(vm)).ready(f):
 		return
@@ -527,12 +526,27 @@ func push_and_follow_one(f: int) -> void:
 		feet.measure(f)
 	if ground != null and not (m.s16(f + MotionVM.F_ID) == ONE_SIDED_NO_GROUND and vm.gs16(HitReact.G_MODE_ID) == EnbuDemo.MODE):
 		ground.ground(f)
+	light_zone(f)
 	body_point(f)
 	follow_point(f)
 	for k in 3:
 		m.w32(MotionVM.g(G_MID) + 4 * k, m.u32(f + 0x4450 + 4 * k))
 	m.wf(MotionVM.g(G_DIST), 0.0)
 	m.w32(MotionVM.g(G_YAW_RAW), m.u32(f + 0x43d4))
+
+
+## FUN_001be3d0 after the ground pass: the light zones of the fighters that have a model.  Not ported: its ramps of sound bus 24 on
+## the ring levels, on which nothing plays (docs/05 5.1).
+func light_zones(f1: int, f2: int) -> void:
+	for f in [f1, f2]:
+		if m.s32(f + BattleLoad.F_LOADED) != 0:
+			light_zone(f)
+
+
+## FUN_001bddf0: the light level of the ground under `f` (LightZones).
+func light_zone(f: int) -> void:
+	if m.has(MotionVM.g(LightZones.MGR), LightZones.SIZE):
+		LightZones.step(m, m.s8(f + 0x22c0) & 1, vm.gs32(RoundFlow.G_STAGE))
 
 
 const ONE_SIDED_NO_GROUND := 0x18         # FUN_001dd838: this fighter id skips the ground pass in game mode 10
@@ -580,7 +594,8 @@ func push_and_follow(f1: int, f2: int) -> void:
 	if ground != null:
 		ground.ground(f1)
 		ground.ground(f2)
-	for f in [f1, f2]:                                 # FUN_001be3d0 (the ring levels' music volume) is the sound's
+	light_zones(f1, f2)
+	for f in [f1, f2]:
 		body_point(f)
 		follow_point(f)
 	track(f1, f2)

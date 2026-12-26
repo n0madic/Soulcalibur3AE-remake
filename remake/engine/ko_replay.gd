@@ -41,7 +41,7 @@ extends RefCounted
 ## voice lines after the battle step, the game inside it: their records go before the commands that asked for them (`voice`), into the
 ## frame just recorded or, with the clock stopped, the next one's stream (`late_event`), and the playback hands the host each line's
 ## own pick (`said`).  Not ported: the commands whose effect start (FUN_00204450 / FUN_002044a8) refuses them (not
-## mirrored), FUN_001be3a8 (the ring levels' volume of bus 24, on which nothing plays).
+## mirrored), FUN_001be3a8's ramps of bus 24, on which nothing plays (its light zones run: Bout._replay_restored).
 
 const OFF := 0                            # DAT_00419748 (MotionVM.G_REPLAY): idle
 const RECORDING := 1

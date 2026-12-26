@@ -565,6 +565,17 @@ func _debris() -> void:
 	check(low >= -1e-4, "level 1 never sinks below its floor (%f)" % low)
 	st.reset_breakables()
 	check(st.breakables.debris.is_empty() and st.consts[0x20][0] == 0.25 and st.consts[0x1c][0] == 0.0, "round reset")
+	# regression: the stages of FUN_0016f5c0 shorten their pieces' life and delay (stage_0428.json: 1 / 0.75 of the record's rate)
+	for c in [[1, 0, 1.0], [9, 0, 0.59999996], [0xa, 0, 0.79999995], [0xa, 1, 0.75], [0x11, 0, 0.75], [0x12, 1, 0.75], [0x19, 0, 0.75]]:
+		var late: Dictionary = rec.call(1, 0x10, 0x1000, 0.0, 9.8)
+		late["points"] = [[0.0, 1.0, 0.0, 1.0], [0.4, 0.0, 0.0, 1.0]]
+		var short := StageAnim.new({"breakables": [late]})
+		short.stage_id = c[0]
+		short.stage_layout = c[1]
+		short.break_group(0, Vector3(0, 1, 0), 2.0)
+		var t: Dictionary = short.breakables.debris[0]
+		check(is_equal_approx(t.rate, 1.0 / 59.94 / (0.5 * c[2] * 2.0)) and is_equal_approx(t.delay, 0.4 * c[2] * 2.0),
+				"stage %d layout %d: the pieces live %s of their time (rate %s, delay %s)" % [c[0], c[1], c[2], t.rate, t.delay])
 
 
 ## Gimmick types 1..4 (StageWalls, the manager DAT_003dd40c): a crack hides the intact wall (weight B) and sends the pieces

@@ -290,6 +290,7 @@ func _ready() -> void:
 	stage_anim = StageAnim.new(stage_extras.get("sc3_stage_anim", {}))
 	cameras.intro_track = Marshalls.base64_to_raw(str(stage_extras.get("sc3_intro_track", "")))
 	stage_anim.stage_id = _stage_id(stage_path)
+	stage_anim.stage_layout = maxi(FightStart.stage_of_path(stage_path).y, 0)
 	stage_anim.bind(stage_root)
 	stage_tex = StageTex.new(stage_extras.get("sc3_stage_tex", {}))
 	stage_tex.bind(stage_root)
@@ -754,6 +755,7 @@ func _setup_vm() -> void:
 		battle_hud.legend = legend_hud
 	if training and training_hud == null and battle_hud:
 		training_hud = TrainingHud.new()
+		training.eye = game_eye
 		battle_hud.add_child(training_hud)
 	if battle_text_view == null and hud_layer:
 		battle_text_view = BattleTextView.new()
@@ -819,6 +821,7 @@ func _setup_vm() -> void:
 			tfx.trail_hit(slot)
 	sparks.sprites.floor_hit = func(a: Vector3, b: Vector3) -> Array: return bout.floors.bounce(a, b) if bout.floors else [-1]
 	sparks.on_replay = bout.round.replay.event
+	bout.on_script_sparks = sparks.script
 	bout.round.replay.on_event = _replay_event
 	for s in bout.sides:
 		if s.task_2nd:
@@ -1993,6 +1996,10 @@ func _light_frame(present := true) -> void:
 	lights.lgt_step(1.0 / 60.0)                      # DAT_0039956c: +1/60 a drawn frame [C capture]
 	if effect_lights:
 		effect_lights.step()                         # the effect light tasks and FUN_0020fff8's channel factors [L: before]
+	if bout and bout.m.has(MotionVM.g(LightZones.MGR), LightZones.SIZE):   # the dark ground's level and the falls'
+		for r in rigs:
+			if r.fm and bout.m.s32(r.fm.f + BattleLoad.F_LOADED) != 0:
+				lights.set_factor(LightZones.level(bout.m, r.side, bout.m.f32(r.fm.f + 0x4454)), r.side + 1, StageLights.FACTOR_LEVEL)
 	lights.step()
 	stage_shade.update(lights.block(0), lights.stage_brightness())
 	var fog := lights.fog()

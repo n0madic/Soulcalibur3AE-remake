@@ -45,11 +45,15 @@ extends RefCounted
 ##   set, a5 the time, a6 the colour, flags 0x40000 (on the floor; kinds 8 / 9 also 0x4000000, the floor's colour).  Mode
 ##   >= 8 of 1000 / 1024 (FUN_00217de0): kind mode - 8, scale 1, the set 0x442ed8[slot] (resource 0x1b: 0x442f48, 0x23:
 ##   0x442fb8; resources 0xb / 0x4b: 23 -> 31), time a2 & 0x7fff (0x7fff = to the motion's end), colour a5.
+## * 1005 (case 0x3ed, 4 / 5 arguments; FUN_002136e0): the ribbons of class 0x19 (mode a3 = 0, 5 a bone) or 9 (2, 8 a bone) or the
+##   quads of class 0x18 (1, 24 a bone) on the bone set a1 for a2 frames, colour a4 (`RIBBON_MODES`).
 ## * 1006 (case 0x3ee, 4 .. 7 arguments; FUN_00213868): the sprite system's streaks (emitter FUN_00207da0): the bone set a1,
 ##   time a2 frames, style a3 (0 / 1 / 2), colour a4 (4 arguments: 0xc1 = the style's), the emitter's flags a5 and width
 ##   scale a6 (half; 6 arguments: 1, fewer: flags 0 and 1).
 ## * 1010 (case 0x3f2, 2 .. 6 arguments; FUN_0020fce0): the sprite system's follow point (DAT_0043f7f4) on bone a1 (no bits
 ##   0xf000: the slot's origin, FUN_0020d340; else M v0 of FUN_0020d368), every frame when a2 != 0 (2 arguments: 0).
+## * 1016 (case 0x3f8; FUN_00212088 (a1, set a2)): a mirrored flash of class 23 (a1 = 0) or 0x33 (1) at a set's point
+##   (FighterSprites.start_flash).  1001 and 1017, whose sparks go to the shared group, are HitSparks' (`script`).
 ## * 1018 (case 0x3fa, 1 / 2 arguments): the sprite system's ribbons of class 9 (FighterSprites.start_ribbons) on the set a1,
 ##   by default 0x5a = the 1010 point, and its flash FUN_00212088 -> FUN_0020c140 (class 23 at the point, a mirrored billboard).
 ## * 1019 (case 0x3fb; FUN_00211b08): the side's effect group 2 side + 4 killed (FUN_00210280: its sprite groups, not those of
@@ -129,8 +133,11 @@ const TRAIL_HIT_FADE := -0.020833332       # FUN_00215e28: 0xbcaaaaaa
 const TRAIL_HIT_TIME := 8.0
 const SPRITES := 1020
 const SPRITES_FLOOR := 1025
+const RIBBON_SET := 1005
 const STREAKS := 1006
 const FOLLOW := 1010
+const RIBBON_MODES := {0: [0x19, 5, 0x7c], 1: [0x18, 0x18, FighterSprites.COLOUR_KIND], 2: [9, 8, 0x7c]}   # 1005: class, count a bone, colour for 0xc1
+const FLASH := 1016
 const RIBBONS := 1018
 const KILL_GROUP := 1019                  # FUN_00211b08: the side's group 2 side + 4 (EffectLights does its lights and dimming)
 const SET_MIDDLE := 0x59                  # FUN_002154a0: the midpoint of both fighters' slot 1
@@ -335,10 +342,14 @@ func command(args: PackedInt32Array, times := Vector3(0.0, 0.0, -1.0), posed := 
 			return _sprites(args, times, false)
 		SPRITES_FLOOR:
 			return _sprites(args, times, true)
+		RIBBON_SET:
+			return _ribbon_set(args, times)
 		STREAKS:
 			return _streaks(args)
 		FOLLOW:
 			return _follow(args)
+		FLASH:                                       # FUN_00212088 (kind a1 at the set a2)
+			return args.size() == 3 and (sprites.start_flash(args[2], args[1]) != null or args[2] == FighterSprites.FOLLOW_SET)
 		RIBBONS:
 			return _ribbons(args)
 		BURSTS:
@@ -511,6 +522,20 @@ func _sprites(args: PackedInt32Array, times: Vector3, on_floor: bool) -> bool:
 	if k & SET_MIDPOINT:
 		return false                             # FUN_0020d130 reads such a set as a table entry
 	return sprites.start(kind, scale, time, set_slots(k, resource_id), colour, flags, times, fighter_id) != null
+
+
+## Case 1005 (0x3ed): FUN_002136e0 (set a1, time a2 in frames, < 0 to the motion's end, mode a3, colour a4 or 0xc1): the group of
+## RIBBON_MODES[a3], 0xc1 the mode's own colour.  Nothing with another count of arguments or mode.
+func _ribbon_set(args: PackedInt32Array, times: Vector3) -> bool:
+	var argc := args.size()
+	if argc != 4 and argc != 5 or not RIBBON_MODES.has(args[3]) or args[1] & SET_MIDPOINT:
+		return false
+	var md: Array = RIBBON_MODES[args[3]]
+	var colour := args[4] if argc == 5 else FighterSprites.COLOUR_KIND
+	if colour == FighterSprites.COLOUR_KIND:
+		colour = md[2]
+	var t := times.y - times.x if args[2] < 0 else float(args[2])
+	return sprites.start_class(md[0], t if t > 0.0 else 1.0, 1.0, md[1], set_slots(args[1], resource_id), colour, 0, fighter_id) != null
 
 
 ## Case 1006 (0x3ee): FUN_00213868 with 4 .. 7 arguments (the executor's 6 / 7 pass {a5, 1 or half a6} as the emitter's

@@ -87,6 +87,10 @@ func commands() -> void:
 		_side_sounds(rigs[s].fm, s, voices[s])
 
 
+## FUN_0027bc90 knows variants below 400 alone.
+const VARIANTS := 400
+
+
 ## The SE id a dust or impact command asks FUN_0027b4b0 for, -1 none.
 static func dust_sound(args: PackedInt32Array) -> int:
 	var how: Array = DUST_SOUND.get(args[0], [])
@@ -242,8 +246,10 @@ func _mirror_line(fm: FighterMotion, id: int, variant: int) -> void:
 			rp.late_event([KoReplay.EV_COMMAND, fm.m.u8(fm.f + MotionVM.F_SLOT) & 1, PackedInt32Array([2001, id, variant])])
 
 
-## FUN_0027bc90's ported part: ids with 0x4000 drive the face (0x4001 the eyelid mode, 0x4002 the openness +0x465c = variant
-## / 65535, then FUN_001d40b8(variant) as a command's expression); ids below 0x100d play the side's voice line (under the
+## FUN_0027bc90's ported part: ids with 0x4000 drive the face (0x4000 FUN_001d40b8(variant) as a command's expression, 0x4001 the
+## eyelid mode alone, 0x4002 the brow factor +0x465c = variant / 65535 alone; regression: the last two set the expression
+## `variant` too); a variant from VARIANTS on does nothing at all, nor does any id while the sound engine's gate is shut
+## (FUN_002780f0); ids below 0x100d play the side's voice line (under the
 ## replay's freeze the side's last one; else after the battle's own picks, SoundSE.battle_line) at the volume 1.0, the pitch
 ## min(1 + fighter +0x2614 / 8, 1.05) and the pan of the fighter's place on the screen (FUN_0027d3c8 [B03], `fighter_pan`;
 ## regression: centred, before that in 3D at the fighter), its mouth with the key-on; 0x200e / 0x200f / 0x2010 stream their
@@ -256,13 +262,22 @@ func voice_line(id: int, variant: int, s := 0, nth := -1, early := false) -> voi
 	var fm := host.rigs[s].fm
 	var f := fm.f
 	var fc := fm.task_2nd.face if fm.task_2nd else null
+	if variant < 0 or variant >= VARIANTS or bout and not SoundSE.allowed(bout.vm):
+		return                                            # most 0x4002 of the scripts: their brow factors are halves (12902 = 0.3)
+	var locked := bout != null and bout.vm.gs32(RoundFlow.G_RESULT_LOCK) != 0   # DAT_0041974c [B03]: no line, any face id the normal face
 	if id & 0x4000:
-		if fc:
-			if id == 0x4001:
-				fc.blink_mode(f, variant)
-			elif id == 0x4002:
-				fm.m.wf(f + 0x465c, clampf(float(variant & 0xffff) / 65535.0, 0.0, 1.0))
-			fc.expression(f, variant, true)
+		if fc and locked:
+			fc.expression(f, 1, true)
+		elif fc:
+			match id:
+				0x4000:
+					fc.expression(f, variant, true)
+				0x4001:
+					fc.blink_mode(f, variant)
+				0x4002:
+					fm.m.wf(f + 0x465c, clampf(float(variant & 0xffff) / 65535.0, 0.0, 1.0))
+		return
+	if locked:
 		return
 	if id in SoundSE.STREAMED:                                # FUN_002778a8: voice.afs (convert.py --audio), the side's
 		var cid := fm.m.s16(f + 0x2332) if fm.m.s16(f + 0x2332) != 0 else fm.m.s16(f + WeaponTable.F_LAYER_ID)

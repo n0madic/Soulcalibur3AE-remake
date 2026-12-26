@@ -606,7 +606,8 @@ Skeleton/bone matrices (`model+0x80`, 0x40 bytes per bone) are produced by `0x1c
   the AI and the `+0x28` count.  Ported (`remake/engine/world_step.gd` `push_and_follow_one`, `Bout.world_step`'s solo phases), equal
   to the console's demonstrations frame for frame (`03` 2.3) [C port + capture].
 * **Body point, followed point, push axis and attack records** (2026-10-30) [C code]: after the ground pass come FUN_001be3d0
-  (the ring levels' music volume: sound, not ported), per fighter FUN_001debb8 (the body point `+0x4450` = the current array's
+  (the ring levels' ramps of sound bus 24, on which nothing plays, not ported, and the ground's light zones FUN_001bddf0, `formats/stage-geometry.md`
+  6, `WorldStep.light_zones`), per fighter FUN_001debb8 (the body point `+0x4450` = the current array's
   slot 1, slot 21 while lying, `+0x25b8` = 1: the bearing of the next frame's tracking turn reads it, `WorldStep.body_point`) and
   FUN_001dec00(0) (the followed point `+0x3d70` takes back the push x 0.98 and eases toward the body point by `+0x2610`, its
   height at least 0.8 unless ringed out: `WorldStep.follow_point`); then the step writes the fighters' midpoint of the body points `+0x4450` (DAT_0041a640), their horizontal distance

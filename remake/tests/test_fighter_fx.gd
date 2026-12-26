@@ -52,6 +52,8 @@ func _init() -> void:
 	_ribbon_ring()
 	_ribbon_strip()
 	_flash()
+	_script_flash()
+	_script_ribbons()
 	_quads()
 	_bursts()
 	_state_bursts()
@@ -1198,6 +1200,50 @@ func _flash() -> void:
 	foot = Transform3D.IDENTITY
 
 
+## Command 1016 (regression: no code ran it): a mirrored flash of class 23 (kind 0) or 0x33 (1) at a set's point or the 1010 point.
+func _script_flash() -> void:
+	var fx := _fx()
+	fx.fighter_id = 1
+	foot = Transform3D(Basis.IDENTITY, Vector3(0, 2, 0))
+	fx.step(_slot, _ground)
+	check(fx.command(PackedInt32Array([1016, 1, 90])) and fx.sprites.groups.is_empty(), "set 0x5a without a 1010 point: nothing")
+	fx.command(PackedInt32Array([1010, 9, 1]))
+	check(fx.command(PackedInt32Array([1016, 1, 90])), "1016 is FighterFx's")
+	fx.command(PackedInt32Array([1016, 0, 9]))
+	var g: FighterSprites.Group = fx.sprites.groups[0]
+	check(g.cls == 0x33 and g.limit == 1 and g.mirror and g.flags == 0x1001005, "kind 1: one particle of class 0x33, mirrored")
+	check((fx.sprites.groups[1] as FighterSprites.Group).cls == 23, "kind 0: class 23")
+	fx.step(_slot, _ground)
+	fx.step(_slot, _ground)
+	for k in 2:
+		var ps: Array = (fx.sprites.groups[k] as FighterSprites.Group).particles
+		check(ps.size() == 1, "kind %d: a particle" % (1 - k))
+	check(not fx.command(PackedInt32Array([1016, 2, 9])), "kind 2: no script's")
+	foot = Transform3D.IDENTITY
+
+
+## Command 1005 (regression: no code ran it): the ribbons of class 0x19 or 9 or the quads of class 0x18 on a bone set.
+func _script_ribbons() -> void:
+	for case in [[0, 0x19, 5, 0x7c], [1, 0x18, 0x18, FighterSprites.COLOUR_KIND], [2, 9, 8, 0x7c]]:
+		var fx := _fx()
+		fx.resource_id = 1
+		fx.fighter_id = 1
+		check(fx.command(PackedInt32Array([1005, 96, 40, case[0], 0xc1]), Vector3.ZERO), "1005 mode %d is ported" % case[0])
+		var g: FighterSprites.Group = fx.sprites.groups[0]
+		check(g.cls == case[1] and g.limit == 2 * case[2] and g.slots == [17, 21] and g.time == 40.0, "class 0x%x, %d a bone of set 96, 40 frames" % [
+				case[1], case[2]])
+		var same := FighterSprites.new(5).start_class(case[1], 40.0, 1.0, case[2], [17, 21], case[3], 0, 1)
+		check(g.colour == same.colour, "0xc1: the mode's colour (%s)" % g.colour)
+		fx.command(PackedInt32Array([1005, 96, 40, case[0]]))
+		check((fx.sprites.groups[1] as FighterSprites.Group).colour == g.colour, "without a colour: 0xc1")
+		fx.command(PackedInt32Array([1005, 96, -1, case[0], 0xc1]), Vector3(6.0, 32.0, -1.0))
+		near((fx.sprites.groups[2] as FighterSprites.Group).time, 26.0, "time -1: length - frame")
+	var fx := _fx()
+	check(not fx.command(PackedInt32Array([1005, 96, 40, 3, 0xc1])) and not fx.command(PackedInt32Array([1005, 96, 40])),
+			"another mode or count: nothing")
+	check(fx.sprites.groups.is_empty(), "no group of those")
+
+
 ## FUN_0020f648 / FUN_0020fbc0: classes 0x18 / 0x1d keep the ring like the ribbons and draw one quad from 3 frames back to the
 ## head; in the camera frame the step turned a quarter turn gives the width (camera at z = 5 looking along -z).
 func _quads() -> void:
@@ -1654,8 +1700,8 @@ func _cap_rules(table: PackedByteArray, A: Dictionary) -> int:
 	var g: PackedByteArray = A.group
 	var cls: int = A.cls
 	if g.is_empty():
-		var row := AURA_ROW * FighterSprites.FLASH_CLASS
-		return FighterSprites.FLASH_CLASS if int(A.a[7]) != 0 and int(A.a[4]) == table.decode_u32(row + 0x38) and \
+		var row := AURA_ROW * int(FighterSprites.FLASH_CLASSES[0])
+		return FighterSprites.FLASH_CLASSES[0] if int(A.a[7]) != 0 and int(A.a[4]) == table.decode_u32(row + 0x38) and \
 				int(A.a[5]) == table.decode_u32(row + 0x3c) else -1
 	if not FighterSprites.CLASSES.has(cls) or int(A.a[6]) & (FighterSprites.F_LIFE_TIME | FighterSprites.F_COPY_VELOCITY) or \
 			CAP_G_COPIES.any(func(c: Array) -> bool: return g.decode_u32(c[0]) != table.decode_u32(AURA_ROW * cls + c[1])):

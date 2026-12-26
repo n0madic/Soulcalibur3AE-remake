@@ -663,13 +663,16 @@ selector (sub-chunk 1, fighter `+0x4304`) maps 128 expression slots to the poses
 the 2ND task's tail, timers FUN_001d3c90 at its end) fills the five face layers `+0xef0 + 0x80 k` (+4 pose, +8 time, +0x10 mask
 of the 26 slots, +0x18 weights): layer 0 the expression - selector[DAT_00426ae8[id]], the id from the fighter's state
 (FUN_001e4ca8: 1 neutral, 5 win / ring-out, 6 attacking, 3 / 4 / 0xe / 0x12 / 0x14 lying by fighter, 2 / 4 when the opponent's round
-is over, 0x26 / 0x27 for fighter 0x23) or motion command 1003 (`SET_EXPRESSION`, `motion-commands.md`); layer 2 the shut eyelids
+is over, 0x26 / 0x27 for fighter 0x23) or motion command 1003 (`SET_EXPRESSION`, `motion-commands.md`; run for a ready fighter, 10549 uses in the packs) [corrected 2026-12-26: the port
+left the command out, so only the state's expressions showed; with it both fighters' selector slot `+0x4634` equals the game's on every frame of
+seven free bouts, without it 104 and 318 fighter frames of `motion_pads4` sets 1 and 2 differ: `SC3_FREE_FACE=1`, `test_motion_vm.gd`] [C capture]; layer 2 the shut eyelids
 (selector[11..13] by the blink mode) on mabuta_up / mabuta_un by the blink value (rising 0.2 a frame from a random wait of
 -(8..40) to 1.5 and back, a double blink by a random bit; taus88) but never less than 1 - the eye openness `+0x466c` (motion
 command 64, FUN_001e5068: 0.5 lying, 0.7 the opponent lying); layer 1 selector[0] on the brows and layer 3 the mouth shape
 selector[shape + 0x16] by the voice's lip sync (FUN_002844c8 over the side's lip-sync channel, weight = the level;
 `05-rendering-audio-ui.md` 5.4, ported: `remake/engine/lip_sync.gd`) [corrected 2026-10-19]; layer 4
-selector[+0x4660] by `+0x463c`. Layer 0 takes the rest weight of each group. Ported: `remake/engine/face_ctl.gd`.
+selector[+0x4660] by `+0x4664`, which command 1026 sets (FUN_001d4148: the id's selector slot and a weight) and the next expression clears
+[C code, 2026-12-26; corrected: "by `+0x463c`"]. Layer 0 takes the rest weight of each group. Ported: `remake/engine/face_ctl.gd`.
 
 22 single-frame clips per CHAR file (264 bytes each; 309 files -> 7,539 clips): mask = `0xffffffff` + `0x3ffff` (50 slots), `hlen = 228` (114 shorts), `T = 2` (one raw group, no deltas).
 An earlier analysis, superseded by the decoding above: the 114 shorts do **not** follow the body type table (`S` mismatch). They look like 38 triplets: ~26 axis-angle rotations (angles of 0.25/0.33 turn

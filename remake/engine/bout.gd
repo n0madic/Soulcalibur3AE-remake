@@ -64,6 +64,7 @@ var director: AttractDirector             # the attract demo's life rules (docs/
 var _poses: Array = []                   # the pose callables of this tick's step (`_step_fighters`)
 var _ready_test: HitResolve = null       # `_fighter_ready`'s before the world exists
 var on_attack := Callable()              # (fighter, attack record): an active window opens, its gust (FUN_001e8190)
+var on_script_sparks := Callable()       # (fighter, args): HitSparks.SCRIPT_COMMANDS, on the matrices and shapes they find
 var on_event := Callable()               # (id, args) -> void: the commands of an a3 scene's script (fighter 0; EndingScene.command)
 var pack_map := {}                        # pack address -> [side, 0 own / 1 common] for a bout over a loaded state
 var floors: StagePush = null              # a stage push already set up (a loaded state's), else made from stage_table
@@ -154,6 +155,8 @@ func _callables() -> void:
 				on_attack.call(fi, args[0])
 			if id == -3 and s.task_2nd != null:
 				s.task_2nd.window_damage(fi, args[0])
+			if id in HitSparks.SCRIPT_COMMANDS and on_script_sparks.is_valid():
+				on_script_sparks.call(fi, args)
 			if id == FootSteps.SCRIPT_DUST and world != null and world.feet != null:
 				world.feet.script_dust(fi, posed >> (m.u8(fi + 0x22c0) & 1) & 1 != 0)
 			s.effects.append([fi, id, args, s.times(fi), posed])
@@ -766,13 +769,14 @@ func tick_counters() -> void:
 		m.w32(c + 24, v >> 4)            # BoutCamera.COUNT_16
 
 
-## FUN_001b2540 on the restored matrices: the hit detection FUN_001b8d58 with no layer 6 / 7 rules (whatever the states),
-## then FUN_001bec48 per fighter (StagePush.ground_words).
+## FUN_001b2540 on the restored matrices: the hit detection FUN_001b8d58 with no layer 6 / 7 rules (whatever the states), the
+## light zones (FUN_001be3a8), then FUN_001bec48 per fighter (StagePush.ground_words).
 func _replay_restored() -> void:
 	var f1 := round.replay.fighters[0]
 	var f2 := round.replay.fighters[1]
 	if world.hits:
 		world.hits.run(f1 + WorldStep.OWNER, m.u32(f1 + 0xb94), f2 + WorldStep.OWNER, m.u32(f2 + 0xb94), [false, false, false, false])
+	world.light_zones(f1, f2)
 	if world.stage:
 		world.stage.ground_words(f1)
 		world.stage.ground_words(f2)
@@ -809,6 +813,8 @@ func world_step() -> void:
 			for s in walkers:
 				world.feet.weapon(s.f)
 			world.feet.tick(walkers.map(func(s: FighterMotion) -> int: return s.f))
+		if feet and solo:
+			world.light_zones(MotionVM.P1, MotionVM.P2)     # the solo feet's own FUN_001be3d0
 	seen.clear()
 	if sides.size() == 2:
 		if world_ran:

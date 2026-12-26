@@ -536,7 +536,9 @@ The arcade fits its picture to the screen (`game/screen_fit.gd` `ScreenFit`, fro
   script of 0x129, which issues it only when value 19 is 4 or 5). Command 1006 (FUN_00213868) adds the sprite system's streaks
   (FUN_00207da0): one camera-facing additive quad a bone of the set over the bone's vector pair, electric arcs (style 0) or smoke
   (styles 1 / 2) cycling 16 cells (`viewer_0008_stage0216_streaks_1006_motion0x129_v19_0_1s_0_25s_0_5s_off.png`: blue arcs on
-  Mitsurugi's forearms from the same start script). The ribbons (FUN_00208c50: 1018 and 1020 kinds 14..16) keep each particle's
+  Mitsurugi's forearms from the same start script). 1005 starts ribbons or quads on a bone set, 1016 the flash
+  of 1018 without its bolts, 1001 throws sparks from a dragged fighter's ankles and 1017 the sparks, light and shock wave of a throw's blows
+  (`HitSparks.script`). The ribbons (FUN_00208c50: 1005, 1018 and 1020 kinds 14..16) keep each particle's
   last 16 positions and draw a B-spline strip of sprite 30 through them, widened across the view: 1018 drops blue bolts onto the
   point of the last 1010 (`viewer_0008_stage0102_ribbons_1018_motion0x129_1010_9_at_t20_t25_t27_t29_off.png`, the pair injected
   by a scratch driver), kind 14 makes magenta arcs round a forearm

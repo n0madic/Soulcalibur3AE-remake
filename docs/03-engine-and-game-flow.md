@@ -1190,7 +1190,7 @@ the arrows are under the text [C code, 2026-11-24]; nothing here sets `$P`, so t
 the fixed one, since the credit overlay, which runs before every task of the frame, resets the state (`FUN_0011fc88(0)`, then `$P0$s`) and each
 of its lines ends with `$P0` [C code, 2026-12-25; corrected: "[L: the fixed pitch of the reset ...]"; L in the frames the overlay's gate is
 off, 2.4 "The gate"]); the damage
-dealt and taken from the damage pool (`FUN_002fa1e0`), the combo damage, the quickest K.O. time, the phase-2 frames in each mode,
+dealt and taken from the damage pool (`FUN_002fa1e0`, which also starts the numbers over the fighters, below), the combo damage, the quickest K.O. time, the phase-2 frames in each mode,
 and the labels COMBO DAMAGE .. JUST IMPACT (texts 0x6000037 .. 3e, the message task `MsgMan`) of the hit bits `+0x46ec` that
 `FUN_002fb6d0` writes.  A challenger may stop it under CHALLENGER AT TRAINING; after the versus game `FUN_001a22e0` resumes it with
 max(time left, 60) s on the same bout.  `RankTrai` (`FUN_002bdb10`): state 0 for 50 frames (Start lock 20), state 1 arms the VS
@@ -1210,6 +1210,22 @@ flow's training game in `GameFlow` and the viewer's `--training` (`remake/tests/
 behaviour in each mode runs by the AI (`07` 1.14), the labels by the statistics' event bits (`06` section 12), and the
 training load's help window (text 0x6000045, `FUN_002f99c0`) is `engine/load_help.gd` (`05` 4.6).  Not ported: the prompt's
 close on the computer side's `+0xd0` [corrected 2026-11-26: earlier the CPU modes and the labels among the unported].
+
+**The training's damage numbers** [C code, B03 addresses, 2026-12-26; C save states; ported: `Training._numbers` / `step_numbers`, drawn by `TrainingHud`]: when the
+damage pool takes life off the computer, `FUN_002fa1e0` starts two numbers over it, on its side of the picture (`FUN_0022c5b0`: x 440
+with the computer on the right, else 152), in the large proportional font:
+* **the hit's** (`FUN_00251c30`, update `FUN_00251a80`): the damage rounded (up from above .5), 0.65 of the size, at y 114, 146 or 178 in turn; white and a colour by turns
+  of 4 frames, yellow for a damage scale `+0x3a70` below 1.2, red from it on (the scale counts as 1 while the computer's flag 0x14 or the human's
+  0x1c is set); it starts outward at 10 px a frame, 0.5 px slower each, and once below 1 px a frame creeps on and fades by 10 of 255;
+  gone after 0x24 frames;
+* **the combo's** (`FUN_00251dd0`, update `FUN_0037c860`), from a combo's second hit on: the damage of the combo so far at y 150, colour code 8, white and
+  (0xcc, 0xcc, 0xff) by turns; each hit starts it anew at full size, it shrinks about its middle to 0.8 in 4 frames, rises 1 px a frame and
+  fades after 30.
+Nothing shows for the human's own damage; the K.O. replay (`DAT_00419748` = 3) ends the hits' numbers and hides the combo's.  Against
+the game: in four save states of a training bout (`work/captures/states_training`) the words of five hits' numbers at the frames 2, 4, 7, 11 and 35 and of
+two combo numbers at 11 and 51 equal the port's (`test_training.gd` `_numbers_game`), and so do the digits' size, place and yellow in the picture;
+no hit there had a scale from 1.2 on, so the red is the code's alone.
+
 **The labels** [C code, B03, 2026-11-26]: `TrainingMan` queues them (`FUN_002f9c38`, eight at most) and its task `MsgMan`
 (`FUN_002f9cc0`) takes one every 30 frames into a label task (`FUN_002faca8`): the text ("%s %3d" for COMBO DAMAGE, format
 0x4d8b28), 150 frames of life, x from -300 toward 60 (from 740 toward 380 when the human plays the right side), the line

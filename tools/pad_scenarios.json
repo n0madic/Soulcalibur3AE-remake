@@ -708,8 +708,44 @@
     1
    ]
   },
+  "dark_zone": {
+   "note": "the light zones of the ground (stage-geometry.md 6): on 0414 P1 runs from the lit front into the dark hall and backs out, P2 backs deeper into the dark, then follows out",
+   "stage": 24,
+   "place": {
+    "p1": [
+     6.0,
+     -6.5
+    ],
+    "p2": [
+     6.0,
+     -0.5
+    ]
+   },
+   "p1": [
+    "30 5",
+    "110 6",
+    "150 5",
+    "230 4",
+    "180 5"
+   ],
+   "p2": [
+    "30 5",
+    "80 4",
+    "250 5",
+    "160 6",
+    "180 5"
+   ],
+   "fighters": [
+    1,
+    1
+   ],
+   "costumes": [
+    0,
+    1
+   ]
+  },
   "lava_fall": {
-   "note": "the lava's splash: P1 stands still by the edge of Sacred Mt. Fuji's Lava Bed (the floor ends at x = 6.77; from the placement it stands at 6.08), P2 steps in and kicks it (motion 0xe7).  The kick does not send it over, in the port as in the arcade (`lava_kick1.sc3cap` .. `lava_kick4.sc3cap`); the fall comes from the AI's play after the script, P2's, in four of six takes",
+   "note": "the lava's splash: P1 stands still by the edge of Sacred Mt. Fuji's Lava Bed (the floor ends at x = 6.77; from the placement it stands at 6.08), P2 steps in and kicks it (motion 0xe7).  The kick does not send it over, in the port as in the arcade (`lava_kick1.sc3cap` .. `lava_kick6.sc3cap`); the fall comes from the AI's play after the script, P2's, in four of six takes",
    "stage": 17,
    "place": {
     "p1": [

@@ -3653,6 +3653,8 @@ var free_ai := OS.get_environment("SC3_FREE_AI") == "1"   # SC3_FREE_AI=1: the c
 ## SC3_FREE_FROM=intro starts the run at the round intro; SC3_FREE_FROM=<n> at the fight phase's first frame whose phase time
 ## is n or more (a late stretch of a long bout, e.g. a time up: timeup_taps1.json from 2320), its own floors (FREE_FROM_FLOORS)
 var free_from := OS.get_environment("SC3_FREE_FROM")
+## SC3_FREE_FACE=1 steps the face controllers too and fails on a frame whose expression slot (+0x4634) is not the game's: the
+## scripts' expressions (command 1003) and the states' (without 1003 motion_pads4.json sets 1 and 2 part).
 ## SC3_FREE_SYNC=1 puts both fighters' places and the stage push's state back on the game's after every compared frame, so each
 ## frame's difference is one step's own and none gathers; the run fails when one is above SYNC_MOST (metres).  A frame behind lost
 ## ones is not counted: its difference gathered over several steps.
@@ -3824,6 +3826,8 @@ const EXTENT_TIE := 5e-6                   # m: the pose's end this near the sta
 const ENDLESS := -1                       # a floor: no difference in the whole run
 const WHOLE := [ENDLESS, ENDLESS, ENDLESS]
 const AI_WHOLE := [ENDLESS, ENDLESS, ENDLESS, ENDLESS]
+var free_face := OS.get_environment("SC3_FREE_FACE") == "1"   # the free run steps both face controllers too (FaceCtl)
+const FACE_SLOT := 0x4634                  # FaceCtl's layer 0 selector slot (commands 1003, the state's expression)
 const LOST_AT_MOST := 60                   # frames lost in a row at most
 const DAMAGE_WORDS := [0x3a0c, 0x3a20, 0x3a24, 0x3a28, 0x3a2c, 0x3a30, 0x3a70]   # the life, the pool's words, the ratio
 const FREE_FLOORS := {"motion_world2.json": {15: [735, 910, 159], 5: [205, 202, 249], 10: [82, 693, 167]},
@@ -3851,10 +3855,11 @@ const FREE_FLOORS := {"motion_world2.json": {15: [735, 910, 159], 5: [205, 202, 
 		"stats_restart1.json": {0: WHOLE},
 		# the weapon tips in a wall and in the grass, and the guard impacts 0xc / 0x12 of the stances (Raphael, Nightmare)
 		"tip_wall.json": {0: WHOLE}, "tip_staff.json": {0: WHOLE}, "tip_grass.json": {0: WHOLE}, "guard_impact.json": {0: WHOLE},
-		# lava_fall: a kick at the edge of 0310's lava that leaves P1 in the ring, then P2's fall in the AI's play; the other three
-		# takes to the script's end (fight frame 320), behind which they lost long runs of frames (stage-geometry.md 3.3)
+		# lava_fall: a kick at the edge of 0310's lava that leaves P1 in the ring, then P2's fall in the AI's play; 2 .. 4 to the
+		# script's end (fight frame 320), behind which these takes lost a pad press and two falls' draws; 5 and 6, taken with
+		# --exact on an idle machine, to their ends (stage-geometry.md 3.3)
 		"lava_kick1.json": {0: WHOLE}, "lava_kick2.json": {0: [308, 308, 308]}, "lava_kick3.json": {0: [320, 320, 320]},
-		"lava_kick4.json": {0: [319, 319, 319]}}
+		"lava_kick4.json": {0: [319, 319, 319]}, "lava_kick5.json": {0: WHOLE}, "lava_kick6.json": {0: WHOLE}}
 ## capture file -> set -> [SC3_FREE_FROM, positions within 1 cm, motion ids, the hit log]: a late stretch run from that phase time
 ## (2026-12-11).  timeup_taps1.json (tools/pad_scenarios.json `timeup_dash_repeat`): P1 taps a dash into the time up; the motion
 ## ids follow the game through the whole round-end hold to phase 5's start (261 frames, where the run ends), the positions part
@@ -4014,6 +4019,10 @@ func _free_run() -> void:
 			rig.pose_eval.look_state = BoutHarness.look_state(vm.m, fm.f)
 		if vm.m.s16(fm.f + WeaponTable.F_LAYER_ID) in SwingSystem.CHAIN_IVY + SwingSystem.CHAIN_MAXI:
 			rig.setup_swing()                             # the chained weapons' springs, for the traced slot 24 (no wind on them)
+		if free_face:                                    # its face controller, on the captured expression
+			var held := vm.m.u32(fm.f + FACE_SLOT)
+			fm.face_ctl((rig.extras.get("sc3_face_poses", {}) as Dictionary).get("selector", []))
+			vm.m.w32(fm.f + FACE_SLOT, held)
 		rigs.append(rig)
 		for p in _with_bank4(tables, vm.m, [MotionVM.P1, MotionVM.P2])[k].packs:
 			bout.pack_map[int(p[0])] = [k, {0: 1, IVY_SLOT: FighterMotion.BANK_IVY}.get(int(p[1]), 0)]
@@ -4046,6 +4055,7 @@ func _free_run() -> void:
 	var hits_game := 0                             # the game's hit events of the run
 	var hits_equal := 0                            # of them equal in the port before the log's first difference
 	var compared := 0
+	var faces := {equal = 0, compared = 0}         # the fighters' expressions (FaceCtl's selector slot)
 	var worst := 0.0
 	var worst_high := [0.0, 0]                     # the height's, m, and its frame
 	var steps: Array[float] = []                             # free_sync: each compared frame's own difference
@@ -4231,6 +4241,13 @@ func _free_run() -> void:
 				print("     masks 0x%x / game 0x%x  result %d / %d  count %d / %d  codes %s / %s" % [mo, mg, vm.m.s32(f + 0x3ac8),
 						_cap_u32(blobs[k], franges, 0x3ac8), vm.m.s32(f + HitResolve.COUNT), _cap_u32(blobs[k], franges, HitResolve.COUNT),
 						vm.m.region(f).slice(HitResolve.CODES, HitResolve.CODES + 8).hex_encode(), game_codes.hex_encode()])
+			if vm.faces_of.has(f) and _captured(franges, FACE_SLOT):
+				faces.compared += 1
+				if vm.m.s32(f + FACE_SLOT) == EeMem.s32v(_cap_u32(blobs[k], franges, FACE_SLOT)):
+					faces.equal += 1
+				elif verbose > 0:
+					print("  face %d: P%d motion 0x%x slot %d vs game %d" % [c, k + 1, vm.m.u16(vm.m.u32(f + MotionVM.F_CUR) + 2),
+							vm.m.s32(f + FACE_SLOT), _cap_u32(blobs[k], franges, FACE_SLOT)])
 			if absf(vm.m.f32(f + 0x3a0c) - _cap_f32(blobs[k], franges, 0x3a0c)) > 0.01 and marks["life"] < 0 and not (dropping and k == 1):
 				marks["life"] = c
 			for a in DAMAGE_WORDS:
@@ -4253,6 +4270,9 @@ func _free_run() -> void:
 	_settle_spheres(bout.world, spheres, marks, last, true)
 	print("free run of set %d: frames %d .. %d, %d compared; first differences (frame): %s; worst position %.3f m, height %.4f m at %d; %d frames' spheres read late; hit log %d of the game's %d events equal before its first difference; falls drawn by the game %d; classes %d; growth ties %d, %.1f um at most; unported %s" % [
 			set_id, first, last, compared, marks, worst, worst_high[0], worst_high[1], spheres_late.size(), hits_equal, hits_game, falls_drawn, classes_drawn, ties_taken, 1e6 * tie_most, vm.unknown.keys()])
+	if free_face:
+		print("  expressions (the face's selector slot): %d of %d equal the game's" % [faces.equal, faces.compared])
+		check(faces.compared > 0 and faces.equal == faces.compared, "every frame's expressions equal the game's (%s)" % faces)
 	if free_sync:
 		steps.sort()
 		check(not steps.is_empty() and not step_bad, "each step within %.0f um of the game" % (1e6 * SYNC_MOST))

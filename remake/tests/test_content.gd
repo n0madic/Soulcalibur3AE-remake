@@ -58,6 +58,16 @@ const ALLOWED: PackedStringArray = []
 ## Commands / queries the scripts use that the VM does not handle yet (docs/08 5.1); the coverage check lists them as "kind id (key)".
 ## Regression: query 0xfa1 (the event clock window, MotionQuery._event_window) was the last one.
 const COVERAGE_GAPS: PackedStringArray = []
+## Commands of the scripts that go to the host (MotionCmd's `on_effect`) and that nothing takes, with the reason (docs
+## formats/motion-commands.md 3 and 5).
+const NO_EFFECT := {
+	62: "a subtitle: the text drawing is empty in the arcade",
+	1021: "the picture output's motion blur, which no bout of the arcade reaches",
+	1022: "the picture output's motion blur, which no bout of the arcade reaches",
+	1030: "a word of command 5002's task, and no script calls 5002",
+	2025: "a subtitle, as 62",
+	5023: "a scene the arcade never plays",
+}
 ## Arenas where a fighter standing idle from the standard start points (FightStart.place on the stage's record, the floor from the
 ## game's start probe FUN_001c2980 on the collision table, FightStart.start_floor) falls at once, all of stages outside the arcade's
 ## stage grid (not in the grid, the random stage table or a home stage): no floor polygon under P2's point (0474, stage 27), two
@@ -131,7 +141,7 @@ func _run() -> void:
 
 ## Every command and query the packages' scripts use (docs/data/mscript_usage.csv, `tools/kh11_cmds.py`) reaches a handler: none ends
 ## in the VM's default branch (logged "command N" / "query 0xN").  Called on a fresh bout with the first example arguments of each
-## row; the effect commands (>= 1000) are handed to the viewer's FighterFx and count as handled.
+## row; the ones handed to the host (`on_effect`) go to `_taken`.
 func _coverage() -> void:
 	var path := ProjectSettings.globalize_path("res://").path_join("../docs/data/mscript_usage.csv")
 	var f := FileAccess.open(path, FileAccess.READ)
@@ -150,12 +160,19 @@ func _coverage() -> void:
 	var p1 := MotionVM.P1
 	var tried := 0
 	var gaps := []
+	var dropped := []
+	var idle := {}
 	while not f.eof_reached():
 		var r := f.get_csv_line()
 		if r.size() < head.size() or not r[col["kind"]] in ["cmd", "query"]:
 			continue
 		var id := int(r[col["id"]])
-		if r[col["kind"]] == "cmd" and id >= 1000 and not id in MotionCmd.RUN_ABOVE_999:
+		if r[col["kind"]] == "cmd" and (id >= 1000 and not id in MotionCmd.RUN_ABOVE_999 or id in MotionCmd.HOOKED):
+			tried += 1
+			if NO_EFFECT.has(id):
+				idle[id] = true
+			elif not _taken(id, str(r[col["example_args"]])):
+				dropped.append(id)
 			continue
 		var n := int(str(r[col["argc_set"]]).split("/")[0])
 		var a := PackedInt32Array([id])
@@ -174,7 +191,32 @@ func _coverage() -> void:
 	for g in gaps:
 		print("   no handler: ", g)
 	check(gaps.size() <= COVERAGE_GAPS.size() and gaps.all(func(g): return COVERAGE_GAPS.has(g)), "commands / queries of the scripts without a handler: %s" % [gaps])
+	check(dropped.is_empty(), "commands of the scripts that nothing takes: %s" % [dropped])
+	check(idle.size() == NO_EFFECT.size(), "NO_EFFECT lists used commands alone (%s of %s)" % [idle.keys(), NO_EFFECT.keys()])
 	BoutHarness.free_bout(t)
+
+
+## Whether the host has a reader for command `id`: one that lists it, else the effect systems on one of its example calls (their
+## `command` says whether the call is theirs).  Regression: 1001, 1003, 1005, 1016, 1017 and 1026 reached none, and nothing said so.
+func _taken(id: int, examples: String) -> bool:
+	if id in [BoutViewer.BREATH_COMMAND, ThrowCamera.COMMAND, BoutSound.VOICE_LINE, BoutSound.VOICE_SEQ, BoutSound.SE_STOP_LOOP,
+			BoutSound.SCABBARD, FootSteps.SCRIPT_DUST] or BodyImpact.COMMANDS.has(id) or CameraShake.IDS.has(id) \
+			or id in BoutSound.SE_COMMANDS or id in EffectLights.COMMANDS or id in HitSparks.SCRIPT_COMMANDS:
+		return true
+	for ex in examples.split(" ; "):
+		var a := PackedInt32Array([id])
+		for w in ex.split(",", false):
+			a.append(int(w))
+		var fx := FighterFx.new({})
+		fx.fighter_id = 1
+		fx.resource_id = 1
+		var cf := CommandFx.new()
+		cf.ground = func(_x: float, _z: float) -> Vector2: return Vector2.ZERO
+		var still := func(_slot: int) -> Transform3D: return Transform3D.IDENTITY
+		fx.command(PackedInt32Array([1010, 9, 1]))           # 1016 and 1018 stand at the follow point
+		if fx.command(a, Vector3(0.0, 30.0, 0.0), true) or cf.command(a, CommandFx.Source.new(fx, still, still)):
+			return true
+	return false
 
 
 func _env_ticks(name: String, default: int) -> int:

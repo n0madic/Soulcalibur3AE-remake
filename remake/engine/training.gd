@@ -45,6 +45,23 @@ const LABEL_EASE := 0.33332998
 ## The human's hit bits (+0x46ec) in the order FUN_002fa430 tests them: [bit, label].
 const HIT_LABELS := [[1, 6], [2, 7], [4, 4], [8, 5], [0x10, 1], [0x20, 2], [0x40, 3]]
 
+## The damage numbers over the fighters (B03 FUN_00251c30 / FUN_00251a80 a hit's, FUN_00251dd0 / FUN_0037c860 the combo's).
+const NUMBER_X := [152.0, 440.0]           # the computer on the left / right of the picture (HitSparks.screen_order)
+const HIT_Y := 114.0
+const HIT_ROW := 32.0                      # three rows in turn (DAT_00453660)
+const HIT_ROWS := 3
+const HIT_SPEED := -10.0                   # px a frame outward, slowing by HIT_SLOW; from HIT_CREEP on it fades
+const HIT_SLOW := 0.5
+const HIT_CREEP := -1.0
+const HIT_LIFE := 0x24
+const HIT_STRONG := 120                    # the hit's damage scale in %, from which its number is red
+const NUMBER_FADE := 10                    # alpha steps a frame
+const HIT_SCALE := 0.65
+const TOTAL_Y := 150.0
+const TOTAL_PALETTE := 8                   # `$c8`
+const TOTAL_HOLD := 30
+const TOTAL_SCALE := 0.79999995            # the size it shrinks to in 4 frames
+const TOTAL_SHRINK := [0.20000005, 0.25]
 const COUNT_MAX := 999
 const DAMAGE_MAX := 99999
 const ROUND_MAX := 99
@@ -93,6 +110,11 @@ var labels: Array = []                     # the label tasks: {label, value, lef
 ## The width of a label's text at a scale (TrainingHud's system font), by which the right side's fading label keeps its right
 ## edge; unset (headless): no shift.
 var measure := Callable()
+var eye := Callable()                      # () -> Vector3: the drawn eye (the viewer's); the numbers' side of the picture
+var measure_total := Callable()            # (text) -> Vector2: its size in the numbers' font at scale 1 (the HUD's)
+var hits: Array = []                       # the hits' numbers: {value, percent, x, y, dir, speed, frame, alpha}
+var hit_row := 0                           # the next one's row; goes on from bout to bout (DAT_00453660 is never cleared)
+var total := {}                            # the running combo's: {value, x, y, frame, alpha}, empty while hidden
 var label_cut := false                     # DAT_004821ac
 var moves := 0                             # CPU mode changes whose CURSOR_SOUND is still to play (BoutSound)
 var _held := 0                             # the human's pad last frame (the pressed word's edge)
@@ -144,6 +166,8 @@ func begin_bout(machine: MotionVM) -> void:
 	queue_wait = 0
 	labels = []
 	label_cut = false
+	hits = []
+	total = {}
 	_held = 0
 	apply_mode()
 	_clear_clock()
@@ -352,9 +376,65 @@ func on_damage(d: float, side: int) -> void:
 		taken = EeMem.f(taken + d)
 		received = mini(int(taken + 0.5), DAMAGE_MAX)
 	else:
+		_numbers(d)
 		combo = EeMem.f(combo + d)
 		dealt = EeMem.f(dealt + d)
 		damage = mini(int(dealt + 0.5), DAMAGE_MAX)
+
+
+## FUN_00251c30 (the hit's damage `d` and the scale +0x3a70 it was dealt at, 1 while the computer's flag 0x14 or the human's 0x1c is
+## set) and, from a combo's second hit on, FUN_00251dd0 (its damage so far, which starts the number anew).
+func _numbers(d: float) -> void:
+	var m := vm.m
+	var flagged := m.u8(computer() + MotionVM.F_FLAGS + 0x14) != 0 or m.u8(human() + MotionVM.F_FLAGS + 0x1c) != 0
+	var scale := 1.0 if flagged else m.f32(computer() + 0x3a70)
+	var order := int(HitSparks.screen_order(m, eye.call())) if eye.is_valid() else 0   # 1: P1 on the right
+	var right := int(order == human_side())
+	hits.append({"value": _rounded(d), "percent": _rounded(StageAnim.chop(scale * 100.0)), "x": NUMBER_X[right], "y": HIT_Y + HIT_ROW * hit_row,
+			"dir": -1.0 if right else 1.0, "speed": HIT_SPEED, "frame": 0, "alpha": 0xff})
+	hit_row = (hit_row + 1) % HIT_ROWS
+	if combo > 0.0 and EeMem.f(combo + d) >= 0.5:
+		total = {"value": _rounded(EeMem.f(combo + d)), "x": NUMBER_X[right], "y": TOTAL_Y, "frame": 0, "alpha": 0xff}
+
+
+static func _rounded(v: float) -> int:
+	return int(v) + int(v - float(int(v)) > 0.5)
+
+
+## The numbers' tasks for a frame, after the fighters': what they draw, [{value, x, y, scale, colour (0xAABBGGRR), palette}], then their
+## step.  The K.O. replay's playback ends them.
+func step_numbers() -> Array:
+	var out: Array = []
+	if vm.gs16(MotionVM.G_REPLAY) == KoReplay.PLAYING:
+		hits.clear()
+		total = {}
+		return out
+	for h: Dictionary in hits:
+		var rgb := 0xffffff if h.frame & 4 else (0xffff if h.percent < HIT_STRONG else 0xff)
+		out.append({"value": h.value, "x": h.x, "y": h.y, "scale": HIT_SCALE, "colour": h.alpha << 24 | rgb, "palette": 0})
+		h.frame += 1
+		h.x += h.speed * h.dir
+		h.speed += HIT_SLOW
+		if h.speed > HIT_CREEP:
+			h.speed = HIT_CREEP
+			h.alpha = (h.alpha - NUMBER_FADE) & 0xff
+		else:
+			h.alpha = 0xff
+	hits = hits.filter(func(h: Dictionary) -> bool: return h.frame < HIT_LIFE)
+	if total.is_empty():
+		return out
+	var s := EeMem.f(1.0 - float(total.frame) * TOTAL_SHRINK[0] * TOTAL_SHRINK[1]) if total.frame < 4 else TOTAL_SCALE
+	var size: Vector2 = measure_total.call(str(total.value)) if measure_total.is_valid() else Vector2.ZERO
+	var shift := size * (s - TOTAL_SCALE) * 0.5          # it shrinks about its middle
+	out.append({"value": total.value, "x": total.x - shift.x, "y": total.y - shift.y, "scale": s,
+			"colour": total.alpha << 24 | (0xffffff if total.frame & 4 else 0xffcccc), "palette": TOTAL_PALETTE})
+	total.frame += 1
+	total.y -= 1.0
+	if total.frame > TOTAL_HOLD:
+		total.alpha -= NUMBER_FADE
+	if total.alpha < 0:
+		total = {}
+	return out
 
 
 ## FUN_002f9c38: a label into MsgMan's queue (eight at most).

@@ -309,6 +309,78 @@ func _damage() -> void:
 	s.m.wf(P2 + 0x3a24, 10.0)
 	HitReact.new(s.vm).damage_pool(P2, 100)
 	check(u.damage == 0, "not outside mode 0x1a")
+	_numbers()
+	_numbers_game()
+
+
+## The numbers of four save states of the arcade's training (work/captures/states_training, 2026-12-26; the computer on the right): a
+## hit's [frame, x, speed, alpha] and the combo's [frame, y, alpha] after so many updates.
+const GAME_HITS := [[2, 459.5, -9.0, 255], [4, 477.0, -8.0, 255], [7, 499.5, -6.5, 255], [11, 522.5, -4.5, 255], [35, 560.5, -1.0, 85]]
+const GAME_TOTALS := [[11, 139.0, 255], [51, 99.0, 45]]
+
+
+func _numbers_game() -> void:
+	var t := _bout(300, 0).training
+	t.hits.append({"value": 22, "percent": 100, "x": Training.NUMBER_X[1], "y": 114.0, "dir": -1.0, "speed": Training.HIT_SPEED, "frame": 0, "alpha": 0xff})
+	t.total = {"value": 30, "x": Training.NUMBER_X[1], "y": Training.TOTAL_Y, "frame": 0, "alpha": 0xff}
+	for k in range(1, 52):
+		t.step_numbers()
+		for g: Array in GAME_HITS:
+			if g[0] == k:
+				var h: Dictionary = t.hits[0]
+				check([h.frame, h.x, h.speed, h.alpha] == g, "a hit's number after %d frames: the game's (%s)" % [k, h])
+		for g: Array in GAME_TOTALS:
+			if g[0] == k:
+				check([t.total.frame, t.total.y, t.total.alpha] == g, "the combo's after %d frames: the game's (%s)" % [k, t.total])
+
+
+## The damage numbers over the fighters (regression: the training showed none; B03 FUN_00251c30 / FUN_00251a80, FUN_00251dd0 /
+## FUN_0037c860): one a hit on the computer, in three rows in turn, on the computer's side of the picture and
+## outward, and the combo's from its second hit on.
+func _numbers() -> void:
+	for human in 2:
+		var b := _bout(300, human)
+		var t := b.training
+		var m := b.m
+		var com: int = [P2, P1][human]
+		t.eye = func() -> Vector3: return Vector3(0, 0, 5)
+		for f in [P1, P2]:
+			m.wf(f + BoutCamera.F_BODY, -1.0 if f == P1 else 1.0)       # seen from +z: P1 on the left
+			m.wf(f + BoutCamera.F_BODY + 8, 0.0)
+		m.wf(com + 0x3a70, 1.0)
+		m.w8(com + MotionVM.F_FLAGS + 0x14, 0)
+		t.on_damage(4.0, human)
+		check(t.hits.is_empty() and t.total.is_empty(), "the human's damage shows no number")
+		t.on_damage(10.4, 1 - human)
+		check(t.hits.size() == 1 and t.total.is_empty(), "a first hit: its own number alone")
+		m.wf(com + 0x3a70, 1.25)
+		t.on_damage(20.6, 1 - human)
+		var draws := t.step_numbers()
+		check(draws.size() == 3 and draws.map(func(d: Dictionary) -> int: return d.value) == [10, 21, 31], "the second: the combo's too (%s)" % [draws])
+		var x: float = Training.NUMBER_X[1 - human]
+		check(draws[0].x == x and draws[0].y == 114.0 and draws[1].y == 146.0 and draws[2].y == 150.0, "human on side %d: over the computer from x %.0f, a row each" % [human, x])
+		check(draws[0].colour == 0xff00ffff and draws[1].colour == 0xff0000ff, "yellow, red from 120 %% on (%x, %x)" % [draws[0].colour, draws[1].colour])
+		check(draws[2].scale == 1.0 and draws[2].colour == 0xffffcccc and draws[2].palette == 8, "the combo's at full size")
+		var out := -1.0 if human else 1.0
+		draws = t.step_numbers()
+		check(draws[0].x == x + 10.0 * out, "it moves 10 px outward first (%f)" % draws[0].x)
+		for k in 3:
+			draws = t.step_numbers()
+		check(draws[0].colour == 0xffffffff and draws[2].scale == Training.TOTAL_SCALE and draws[2].y == 146.0, "white every other 4 frames; the combo's shrunk, rising")
+		m.w8(com + MotionVM.F_FLAGS + 0x14, 1)
+		t.on_damage(1.0, 1 - human)
+		check(t.hits[2].percent == 100 and t.hits[2].y == 178.0, "flag 0x14: scale 1; the third row")
+		check(t.total.value == 32 and t.total.frame == 0, "each hit starts the combo's anew")
+		for k in 40:
+			draws = t.step_numbers()
+		check(t.hits.is_empty() and draws.size() == 1 and draws[0].colour >> 24 & 0xff == 255 - 10 * 9, "36 frames a hit's; the combo's fades after 30 (%s)" % [draws])
+		for k in 20:
+			draws = t.step_numbers()
+		check(draws.is_empty() and t.total.is_empty(), "and goes")
+		t.on_damage(1.0, 1 - human)
+		m.w16(MotionVM.g(MotionVM.G_REPLAY), KoReplay.PLAYING)
+		check(t.step_numbers().is_empty() and t.hits.is_empty() and t.hit_row == 1, "the K.O. replay ends them")
+		m.w16(MotionVM.g(MotionVM.G_REPLAY), 0)
 
 
 func _score() -> void:

@@ -154,9 +154,8 @@ func load_table(table: PackedByteArray, base: int) -> void:
 ## loaded flags; with `lists` also the probe ids and pairs of FUN_001be708 and the slide breakpoints of FUN_001bbe68 (a
 ## capture holds those).
 func statics(lists: bool) -> void:
+	map_globals(m)
 	var z := PackedByteArray()
-	z.resize(g(0x426a60) - g(0x425b40))
-	m.add_under(g(0x425b40), z)
 	z.resize(g(0x424e00) - g(PROBE_TABLE))
 	m.add_under(g(PROBE_TABLE), z)
 	z.resize(g(TIPS) + 2 * 0x31 * 0x10 - g(0x424e00))
@@ -248,10 +247,13 @@ static func stage_setup(mem: EeMem) -> void:
 
 
 ## The globals of the push and the music manager (0x425b40 .. 0x426a60) where nothing maps them yet (a loaded table's grid and
-## flags stay): FootSteps and the stage set-up write them.
+## flags stay): FootSteps and the stage set-up write them.  The light zones' levels stand at 1, as the stage set-up puts them:
+## a bout that starts past it (the viewer's bare one, a capture without these words) has them too (regression: 0, black fighters).
 static func map_globals(mem: EeMem) -> void:
 	var z := PackedByteArray()
 	z.resize(GLOBALS_END - GLOBALS_AT)
+	for side in 2:
+		z.encode_float(MUSIC_LEVELS - GLOBALS_AT + LightZones.LEVEL + 4 * side, 1.0)
 	mem.add_under(g(GLOBALS_AT), z)
 
 

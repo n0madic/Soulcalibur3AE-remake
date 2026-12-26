@@ -155,7 +155,7 @@ the frame the loading task's word goes 2 (its step 165; the loader's state 3 -> 
 `load_standard1.json` and the live loads) and makes STG_MDL (`sc3_task_create(.., flags 0xe, prio 0, "STG_MDL", update
 FUN_001e9b28 [B03 0x1e9640], exit FUN_001e9c10 [B03 0x1e9728])`, `+0x50` the model chunk, `+0x69` 0) and, through FUN_00117318, the node records' tasks as its
 children and grandchildren (11 and 26 tasks on two of the loads: the light owners FUN_00144118 (vtable 0x4b1500, flags 0x300),
-StgSnd's FUN_0015f238, a task updating with FUN_001f0648 [B03 0x1f0160; role not read], the gimmick and filter tasks).  They all run from that frame: STG_MDL's update
+StgSnd's FUN_0015f238, the wind root, a task updating with FUN_001f0648 [B03 0x1f0160], which also darkens a falling fighter (6 "Light zones"), the gimmick and filter tasks).  They all run from that frame: STG_MDL's update
 counter `+0x28` is 1 in it, and five of the children changed their data on every frame from 166 on.  STG_MDL's update sets
 `+0x69` = FUN_001ea5d0 [B03 0x1ea0e8] (the loader's state 5 and DAT_00419cbc [B03 0x4196bc]), 0 unless the loading word is 0
 or 3 (and in profile 3, and profile 2 of game mode 0xf), and its flags `(+0xc & 0xf3ff) | 0x800 (when +0x69 is 0) | 0x400
@@ -547,7 +547,7 @@ element pointer and their **weight word** (array header `+0xc`). FUN_0016bbd8 wa
 | 10 | 0x16a838 | 9 (0040, 0236) | **mice** (wandering animals; below; ported) |
 | 11 | 0x160b50 | 0 | swinging chains on a moving stage (task vtable 0x4b1a40, update FUN_00160d98: the root on the instance motion's frame, each bone turned by the damped swing) [C code]; no stage has a record, not ported |
 | 12 | 0x1610e0 | 30 (0176, 0183, 0190) | **bats** (fly-bys in front of the camera; below; ported) |
-| 8 | 0x170e18 | 90 (27) | **breakable** (FUN_00170570, manager task DAT_003dd410, FUN_00170628): pieces of `level` 0..2 join group `byte 5` of the manager and get weight 0; on a hit near them (FUN_00170e38 events from the combat code, FUN_00170b48 / FUN_00170760) they become **debris** tasks (FUN_0016f648 / 0016fd48 / 001700e8: weight 1, the bones fly and turn by Euler angles, `+0x50` / `+0x54` time and speed) that write the array's buffers. Pieces of level >= 3 get weight `+8` at load and `+0xc` when a hit lands within radius `+0x54` of their position `+0x40`. FUN_00170bd0 resets every group (round start) Debris [C code]: a hit event (FUN_00170e38: from the motion-script command executor FUN_00174e18 and from FUN_002806c0 with power 1) of power p at point P on group g breaks the next piece (round robin) of each level 0..2 of the group and replaces its running task: level 0 (FUN_0016f648 / FUN_0016fb48) and 1 (FUN_0016fd48 / FUN_0016fda0) bones start at their bone offset (turned toward the eye when point 1 y >= 1) + P with speed `normalize(offset - pos + (point 0 - pos, or up)) x +0x54 p (0.8 + 0.4 r)`, a random spin axis at `+0x54 p 0.002 (0.9 + 0.2 r)` turns a frame, `y -= b t^2 / 2`, alpha falls by `dt / (+0x50 p)` after a delay `point 1 x p` (weight alpha^2 at level 0, alpha at level 1); level 1 bounces up to twice on the floor `a p` (speed halved, spin x 0.8) and is scaled by p; level 2 (FUN_001700e8 / FUN_00170208) puts its element -1 at P, turned at random about y and scaled by p, keeps it while within 15 m and in view (120 frames otherwise) and fades it over a second. Ported: `StageAnim.break_group` / `reset_breakables` (no combat calls them yet; the viewer's `--break=G` hits group G in front of the fighter; `viewer_0008_stage0428_debris_0_3s_1s.png`) |
+| 8 | 0x170e18 | 90 (27) | **breakable** (FUN_00170570, manager task DAT_003dd410, FUN_00170628): pieces of `level` 0..2 join group `byte 5` of the manager and get weight 0; on a hit near them (FUN_00170e38 events from the combat code, FUN_00170b48 / FUN_00170760) they become **debris** tasks (FUN_0016f648 / 0016fd48 / 001700e8: weight 1, the bones fly and turn by Euler angles, `+0x50` / `+0x54` time and speed) that write the array's buffers. Pieces of level >= 3 get weight `+8` at load and `+0xc` when a hit lands within radius `+0x54` of their position `+0x40`. FUN_00170bd0 resets every group (round start) Debris [C code]: a hit event (FUN_00170e38: from the motion-script command executor FUN_00174e18 and from FUN_002806c0 with power 1) of power p at point P on group g breaks the next piece (round robin) of each level 0..2 of the group and replaces its running task: level 0 (FUN_0016f648 / FUN_0016fb48) and 1 (FUN_0016fd48 / FUN_0016fda0) bones start at their bone offset (turned toward the eye when point 1 y >= 1) + P with speed `normalize(offset - pos + (point 0 - pos, or up)) x +0x54 p (0.8 + 0.4 r)`, a random spin axis at `+0x54 p 0.002 (0.9 + 0.2 r)` turns a frame, `y -= b t^2 / 2`, alpha falls by `dt / (+0x50 p)` after a delay `point 1 x p` (weight alpha^2 at level 0, alpha at level 1); level 1 bounces up to twice on the floor `a p` (speed halved, spin x 0.8) and is scaled by p; level 2 (FUN_001700e8 / FUN_00170208) puts its element -1 at P, turned at random about y and scaled by p, keeps it while within 15 m and in view (120 frames otherwise) and fades it over a second. Ported: `StageAnim.break_group` / `reset_breakables` (no combat calls them yet; the viewer's `--break=G` hits group G in front of the fighter; `viewer_0008_stage0428_debris_0_3s_1s.png`) The life `+0x50` and the delay `point 1 x` of the levels 0 and 1 also take the stage's factor FUN_0016f5c0: 0.6 on stage id 9, 0.8 / 0.75 on 0xa (layout 0 / another), 0.75 on 0x11, 0x12 and 0x19, else 1 [C code, 2026-12-26; ported: `StageAnim.debris_life`] |
 
 **Breakable walls** (types 1..4; manager task FUN_0016eb98 / FUN_0016ec08, vtable 0x4b25b0, update FUN_0016f0d8) [C code, 2026-10-18]:
 the constructors register the records in load order: types 1 / 2 with u16 +6 == 0 join a list (+0x58, at most 64; FUN_0016eea0
@@ -816,9 +816,11 @@ The kick of `lava_fall` [C capture, 2026-12-26; `lava_kick1.sc3cap` .. `lava_kic
 frame read (the floor ends at x 6.77; the port moves it from the same words to 6.07 in one step). P2's 6, 6K is motion 0xe7, takes 26.4 off P1 by fight frame 22 and gives it the
 reaction 0x20e7, which moves it no further than x 6.13 .. 6.30 in three takes; in the fourth P1 was stepping (0x77) as the script began, and the kick gave 0x20e2 and 24.0, to x 6.38.
 Free runs of the port on the captured pads (`SC3_FREE=0`, `FREE_FLOORS`) equal the game through the script in all four, `lava_kick1` to the round's end, P2's fall in the AI's play
-included. The machine was busy and the takes lost many frames: 189 of `lava_kick1`'s 575 were compared, the hits' own among the lost, so there the motions, places and lives
-carry the hits. Behind the script the other three part from the game at frames 491, 545 and 833 [open: at 491 and 545 behind 19 lost frames, at 833 the game drew another of the
-falls 0x2464 .. 0x2469]. P2 fell into the lava in four of the scenario's six takes.
+included. The machine was busy and those takes lost 481, 830, 937 and 709 frames. Behind the script three of them part from the game, at frames 491, 545 and 833: **the lost frames were
+the cause, not the port** [C capture, 2026-12-26; corrected: "open"]. A free run takes the pads and the falls' draws (0x2464 .. 0x2469) from the captured frames, and at 491 a press of P2
+is in the gap, at 545 and 833 a fall drawn in it. Two takes on an idle machine with the generators' states (`--world --ai --exact`) hold no such gap in the fight and equal the
+game to their ends, hits, places, motions and faces: `lava_kick5.sc3cap` on all 409 frames compared, `lava_kick6.sc3cap` on 1103 frames with all 15 hits. P2 fell into the lava in four of
+the scenario's first six takes.
 
 **Fireflies** (effect type 7, 0284 / 0291 / 0298) [C code]: 16 spawn points on a ring 14.4 m out (elevation 0..1/10 turn), classed
 every frame by the eye's horizontal view direction (cos > 0.866: 0, > 0.766: 1, else 2 = no spawn), 4 attractors (radius 5.4..11.7 m,
@@ -2217,9 +2219,21 @@ then ntri  x 64 B  polygons     { 3 x { f32 x, y, z; u32 attr },  f32 nx, ny, nz
   floor mode 0 .. 2 answers [C data, 2026-11-21]: 46 of the 65 stage files have them (0.1 .. 23 m up, 14 m in 31 files, 12 / 14 m
   on 0102); on stages 14 and 26 (0250 / 0257, 0442 .. 0463) six of level 0 also cover the ring's middle 14 m up.
   It drives the danger music and the `WindRing` updraft of the spring physics (`model.md` 5.6); an emulator capture on a4/0428
-  matches it (`model.md` 5.6, "Emitter capture").  The other nibbles of the attribute words are not decoded.  The stage glb carries
+  matches it (`model.md` 5.6, "Emitter capture").  Nibble 12..15 is the light zone (below), 24..27 this level; the rest of the
+  word but the surface class is not decoded.  The stage glb carries
   the levels per collision triangle as `extras.sc3_ring_levels` (triangle i = polygon i); the remake reads them from the table
   (`StagePush.ring_level_at`).
+* **Light zones** [C code; C data; C capture, 2026-12-26; ported: `remake/engine/light_zones.gd`]: nibble 12..15 of the same attribute
+  word is the zone of the ground, taken with the ring-edge level by FUN_001bcbf0 (`+0x1c8 + 4 side` of 0x425be0; 15 keeps the last): 1 dark, 2
+  bright, else common.  FUN_001bddf0 (from FUN_001be3d0 of the world step after the ground pass, for a fighter with a model) moves the
+  side's light level `+0x1a0`, 1 at the stage set-up.  Entering a zone it runs to the zone's extreme (dark 0.5, bright 1.75) by a tenth of the way
+  a frame, and once within 0.01 of it back to the zone's rest (0.9, 1.25) by a hundredth; leaving one it first overshoots the other way (1.2
+  out of the dark, 0.8 out of the bright), then goes to 1: the eye getting used to the light.  The numbers are a row of 0x24 bytes per stage id at A10 0x425390; the stages 19
+  and 24 have a milder dark (0.85; 0.9 with the rest 0.91).  The end of the wind root's update (FUN_001f0648) writes the level into the light evaluator's factor
+  `+0x10c` of the fighter's channel (FUN_00144630, `root-a4.md` 4.1).  There a **fall** takes its place: with the body point `+0x4454` below a depth the level is 1 less the share of the
+  way down, by the stage id: from 2 m to 10 m, at most 0.5; on 2, 8, 13 .. 15, 18 .. 21, 23 and 25 at most 1 (black); on 3, 4, 9 .. 12, 16 and 22 from 1 m to 7.65 m, at
+  most 0.95; on stage 0x10's layout 1 from 0.2 m to 1 m, black.  Against the game: every step of both sides' words on 0414 (stage id 24, scenario `dark_zone`,
+  `work/captures/dark_zone1.sc3cap`, `SC3_ZONE_CAPTURE`: 1386 steps, 1226 of them in the dark) bit for bit; the fall's levels on save states.
 * Verified: the polygons overlay the visual ring/walls exactly (`docs/samples/a4/a4_0284_collision_overlay.png`; red = floor-like (|ny| > 0.7), blue = walls).
   Polygon counts: 105 .. 490 per stage (14,921 in total), cells 111 .. 1,569.
 * Floors are at a constant `y` per ring (e.g. 15 in a4/0284), vertical walls/boundary boxes continue below and above (y -31 .. 25 seen) -> ring-out is

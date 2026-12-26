@@ -75,7 +75,8 @@ var flock: Array = []                   # gimmick type 10 animals, newest first 
 var fighters: Array = []                # set by the host each frame: [{root: Vector3 (+0x4420), body: Vector3 (+0x4450), id, active,
 										#   bones: [4 Transform3D]}], P1 first
 var flock_frame := 0                    # DAT_00399590: frame counter (animals decide on alternate frames)                    # gimmick type 12 (FUN_00161688): flight state, baked wing poses, buffer flag
-var stage_id := -1                     # DAT_00419c8c: the game's stage id (set by the host; some sounds depend on it)
+var stage_id := -1                     # DAT_00419c8c: the game's stage id (set by the host; some sounds and the debris' life depend on it)
+var stage_layout := 0                  # DAT_00419c90: its layout (set by the host)
 var sounds: Array = []                  # [[stage-bank entry, point]]: this step's FUN_0027c460 requests (the host plays and clears them)
 var smokes: Array = []                  # [{s, life, p, v, colour}]: this step's FighterFx smokes (the animals'; the host adds the surface,
 										#   spawns and clears them)
@@ -2719,6 +2720,18 @@ func reset_breakables() -> void:
 		consts[pc.word] = [pc.a]
 
 
+## FUN_0016f5c0: the stage's factor on the life and the delay of its flying pieces (levels 0 and 1).
+static func debris_life(id: int, layout: int) -> float:
+	match id:
+		9:
+			return 0.59999996
+		0xa:
+			return 0.79999995 if layout == 0 else 0.75
+		0x11, 0x12, 0x19:
+			return 0.75
+	return 1.0
+
+
 ## FUN_0016f648 (levels 0, 1; FUN_0016fd48 adds the floor) and FUN_001700e8 (level 2): the task of a breaking piece.
 func _debris_start(pc: Dictionary, at: Vector3, power: float, camera: Transform3D) -> Dictionary:
 	var t := {piece = pc, level = pc.level, alpha = 1.0, delay = 0.0, flip = 0, time = 0.0, done = false}
@@ -2730,7 +2743,9 @@ func _debris_start(pc: Dictionary, at: Vector3, power: float, camera: Transform3
 		mem[cur - 0x40] = Transform3D(euler(0.0, rng.mt_float(), 0.0).scaled(Vector3.ONE * power), at)
 		return t
 	var dt := 1.0 / 59.94
-	t.rate = dt / (pc.time * power) if pc.time * power != 0.0 else 1.0
+	var life := debris_life(stage_id, stage_layout)
+	var time: float = pc.time * life * power
+	t.rate = dt / time if time != 0.0 else 1.0
 	t.gravity = pc.b
 	t.floor = pc.a * power
 	t.power = power
@@ -2741,7 +2756,7 @@ func _debris_start(pc: Dictionary, at: Vector3, power: float, camera: Transform3
 	if pts.size() > 0:
 		up = Vector3(pts[0][0], pts[0][1], pts[0][2]) - (pc.pos as Vector3)
 		if pts.size() > 1:
-			t.delay = float(pts[1][0]) * power
+			t.delay = float(pts[1][0]) * life * power
 			if float(pts[1][1]) >= 1.0:   # the pieces' offsets turned toward the eye
 				var e := camera.origin - at
 				face = rot_y(-atan2(e.z, e.x) / TAU)

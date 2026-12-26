@@ -2,8 +2,9 @@ class_name FighterSprites
 extends RefCounted
 ## The generic sprite system FUN_0020c588 of the fighters' effect commands (docs/formats/motion-commands.md 5; A10 addresses)
 ## for the classes of the default emitter: 1020 / 1025 (FUN_002139e8) kinds 0..13 and 17, and 1000 / 1024 with mode >= 8,
-## of the streak emitter: 1006 (FUN_00213868), of the ribbon emitter: 1018 and 1020 kinds 14..16, 1018's flash (class 23,
-## FUN_0020c140) and 1029's bursts (FUN_00213c80), and the quad emitter's classes 0x18 / 0x1d (FUN_0020f648).
+## of the streak emitter: 1006 (FUN_00213868), of the ribbon emitter: 1005, 1018 and 1020 kinds 14..16, the flashes of 1016 and
+## 1018 (classes 23 and 0x33, FUN_0020c140), 1001's sparks (class 8) and 1029's bursts (FUN_00213c80), and the quad emitter's
+## classes 0x18 / 0x1d (FUN_0020f648; 1005's mode 1).
 ## * FUN_002139e8 (scale, fighter, bone set, time, kind, colour, flags): class 0x43f930[kind], particles a bone max(4,
 ##   (int) (0x43f980[kind] x scale)), size 0x43fa20[kind] (kind 17: 0.5 while fighter +0x232e == 0), colour 0xc1 ->
 ##   0x43f9d0[kind]; time < 0 = to the motion's end (running channel +0x10 - +8), <= 0 -> 1.
@@ -152,8 +153,12 @@ const BURST_TIP := 0.099999994             # FUN_00214fc0: the + corner's UV at 
 ## Descriptor flags 0x4000 (FUN_0020f0a0): task flags 0x396 = draw type 22 (FUN_001167e0): the cell mirrored into 4 quadrants
 ## (corners UV corner 0, edge midpoints corners 1 / 2, the centre corner 3).
 const DESC_MIRROR := 0x4000
-## FUN_00212088 (1018): FUN_0020c140 (time 1, size scale 1, class 0x43f870[0] = 23, one particle, the class's colour).
-const FLASH_CLASS := 23
+## FUN_00212088 (1016, 1018): FUN_0020c140 (time 1, size scale 1, class 0x43f870[kind], one particle, the class's colour).  The
+## scripts ask for the kinds 0 (1018's too) and 1.
+const FLASH_CLASSES := [23, 0x33]
+## FUN_00209198 (1001): FUN_0020c140 (time 1, size scale 1, class 8, two particles, the class's colour), 16 times.
+const DRAG_CLASS := 8
+const DRAG_COUNT := 2
 ## The 15 fixed colours (FUN_00207328 = B03 FUN_00206e40: rgba floats, up to 2 / 3): the bursts' colour argument and the
 ## classes' +0x44 (`fixed` of a class row, 0 without).
 const FIXED := [Color(1.0, 1.0, 1.0, 1.0), Color(0.92549014, 0.49019605, 0.30588233, 0.79999995), Color(1.4, 1.4, 2.0, 1.0),
@@ -321,6 +326,10 @@ const CLASSES := {
 		life = [0.04, 0.31999999], channels = 0x43d708, force = 0x4394a0, desc = 0x43df30, flags = 0x1003009},
 	0x38: {spawn = 0x43dd20, emit = 0x43ddc0, rate = 8.0, size = [0.63999999, 1.0, 1.28, 0.0], life = [0.31999999, 0.63999999],
 		channels = 0x43d708, force = 0x4395e0, desc = 0x43e160, flags = 0x1001009},
+	0x33: {spawn = 0x43da20, emit = 0x43ddc0, rate = 1.0, size = [2.5599999, 1.1999999, 0.31999999, 0.0], life = [0.079999998, 0.02],
+		channels = 0x43d1b8, force = 0x439480, desc = 0x43e1c0, flags = 0x1001005},
+	0x8: {spawn = 0x43d9a0, emit = 0x43ddb0, rate = 2.0, size = [0.12, 1.0, 0.08, 0.0], life = [0.12, 0.08],
+		channels = 0x43d0a8, force = 0x439440, desc = 0x43def0, flags = 0x1001005},
 	# the hit sparks' classes (HitSparks through FUN_0020c140) and the stun aura's 0x3d
 	0x2: {spawn = 0x43da20, emit = 0x43ddc0, rate = 1.0, size = [0.5, 1.1999999, 0.08, 0.0], life = [0.06999999, 0.03],
 		channels = 0x43d0a8, force = 0x439480, desc = 0x43ddf0, flags = 0x1001005},
@@ -385,6 +394,7 @@ const FORCES := {
 	0x4394a0: [Vector3.ZERO, 1.0, 0.0],
 	0x4395e0: [Vector3(0.0, 0.015, 0.0), 0.97799999, 0.0],
 	0x439420: [Vector3(0.0, -0.02, 0.0), 0.9, 0.0],
+	0x439440: [Vector3(0.0, 0.01, 0.0), 0.94, 0.0],
 	0x439580: [Vector3.ZERO, 1.0, 0.0],
 }
 ## Spawn templates (FUN_0020b308 / FUN_0020b200): [offset r0, r1, cube, cube offset, speed v0, v1].
@@ -404,6 +414,7 @@ const SPAWNS := {
 	0x43da60: [0.0, 0.0, Vector3(2.0, 2.0, 2.0), Vector3(1.0, 1.0, 1.0), 1.0, 0.0],
 	0x43dd20: [0.031999998, 0.015999999, Vector3(2.0, 2.0, 2.0), Vector3(1.0, 1.0, 1.0), 0.031999998, 0.015999999],
 	0x43d960: [0.031999998, 0.015999999, Vector3(2.0, 2.0, 2.0), Vector3(1.0, 1.0, 1.0), 0.12799999, 0.063999996],
+	0x43d9a0: [0.16, 0.079999998, Vector3(0.12, 0.12, 0.12), Vector3(0.059999999, 0.059999999, 0.059999999), 0.023999998, 0.031999998],
 	0x43daa0: [0.0, 0.0, Vector3.ZERO, Vector3.ZERO, -0.14999999, 0.0],
 	0x43dc20: [0.063999996, 0.015999999, Vector3(2.0, 2.0, 2.0), Vector3(1.0, 1.0, 1.0), 0.0029999998, 0.0029999998],
 }
@@ -438,6 +449,7 @@ const DESCS := {
 		[6, 1], [7, 1]]},
 	0x43e0a0: {sprite = 5, grid = Vector2(4, 2), flips = 0x0, variants = [[0, 8]]},
 	0x43e0b0: {sprite = 4, grid = Vector2(4, 2), flips = 0x0, variants = [[0, 8]]},
+	0x43e1c0: {sprite = 11, grid = Vector2(1, 1), flips = 0x4000, variants = [[0, 1]]},
 	0x43e1d0: {sprite = 12, grid = Vector2(1, 1), flips = 0x4000, variants = [[0, 1]]},
 	0x43e1e0: {sprite = 13, grid = Vector2(4, 2), flips = 0x8003, variants = [[0, 1], [1, 1], [2, 1], [3, 1], [4, 1], [5, 1],
 		[6, 1], [7, 1]]},
@@ -718,15 +730,17 @@ func start_ribbons(slots: Array, fighter_id: int) -> Group:
 	return g
 
 
-## FUN_00212088 (1018's flash): FUN_0020c140 of class 23 (one particle, time 1, the class's fixed white) at the 1010 point
-## for set 0x5a (only when there is one), else at the origin of slot `set` (FUN_00215988, sets 1 .. 0x57) taken on the
-## command's frame.  Returns the group or null.
-func start_flash(set: int) -> Group:
+## FUN_00212088 (1016's and 1018's flash): FUN_0020c140 of FLASH_CLASSES[kind] (one particle, time 1, the class's fixed white) at
+## the 1010 point for set 0x5a (only when there is one), else at the origin of slot `set` (FUN_00215988, sets 1 .. 0x57) taken on
+## the command's frame.  Returns the group or null.
+func start_flash(set: int, kind := 0) -> Group:
+	if kind < 0 or kind >= FLASH_CLASSES.size():
+		return null
 	if set == FOLLOW_SET and follow == null:
 		return null
 	if set != FOLLOW_SET and (set <= 0 or set >= SET_SLOTS):
 		return null                              # FUN_00215988's floor point (0) and the table sets: not ported
-	return start_burst(FLASH_CLASS, 1.0, 1.0, 1, -1, Vector3.ZERO, null if set == FOLLOW_SET else _frozen(set))
+	return start_burst(FLASH_CLASSES[kind], 1.0, 1.0, 1, -1, Vector3.ZERO, null if set == FOLLOW_SET else _frozen(set))
 
 
 ## FUN_0020c140 (B03 FUN_0020bc58): `count` particles of class `cls` without a bone set (time `time`, the size callback's four

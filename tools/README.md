@@ -109,8 +109,15 @@ mkdir -p $W/b03 && python3 -I tools/sc3ac_crypt.py image $W/b03enc/SC3AC10.BIN $
 #       --out work/captures/lava_fall1.json           (a fighter falls into stage 0x11's lava: stage-geometry.md 3.3 "Lava splash"; started
 #                                                     right after the emulator, as every scripted bout; the script's kick leaves P1 in
 #                                                     the ring, the fall is the AI's play after it, in four of six takes; the same replay)
-#   tools/motion_capture.py capture --world --a5 work/dvd/ex/a5 --pads tools/pad_scenarios.json:lava_fall --out work/captures/lava_kick1.sc3cap
-#                                                     (that kick at the lava's edge, a free run of test_motion_vm.gd: SC3_FREE=0)
+#   tools/motion_capture.py capture --world --ai --exact --a5 work/dvd/ex/a5 --a1 work/dvd/ex/a1 --pads tools/pad_scenarios.json:lava_fall \
+#       --out work/captures/lava_kick5.json           (that kick at the lava's edge, a free run of test_motion_vm.gd: SC3_FREE=0; _6 with
+#                                                     --frames 1300; on an idle machine: a frame lost with a pad press or a fall's draw in it
+#                                                     parts the free run from the game, as in lava_kick2 .. 4; pack: tools/capture_pack.py)
+#   tools/motion_capture.py capture --world --a5 work/dvd/ex/a5 --pads tools/pad_scenarios.json:dark_zone --out work/captures/dark_zone1.json
+#                                                     (the ground's light zones on 0414, stage-geometry.md 6: SC3_ZONE_CAPTURE on
+#                                                     tests/test_light_zones.gd)
+#   tools/sprite_capture.py capture --pads tools/pad_scenarios.json:throw_camera --out work/captures/sprite_throw1.json
+#                                                     (the sparks of a throw's blows, command 1017: SC3_SPRITE_CAPTURE, SC3_EFFECT_CAPTURE)
 #   tools/sprite_capture.py capture --charge --frames 900 --out work/captures/aura_training1.json   (joins a training bout and holds
 #                                                     P1's A + B + K: the frames also keep the stun aura's words; replay:
 #                                                     SC3_AURA_CAPTURE on tests/test_fighter_fx.gd)

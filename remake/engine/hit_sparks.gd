@@ -223,6 +223,80 @@ static func _v3(mem: EeMem, a: int) -> Vector3:
 	return Vector3(mem.f32(a), mem.f32(a + 4), mem.f32(a + 8))
 
 
+## The script commands whose sparks go to the shared group, run as the script asks (`script`): they read the hit shapes and the
+## matrix arrays as the command finds them.
+const SCRIPT_DRAG := 1001
+const SCRIPT_HIT := 1017
+const SCRIPT_COMMANDS := [SCRIPT_DRAG, SCRIPT_HIT]
+const SCRIPT_TRAILS := {0x14: 0, 0x16: 1, 0x11: 0x14, 0x12: 0x17}   # FUN_00212438: the attacker's layer -> its trail's slot
+const DRAG_SLOTS := [17, 21]              # FUN_00209198: both ankles
+const DRAG_BURSTS := 16
+
+
+## Command `args` of fighter `f`'s script; true for the ones of SCRIPT_COMMANDS.
+func script(f: int, args: PackedInt32Array) -> bool:
+	match args[0]:
+		SCRIPT_DRAG:
+			_drag(f)
+		SCRIPT_HIT:                                # whatever the count: the packs always pass two
+			_script_hit(m.u32(f + MotionVM.F_OPP), args[1] if args.size() > 1 else 0, args[2] if args.size() > 2 else 0)
+		_:
+			return false
+	return true
+
+
+## FUN_00209198 (1001, a fighter dragged over the floor): 16 bursts of class 8 at random points between the ankles of the current
+## array, their direction against the ankles' mean move since the previous one.
+func _drag(f: int) -> void:
+	var now: Array[Vector3] = []
+	var back := Vector3.ZERO
+	for slot: int in DRAG_SLOTS:
+		var at := WorldStep.SLOT * slot + 0x30
+		now.append(_v3(m, m.u32(f + 0xb94) + at))
+		back += (_v3(m, m.u32(f + 0xb98) + at) - now[-1]) * 0.5
+	for k in DRAG_BURSTS:
+		sprites.start_burst(FighterSprites.DRAG_CLASS, 1.0, 1.0, FighterSprites.DRAG_COUNT, -1, back,
+				now[0].lerp(now[1], sprites.rng.taus_float()))
+
+
+## FUN_00212560 (1017: a blow of a throw, FUN_00212438 its point and direction): the sparks of a hit on the thrown fighter `f` at the
+## mean of its shapes of layer `on`, along the move of its opponent's shapes of layer `by`, whose trail stops.  No sound and no combo
+## test, and the replay takes the command, not a record.  Not ported: the coins of battle rule 72 (the arcade never sets it).
+func _script_hit(f: int, by: int, on: int) -> void:
+	var o := m.u32(f + MotionVM.F_OPP)
+	if SCRIPT_TRAILS.has(by) and on_trail_hit.is_valid():
+		on_trail_hit.call(o, int(SCRIPT_TRAILS[by]))
+	var hit: Array = shape_means(m, o + HitShapes.OWNER, by)
+	var dir := _direction(hit[0] - hit[1])
+	var weak := m.s32(f + F_HIT_CLASS) < 2
+	var point := _impact(f, shape_means(m, f + HitShapes.OWNER, on)[0], dir, weak)
+	sprites.start_burst(0xd, 1.0, 1.0, 2, 0xd if weak else 0xc, dir, point)
+
+
+## FUN_00213d98 [B03; A10 FUN_00214280]: `d` normalised, a shorter one taus88's 2 r - 1 x 3.
+func _direction(d: Vector3) -> Vector3:
+	if d.length() >= DIR_MIN:
+		return d.normalized()
+	var r := sprites.rng
+	return Vector3(r.taus_float() * 2.0 - 1.0, r.taus_float() * 2.0 - 1.0, r.taus_float() * 2.0 - 1.0)
+
+
+## The sparks and the light of a hit on `f` at `point` along `dir`, a strong one's shock wave by HIT COLOR before them; the point,
+## which the wave (FUN_002ab300) moves.
+func _impact(f: int, point: Vector3, dir: Vector3, weak: bool) -> Vector3:
+	if weak:
+		kind_sparks(0, point, dir)
+		_light(f, point, LIGHT_WEAK, 0)
+		return point
+	var mild := vm.gs8(OperatorSettings.G_HIT_COLOUR) != 0
+	var wf := EffectObjects.wave_frame(_pos(f), _pos(m.u32(f + MotionVM.F_OPP)), point, dir)
+	point = wf[0]
+	_request("wave", f, {point = point, basis = wf[1], mild = mild})
+	kind_sparks(9 if mild else 1, point, dir)
+	_light(f, point, LIGHT_MILD if mild else LIGHT_STRONG, 0)
+	return point
+
+
 ## FUN_00211d30 [0x212218]: [point, direction] of contact c of the defender `f` (`reverse`: the direction the other way),
 ## with `trail` the attacker's trail of the hit layer stopped.
 func contact(f: int, c: int, reverse: bool, trail: bool) -> Array:
@@ -246,12 +320,7 @@ func contact(f: int, c: int, reverse: bool, trail: bool) -> Array:
 	var own: Array = shape_means(m, f + HitShapes.OWNER, c)
 	if layer < 0:
 		d = (own[1] - own[0]) if reverse else (own[0] - own[1])
-	if d.length() < DIR_MIN:                        # FUN_00213d98 [B03; A10 FUN_00214280]: taus88's 2 r - 1 x 3
-		var r := sprites.rng
-		d = Vector3(r.taus_float() * 2.0 - 1.0, r.taus_float() * 2.0 - 1.0, r.taus_float() * 2.0 - 1.0)
-	else:
-		d = d.normalized()
-	return [own[0], d]
+	return [own[0], _direction(d)]
 
 
 ## FUN_00208e10: the spark kind `kind` at `point` toward `dir`.
@@ -291,16 +360,8 @@ func _strike(f: int, c: int, index: int) -> void:
 	var dir: Vector3 = pd[1]
 	var weak := m.s32(f + F_HIT_CLASS) < 2 and m.s32(f + F_STRONG) == 0
 	if index == 0:
-		if weak:
-			kind_sparks(0, point, dir)
-			_light(f, point, LIGHT_WEAK, 0)
-		else:
-			var mild := vm.gs8(OperatorSettings.G_HIT_COLOUR) != 0
-			var wf := EffectObjects.wave_frame(_pos(f), _pos(m.u32(f + MotionVM.F_OPP)), point, dir)
-			point = wf[0]                                  # FUN_002ab300 moves the caller's point
-			_request("wave", f, {point = point, basis = wf[1], mild = mild})
-			kind_sparks(9 if mild else 1, point, dir)
-			_light(f, point, LIGHT_MILD if mild else LIGHT_STRONG, 0)
+		point = _impact(f, point, dir, weak)
+		if not weak:
 			_request("sound", f, {id = SOUND_STRONG, point = point})
 	var count := 2
 	if combo:

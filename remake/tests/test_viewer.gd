@@ -1236,6 +1236,7 @@ func _voice_centre_checks(w: BoutViewer) -> void:
 	var gap := (w.rigs[1].slot_world(SoundSE.HEARD_SLOT).origin - w.rigs[0].slot_world(SoundSE.HEARD_SLOT).origin).dot(right)
 	check(absf(gap) < 0.2 or signi(sides[1] - sides[0]) == signi(int(gap * 100.0)), "the fighter on the right is heard on the right (%s, %.2f m)" % [sides, gap])
 	_breath_checks(w, line)
+	_face_ids(w, line)
 	w.audio.play_sound({stop = 0})
 	fm.m.w32(fm.f + SoundSE.F_RESULT, 3)
 	fm.m.wf(fm.f + SoundSE.F_ROOT_Y, -3.0)
@@ -1250,6 +1251,31 @@ func _voice_centre_checks(w: BoutViewer) -> void:
 	fm.m.wf(fm.f + SoundSE.F_ROOT_Y, keep[3])
 
 
+## The face ids of command 2001: 0x4000 an expression, 0x4001 the eyelid mode alone, 0x4002 the brow factor alone, each the normal
+## face while a result is out, which says no line either.  Regression: 0x4001 and 0x4002 set the expression `variant` too.
+func _face_ids(w: BoutViewer, line: int) -> void:
+	var fm: FighterMotion = w.rigs[0].fm
+	var f := fm.f
+	var lock := MotionVM.g(RoundFlow.G_RESULT_LOCK)
+	w.audio.voice_line(0x4000, 5, 0)
+	check(fm.m.s32(f + 0x4654) == 5, "0x4000: the expression (%d)" % fm.m.s32(f + 0x4654))
+	w.audio.voice_line(0x4001, 1, 0)
+	check(fm.m.s32(f + 0x4654) == 5 and fm.m.s32(f + 0x4638) == 1, "0x4001: the eyelid mode alone (%d, mode %d)" % [
+			fm.m.s32(f + 0x4654), fm.m.s32(f + 0x4638)])
+	w.audio.voice_line(0x4002, 0, 0)
+	check(fm.m.s32(f + 0x4654) == 5 and fm.m.f32(f + 0x465c) == 0.0, "0x4002: the brow factor alone (%d, %f)" % [
+			fm.m.s32(f + 0x4654), fm.m.f32(f + 0x465c)])
+	w.audio.voice_line(0x4002, 12902, 0)
+	check(fm.m.f32(f + 0x465c) == 0.0, "a variant from 400 on: nothing (regression: it set the factor, %f)" % fm.m.f32(f + 0x465c))
+	fm.m.w32(lock, 1)
+	w.audio.voice_line(0x4001, 4, 0)
+	check(fm.m.s32(f + 0x4654) == 1, "a result out: the normal face (%d)" % fm.m.s32(f + 0x4654))
+	w.audio.play_sound({stop = 0})
+	w.audio.voice_line(line, 0, 0)
+	check(w.audio.room.mix().waiting.is_empty(), "a result out: no line")
+	fm.m.w32(lock, 0)
+
+
 ## A table line's key-on breathes (FUN_0027b6d8 [B03] -> FUN_0015c928(0.4, side): StageBreath's side time 0.4 on a stage with
 ## the breath, BoutViewer._breathe), the streamed lines (0x200e ..) and the face ids (0x4000) do not.  Regression: only command 49
 ## breathed, a voice line never.
@@ -1259,7 +1285,7 @@ func _breath_checks(w: BoutViewer, line: int) -> void:
 	check(sb.sides[0].time == StageBreath.COMMAND_TIME and sb.sides[1].time == 0.0,
 			"P1's line 0x%x: P1 breathes 0.4 s (%s)" % [line, sb.sides[0].time])
 	sb = _breath(w)
-	w.audio.voice_line(0x4002, 0x8000, 0)
+	w.audio.voice_line(0x4002, 0, 0)
 	w.audio.voice_line(0x200e, 0, 0)
 	check(sb.sides[0].time == 0.0, "a face id and a streamed line: no breath (%s)" % sb.sides[0].time)
 	_breath(w, true)

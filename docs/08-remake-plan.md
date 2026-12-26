@@ -618,6 +618,28 @@ Open after phase 6, by what takes it:
 | the faint picture in an attract intro's bands (from phase 5; earlier "the stage glow's feedback ghost") | the load's 60-frame X-Fade, ported (2026-11-28) | done |
 | the fighters' shadows (task `ShadowRS` FUN_001fcfd0, the per-fighter `Sdw%1d` objects 0x1fb890; the strong hit's light casts them while the stage is dimmed below 0.8, the shadow weight `+0x3c`) | ported 2026-11-27 (`engine/shadow_volumes.gd`, `engine/shadow_pass.gd`, the viewer and `tests/render_state.gd`; `05` 3 "Shadows"): every volume of twelve save states equals the game's instance (fields; matrices to 1.4e-6 on the current arrays, `tests/test_shadow_volumes.gd` with `SC3_SHADOW_STATES`) [C state]; the uniform 0.55 over Astaroth's legs in state 532 was their pass (his legs' median difference 45 -> 11) [C picture]; not ported: FUN_001fc758's volumes and resource 0x4a's anchors (no arcade fighter's); the remake keeps the volumes the arcade drops near the camera (2026-12-25, `--arcade-shadows` for the arcade's) | done |
 
+**The census of the undocumented functions (2026-12-26).** After the lava splash of stage 0x11 the B03 program was searched for what no document names: the
+923 functions that a function named in the port calls directly and that nothing in `remake/`, `docs/` or `tools/` named, 307 more that only a document
+named, every function that makes a task, the branches on a stage id, a fighter id or a surface kind in the functions the bout reaches, and an executor in the
+port for every command id of the fighters' packs [C code]. Most are the C library, the graphics and sound libraries, the test menu and the console's
+modes, or run in the port under their A10 name. Commands no pack uses: 58, 1002, 1027, 1028, 2002, 2004, 2005, 2009, 2011, 2026, 2028, 5002, 5004, 5006, 5011, 5013, 5021 and
+6023; used, but with nothing to do in the arcade: 62 and 2025 (subtitles: an empty function), 1021 / 1022 (the motion blur), 1030, 5023. Eleven real gaps
+were left, all small and all ported the same day, each with a regression test:
+
+| Gap | Where | Evidence |
+|---|---|---|
+| the life of flying debris takes a factor of the stage | `formats/stage-geometry.md` 3.1 type 8 | C code |
+| the ground's light zones | `formats/stage-geometry.md` 6 "Light zones" | C code, C capture (every step) |
+| a fighter falling below the arena darkens | the same | C code, C save states |
+| command 1017: the sparks, light and wave of a throw's blows | `formats/motion-commands.md` 5 "The commands 1001, 1005, 1016 and 1017" | C code, C capture |
+| commands 1005, 1016, 1001: ribbons and quads, a flash, the sparks of a dragged fighter | the same | C code; mode 0 of 1005 L capture |
+| command 1003, the scripts' expressions (listed as ported, never run), and 1026, an expression laid over it | `formats/animation.md` 7 | C code, C capture (1003) |
+| the voice ids 0x4001 / 0x4002 and the tests before the face ids | `05-rendering-audio-ui.md` 5.4 | C code |
+| the training's damage numbers | `03-engine-and-game-flow.md` 2.4.1 | C code, C save states |
+
+They went unseen because an effect command that no class took was dropped without a word; `tests/test_content.gd` (`SC3_CONTENT_ONLY=coverage`) now fails on one.
+The census follows direct calls: what is reached only through a pointer table (a vtable's method) counts where its task is made, not on its own [open].
+
 ### 5.2 Open items after phase 1, by the phase that takes them (2026-10)
 
 None blocks phase 2. "1+" is visual polish that needs no combat code and can run alongside phase 2; the other rows wait for the
